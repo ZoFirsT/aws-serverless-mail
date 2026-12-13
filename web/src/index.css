@@ -1,0 +1,18 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, 'Noto Sans Thai', sans-serif;
+  line-height: 1.5;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+}
+
+.placeholder {
+  max-width: 40rem;
+  padding: 2rem;
+  text-align: center;
+}
