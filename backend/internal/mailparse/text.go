@@ -9,12 +9,16 @@ import (
 )
 
 // htmlPolicy removes scripts, styles, event handlers, frames and unsafe URLs.
-// cid: stays so inline images resolve; external images are blocked later by
-// the webmail's sandboxed iframe and CSP.
+// Relative and protocol-relative URLs are removed too: inside the webmail they
+// would resolve against our own origin. cid: stays so inline images resolve.
+// Remote images stay in the markup so the reader can choose to load them; the
+// webmail iframe's CSP blocks them by default (#17).
 var htmlPolicy = func() *bluemonday.Policy {
 	p := bluemonday.UGCPolicy()
+	p.AllowRelativeURLs(false)
 	p.AllowURLSchemes("cid")
 	p.AddTargetBlankToFullyQualifiedLinks(true)
+	p.RequireNoReferrerOnLinks(true)
 	return p
 }()
 
@@ -38,7 +42,8 @@ func htmlToText(doc string) string {
 	var b strings.Builder
 	skipDepth := 0
 	for {
-		switch tokens.Next() {
+		tokenType := tokens.Next()
+		switch tokenType {
 		case html.ErrorToken:
 			return normalizeLines(b.String())
 		case html.TextToken:
@@ -47,7 +52,8 @@ func htmlToText(doc string) string {
 			}
 		case html.StartTagToken, html.SelfClosingTagToken:
 			name, _ := tokens.TagName()
-			if skipContentTags[string(name)] {
+			// A self-closing <script/> has no content to skip.
+			if skipContentTags[string(name)] && tokenType == html.StartTagToken {
 				skipDepth++
 			}
 			if blockTags[string(name)] {

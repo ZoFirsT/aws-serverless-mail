@@ -6,6 +6,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/emersion/go-message"
@@ -14,23 +15,25 @@ import (
 
 const defaultMediaType = "text/plain"
 
+var errTruncated = errors.New("body truncated")
+
 type body struct {
 	text        string
 	html        string
 	attachments []Attachment
+	warnings    []string
 }
 
 func parseHeaders(h mail.Header) *Message {
 	subject, _ := h.Subject() // on an unknown charset the raw value is returned
-	messageID, _ := h.MessageID()
 	inReplyTo, _ := h.MsgIDList("In-Reply-To")
 	references, _ := h.MsgIDList("References")
 
 	msg := &Message{
-		MessageID:  messageID,
-		InReplyTo:  inReplyTo,
-		References: references,
-		Subject:    strings.TrimSpace(subject),
+		MessageID:  messageID(h),
+		InReplyTo:  capIDs(inReplyTo),
+		References: capIDs(references),
+		Subject:    truncateBytes(cleanHeader(subject), maxSubjectBytes),
 		From:       addresses(h, "From"),
 		To:         addresses(h, "To"),
 		Cc:         addresses(h, "Cc"),
@@ -40,6 +43,29 @@ func parseHeaders(h mail.Header) *Message {
 		msg.Date = date.UTC()
 	}
 	return msg
+}
+
+// messageID falls back to the raw value when it lacks the <id@host> brackets.
+func messageID(h mail.Header) string {
+	if id, err := h.MessageID(); err == nil && id != "" {
+		return cleanID(id)
+	}
+	return cleanID(h.Get("Message-Id"))
+}
+
+// capIDs keeps the first ID (the thread root) and the most recent ones.
+func capIDs(ids []string) []string {
+	cleaned := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if c := cleanID(id); c != "" {
+			cleaned = append(cleaned, c)
+		}
+	}
+	if len(cleaned) <= maxReferences {
+		return nilIfEmpty(cleaned)
+	}
+	recent := cleaned[len(cleaned)-(maxReferences-1):]
+	return append([]string{cleaned[0]}, recent...)
 }
 
 // addresses parses an address header, falling back to one address at a time
@@ -54,30 +80,35 @@ func addresses(h mail.Header, key string) []Address {
 			}
 		}
 	}
-	if len(list) == 0 {
-		return nil
+	if len(list) > maxAddresses {
+		list = list[:maxAddresses]
 	}
 	out := make([]Address, 0, len(list))
 	for _, a := range list {
-		out = append(out, Address{Name: a.Name, Email: a.Address})
+		out = append(out, Address{Name: cleanHeader(a.Name), Email: cleanHeader(a.Address)})
 	}
-	return out
+	return nilIfEmpty(out)
 }
 
-// splitAddressList splits on commas outside quotes and angle brackets.
+// splitAddressList splits on commas outside quotes, angle brackets and comments.
 func splitAddressList(raw string) []string {
 	var parts []string
 	var current strings.Builder
-	inQuotes, inAngle := false, false
+	inQuotes, inAngle, commentDepth := false, false, 0
 	for _, r := range raw {
 		switch {
-		case r == '"':
+		case r == '"' && commentDepth == 0:
 			inQuotes = !inQuotes
-		case r == '<' && !inQuotes:
+		case inQuotes:
+		case r == '(':
+			commentDepth++
+		case r == ')' && commentDepth > 0:
+			commentDepth--
+		case r == '<' && commentDepth == 0:
 			inAngle = true
-		case r == '>' && !inQuotes:
+		case r == '>' && commentDepth == 0:
 			inAngle = false
-		case r == ',' && !inQuotes && !inAngle:
+		case r == ',' && !inAngle && commentDepth == 0:
 			parts = append(parts, strings.TrimSpace(current.String()))
 			current.Reset()
 			continue
@@ -87,6 +118,8 @@ func splitAddressList(raw string) []string {
 	return append(parts, strings.TrimSpace(current.String()))
 }
 
+// parseBody collects body text and attachment metadata. A corrupt part or a
+// MIME tree that ends early only adds a warning; ErrTooComplex is returned.
 func parseBody(root *message.Entity) (body, error) {
 	var b body
 	parts := 0
@@ -98,67 +131,132 @@ func parseBody(root *message.Entity) (body, error) {
 		if parts > maxParts || len(path) > maxDepth {
 			return ErrTooComplex
 		}
-		mediaType, _, _ := part.Header.ContentType()
+		mediaType, params, _ := part.Header.ContentType()
 		if strings.HasPrefix(mediaType, "multipart/") {
-			return nil
+			if params["boundary"] != "" {
+				return nil
+			}
+			mediaType = defaultMediaType // no boundary: read it as text
 		}
-		return b.addLeaf(path, part, mediaType)
+		b.addLeaf(path, part, mediaType)
+		return nil
 	})
-	if errors.Is(err, ErrTooComplex) {
+	switch {
+	case err == nil:
+		return b, nil
+	case errors.Is(err, ErrTooComplex):
 		return body{}, err
+	default:
+		b.warnings = append(b.warnings, fmt.Sprintf("MIME structure ended early: %v", err))
+		return b, nil
 	}
-	if err != nil {
-		return body{}, fmt.Errorf("mailparse: walk MIME parts: %w", err)
-	}
-	return b, nil
 }
 
 // addLeaf keeps the first inline text/plain and text/html parts as the body;
 // every other leaf, and any text part with a filename, becomes an attachment.
-func (b *body) addLeaf(path []int, part *message.Entity, mediaType string) error {
+func (b *body) addLeaf(path []int, part *message.Entity, mediaType string) {
 	if mediaType == "" {
 		mediaType = defaultMediaType
 	}
 	disposition, _, _ := part.Header.ContentDisposition()
-	filename, _ := (&mail.AttachmentHeader{Header: part.Header}).Filename()
-	isBodyCandidate := disposition != "attachment" && filename == ""
+	rawName, _ := (&mail.AttachmentHeader{Header: part.Header}).Filename()
+	isBodyCandidate := disposition != "attachment" && rawName == ""
 
 	switch {
 	case isBodyCandidate && mediaType == "text/plain" && b.text == "":
 		text, err := readText(part.Body)
 		b.text = text
-		return err
+		b.warn(path, err)
+		return
 	case isBodyCandidate && mediaType == "text/html" && b.html == "":
 		html, err := readText(part.Body)
 		b.html = sanitizeHTML(html)
-		return err
+		b.warn(path, err)
+		return
 	}
 
 	size, err := io.Copy(io.Discard, part.Body)
-	if err != nil {
-		return fmt.Errorf("measure part %s: %w", partPath(path), err)
-	}
-	contentID := strings.Trim(part.Header.Get("Content-Id"), "<> ")
+	b.warn(path, err)
+	contentID := cleanID(part.Header.Get("Content-Id"))
 	b.attachments = append(b.attachments, Attachment{
 		PartPath:    partPath(path),
-		Filename:    filename,
+		Filename:    cleanFilename(rawName),
 		ContentType: mediaType,
 		ContentID:   contentID,
-		Inline:      disposition != "attachment" && contentID != "",
-		Size:        size,
+		// Only images render inline; a PDF with a Content-ID is still an attachment.
+		Inline: disposition != "attachment" && contentID != "" && strings.HasPrefix(mediaType, "image/"),
+		Size:   size,
 	})
-	return nil
 }
 
-// readText reads at most maxTextBytes of a body as clean UTF-8 with LF line ends.
+func (b *body) warn(path []int, err error) {
+	if err != nil {
+		b.warnings = append(b.warnings, fmt.Sprintf("part %s: %v", partPath(path), err))
+	}
+}
+
+// readText reads at most maxTextBytes of a body as clean UTF-8 with LF line
+// ends. On a read error it still returns the text read so far.
 func readText(r io.Reader) (string, error) {
 	raw, err := io.ReadAll(io.LimitReader(r, maxTextBytes+utf8.UTFMax))
-	if err != nil {
-		return "", fmt.Errorf("read text part: %w", err)
+	text := cleanText(truncateBytes(strings.ToValidUTF8(string(raw), "�"), maxTextBytes))
+	switch {
+	case err != nil:
+		return text, fmt.Errorf("read text part: %w", err)
+	case len(raw) > maxTextBytes:
+		return text, errTruncated
+	default:
+		return text, nil
 	}
-	text := strings.ToValidUTF8(string(raw), "�")
-	text = strings.ReplaceAll(truncateBytes(text, maxTextBytes), "\r\n", "\n")
-	return strings.TrimSpace(text), nil
+}
+
+// cleanText normalizes line ends and drops control characters other than tab and newline.
+func cleanText(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	s = strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+	return strings.TrimSpace(s)
+}
+
+// cleanHeader drops control characters from a decoded header value.
+func cleanHeader(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(s, "�"))
+	return strings.TrimSpace(s)
+}
+
+func cleanID(raw string) string {
+	return truncateBytes(strings.Trim(cleanHeader(raw), "<> "), maxIDBytes)
+}
+
+// cleanFilename keeps a display-safe base name: no control or bidi characters
+// (which can spoof an extension), no directories, no leading dots.
+func cleanFilename(raw string) string {
+	name := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || isBidiControl(r) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(raw, ""))
+	if i := strings.LastIndexAny(name, `/\`); i >= 0 {
+		name = name[i+1:]
+	}
+	name = strings.TrimLeft(strings.TrimSpace(name), ".")
+	return truncateBytes(name, maxFilenameBytes)
+}
+
+func isBidiControl(r rune) bool {
+	return r == '\u061C' || r == '\u200E' || r == '\u200F' ||
+		(r >= '\u202A' && r <= '\u202E') || (r >= '\u2066' && r <= '\u2069')
 }
 
 // partPath formats a zero-based Walk path in one-based IMAP section numbering;
@@ -172,4 +270,11 @@ func partPath(path []int) string {
 		parts[i] = strconv.Itoa(n + 1)
 	}
 	return strings.Join(parts, ".")
+}
+
+func nilIfEmpty[T any](s []T) []T {
+	if len(s) == 0 {
+		return nil
+	}
+	return s
 }

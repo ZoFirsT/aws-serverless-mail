@@ -292,8 +292,8 @@ func TestSearchText_IsLowercaseAndBounded(t *testing.T) {
 }
 
 func TestParse_TruncatesHugeTextBody(t *testing.T) {
-	body := strings.Repeat("ก", maxTextBytes) // 3 bytes per rune: well over the limit
-	raw := "From: a@example.com\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body
+	line := strings.Repeat("ก", 100) + "\n" // 301 bytes; 5,000 lines is well over the limit
+	raw := "From: a@example.com\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + strings.Repeat(line, 5000)
 
 	msg, err := Parse(strings.NewReader(raw))
 
@@ -302,6 +302,9 @@ func TestParse_TruncatesHugeTextBody(t *testing.T) {
 	}
 	if len(msg.Text) > maxTextBytes || !utf8.ValidString(msg.Text) {
 		t.Errorf("Text is %d bytes or invalid UTF-8, limit %d", len(msg.Text), maxTextBytes)
+	}
+	if len(msg.Warnings) == 0 || !strings.Contains(msg.Warnings[0], "truncated") {
+		t.Errorf("Warnings = %q, want a truncation note", msg.Warnings)
 	}
 }
 
