@@ -1,6 +1,7 @@
 import { type App, Tags } from 'aws-cdk-lib';
 import { AccessStack } from './access-stack';
 import { type AppConfig, PROJECT_NAME, REGION } from './config';
+import { DataStack } from './data-stack';
 import { FoundationStack } from './foundation-stack';
 import { GithubOidcStack } from './github-oidc-stack';
 
@@ -8,6 +9,7 @@ export const STACK_IDS = {
   githubOidc: 'MailGithubOidc',
   foundation: 'MailFoundation',
   access: 'MailAccess',
+  data: 'MailData',
 } as const;
 
 /** Adds every stack to `app`. `account` comes from CDK_DEFAULT_ACCOUNT at deploy time. */
@@ -26,6 +28,12 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     description: 'Account guardrails (budgets) for aws-serverless-mail',
     alertEmail: config.alertEmail,
     monthlyBudgetUsd: config.monthlyBudgetUsd,
+  });
+
+  new DataStack(app, STACK_IDS.data, {
+    env,
+    description: 'Mailbox table and S3 mail store for aws-serverless-mail',
+    terminationProtection: true,
   });
 
   if (config.identityCenter) {

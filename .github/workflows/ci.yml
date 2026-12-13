@@ -115,10 +115,12 @@ jobs:
           npx cdk diff --no-change-set --no-notices -c alertEmail="$ALERT_EMAIL" > cdk-diff.txt 2>&1
           status=$?
           set -e
+          # The summary is public once the repo is: hide the account ID.
+          account=$(aws sts get-caller-identity --query Account --output text)
           {
             echo '### cdk diff'
             echo '```'
-            cat cdk-diff.txt
+            sed "s/${account}/<account>/g" cdk-diff.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
