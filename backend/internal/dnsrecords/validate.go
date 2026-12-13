@@ -3,7 +3,6 @@ package dnsrecords
 import (
 	"errors"
 	"fmt"
-	"net/mail"
 	"regexp"
 	"strings"
 
@@ -25,14 +24,16 @@ const (
 	maxLabelLength  = 63
 	minDomainLabels = 2
 	dkimTokenCount  = 3
-	// dmarcUnsafeChars would break the DMARC tag list if they reached the record.
-	dmarcUnsafeChars = ";,\" \t"
 )
 
 var (
 	labelPattern     = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+	numericPattern   = regexp.MustCompile(`^[0-9]+$`)
 	regionPattern    = regexp.MustCompile(`^[a-z]{2}(-gov)?-[a-z]+-[0-9]+$`)
-	dkimTokenPattern = regexp.MustCompile(`^[a-z0-9]{16,64}$`)
+	dkimTokenPattern = regexp.MustCompile(`^[a-z0-9]{16,63}$`)
+	// dmarcLocalPattern excludes characters with a meaning inside an rua
+	// mailto URI: "!" (size limit), "%" (percent-encoding), "," and ";".
+	dmarcLocalPattern = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
 )
 
 // resolved holds validated, normalized parameters.
@@ -89,7 +90,7 @@ func isHostname(name string) bool {
 		return false
 	}
 	labels := strings.Split(name, ".")
-	if len(labels) < minDomainLabels {
+	if len(labels) < minDomainLabels || numericPattern.MatchString(labels[len(labels)-1]) {
 		return false
 	}
 	for _, label := range labels {
@@ -138,21 +139,33 @@ func normalizeMailFromLabel(raw string) (string, error) {
 	return label, nil
 }
 
+// normalizeDMARCMailbox accepts a plain ASCII local part and a hostname that
+// is converted to punycode, so nothing in it can change the rua tag's meaning.
 func normalizeDMARCMailbox(raw, domain string) (string, error) {
 	if raw == "" {
 		return defaultDMARCLocal + "@" + domain, nil
 	}
-	if strings.ContainsAny(raw, dmarcUnsafeChars) {
+	local, host, found := strings.Cut(raw, "@")
+	if !found || !dmarcLocalPattern.MatchString(local) {
 		return "", fmt.Errorf("%w: %q", ErrInvalidDMARCMailbox, raw)
 	}
-	addr, err := mail.ParseAddress(raw)
+	asciiHost, err := normalizeDomain(host)
 	if err != nil {
 		return "", fmt.Errorf("%w: %q: %w", ErrInvalidDMARCMailbox, raw, err)
 	}
-	if addr.Name != "" || addr.Address != raw {
-		return "", fmt.Errorf("%w: %q: must be a bare address", ErrInvalidDMARCMailbox, raw)
+	return local + "@" + asciiHost, nil
+}
+
+// checkNameLengths enforces the 253-character limit on every generated name,
+// not only the bare domain ("<token>._domainkey." adds up to 75 characters).
+func checkNameLengths(records []Record) error {
+	for _, r := range records {
+		if len(r.Name) > maxDomainLength {
+			return fmt.Errorf("%w: generated name is %d characters, limit %d: %q",
+				ErrInvalidDomain, len(r.Name), maxDomainLength, r.Name)
+		}
 	}
-	return addr.Address, nil
+	return nil
 }
 
 func sprintf(format, region string) string {

@@ -102,6 +102,8 @@ func TestRequired_RejectsInvalidDomain(t *testing.T) {
 		{name: "underscore", domain: "under_score.com"},
 		{name: "label longer than 63", domain: strings.Repeat("a", 64) + ".com"},
 		{name: "name longer than 253", domain: strings.Repeat("a.", 127) + "com"},
+		{name: "numeric TLD (IP address)", domain: "1.2.3.4"},
+		{name: "generated DKIM name longer than 253", domain: longDomain247()},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -166,6 +168,7 @@ func TestRequired_RejectsInvalidDKIMTokens(t *testing.T) {
 		{name: "uppercase", tokens: []string{strings.ToUpper(validTokens[0]), validTokens[1], validTokens[2]}},
 		{name: "dot injection", tokens: []string{"abc.evil.com", validTokens[1], validTokens[2]}},
 		{name: "too short", tokens: []string{"abc", validTokens[1], validTokens[2]}},
+		{name: "longer than a DNS label", tokens: []string{strings.Repeat("a", 64), validTokens[1], validTokens[2]}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -215,8 +218,44 @@ func TestRequired_RejectsInvalidMailFromLabel(t *testing.T) {
 	}
 }
 
+// longDomain247 is a valid 247-character domain whose DKIM record name
+// ("<32-char token>._domainkey." + domain) would exceed 253 characters.
+func longDomain247() string {
+	return strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." +
+		strings.Repeat("c", 63) + "." + strings.Repeat("d", 55)
+}
+
+func TestRequired_AcceptsIDNDMARCMailboxAsPunycode(t *testing.T) {
+	p := validParams()
+	p.DMARCReportTo = "reports@münchen.de"
+
+	got, err := Required(p)
+
+	if err != nil {
+		t.Fatalf("Required() unexpected error: %v", err)
+	}
+	want := "v=DMARC1; p=none; rua=mailto:reports@xn--mnchen-3ya.de; adkim=s"
+	if got[7].Value != want {
+		t.Errorf("DMARC = %q, want %q", got[7].Value, want)
+	}
+}
+
 func TestRequired_RejectsInvalidDMARCMailbox(t *testing.T) {
-	for _, addr := range []string{"not-an-email", "Name <a@b.com>", "a@b.com; p=reject", "a@"} {
+	invalid := []string{
+		"not-an-email",
+		"Name <a@b.com>",
+		"a@b.com; p=reject",
+		"a@",
+		"a!10m@x.com",  // "!" is the DMARC report-size suffix
+		"a%2c@x.com",   // percent-encoded rua separator
+		"ü@x.com",      // non-ASCII local part
+		"a @x.com",     // invisible no-break space
+		"a@[1.2.3.4]",  // IP literal
+		"a@x",          // single-label domain
+		"two@at@x.com", // more than one @
+		strings.Repeat("a", 65) + "@x.com",
+	}
+	for _, addr := range invalid {
 		t.Run(addr, func(t *testing.T) {
 			p := validParams()
 			p.DMARCReportTo = addr
