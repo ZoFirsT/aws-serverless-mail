@@ -61,7 +61,8 @@ describe('App', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Security' }))
 
     expect(await screen.findByRole('dialog', { name: 'Security' })).toBeInTheDocument()
-    // Users who are not admins are not nagged.
+    // Users who are not admins are not nagged, even once the MFA state is known.
+    expect(await screen.findByText('Two-step verification is off.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Set up two-step verification' })).toBeNull()
   })
 

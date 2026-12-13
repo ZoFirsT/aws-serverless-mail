@@ -12,7 +12,7 @@ import {
   type SignInOutput,
 } from 'aws-amplify/auth'
 import type { AppConfig } from '../config'
-import { TOTP_ISSUER } from './totp'
+import { otpauthUri } from './totp'
 import type { AuthService, SignInStep } from './types'
 
 type NextStep = SignInOutput['nextStep']
@@ -27,11 +27,8 @@ function toStep(nextStep: NextStep, accountName: string): SignInStep {
     case 'CONFIRM_SIGN_IN_WITH_TOTP_CODE':
       return { kind: 'totp' }
     case 'CONTINUE_SIGN_IN_WITH_TOTP_SETUP': {
-      const details = nextStep.totpSetupDetails
-      return {
-        kind: 'totpSetup',
-        setup: { secret: details.sharedSecret, uri: details.getSetupUri(TOTP_ISSUER, accountName).toString() },
-      }
+      const secret = nextStep.totpSetupDetails.sharedSecret
+      return { kind: 'totpSetup', setup: { secret, uri: otpauthUri(secret, accountName) } }
     }
     default:
       return { kind: 'unsupported', detail: nextStep.signInStep }
@@ -73,6 +70,7 @@ export function createAmplifyAuth(config: AppConfig): AuthService {
       return toStep(nextStep, pendingEmail)
     },
     async signOut() {
+      pendingEmail = ''
       await signOut()
     },
     async getAccessToken() {
@@ -84,11 +82,13 @@ export function createAmplifyAuth(config: AppConfig): AuthService {
       return preference.enabled?.includes('TOTP') ?? false
     },
     async startTotpSetup(accountName) {
-      const details = await setUpTOTP()
-      return { secret: details.sharedSecret, uri: details.getSetupUri(TOTP_ISSUER, accountName).toString() }
+      const { sharedSecret } = await setUpTOTP()
+      return { secret: sharedSecret, uri: otpauthUri(sharedSecret, accountName) }
     },
-    async finishTotpSetup(code) {
+    async verifyTotpSetup(code) {
       await verifyTOTPSetup({ code })
+    },
+    async preferTotp() {
       await updateMFAPreference({ totp: 'PREFERRED' })
     },
     async isSignedIn() {

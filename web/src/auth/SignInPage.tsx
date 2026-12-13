@@ -57,7 +57,13 @@ export function SignInPage({ auth, onSignedIn }: SignInPageProps) {
         setStage(step)
       }
     } catch (e) {
-      setError(describeAuthError(e))
+      // Cognito's sign-in session lasts a few minutes; once it is gone only a fresh start works.
+      if (stage.kind !== 'credentials' && e instanceof Error && e.name === 'NotAuthorizedException') {
+        setStage({ kind: 'credentials' })
+        setError('The sign-in took too long. Sign in again.')
+      } else {
+        setError(describeAuthError(e))
+      }
     } finally {
       setBusy(false)
     }

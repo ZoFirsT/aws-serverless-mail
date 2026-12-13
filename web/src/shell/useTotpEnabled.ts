@@ -8,8 +8,8 @@ export function useTotpEnabled(auth: AuthService, enabled = true) {
   return useQuery({ queryKey: MFA_QUERY_KEY, queryFn: () => auth.isTotpEnabled(), enabled })
 }
 
-/** Re-reads the TOTP state after it changes. */
-export function useRefreshTotpEnabled(): () => Promise<void> {
+/** Records a state just read from Cognito, so the panel does not flicker back to "off". */
+export function useSetTotpEnabled(): (on: boolean) => void {
   const queryClient = useQueryClient()
-  return () => queryClient.invalidateQueries({ queryKey: MFA_QUERY_KEY })
+  return (on) => queryClient.setQueryData(MFA_QUERY_KEY, on)
 }

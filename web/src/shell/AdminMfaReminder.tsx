@@ -14,7 +14,8 @@ interface AdminMfaReminderProps {
 export function AdminMfaReminder({ auth, role, onSetUp }: AdminMfaReminderProps) {
   const isAdmin = ADMIN_ROLES.has(role)
   const mfa = useTotpEnabled(auth, isAdmin)
-  if (!isAdmin || mfa.data !== false) {
+  // Remind on "off" and also when the state cannot be read: an admin should not rely on a guess.
+  if (!isAdmin || mfa.isPending || mfa.data === true) {
     return null
   }
   return (

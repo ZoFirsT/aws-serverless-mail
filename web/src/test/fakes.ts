@@ -13,7 +13,8 @@ export function fakeAuth(overrides: Partial<AuthService> = {}): AuthService {
     isSignedIn: vi.fn().mockResolvedValue(true),
     isTotpEnabled: vi.fn().mockResolvedValue(false),
     startTotpSetup: vi.fn().mockResolvedValue({ secret: 'ABCDEFGHIJKLMNOP', uri: 'otpauth://totp/x?secret=ABCDEFGHIJKLMNOP' }),
-    finishTotpSetup: vi.fn().mockResolvedValue(undefined),
+    verifyTotpSetup: vi.fn().mockResolvedValue(undefined),
+    preferTotp: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   }
 }

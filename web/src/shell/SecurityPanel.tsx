@@ -5,6 +5,7 @@ import {
   DrawerHeader,
   DrawerHeaderTitle,
   MessageBar,
+  MessageBarActions,
   MessageBarBody,
   OverlayDrawer,
   Spinner,
@@ -13,11 +14,11 @@ import {
   tokens,
 } from '@fluentui/react-components'
 import { CheckmarkCircle20Filled, Dismiss24Regular, ShieldError20Regular } from '@fluentui/react-icons'
-import { useState } from 'react'
-import { describeAuthError } from '../auth/errors'
+import { useRef, useState } from 'react'
+import { describeSetupError } from '../auth/errors'
 import { TotpSetup } from '../auth/TotpSetup'
 import type { AuthService, TotpSetupInfo } from '../auth/types'
-import { useRefreshTotpEnabled, useTotpEnabled } from './useTotpEnabled'
+import { useSetTotpEnabled, useTotpEnabled } from './useTotpEnabled'
 
 const useStyles = makeStyles({
   body: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM },
@@ -25,6 +26,16 @@ const useStyles = makeStyles({
   on: { color: tokens.colorPaletteGreenForeground1 },
   off: { color: tokens.colorPaletteRedForeground1 },
 })
+
+/** Setup got as far as a checked code; only making TOTP the preferred method is left. */
+type Progress = { readonly setup?: TotpSetupInfo; readonly verified: boolean }
+const NOT_STARTED: Progress = { verified: false }
+
+function totpNotOn(): Error {
+  const error = new Error('Cognito does not report TOTP as enabled')
+  error.name = 'TotpNotOnError'
+  return error
+}
 
 interface SecurityPanelProps {
   readonly auth: AuthService
@@ -36,60 +47,112 @@ interface SecurityPanelProps {
 /** A side panel, like a console's settings blade, for two-step verification. */
 export function SecurityPanel({ auth, email, open, onClose }: SecurityPanelProps) {
   const styles = useStyles()
-  const mfa = useTotpEnabled(auth)
-  const refreshMfa = useRefreshTotpEnabled()
-  const [setup, setSetup] = useState<TotpSetupInfo>()
+  const mfa = useTotpEnabled(auth, open)
+  const setTotpEnabled = useSetTotpEnabled()
+  const [progress, setProgress] = useState<Progress>(NOT_STARTED)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  // Bumped on close, so a request that finishes later cannot bring the old key back.
+  const visit = useRef(0)
 
-  async function run(action: () => Promise<void>): Promise<void> {
+  function close(): void {
+    visit.current += 1
+    setProgress(NOT_STARTED)
+    setError(undefined)
+    setBusy(false)
+    onClose()
+  }
+
+  async function run(action: (isCurrent: () => boolean) => Promise<void>): Promise<void> {
+    const thisVisit = visit.current
+    const isCurrent = () => visit.current === thisVisit
     setBusy(true)
     setError(undefined)
     try {
-      await action()
+      await action(isCurrent)
     } catch (e) {
-      setError(describeAuthError(e))
+      if (isCurrent()) {
+        setError(describeSetupError(e))
+      }
     } finally {
-      setBusy(false)
+      if (isCurrent()) {
+        setBusy(false)
+      }
     }
   }
 
-  const start = () => run(async () => setSetup(await auth.startTotpSetup(email)))
+  /** Makes TOTP preferred, then believes only Cognito that it is on. */
+  async function finish(isCurrent: () => boolean): Promise<void> {
+    await auth.preferTotp()
+    if (!(await auth.isTotpEnabled())) {
+      throw totpNotOn()
+    }
+    if (isCurrent()) {
+      setTotpEnabled(true)
+      setProgress(NOT_STARTED)
+    }
+  }
+
+  const start = () =>
+    run(async (isCurrent) => {
+      const setup = await auth.startTotpSetup(email)
+      if (isCurrent()) {
+        setProgress({ setup, verified: false })
+      }
+    })
+
   const verify = (code: string) =>
-    run(async () => {
-      await auth.finishTotpSetup(code)
-      setSetup(undefined)
-      await refreshMfa()
+    run(async (isCurrent) => {
+      await auth.verifyTotpSetup(code)
+      if (isCurrent()) {
+        setProgress((p) => ({ ...p, verified: true }))
+      }
+      await finish(isCurrent)
     })
 
   return (
-    <OverlayDrawer position="end" size="medium" open={open} onOpenChange={(_, data) => !data.open && onClose()}>
+    <OverlayDrawer position="end" size="medium" open={open} onOpenChange={(_, data) => !data.open && close()}>
       <DrawerHeader>
-        <DrawerHeaderTitle
-          action={<Button appearance="subtle" aria-label="Close" icon={<Dismiss24Regular />} onClick={onClose} />}
-        >
+        <DrawerHeaderTitle action={<Button appearance="subtle" aria-label="Close" icon={<Dismiss24Regular />} onClick={close} />}>
           Security
         </DrawerHeaderTitle>
       </DrawerHeader>
       <DrawerBody className={styles.body}>
         <Subtitle2 as="h2">Two-step verification</Subtitle2>
         {mfa.isPending && <Spinner size="small" label="Checking" />}
-        {mfa.isError && <Body1>Could not check two-step verification. Close this panel and try again.</Body1>}
-        {mfa.data === true && (
-          <Body1 className={styles.status}>
-            <CheckmarkCircle20Filled className={styles.on} aria-hidden />
-            Two-step verification is on.
-          </Body1>
+        {mfa.isError && (
+          <MessageBar intent="error">
+            <MessageBarBody>Could not check two-step verification.</MessageBarBody>
+            <MessageBarActions>
+              <Button size="small" onClick={() => void mfa.refetch()}>
+                Retry
+              </Button>
+            </MessageBarActions>
+          </MessageBar>
         )}
+        <div role="status">
+          {mfa.data === true && (
+            <Body1 className={styles.status}>
+              <CheckmarkCircle20Filled className={styles.on} aria-hidden />
+              Two-step verification is on.
+            </Body1>
+          )}
+        </div>
         {mfa.data === false && (
           <>
             <Body1 className={styles.status}>
               <ShieldError20Regular className={styles.off} aria-hidden />
               Two-step verification is off.
             </Body1>
-            {setup ? (
-              <TotpSetup setup={setup} busy={busy} onVerify={(code) => void verify(code)} />
-            ) : (
+            {progress.verified && (
+              <Button appearance="primary" disabled={busy} onClick={() => void run(finish)}>
+                Finish turning on
+              </Button>
+            )}
+            {!progress.verified && progress.setup && (
+              <TotpSetup setup={progress.setup} busy={busy} onVerify={(code) => void verify(code)} />
+            )}
+            {!progress.setup && (
               <>
                 <Body1>After you turn it on, signing in asks for a code from an authenticator app as well as your password.</Body1>
                 <Button appearance="primary" disabled={busy} onClick={() => void start()}>
