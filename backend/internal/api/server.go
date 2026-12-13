@@ -67,7 +67,9 @@ func (s Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/folders/{folder}/messages", s.messages)
 	mux.HandleFunc("GET /api/messages/{folder}/{uid}", s.message)
 	mux.HandleFunc("GET /api/messages/{folder}/{uid}/raw", s.raw)
-	s.registerAdmin(mux)
+	if s.Admin != nil {
+		s.registerAdmin(mux)
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such route")
 	})
@@ -272,7 +274,7 @@ func (s Server) findMessage(w http.ResponseWriter, r *http.Request) (*store.Mess
 
 // fail logs an unexpected error and answers without its details.
 func (s Server) fail(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, store.ErrInvalidKey) {
+	if errors.Is(err, store.ErrInvalidKey) || errors.Is(err, store.ErrInvalidPage) || errors.Is(err, store.ErrInvalidDomain) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid request")
 		return
 	}

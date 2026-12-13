@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
@@ -74,21 +73,31 @@ func (s Server) adminOnly(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// forDomain checks the {domain} path value and the caller's scope. A domain
-// admin asking about another domain gets the same 404 as for a domain that
-// does not exist, so the answer does not tell which domains are hosted.
-func (s Server) forDomain(next func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+// forDomain checks the {domain} path value and the caller's scope, then
+// loads the domain. A domain admin asking about another domain gets the same
+// 404 as anyone asking about a domain that is not hosted, so the answer does
+// not tell which domains are hosted.
+func (s Server) forDomain(next func(http.ResponseWriter, *http.Request, store.DomainInfo)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		domain := r.PathValue("domain")
-		if !dnsrecords.IsHostname(domain) {
+		name := r.PathValue("domain")
+		if !dnsrecords.IsHostname(name) {
 			writeError(w, http.StatusBadRequest, "bad_request", "invalid domain")
 			return
 		}
-		if !mayAdminister(principalFrom(r.Context()), domain) {
+		if !mayAdminister(principalFrom(r.Context()), name) {
 			writeError(w, http.StatusNotFound, "not_found", "no such domain")
 			return
 		}
-		next(w, r, domain)
+		info, err := s.Admin.GetDomainInfo(r.Context(), name)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if info == nil {
+			writeError(w, http.StatusNotFound, "not_found", "no such domain")
+			return
+		}
+		next(w, r, *info)
 	}
 }
 
@@ -123,25 +132,18 @@ func (s Server) listDomains(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, envelope{Data: views})
 }
 
-func (s Server) domain(w http.ResponseWriter, r *http.Request, name string) {
-	info, err := s.Admin.GetDomainInfo(r.Context(), name)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	if info == nil {
-		writeError(w, http.StatusNotFound, "not_found", "no such domain")
-		return
-	}
-	data := map[string]any{"domain": toDomainView(*info), "dns": nil}
+func (s Server) domain(w http.ResponseWriter, r *http.Request, info store.DomainInfo) {
+	data := map[string]any{"domain": toDomainView(info), "dns": nil}
 	if len(info.DNS.DKIMTokens) == 0 {
 		// SES has not given the domain its DKIM tokens yet (#16).
 		writeJSON(w, http.StatusOK, envelope{Data: data, Meta: map[string]any{"dnsPending": true}})
 		return
 	}
-	dns, err := s.dnsFor(*info)
+	dns, err := s.dnsFor(info)
 	if err != nil {
-		s.fail(w, r, err)
+		// Bad stored tokens or region: retrying cannot help, so not a 503.
+		s.Log.ErrorContext(r.Context(), "DNS records cannot be built", "requestId", RequestIDFrom(r.Context()), "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "the DNS records cannot be shown")
 		return
 	}
 	data["dns"] = dns
@@ -162,17 +164,15 @@ func (s Server) dnsFor(info store.DomainInfo) (dnsView, error) {
 	return dnsView{Records: views, BIND: dnsrecords.BIND(records)}, nil
 }
 
-func (s Server) users(w http.ResponseWriter, r *http.Request, domain string) {
+func (s Server) users(w http.ResponseWriter, r *http.Request, info store.DomainInfo) {
 	limit, ok := limitParam(r.URL.Query().Get("limit"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid cursor or limit")
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid limit")
 		return
 	}
-	page, err := s.Admin.ListUsers(r.Context(), domain, r.URL.Query().Get("cursor"), int(min(limit, store.MaxUserPage)))
-	if errors.Is(err, store.ErrInvalidPage) {
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid cursor or limit")
-		return
-	}
+	// limitParam caps at the mail page size; the store has its own cap.
+	limit = min(limit, store.MaxUserPage)
+	page, err := s.Admin.ListUsers(r.Context(), info.Domain.Name, r.URL.Query().Get("cursor"), int(limit))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -184,15 +184,17 @@ func (s Server) users(w http.ResponseWriter, r *http.Request, domain string) {
 			QuotaBytes: u.QuotaBytes, UsedBytes: u.UsedBytes, SignIn: u.SignIn,
 		}
 	}
-	meta := map[string]any{}
+	var meta map[string]any
 	if page.NextCursor != "" {
-		meta["nextCursor"] = page.NextCursor
+		meta = map[string]any{"nextCursor": page.NextCursor}
 	}
 	writeJSON(w, http.StatusOK, envelope{Data: views, Meta: meta})
 }
 
-func (s Server) aliases(w http.ResponseWriter, r *http.Request, domain string) {
-	list, err := s.Admin.ListAliases(r.Context(), domain)
+// aliases shows every target, also those on other domains: the domain's admin
+// is responsible for where its mail goes, so it must see that.
+func (s Server) aliases(w http.ResponseWriter, r *http.Request, info store.DomainInfo) {
+	list, err := s.Admin.ListAliases(r.Context(), info.Domain.Name)
 	if err != nil {
 		s.fail(w, r, err)
 		return

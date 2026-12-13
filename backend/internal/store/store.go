@@ -146,7 +146,7 @@ func (s *Store) CreateUser(ctx context.Context, in NewUser) (User, error) {
 		return User{}, ErrAddressTaken
 	}
 	if cancellationCode(err, 2) == conditionFailed {
-		return User{}, fmt.Errorf("%w: %s", ErrNoSuchDomain, domain)
+		return User{}, ErrNoSuchDomain
 	}
 	if err != nil {
 		return User{}, fmt.Errorf("store: create user %s: %w", user.ID, err)
