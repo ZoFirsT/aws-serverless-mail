@@ -279,7 +279,9 @@ stateDiagram-v2
 - `GSI2` (delta sync): `GSI2PK = USR#{userId}`, `GSI2SK = MOD#{modseq:015d}` (sparse, รวม tombstone ของ message ที่ถูกลบซึ่งมี TTL 30 วัน)
 
 **เทคนิคที่ใช้**
-- **UID allocation**: `UpdateItem SET uidNext = uidNext + 1` (ReturnValues = UPDATED_OLD) แล้วตามด้วย `TransactWriteItems` (message + folder counters + quota + modseq) ถ้ากลางทางล้ม UID จะเว้นช่อง ซึ่ง IMAP อนุญาต
+- **UID/modseq allocation**: อ่าน `#STATE` (modseq, usedBytes, quotaBytes) และ `FLD#` (lastUid) แบบ consistent read แล้วเขียนค่าใหม่ใน `TransactWriteItems` เดียวกับตัว message โดยมีเงื่อนไข `modseq = :old` และ `lastUid = :old` ชนกันเมื่อไรก็อ่านใหม่แล้วลองอีก (optimistic concurrency) UID และ modseq จึงเรียงตามลำดับ commit จริงและไม่มีช่องว่าง เมลที่ SQS ส่งซ้ำถูกกันด้วย `DLV#{sesMessageId}` (TTL 15 วัน ยาวกว่าที่ SQS เก็บได้ 14 วัน)
+- **Delta sync**: GSI2 เป็น eventually consistent ฝั่ง API จึงควร query ย้อนเกินจุดที่ client มีอยู่เล็กน้อย แล้วตัดตัวซ้ำออก
+- **Threading**: ใช้ `MID#{userId}#{sha256(Message-ID)}` หา thread ของ parent ล่าสุดที่รู้จัก ถ้า reply มาถึงก่อน parent จะแยกเป็น thread ใหม่ (ข้อจำกัดที่ยอมรับ)
 - **Trash/Junk auto-purge 30 วัน** ใช้ DynamoDB TTL (ลบฟรี) → Streams → `λ janitor` ลด refcount → ref = 0 จึงลบ S3 object และคืน quota
 - **Listing**: UID เพิ่มตามลำดับเวลาที่เข้า จึง Query SK แบบ descending ได้เรียงจากใหม่ไปเก่าทันที
 

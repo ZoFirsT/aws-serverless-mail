@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,9 +22,9 @@ import (
 )
 
 const (
-	// markerTTL keeps ingest and delivery markers long enough to cover SQS
-	// retries and DLQ redrives.
-	markerTTL       = 7 * 24 * time.Hour
+	// markerTTL keeps ingest and delivery markers longer than SQS can hold a
+	// message (14 days), so a late redrive is still detected as a duplicate.
+	markerTTL       = 15 * 24 * time.Hour
 	conditionFailed = "ConditionalCheckFailed"
 )
 
@@ -34,10 +35,20 @@ var (
 	ErrAddressTaken = errors.New("store: address already exists")
 	// ErrInvalidEmail rejects an address without a local part and a domain.
 	ErrInvalidEmail = errors.New("store: invalid email address")
+	// ErrNoSuchUser means a delivery targets a user with no state item.
+	ErrNoSuchUser = errors.New("store: no such user")
+	// ErrInvalidDelivery rejects key parts that are empty or contain '#'.
+	ErrInvalidDelivery = errors.New("store: invalid delivery")
+	// ErrContention means concurrent deliveries kept winning the race.
+	ErrContention = errors.New("store: too much contention on the mailbox counters")
 )
 
-// SystemFolders exist for every user; their folder IDs equal their roles.
-var SystemFolders = []routing.Folder{routing.FolderInbox, "sent", "drafts", routing.FolderJunk, "trash", "archive"}
+var systemFolders = []routing.Folder{routing.FolderInbox, "sent", "drafts", routing.FolderJunk, "trash", "archive"}
+
+// SystemFolders lists the folders every user has; their IDs equal their roles.
+func SystemFolders() []routing.Folder {
+	return slices.Clone(systemFolders)
+}
 
 // DB is the part of the DynamoDB client the store uses.
 type DB interface {
@@ -132,8 +143,10 @@ func (s *Store) CreateUser(ctx context.Context, in NewUser) (User, error) {
 	if local, domain, ok := strings.Cut(email, "@"); !ok || local == "" || domain == "" {
 		return User{}, fmt.Errorf("%w: %q", ErrInvalidEmail, in.Email)
 	}
+	if in.QuotaBytes < 0 {
+		return User{}, fmt.Errorf("store: quota must not be negative: %d", in.QuotaBytes)
+	}
 	user := User{ID: s.newID(), Email: email}
-	uidValidity := strconv.FormatInt(s.now().Unix(), 10)
 
 	items := []types.TransactWriteItem{
 		{Put: &types.Put{
@@ -149,18 +162,13 @@ func (s *Store) CreateUser(ctx context.Context, in NewUser) (User, error) {
 			},
 		}},
 	}
-	for _, folder := range SystemFolders {
+	for _, folder := range systemFolders {
 		items = append(items, types.TransactWriteItem{Put: &types.Put{
-			TableName: aws.String(s.table),
-			Item: map[string]types.AttributeValue{
-				"PK": str("USR#" + user.ID), "SK": str("FLD#" + string(folder)), "role": str(string(folder)),
-				"name": str(folderName(folder)), "uidValidity": &types.AttributeValueMemberN{Value: uidValidity},
-				"lastUid": num(0), "total": num(0), "unseen": num(0), "sizeBytes": num(0),
-			},
+			TableName: aws.String(s.table), Item: folderItem(user.ID, folder, s.now().Unix()),
 		}})
 	}
 	_, err := s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
-	if conditionFailedAt(err, 0) {
+	if cancellationCode(err, 0) == conditionFailed {
 		return User{}, fmt.Errorf("%w: %s", ErrAddressTaken, email)
 	}
 	if err != nil {
@@ -188,7 +196,9 @@ func (s *Store) MarkIngested(ctx context.Context, sesMessageID string) error {
 }
 
 func (s *Store) get(ctx context.Context, pk, sk string, out any) (bool, error) {
-	res, err := s.db.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String(s.table), Key: itemKey(pk, sk)})
+	res, err := s.db.GetItem(ctx, &dynamodb.GetItemInput{
+		TableName: aws.String(s.table), Key: itemKey(pk, sk), ConsistentRead: aws.Bool(true),
+	})
 	if err != nil {
 		return false, fmt.Errorf("store: get %s: %w", pk, err)
 	}
@@ -216,6 +226,15 @@ func (s *Store) expiresAt() int64 {
 	return s.now().Add(markerTTL).Unix()
 }
 
+// folderItem is an empty folder; uidValidity is the creation time (IMAP).
+func folderItem(userID string, folder routing.Folder, uidValidity int64) map[string]types.AttributeValue {
+	return map[string]types.AttributeValue{
+		"PK": str("USR#" + userID), "SK": str("FLD#" + string(folder)), "role": str(string(folder)),
+		"name": str(folderName(folder)), "uidValidity": num(uidValidity),
+		"lastUid": num(0), "total": num(0), "unseen": num(0), "sizeBytes": num(0),
+	}
+}
+
 func folderName(f routing.Folder) string {
 	name := string(f)
 	if name == "" {
@@ -234,12 +253,11 @@ func num(v int64) types.AttributeValue {
 	return &types.AttributeValueMemberN{Value: strconv.FormatInt(v, 10)}
 }
 
-// conditionFailedAt reports whether a transaction was cancelled because the
-// condition on item index i failed.
-func conditionFailedAt(err error, i int) bool {
+// cancellationCode returns why item i of a cancelled transaction failed, or "".
+func cancellationCode(err error, i int) string {
 	var cancelled *types.TransactionCanceledException
 	if !errors.As(err, &cancelled) || i >= len(cancelled.CancellationReasons) {
-		return false
+		return ""
 	}
-	return aws.ToString(cancelled.CancellationReasons[i].Code) == conditionFailed
+	return aws.ToString(cancelled.CancellationReasons[i].Code)
 }
