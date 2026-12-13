@@ -1,0 +1,158 @@
+# Architecture Decision Records
+
+รูปแบบย่อ: **บริบท → การตัดสินใจ → ผลที่ตามมา → ทบทวนเมื่อ**
+
+| ADR | เรื่อง | สถานะ |
+|---|---|---|
+| [001](#adr-001) | ใช้ SES เป็น MTA กับโลกภายนอก แทน Postfix บน EC2 | Accepted |
+| [002](#adr-002) | ใช้ SES receipt rules แบบเดิม ไม่ใช้ Mail Manager | Accepted |
+| [003](#adr-003) | Region `ap-southeast-1` | Accepted |
+| [004](#adr-004) | DynamoDB single-table on-demand แทน RDS/Aurora | Accepted |
+| [005](#adr-005) | Raw MIME บน S3 เป็น source of truth, แตกไฟล์แนบเมื่อมีคนขอ | Accepted |
+| [006](#adr-006) | Lambda อยู่นอก VPC, ไม่มี NAT Gateway | Accepted |
+| [007](#adr-007) | Cognito Lite สำหรับเว็บ + app passwords สำหรับ IMAP/SMTP | Accepted |
+| [008](#adr-008) | การจัดการผู้รับที่ไม่มีอยู่จริง | Accepted |
+| [009](#adr-009) | Search แบบไม่มีค่าคงที่ แทน OpenSearch | Accepted |
+| [010](#adr-010) | Go backend ใช้ร่วม Lambda + gateway, React frontend, CDK TypeScript | Accepted |
+| [011](#adr-011) | Webmail เขียนเองบน API ของเรา, IMAP เป็น Phase 2 | Accepted |
+| [012](#adr-012) | แยก AWS account + SES à la carte | Accepted |
+
+---
+
+<a id="adr-001"></a>
+## ADR-001: ใช้ SES เป็น MTA กับโลกภายนอก แทน Postfix บน EC2
+
+**บริบท**: EC2 ถูกบล็อก port 25 ขาออกตั้งแต่แรก ต้องยื่นขอปลด และ IP ใหม่ของ EC2 มักมี reputation ต่ำ ทำให้เมลตกสแปม การรัน Postfix + Rspamd + ClamAV ต้องใช้ instance ที่มี RAM 2–4 GB เปิดตลอด และต้อง patch/ดูแลเอง
+
+**การตัดสินใจ**: ใช้ SES รับเมลเข้า (receipt rules) และส่งเมลออก (SESv2 API) โค้ดของเราไม่คุย SMTP port 25 กับใครเลย
+
+**ผลที่ตามมา**: (+) ไม่มีค่าคงที่, deliverability ดีตั้งแต่วันแรก, ได้ spam/virus scan และ DKIM signing ฟรี (−) ปฏิเสธผู้รับตอน SMTP ไม่ได้ ([ADR-008](#adr-008)), forward ไปภายนอกต้อง rewrite From, ทุก tenant ใช้ reputation ของ SES account ร่วมกัน
+
+**ทบทวนเมื่อ**: เมลเข้าเกิน ≈ 80,000 ฉบับ/เดือน ซึ่งเป็นจุดที่ inbound MTA ของตัวเองเริ่มถูกกว่า ([cost-estimate](cost-estimate.md))
+
+---
+
+<a id="adr-002"></a>
+## ADR-002: ใช้ SES receipt rules แบบเดิม ไม่ใช้ Mail Manager
+
+**บริบท**: SES Mail Manager มีความสามารถมากกว่า (recipient address lists, ปฏิเสธตอน SMTP, archiving, add-ons) แต่มีค่า ingress endpoint $50/เดือน (คิดแม้สถานะ Closed) และค่า processing $0.15/1,000 ฉบับ
+
+**การตัดสินใจ**: ใช้ receipt rule set แบบเดิม: rule เดียว ไม่ระบุ recipient, `ScanEnabled`, action S3 + SNS
+
+**ผลที่ตามมา**: ประหยัด $50+/เดือน แลกกับการตรวจผู้รับในโค้ดเอง
+
+**ทบทวนเมื่อ**: ลูกค้าต้องการ SMTP-time rejection หรือ archiving ตามกฎหมายจริงจัง
+
+---
+
+<a id="adr-003"></a>
+## ADR-003: Region `ap-southeast-1` (Singapore)
+
+**บริบท**: ผู้ใช้อยู่ไทย region Thailand (`ap-southeast-7`) มี SES ส่งออกได้ แต่**ไม่รองรับ SES email receiving** ส่วน Singapore รองรับ (`inbound-smtp.ap-southeast-1.amazonaws.com`) และ latency จากไทยต่ำ
+
+**การตัดสินใจ**: วางทุก resource ไว้ที่ Singapore (resource สำหรับ receiving ต้องอยู่ region เดียวกับ SES endpoint)
+
+**ผลที่ตามมา**: latency API จากไทยต่ำ ราคาสูงกว่า us-east-1 เล็กน้อย ส่วน webmail ผ่าน CloudFront edge ในไทยอยู่แล้ว
+
+**ทบทวนเมื่อ**: SES receiving เปิดใน `ap-southeast-7`
+
+---
+
+<a id="adr-004"></a>
+## ADR-004: DynamoDB single-table on-demand แทน RDS/Aurora
+
+**บริบท**: Access pattern ของ mailbox ชัดเจนและเป็น key-based เกือบทั้งหมด (ตามผู้ใช้ → folder → UID) RDS ตัวเล็กสุดมีค่าคงที่ ≈ $15+/เดือน, Aurora Serverless v2 scale-to-zero ได้แต่ resume ช้าหลายวินาที
+
+**การตัดสินใจ**: DynamoDB ตารางเดียว on-demand + 2 GSI (thread, delta sync), PITR, TTL, Streams
+
+**ผลที่ตามมา**: (+) ไม่มี idle cost, latency ระดับ ms, TTL ลบฟรี (−) ต้องออกแบบ key ล่วงหน้า, ค้นหาแบบ ad-hoc ยาก (แก้ใน [ADR-009](#adr-009))
+
+---
+
+<a id="adr-005"></a>
+## ADR-005: Raw MIME บน S3 เป็น source of truth, แตกไฟล์แนบเมื่อมีคนขอ
+
+**บริบท**: IMAP ต้องคืน byte ของเมลต้นฉบับได้ตรงทุกตัว การแตกไฟล์แนบเก็บแยกตอน ingest ทำให้พื้นที่ซ้ำสองเท่า
+
+**การตัดสินใจ**: เก็บ raw `.eml` หนึ่งชุดต่อฉบับ (ใช้ร่วมกันทุกผู้รับผ่าน refcount) + `parsed.json` ขนาดเล็ก ไฟล์แนบแตกจาก raw ตอนกดดาวน์โหลดแล้ว cache ใน `tmp/` 1 วัน Lifecycle ย้าย object > 128 KB อายุ > 180 วันไป Glacier Instant Retrieval
+
+**ผลที่ตามมา**: พื้นที่น้อยที่สุด และ metadata พังเมื่อไรก็ rebuild จาก S3 ได้ ดาวน์โหลดไฟล์แนบครั้งแรกช้ากว่าเล็กน้อย
+
+---
+
+<a id="adr-006"></a>
+## ADR-006: Lambda อยู่นอก VPC, ไม่มี NAT Gateway
+
+**บริบท**: NAT Gateway ใน Singapore ≈ $43/เดือนต่อ AZ บวกค่า data processing มากกว่าค่าระบบทั้งหมดใน Scenario A หลายเท่า Lambda ใช้แค่ AWS APIs ที่เข้าถึงผ่าน IAM อยู่แล้ว
+
+**การตัดสินใจ**: Lambda ไม่ผูก VPC, gateway EC2 อยู่ public subnet (security group เปิดเฉพาะ 993/465/587) + VPC gateway endpoints ของ S3 และ DynamoDB (ฟรี)
+
+**ผลที่ตามมา**: ไม่มีค่าเครือข่ายคงที่ ความปลอดภัยพึ่ง IAM + security group (ไม่มีฐานข้อมูลที่ต้องซ่อนใน private subnet)
+
+---
+
+<a id="adr-007"></a>
+## ADR-007: Cognito Lite สำหรับเว็บ + app passwords สำหรับ IMAP/SMTP
+
+**บริบท**: ต้องการ MFA บนเว็บ แต่ IMAP/SMTP ส่ง MFA ไม่ได้ การเขียนระบบ auth เองเสี่ยงด้านความปลอดภัย
+
+**การตัดสินใจ**: Cognito User Pool tier Lite (ฟรี 10,000 MAU) username = อีเมลเต็ม, `custom:domain` แบบ immutable role/สถานะโหลดจาก DynamoDB ทุก request (cache 60 วินาที) IMAP/SMTP ใช้ app passwords (argon2id) ที่ผู้ใช้สร้าง/เพิกถอนได้เอง
+
+**ผลที่ตามมา**: auth ระดับ production ไม่มีค่าใช้จ่าย, ระงับผู้ใช้มีผลทันที, ไม่ต้องใช้ access-token customization (ต้องใช้ tier Essentials)
+
+---
+
+<a id="adr-008"></a>
+## ADR-008: การจัดการผู้รับที่ไม่มีอยู่จริง
+
+**บริบท**: SES ตอบ 250 OK ทุกที่อยู่ในโดเมนที่ verify แล้ว ถ้าเรา bounce ทุกฉบับ จะส่ง bounce ไปหาผู้ส่งที่ถูกปลอม (backscatter) ซึ่งทำลาย reputation
+
+**การตัดสินใจ**: ingest เรียก `SendBounce` (5.1.1) **เฉพาะเมื่อ SPF = PASS และ DMARC ≠ FAIL** นอกจากนั้นทิ้งเงียบๆ และนับ metric `UnknownRecipientDropped` โดเมนที่เปิด catch-all ส่งเข้า mailbox ที่กำหนด
+
+**ผลที่ตามมา**: ผู้ส่งจริงยังได้รับแจ้งว่าที่อยู่ผิด และไม่เกิด backscatter
+
+---
+
+<a id="adr-009"></a>
+## ADR-009: Search แบบไม่มีค่าคงที่ แทน OpenSearch
+
+**บริบท**: OpenSearch Serverless มีค่า OCU ขั้นต่ำหลักร้อยดอลลาร์ต่อเดือน มากกว่าทั้งระบบ ภาษาไทยไม่มีช่องว่างระหว่างคำ tokenizer ทั่วไปจึงค้นไม่เจอ
+
+**การตัดสินใจ**: Phase 1 ใช้ DynamoDB query + filter บนฟิลด์ lowercase (substring ทำงานกับภาษาไทย) Phase 3 ใช้ดัชนี SQLite FTS5 tokenizer `trigram` ต่อผู้ใช้ เก็บบน S3 อัปเดตผ่าน SQS FIFO (writer เดียวต่อผู้ใช้)
+
+**ผลที่ตามมา**: ค้นหาได้ทั้งไทยและอังกฤษแบบแทบไม่มีค่าใช้จ่าย Phase 1 ช้าลงเมื่อ mailbox เกินหลายหมื่นฉบับ
+
+**ทบทวนเมื่อ**: ผู้ใช้หลักพันคนหรือต้องการ relevance ranking ขั้นสูง
+
+---
+
+<a id="adr-010"></a>
+## ADR-010: Go backend ใช้ร่วม Lambda + gateway, React frontend, CDK TypeScript
+
+**บริบท**: logic ของ mailbox (routing, MIME, UID/modseq, store) ต้องใช้ทั้งใน Lambda และ IMAP gateway ถ้าเขียนสองภาษาจะ drift
+
+**การตัดสินใจ**: backend เป็น Go module เดียว (`internal/` ใช้ร่วม, `cmd/` แยกตาม entrypoint) Lambda รัน `provided.al2023` บน arm64 frontend เป็น React + TypeScript ส่วน IaC ใช้ AWS CDK (TypeScript)
+
+**ผลที่ตามมา**: cold start สั้น, memory 128–256 MB พอ, ไลบรารี IMAP/SMTP/MIME ของ Go ครบ ใน portfolio เห็นทั้ง Go, TypeScript และ IaC
+
+---
+
+<a id="adr-011"></a>
+## ADR-011: Webmail เขียนเองบน API ของเรา, IMAP เป็น Phase 2
+
+**บริบท**: Roundcube/SnappyMail ต้องมี IMAP server + PHP server เปิดตลอด และไม่ได้แสดงฝีมือของเรา
+
+**การตัดสินใจ**: เขียน React webmail ที่ให้ความรู้สึกแบบ Roundcube บน REST API + delta sync ของเราเอง IMAP/SMTP gateway มาใน Phase 2 โดยใช้ข้อมูลชุดเดียวกัน
+
+**ผลที่ตามมา**: Phase 1 ไม่มี server เลย แต่แอปเมลบนมือถือ/เดสก์ท็อปจะใช้ได้หลัง Phase 2
+
+---
+
+<a id="adr-012"></a>
+## ADR-012: แยก AWS account + SES à la carte
+
+**บริบท**: ใน region หนึ่ง account มี active receipt rule set ได้ชุดเดียว, SES reputation ผูกกับ account, และตั้งแต่ 21 ก.ค. 2026 บัญชีใหม่เริ่มที่ plan Essentials ซึ่งค่าส่งออกแพงกว่า à la carte
+
+**การตัดสินใจ**: สร้าง AWS account ใหม่ใน AWS Organizations สำหรับโปรเจกต์นี้ แล้วเปลี่ยน SES เป็น à la carte
+
+**ผลที่ตามมา**: แยกค่าใช้จ่ายและ blast radius ได้ชัดเจน ค่าส่งออก $0.10 แทน $0.16 ต่อ 1,000 ฉบับ (ก่อนเปลี่ยนควรตรวจราคา inbound ของแต่ละ plan ใน console)

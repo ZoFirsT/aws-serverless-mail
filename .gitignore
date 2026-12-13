@@ -1,0 +1,27 @@
+# OS / editor
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Secrets & local env (never commit)
+.env
+.env.*
+!.env.example
+*.pem
+cdk.context.json
+
+# Node
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# CDK
+cdk.out/
+
+# Go
+backend/bin/
+*.test
+*.out
+coverage.html

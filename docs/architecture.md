@@ -1,0 +1,437 @@
+# Architecture: AWS Serverless Mail Platform
+
+> ระบบอีเมลหลายโดเมน (multi-domain) สำหรับใช้ในบริษัท มี webmail + admin panel แบบเดียวกับ Mailu/Roundcube
+> แต่สร้างบน AWS แบบ serverless/event-driven เพื่อให้ **ค่าใช้จ่ายคงที่ใกล้ 0** และจ่ายตามปริมาณใช้งานจริง
+> DNS อยู่บน Cloudflare, ทุกอย่างที่เหลืออยู่บน AWS region `ap-southeast-1` (Singapore)
+
+เอกสารที่เกี่ยวข้อง: [DNS setup](dns-setup.md) · [Cost estimate](cost-estimate.md) · [Decisions (ADR)](decisions.md) · [Roadmap](roadmap.md)
+
+---
+
+## 1. เป้าหมายและขอบเขต
+
+### Functional requirements
+
+| # | ความต้องการ | หมายเหตุ |
+|---|---|---|
+| F1 | รองรับหลายโดเมนในระบบเดียว | เพิ่มโดเมนจาก admin panel แล้วตั้ง DNS ตามที่ระบบบอก ก็ใช้งานได้ |
+| F2 | บัญชีผู้ใช้แยกตามโดเมน | login ด้วยอีเมลเต็ม `alice@company-a.com` ผู้ดูแลโดเมน A มองไม่เห็นโดเมน B |
+| F3 | Webmail | 3-pane แบบ Roundcube: folders, อ่าน/เขียน/ตอบ/ส่งต่อ, ไฟล์แนบ, ค้นหา, ติดดาว, ลาก-วาง |
+| F4 | Admin panel | Super admin (ทั้งระบบ) / Domain admin (เฉพาะโดเมน) / User (ตั้งค่าตัวเอง) |
+| F5 | Alias, catch-all, alias domain, forwarding, auto-reply, quota | แนวคิดเดียวกับ Mailu |
+| F6 | รับ-ส่งเมลกับภายนอกได้จริงและไม่ตกถังสแปม | SPF + DKIM + DMARC ผ่านและ align ทุกโดเมน |
+| F7 | ใช้กับแอปเมล (Thunderbird, iOS Mail, Outlook) | Phase 2: IMAP + SMTP submission gateway |
+
+### Non-functional requirements
+
+| # | ความต้องการ | เป้า |
+|---|---|---|
+| N1 | ค่าใช้จ่าย | ค่าคงที่ต่อเดือนต่ำมาก (ไม่มี server เปิดทิ้งใน Phase 1) จ่ายตามปริมาณ |
+| N2 | Latency (จากไทย) | เปิด inbox < 500 ms (p95), เมลเข้าแสดงใน inbox < 10 s |
+| N3 | Durability | เมลไม่หาย: raw MIME บน S3 (11 nines), DynamoDB PITR, S3 versioning |
+| N4 | Security | tenant isolation, MFA, HTML sanitize, least-privilege IAM, ไม่มี long-lived keys |
+| N5 | Ops | ไม่มี OS ให้ patch ใน Phase 1, IaC 100%, deploy ผ่าน CI |
+
+### Out of scope (อย่างน้อยในเวอร์ชันแรก)
+- ปฏิทิน/รายชื่อแบบ CalDAV/CardDAV, POP3, Exchange ActiveSync
+- รัน MTA ของตัวเองบน port 25 (ดู [ADR-001](decisions.md#adr-001))
+
+---
+
+## 2. ภาพรวมสถาปัตยกรรม
+
+```mermaid
+flowchart LR
+    ext["MTA ภายนอก<br/>Gmail · Outlook · ฯลฯ"]
+    browser["ผู้ใช้ผ่านเบราว์เซอร์<br/>Webmail + Admin"]
+    mua["แอปเมล<br/>Thunderbird · iOS · Outlook"]
+
+    subgraph CF["Cloudflare"]
+        dns[("DNS<br/>MX · SPF · DKIM · DMARC")]
+    end
+
+    subgraph AWS["AWS ap-southeast-1"]
+        subgraph EDGE["Mail edge (managed)"]
+            sesin["SES Receiving<br/>receipt rule + spam/virus scan"]
+            sesout["SES Sending<br/>Easy DKIM + config set"]
+        end
+        subgraph WEB["Web tier"]
+            cfront["CloudFront"]
+            s3web[("S3: React SPA")]
+            apigw["API Gateway<br/>HTTP API + JWT authorizer"]
+            cognito["Cognito User Pool<br/>Lite tier"]
+        end
+        subgraph CORE["Event-driven core (Lambda arm64)"]
+            sns["SNS"]
+            sqsin["SQS inbound + DLQ"]
+            ingest["λ ingest"]
+            api["λ api (Lambdalith)"]
+            sqsout["SQS outbound + DLQ"]
+            sender["λ sender"]
+            events["λ events"]
+            sfn["Step Functions<br/>domain onboarding"]
+        end
+        subgraph DATA["Data"]
+            s3mail[("S3 mail store<br/>raw MIME + parsed JSON")]
+            ddb[("DynamoDB<br/>single-table, on-demand")]
+        end
+        gw["EC2 t4g Spot<br/>IMAP + SMTP submission<br/>(Phase 2)"]
+    end
+
+    ext -->|"SMTP :25"| sesin
+    sesin -->|"S3 action"| s3mail
+    sesin -->|"notification"| sns
+    sns --> sqsin
+    sqsin --> ingest
+    ingest --> ddb
+    ingest --> s3mail
+    browser --> cfront
+    cfront --> s3web
+    cfront -->|"/api/*"| apigw
+    apigw --> api
+    browser -.->|"sign-in (SRP)"| cognito
+    api --> ddb
+    api --> s3mail
+    api --> sqsout
+    sqsout --> sender
+    sender --> sesout
+    sesout -->|"SMTP"| ext
+    sesout -->|"delivery events"| events
+    api --> sfn
+    sfn -.->|"ตรวจ DNS / SES identity"| dns
+    mua -->|"IMAPS 993 / SMTPS 465"| gw
+    gw --> ddb
+    gw --> s3mail
+    gw --> sqsout
+```
+
+### หลักการออกแบบ 6 ข้อ
+
+1. **ให้ AWS ทำส่วนที่ยากและเสี่ยงที่สุดของอีเมล**: SES รับ/ส่ง SMTP กับโลกภายนอก จัดการ IP reputation, TLS, DKIM signing และสแกน spam/virus ให้ เราเขียนเฉพาะ logic ของ mailbox
+2. **Event-driven + queue ทุกจุดที่เป็นงานเบื้องหลัง**: SES → SNS → SQS → Lambda มี retry, DLQ, idempotency ไม่มีเมลหายแม้ Lambda error
+3. **Raw MIME บน S3 คือ source of truth**: DynamoDB เก็บแค่ metadata/index ถ้า metadata พังสามารถ rebuild จาก S3 ได้
+4. **ไม่มี idle cost ใน Phase 1**: ไม่มี EC2, ไม่มี NAT Gateway, ไม่มี RDS, ไม่มี OpenSearch, ไม่มี KMS CMK
+5. **One sync primitive**: ทุกการเปลี่ยนแปลงใน mailbox เพิ่ม `modseq` ของผู้ใช้ ใช้ร่วมกันทั้ง webmail (delta sync) และ IMAP (CONDSTORE)
+6. **Tenant = domain**: ทุก request ตรวจ `domain` ของ principal กับ resource เสมอ (ทดสอบ IDOR อัตโนมัติ)
+
+---
+
+## 3. Components
+
+| Component | AWS service | หน้าที่ | เหตุผลด้านต้นทุน/ประสิทธิภาพ |
+|---|---|---|---|
+| Inbound MTA | SES Receiving (receipt rules) | รับ SMTP จาก MX, สแกน spam/virus, ตรวจ SPF/DKIM/DMARC, เก็บลง S3 | จ่ายต่อฉบับ ไม่มีค่าคงที่ (Mail Manager มีค่า endpoint $50/เดือน จึงไม่ใช้) |
+| Outbound MTA | SES Sending (SESv2 API) | DKIM sign, ส่งออก, รายงาน bounce/complaint | ไม่ต้องขอปลด port 25, IP pool ที่ AWS ดูแล reputation |
+| Mail store | S3 Standard + lifecycle | raw `.eml`, `parsed.json`, ไฟล์แนบชั่วคราว | ไฟล์ > 128 KB อายุ > 180 วันย้ายไป Glacier Instant Retrieval ถูกลง ~80% |
+| Metadata/index | DynamoDB on-demand | domains, users, aliases, folders, message index, settings | ไม่มี idle cost, ms latency, TTL ลบข้อมูลหมดอายุฟรี |
+| Queues | SNS + SQS (+ DLQ) | decouple ingest/send, retry, กันโหลดพุ่ง | อยู่ใน always-free tier |
+| Compute | Lambda (Go, arm64) | ingest, api, sender, events, domains, janitor | Graviton ถูกกว่า x86 ~20%, Go cold start สั้นและใช้ RAM น้อย |
+| API | API Gateway HTTP API | routing + JWT authorizer + throttling | ถูกกว่า REST API ~70% |
+| Web hosting | S3 + CloudFront (OAC) | React SPA + reverse proxy `/api/*` (โดเมนเดียว ไม่มี CORS) | CloudFront always-free 1 TB/เดือน |
+| Auth | Cognito User Pool (Lite) | login, MFA TOTP, reset password | ฟรีถึง 10,000 MAU |
+| Workflows | Step Functions Standard | domain onboarding (รอ DNS + verify) | wait state ไม่คิดตามเวลา, 4,000 transitions/เดือนฟรี |
+| Secrets | SSM Parameter Store (SecureString) | Cloudflare API token (ถ้าเปิด auto-DNS) | ฟรี (Secrets Manager คิด $0.40/secret/เดือน) |
+| Protocol gateway (Phase 2) | EC2 t4g.nano Spot + Elastic IP | IMAP4rev1/IDLE + SMTP submission (Go) | stateless จึงใช้ Spot ได้ ประมาณ $6/เดือนรวม IPv4 |
+| Observability | CloudWatch Logs/Metrics/Alarms, Budgets | log JSON, EMF metrics, alarm DLQ/bounce rate | log retention 14 วัน, ไม่เปิด X-Ray ตลอดเวลา |
+
+---
+
+## 4. Inbound flow (รับเมล)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant X as MTA ภายนอก
+    participant SES as SES Receiving
+    participant S3 as S3 mail store
+    participant Q as SNS → SQS
+    participant I as λ ingest
+    participant D as DynamoDB
+    X->>SES: SMTP (STARTTLS) MAIL FROM / RCPT TO / DATA
+    SES->>SES: spam + virus scan, SPF / DKIM / DMARC
+    SES-->>X: 250 OK
+    SES->>S3: PutObject inbound/{sesMessageId}
+    SES->>Q: notification (envelope recipients + verdicts + S3 key)
+    Q->>I: batch ≤ 10 messages
+    I->>D: idempotency ING#{sesMessageId}
+    I->>D: resolve ADDR#{rcpt} → user / alias / catch-all
+    I->>S3: parse MIME ครั้งเดียว → put parsed.json
+    loop ทุก mailbox ปลายทาง
+        I->>D: allocate UID (folder.uidNext + 1)
+        I->>D: TransactWrite message + counters + quota + modseq
+    end
+    I-->>Q: ack (ReportBatchItemFailures เฉพาะตัวที่ error)
+```
+
+**รายละเอียดสำคัญ**
+
+- **Receipt rule เดียวสำหรับทุกโดเมน** (ไม่ระบุ recipient) เปิด `ScanEnabled=true` มี action เดียวคือ S3 + SNS topic เพิ่มโดเมนใหม่ไม่ต้องแก้ rule การกรองว่าโดเมน `ACTIVE` หรือไม่ทำใน ingest
+- **Envelope recipients** (รวม BCC) มาจาก `receipt.recipients` ใน notification ไม่ได้มาจาก header
+- **ผู้รับไม่มีอยู่จริง**: SES ปฏิเสธที่ระดับ SMTP ไม่ได้ ingest จะเรียก `SendBounce` (5.1.1) **เฉพาะเมื่อ SPF = PASS และ DMARC ≠ FAIL** นอกนั้นทิ้งเงียบๆ เพื่อไม่ให้เกิด backscatter ([ADR-008](decisions.md#adr-008))
+- **Virus = FAIL** ลบ object ทันทีและบันทึก metric, **Spam = FAIL หรือ DMARC = FAIL** ส่งเข้า Junk
+- **Dedupe**: SES เขียน object เดียวต่อฉบับไม่ว่าผู้รับกี่คน ทุก mailbox อ้างถึง object เดียวกันผ่าน `BLOB#` refcount
+- **Filters (Sieve-lite)**: เงื่อนไข from/to/subject/header → move/flag/forward/discard ทำงานก่อนเขียน message
+- **Auto-reply** ตาม RFC 3834: ไม่ตอบ `Auto-Submitted`, `Precedence: bulk/list` และตอบผู้ส่งเดิมไม่เกิน 1 ครั้งต่อ N วัน (record มี TTL)
+- **Forwarding ไปภายนอก**: SES ส่งได้เฉพาะ From ที่ verify แล้ว จึงต้อง rewrite เป็น `"Original Sender via Mail" <forwarder@domain>` + `Reply-To` ต้นฉบับ (ข้อจำกัดที่ต้องบอกผู้ใช้)
+- **Thai charset**: รองรับ TIS-620 / windows-874 ที่ระบบเมลไทยรุ่นเก่ายังส่งมา แปลงเป็น UTF-8 ตอน parse
+
+---
+
+## 5. Outbound flow (ส่งเมล)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Webmail
+    participant A as λ api
+    participant S3 as S3
+    participant Q as SQS outbound
+    participant W as λ sender
+    participant SES as SES Sending
+    participant E as λ events
+    B->>A: POST /api/uploads (ขอ presigned URL)
+    B->>S3: PUT ไฟล์แนบ → tmp/ (lifecycle 1 วัน)
+    B->>A: POST /api/send {identity, to, cc, bcc, html, attachments}
+    A->>A: ตรวจสิทธิ์ From/alias, rate limit, ขนาด, จำนวนผู้รับ
+    A->>Q: enqueue
+    A-->>B: 202 Accepted (อยู่ใน Sent สถานะ queued)
+    Q->>W: message
+    W->>W: build MIME (Message-ID, References, text + html)
+    alt ผู้รับอยู่ในระบบเดียวกัน
+        W->>W: local delivery ผ่าน code path เดียวกับ ingest
+    else ผู้รับภายนอก
+        W->>SES: SendEmail Raw + ConfigurationSet + tags
+    end
+    W->>S3: เก็บ raw ของ Sent
+    SES-->>E: Delivery / Bounce / Complaint (EventBridge)
+    E->>E: อัปเดตสถานะ, สร้าง DSN เข้า Inbox ผู้ส่ง, suppression
+```
+
+**Guardrails** (สำคัญมาก เพราะทุก tenant ใช้ SES account เดียวกัน บัญชีที่โดนแฮ็กบัญชีเดียวอาจทำให้ SES ของทั้งระบบโดนระงับ)
+
+- From ต้องเป็นอีเมลของผู้ใช้หรือ alias ที่ได้สิทธิ์ `sendAs`
+- โควตาส่งต่อผู้ใช้/ต่อวัน และต่อโดเมน/ต่อวัน (counter ใน DynamoDB ที่มี TTL)
+- จำนวนผู้รับต่อฉบับ ≤ 50, ขนาด ≤ 25 MB (SES รองรับสูงสุด 40 MB)
+- λ events คำนวณ bounce/complaint rate ต่อโดเมน ถ้าเกินเกณฑ์ ระงับการส่งของโดเมนนั้นอัตโนมัติ และแจ้ง super admin
+- SQS → sender ตั้ง reserved concurrency ไม่ให้เกิน SES max send rate
+- **Local delivery shortcut**: ส่งหากันภายในระบบไม่ผ่าน SES ประหยัดทั้งค่าส่งและค่ารับ เร็วกว่า
+
+---
+
+## 6. Domain onboarding ("ตั้ง DNS แล้วใช้ได้")
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING_DNS: admin เพิ่มโดเมน (CreateEmailIdentity)
+    PENDING_DNS --> VERIFYING: ตั้ง DNS ใน Cloudflare หรือกด auto-setup
+    VERIFYING --> ACTIVE: DKIM และ MAIL FROM ผ่าน, MX SPF DMARC ถูกต้อง
+    VERIFYING --> FAILED: เกิน 72 ชั่วโมง
+    FAILED --> VERIFYING: กดตรวจใหม่
+    ACTIVE --> SUSPENDED: super admin ระงับ หรือ bounce rate สูง
+    SUSPENDED --> ACTIVE: ปลดระงับ
+```
+
+1. Admin กรอกชื่อโดเมน → `λ api` เรียก `CreateEmailIdentity` (Easy DKIM RSA-2048) + `PutEmailIdentityMailFromAttributes` (`bounce.<domain>`)
+2. UI แสดงตาราง DNS records พร้อมปุ่ม copy และปุ่มดาวน์โหลดไฟล์ **BIND zone** (Cloudflare import ได้ในคลิกเดียว)
+3. **ตัวเลือก auto-setup**: วาง Cloudflare API token (สิทธิ์ `Zone.DNS:Edit` เฉพาะ zone นั้น) ระบบสร้าง record ให้ทั้งหมด (`proxied=false`) แล้วลบ token ทิ้งได้
+4. Step Functions วนตรวจทุก 5 นาที: `GetEmailIdentity` (DKIM/MAIL FROM status) + ตรวจ MX/SPF/DMARC ผ่าน DNS-over-HTTPS ผ่านครบ → `ACTIVE` และส่งอีเมลแจ้ง admin
+5. รายละเอียด record ทั้งหมด: [dns-setup.md](dns-setup.md)
+
+---
+
+## 7. Authentication & multi-tenancy
+
+- **Cognito User Pool (Lite)**: username = อีเมลเต็ม, attribute `custom:domain` (immutable)
+- Login ผ่าน SRP จากหน้า login ของเราเอง (custom UI, ไม่ใช้ Hosted UI) → access token → API Gateway JWT authorizer
+- `λ api` โหลด principal จาก DynamoDB ด้วย `sub` (cache ใน memory 60 วินาที) ได้ role + domain + status ล่าสุดเสมอ ระงับผู้ใช้แล้วมีผลทันที โดยไม่ต้องใช้ access token customization (ฟีเจอร์นั้นต้องใช้ tier Essentials)
+- **Pre-authentication trigger**: ปฏิเสธการ login ถ้าโดเมนหรือผู้ใช้ถูกระงับ
+- **Roles**: `SUPER_ADMIN` (ทั้งระบบ), `DOMAIN_ADMIN` (เฉพาะโดเมนตัวเอง, กำหนดได้หลายคน), `USER`
+- **MFA**: TOTP บังคับสำหรับ admin, เปิด/บังคับรายโดเมนได้ (app บังคับ setup flow)
+- **IMAP/SMTP (Phase 2)** ใช้ **app passwords** (argon2id hash ใน DynamoDB) แยกจากรหัสผ่านเว็บ จึงใช้กับ MFA ได้ เพิกถอนได้ทีละเครื่อง แบบ Gmail/Fastmail
+- ผู้ใช้ใหม่ได้อีเมลเชิญจาก Cognito ที่ส่งผ่าน SES ด้วยโดเมนของระบบ
+
+---
+
+## 8. Data model (DynamoDB single-table)
+
+ตารางเดียว `mail` (on-demand, PITR, TTL attribute `expiresAt`, Streams เปิดสำหรับ janitor)
+
+| Entity | PK | SK | ข้อมูลหลัก |
+|---|---|---|---|
+| Domain | `DOM#{domain}` | `#META` | status, type (`PRIMARY`/`ALIAS`), dkimTokens, limits, catchAll |
+| User | `DOM#{domain}` | `USR#{localpart}` | userId (ULID), role, quotaBytes, usedBytes, status, cognitoSub |
+| Address lookup | `ADDR#{email}` | `#` | type (`USER`/`ALIAS`), userId หรือ targets[], sendAs[] (hot path ของ ingest: GetItem ครั้งเดียวต่อผู้รับ) |
+| Principal lookup | `SUB#{cognitoSub}` | `#` | userId, domain, role |
+| Folder | `USR#{userId}` | `FLD#{folderId}` | name, role (inbox/sent/drafts/junk/trash/archive), uidValidity, uidNext, counts |
+| Message | `USR#{userId}` | `MSG#{folderId}#{uid:010d}` | blobKey, threadId, internalDate, size, flags, from, to, subject, snippet, hasAttachments, modseq |
+| Thread index | `MID#{userId}#{sha1(Message-ID)}` | `#` | threadId (คำนวณจาก References/In-Reply-To) |
+| Blob refcount | `BLOB#{s3Key}` | `#` | refs, size |
+| Settings | `USR#{userId}` | `SET#{name}` | signature, vacation, forwarding, filters |
+| App password | `USR#{userId}` | `APP#{id}` | name, argon2Hash, lastUsedAt |
+| Contact | `USR#{userId}` | `CON#{id}` | name, emails (autocomplete) |
+| Idempotency | `ING#{sesMessageId}` | `#` | TTL 7 วัน |
+| Rate limit | `RL#{scope}#{yyyymmdd}` | `#` | counter, TTL 2 วัน |
+| Audit log | `AUD#{domain}` | `{ts}#{ulid}` | actor, action, target (TTL 365 วัน) |
+
+**GSIs**
+- `GSI1` (thread view): `GSI1PK = THR#{userId}#{threadId}`, `GSI1SK = internalDate`
+- `GSI2` (delta sync): `GSI2PK = USR#{userId}`, `GSI2SK = MOD#{modseq:015d}` (sparse, รวม tombstone ของ message ที่ถูกลบซึ่งมี TTL 30 วัน)
+
+**เทคนิคที่ใช้**
+- **UID allocation**: `UpdateItem SET uidNext = uidNext + 1` (ReturnValues = UPDATED_OLD) แล้วตามด้วย `TransactWriteItems` (message + folder counters + quota + modseq) ถ้ากลางทางล้ม UID จะเว้นช่อง ซึ่ง IMAP อนุญาต
+- **Trash/Junk auto-purge 30 วัน** ใช้ DynamoDB TTL (ลบฟรี) → Streams → `λ janitor` ลด refcount → ref = 0 จึงลบ S3 object และคืน quota
+- **Listing**: UID เพิ่มตามลำดับเวลาที่เข้า จึง Query SK แบบ descending ได้เรียงจากใหม่ไปเก่าทันที
+
+### S3 layout (bucket เดียว `mail-store-{account}`)
+
+```
+inbound/{sesMessageId}            ← SES เขียน (raw MIME, source of truth)
+sent/{userId}/{ulid}.eml          ← เมลที่ส่งออก
+parsed/{blobId}.json              ← headers, text, sanitized HTML, รายการไฟล์แนบ (MIME part path)
+tmp/uploads/{userId}/{uuid}       ← ไฟล์แนบขาออก (lifecycle ลบหลัง 1 วัน)
+tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจาก raw ตอนกดดาวน์โหลด (cache 1 วัน)
+```
+
+- ไฟล์แนบ**ไม่ถูกแตกเก็บซ้ำ**ตอน ingest แตกเฉพาะตอนกดดาวน์โหลดแล้ว cache 1 วัน พื้นที่จึงไม่ซ้ำสอง
+- Lifecycle: object > 128 KB และอายุ > 180 วัน → Glacier Instant Retrieval (ไฟล์เล็กกว่า 128 KB อยู่ Standard ต่อ เพราะ IA/GIR คิดขั้นต่ำ 128 KB)
+- Versioning + ลบ noncurrent version หลัง 30 วัน (กู้เมลที่ลบผิดได้)
+- Bucket policy อนุญาต `ses.amazonaws.com` PutObject เฉพาะเมื่อ `aws:SourceAccount` และ `aws:SourceArn` ตรง, บังคับ TLS, Block Public Access
+
+---
+
+## 9. API (REST, JSON)
+
+ทุก endpoint อยู่หลัง `/api` (CloudFront → HTTP API → λ api)
+
+| กลุ่ม | Endpoints |
+|---|---|
+| Session | `GET /me` |
+| Folders | `GET/POST /folders`, `PATCH/DELETE /folders/{id}` |
+| Messages | `GET /folders/{id}/messages?cursor=`, `GET /messages/{id}`, `PATCH /messages/{id}` (flags, move), `POST /messages/bulk`, `DELETE /messages/{id}` |
+| Attachments | `GET /messages/{id}/parts/{part}` → 302 ไป presigned URL |
+| Sync | `GET /changes?since={state}` คืน created/updated/destroyed + state ใหม่ (แนวคิดจาก JMAP) |
+| Search | `GET /search?q=&folder=` |
+| Compose | `POST /uploads`, `PUT /drafts/{id}`, `POST /send` |
+| Settings | `GET/PUT /settings/{signature,vacation,forwarding,filters}`, `GET/POST/DELETE /app-passwords` |
+| Admin | `GET/POST /admin/domains`, `GET /admin/domains/{d}/dns`, `POST /admin/domains/{d}/verify`, `CRUD /admin/domains/{d}/users`, `CRUD /admin/domains/{d}/aliases`, `GET /admin/domains/{d}/stats` |
+
+**Realtime**: Phase 1 ใช้ delta sync ทุก 30 วินาที (request เล็กมากเพราะคืนเฉพาะสิ่งที่เปลี่ยน), Phase 2 เพิ่ม API Gateway WebSocket push
+
+---
+
+## 10. Webmail (frontend)
+
+- React + TypeScript + Vite, TanStack Query (cache + delta sync), TanStack Virtual (รายการเมลหลักหมื่นไม่กระตุก)
+- Layout 3-pane แบบ Roundcube, ปรับเป็น 1-pane บนมือถือ, dark mode, keyboard shortcuts, i18n ไทย/อังกฤษ
+- Editor: TipTap (rich text) + plain text, signatures, identities (ส่งในนาม alias)
+- **ความปลอดภัยของการแสดง HTML email** (ความเสี่ยงอันดับ 1 ของ webmail):
+  - sanitize ฝั่ง server ตอน ingest (bluemonday) และ sanitize ซ้ำฝั่ง client (DOMPurify)
+  - แสดงใน `<iframe sandbox srcdoc>` ที่ไม่มี `allow-scripts` + CSP เข้มงวด
+  - บล็อกรูปภาพภายนอกเป็นค่าเริ่มต้น (กัน tracking pixel) มีปุ่ม "แสดงรูป"
+  - ไฟล์แนบดาวน์โหลดด้วย `Content-Disposition: attachment` จาก presigned URL
+- Admin panel อยู่ใน SPA เดียวกัน แสดงเมนูตาม role
+
+---
+
+## 11. Protocol gateway (Phase 2)
+
+ให้แอปเมลทั่วไปใช้งานได้ โดยอ่าน/เขียนข้อมูลชุดเดียวกับ webmail
+
+- **Go**: `emersion/go-imap` v2 (server), `emersion/go-smtp`, `emersion/go-message` (ตรวจความพร้อมของ go-imap v2 ก่อนเริ่ม เพราะเวอร์ชัน v2 อยู่ในสถานะ beta มานาน)
+- รองรับ IMAP4rev1 + IDLE + MOVE + UIDPLUS (CONDSTORE ภายหลัง), SMTP submission 465 (implicit TLS) / 587 (STARTTLS)
+- **Stateless**: ข้อมูลทั้งหมดอยู่ใน DynamoDB/S3 จึงรันบน **Spot** ได้ ASG min = max = 1 (t4g.nano/micro/small แบบ capacity-optimized) ตอน boot user-data ผูก Elastic IP ให้ instance ใหม่ ถ้า Spot ถูกเรียกคืน client จะ reconnect เองภายในไม่กี่วินาที
+- **TLS**: Let's Encrypt ผ่าน certmagic + DNS-01 challenge กับ Cloudflare (ACM export cert ให้ EC2 ฟรีไม่ได้)
+- **IDLE notification**: ingest publish ไป SNS `mailbox-events` → SQS ของ gateway (long polling)
+- **ไม่ต้องขอปลด port 25 และไม่ต้องตั้ง PTR** เพราะ gateway ไม่ได้ส่งเมลไปหา MTA อื่นโดยตรง การส่งออกทั้งหมดไปผ่าน SQS outbound → SES
+- Security group เปิด 993/465/587 เท่านั้น, ไม่มี SSH (ใช้ SSM Session Manager), IMDSv2, rate limit การ login ต่อ IP/บัญชี
+- อยู่ใน public subnet + VPC gateway endpoints ของ S3/DynamoDB (ฟรี) **ไม่มี NAT Gateway**
+- Client autoconfig: ดาวน์โหลด `.mobileconfig` (iOS/macOS) จากหน้า settings + SRV records (RFC 6186)
+
+---
+
+## 12. Search
+
+| Phase | วิธี | ข้อดี / ข้อเสีย |
+|---|---|---|
+| 1 | Query partition ของผู้ใช้ + filter บน `subject/from/to/snippet` (เก็บแบบ lowercase) แบ่งช่วง UID แล้ว query ขนาน | ไม่มีค่าคงที่, ค้นภาษาไทยแบบ substring ได้ เหมาะกับ mailbox ระดับหมื่นฉบับ |
+| 3 | **ดัชนีต่อผู้ใช้ด้วย SQLite FTS5 (tokenizer `trigram`) เก็บบน S3** เขียนผ่าน SQS FIFO (`MessageGroupId = userId` จึงมี writer เดียวต่อผู้ใช้) λ search cache ไฟล์ไว้ใน `/tmp` | full-text ใน body, ค้นภาษาไทยได้ (trigram ไม่ต้องตัดคำ), ค่าใช้จ่ายแทบ 0 |
+
+ไม่ใช้ OpenSearch Serverless เพราะมีค่าขั้นต่ำหลักร้อยดอลลาร์ต่อเดือน ([ADR-009](decisions.md#adr-009))
+
+---
+
+## 13. Security checklist
+
+- [ ] IAM role แยกต่อ Lambda แบบ least privilege (CDK grant)
+- [ ] ทุก handler ตรวจ `principal.domain` กับ resource + integration test สำหรับ IDOR ข้าม tenant
+- [ ] S3: Block Public Access, SSE-S3, enforce TLS, SES PutObject มีเงื่อนไข SourceAccount/SourceArn
+- [ ] CloudFront OAC, HSTS, CSP, `X-Content-Type-Options`, `Referrer-Policy`
+- [ ] HTML sanitize 2 ชั้น + sandboxed iframe + บล็อกรูปภายนอก
+- [ ] Outbound guardrails (สิทธิ์ From, quota, auto-suspend เมื่อ bounce/complaint สูง)
+- [ ] MFA สำหรับ admin, app passwords สำหรับ IMAP/SMTP
+- [ ] GitHub Actions → AWS ผ่าน OIDC (ไม่มี access key), แยก AWS account ของโปรเจกต์นี้โดยเฉพาะ
+- [ ] Audit log การกระทำของ admin + CloudTrail
+- [ ] Secrets ใน SSM Parameter Store เท่านั้น, ไม่มีใน repo
+
+---
+
+## 14. Observability & cost guardrails
+
+- Log แบบ JSON (structured) พร้อม `requestId`, `domain`, `userId` (ไม่ log เนื้อหาเมล), retention 14 วัน
+- Metrics (EMF): inbound/outbound count, ingest latency, unknown-recipient drops, bounce/complaint rate ต่อโดเมน
+- Alarms → SNS email: DLQ > 0, Lambda errors, SES bounce rate > 2% / complaint rate > 0.05%, gateway instance unhealthy
+- AWS Budgets แจ้งที่ $10 และ $25 + Cost Anomaly Detection, tag ทุก resource `Project=aws-serverless-mail`
+
+---
+
+## 15. Repository layout
+
+```
+aws-serverless-mail/
+├── infra/                 # AWS CDK (TypeScript) แยก stack: data, mail-edge, api, web, gateway, observability
+├── backend/               # Go module เดียว ใช้ร่วมกันทั้ง Lambda และ gateway
+│   ├── cmd/
+│   │   ├── api/           # λ REST API (webmail + admin)
+│   │   ├── ingest/        # λ inbound pipeline
+│   │   ├── sender/        # λ outbound
+│   │   ├── events/        # λ SES delivery events
+│   │   ├── domains/       # λ ขั้นตอนใน Step Functions
+│   │   ├── janitor/       # λ DynamoDB Streams cleanup
+│   │   └── gateway/       # IMAP + SMTP submission (EC2)
+│   └── internal/
+│       ├── store/         # repository: DynamoDB + S3
+│       ├── mime/          # parse, sanitize, build, charset (TIS-620)
+│       ├── routing/       # address resolution, aliases, filters, auto-reply
+│       ├── auth/          # principal, roles, app passwords
+│       └── dnscheck/      # DoH checker + Cloudflare client
+├── web/                   # React + Vite (webmail + admin)
+├── docs/                  # เอกสารนี้ + ADR + diagrams
+└── .github/workflows/     # lint, test, cdk diff (PR), deploy (main)
+```
+
+---
+
+## 16. Testing strategy
+
+| ระดับ | เครื่องมือ | ครอบคลุม |
+|---|---|---|
+| Unit | Go `testing` (table-driven), Vitest | MIME parse/build, charset, routing, filters, sanitize, UID/modseq logic |
+| Integration | DynamoDB Local + MinIO (หรือ LocalStack) ใน CI | repository, ingest end-to-end จาก fixture `.eml`, tenant isolation |
+| E2E | Playwright | login, อ่าน, เขียน-ส่ง, ไฟล์แนบ, admin เพิ่มโดเมน/ผู้ใช้ |
+| Mail flow smoke | สคริปต์ใน staging | ส่งจริงผ่าน SES ไปยังกล่องทดสอบและตรวจว่าเข้า inbox, คะแนนจาก mail-tester.com |
+| IMAP compliance (Phase 2) | imaptest / Thunderbird / iOS | คำสั่งหลัก, IDLE, MOVE |
+
+เป้า coverage ≥ 80% สำหรับ `backend/internal` และ fixture `.eml` จริงหลายแบบ (ไทย, multipart, inline image, calendar invite)
+
+---
+
+## 17. ข้อจำกัดที่รู้อยู่แล้ว
+
+| ข้อจำกัด | ผลกระทบ | วิธีรับมือ |
+|---|---|---|
+| SES ปฏิเสธผู้รับที่ไม่มีอยู่ตอน SMTP ไม่ได้ | ผู้ส่งได้ 250 OK ก่อน | `SendBounce` เฉพาะเมื่อ SPF/DMARC ผ่าน |
+| Forward ไปภายนอกต้อง rewrite From | ผู้รับเห็น "via" | ใส่ Reply-To ต้นฉบับ, แจ้งในหน้า settings |
+| Active receipt rule set ได้ชุดเดียวต่อ region ต่อ account | ใช้ account ร่วมกับงานอื่นไม่สะดวก | แยก AWS account ของโปรเจกต์นี้ |
+| ทุก tenant ใช้ SES reputation ร่วมกัน | tenant เดียวทำทั้งระบบเสีย | guardrails ข้อ 5 + auto-suspend |
+| ขนาดเมลสูงสุด 40 MB (SES) | ไฟล์ใหญ่ส่งไม่ได้ | จำกัด 25 MB ใน UI, แนะนำแชร์ลิงก์ |
+| ไม่มี IMAP ใน Phase 1 | ใช้ได้ผ่านเว็บเท่านั้น | Phase 2 gateway |
