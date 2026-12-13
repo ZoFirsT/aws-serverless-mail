@@ -110,6 +110,7 @@ func (p *Processor) Process(ctx context.Context, n Notification) error {
 		if err := p.Objects.MarkUnrouted(ctx, key); err != nil {
 			return fmt.Errorf("ingest: tag unrouted message: %w", err)
 		}
+		log.Info("no local mailbox; raw message tagged for expiry", "bounces", len(bounces))
 		p.bounce(ctx, id, bounces, log)
 		return p.Mailboxes.MarkIngested(ctx, id)
 	}
@@ -123,6 +124,8 @@ func (p *Processor) Process(ctx context.Context, n Notification) error {
 	if n.Verdicts().ShouldBounce() {
 		bounces = append(bounces, recipients(overQuota, ReasonExceededQuota)...)
 	}
+	log.Info("message stored", "folder", decision.Deliver[0].Folder,
+		"mailboxes", len(decision.Deliver)-len(overQuota), "full", len(overQuota), "bounces", len(bounces))
 	p.bounce(ctx, id, bounces, log)
 	return p.Mailboxes.MarkIngested(ctx, id)
 }
