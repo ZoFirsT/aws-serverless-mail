@@ -6,13 +6,17 @@
 
 ## Phase 0: Foundations (≈ 1 สัปดาห์)
 
-- [ ] สร้าง AWS account แยกสำหรับโปรเจกต์ (AWS Organizations), เปิด MFA ของ root, ตั้ง IAM Identity Center
-- [ ] AWS Budgets ($10 / $25) + Cost Anomaly Detection
-- [ ] ตรวจ Lambda concurrency quota (บัญชีใหม่บางบัญชีได้ต่ำกว่า 1,000) ขอเพิ่มถ้าจำเป็น
-- [ ] SES: verify platform domain, ตั้ง custom MAIL FROM, **ยื่นขอ production access** (อธิบาย use case ว่าเป็นอีเมลภายในบริษัท มีการจัดการ bounce/complaint) และเปลี่ยนเป็น à la carte pricing
-- [ ] Cloudflare: platform domain + โดเมนทดสอบ 1 โดเมน (ปิด Email Routing)
-- [ ] Monorepo: `infra/` (CDK), `backend/` (Go), `web/` (Vite) + lint/format/test
-- [ ] GitHub Actions: OIDC → AWS role, `cdk diff` บน PR, deploy บน `main`, environments `staging` / `prod`
+- [x] AWS account พร้อม MFA ของ root (ใช้ account ที่มีอยู่ ดู [ADR-012](decisions.md#adr-012))
+- [ ] IAM Identity Center user สำหรับงานประจำ แทน root
+- [x] AWS Budgets $10 แจ้งเตือนที่ 80% / forecast 100% / 250%
+- [ ] Cost Anomaly Detection
+- [x] ตรวจ Lambda concurrency quota (บัญชีนี้ได้ 10) และยื่นขอเพิ่มเป็น 1,000
+- [x] SES production access
+- [ ] SES: verify platform domain + custom MAIL FROM (ทำผ่าน domain onboarding ใน Phase 1)
+- [x] Cloudflare: เลือก platform domain และชื่อ host ([ADR-013](decisions.md#adr-013)), ปิด Email Routing
+- [x] Monorepo: `infra/` (CDK), `backend/` (Go), `web/` (Vite) + lint/format/test
+- [x] GitHub Actions: OIDC → AWS role, `cdk diff` บน PR, deploy บน `main`
+- [ ] GitHub environments `staging` / `prod`
 
 **เสร็จเมื่อ**: push แล้ว CI deploy stack ว่างขึ้น staging ได้ และ SES ออกจาก sandbox แล้ว
 

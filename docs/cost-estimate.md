@@ -82,7 +82,7 @@
 | ไม่ใช้ SES Mail Manager (ใช้ receipt rules แบบเดิม) | $50/เดือน ต่อ endpoint |
 | ไม่ใช้ OpenSearch (ใช้ DynamoDB filter → SQLite FTS5 บน S3) | หลักร้อย $/เดือน |
 | ไม่ใช้ RDS/Aurora (ใช้ DynamoDB on-demand) | ≈ $15+/เดือน ขั้นต่ำ |
-| SES à la carte แทน plan Essentials (บัญชีใหม่ตั้งแต่ 21 ก.ค. 2026 เริ่มที่ Essentials: ส่งออก $0.16 vs $0.10 ต่อ 1,000) | ≈ 37% ของค่าส่งออก |
+| SES à la carte แทน plan Essentials (บัญชีใหม่ตั้งแต่ 21 ก.ค. 2026 เริ่มที่ Essentials: ส่งออก $0.16 vs $0.10 ต่อ 1,000) คุ้มเมื่อส่งเยอะ ที่ < 10,000 ฉบับ/เดือนต่างกันไม่ถึง $0.60 ([ADR-012](decisions.md#adr-012)) | ≈ 37% ของค่าส่งออก |
 | Cloudflare DNS แทน Route 53 | $0.50/โดเมน/เดือน + ค่า query |
 | HTTP API แทน REST API | ≈ 70% ของค่า API |
 | Lambda arm64 (Graviton) + Go | ≈ 20% ของค่า compute + ใช้ memory น้อย |
