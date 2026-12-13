@@ -169,7 +169,10 @@ sequenceDiagram
 - **Receipt rule เดียวสำหรับทุกโดเมน** (ไม่ระบุ recipient) เปิด `ScanEnabled=true` มี action เดียวคือ S3 + SNS topic เพิ่มโดเมนใหม่ไม่ต้องแก้ rule การกรองว่าโดเมน `ACTIVE` หรือไม่ทำใน ingest
 - **Envelope recipients** (รวม BCC) มาจาก `receipt.recipients` ใน notification ไม่ได้มาจาก header
 - **ผู้รับไม่มีอยู่จริง**: SES ปฏิเสธที่ระดับ SMTP ไม่ได้ ingest จะเรียก `SendBounce` (5.1.1) **เฉพาะเมื่อ SPF = PASS และ DMARC ≠ FAIL** นอกนั้นทิ้งเงียบๆ เพื่อไม่ให้เกิด backscatter ([ADR-008](decisions.md#adr-008))
-- **Virus = FAIL** ลบ object ทันทีและบันทึก metric, **Spam = FAIL หรือ DMARC = FAIL** ส่งเข้า Junk
+- **Virus = FAIL** ลบ object ทันที (ผลตรวจคงที่ จึง retry ได้ปลอดภัย), **Spam = FAIL หรือ DMARC = FAIL** ส่งเข้า Junk
+- **ไม่มีผู้รับในระบบ** (โดเมนของ workload อื่นหรือผู้รับไม่มีอยู่จริง): ไม่ลบทันที เพราะ retry อาจยังต้องใช้ แต่ติด tag `unrouted=true` ให้ lifecycle ลบใน 30 วัน ถ้าภายหลังส่งเข้ากล่องได้จะถอด tag
+- **Bounce ไม่เกิน 1 ครั้งต่อเมล**: จองด้วย `BNC#{sesMessageId}` ก่อนเรียก `SendBounce` แยกตามโดเมน ใช้ `MAILER-DAEMON@<โดเมนนั้น>` และระบุที่อยู่ที่ผู้ส่งใช้จริง (ไม่เปิดเผยว่า alias ชี้ไปกล่องไหน)
+- **ความทนทาน**: ingest ตรวจว่า object ต้องเป็น `inbound/{messageId}` ของ bucket เราเท่านั้น, error ชั่วคราวให้ SQS retry (5 ครั้ง แล้วเข้า DLQ ซึ่งมี alarm ส่งอีเมล), ใกล้หมดเวลา Lambda ก็คืน record ที่เหลือ, ingest รันพร้อมกันได้ 2 ตัว (memory 1024 MB)
 - **Dedupe**: SES เขียน object เดียวต่อฉบับไม่ว่าผู้รับกี่คน ทุก mailbox อ้างถึง object เดียวกันผ่าน `BLOB#` refcount
 - **Filters (Sieve-lite)**: เงื่อนไข from/to/subject/header → move/flag/forward/discard ทำงานก่อนเขียน message
 - **Auto-reply** ตาม RFC 3834: ไม่ตอบ `Auto-Submitted`, `Precedence: bulk/list` และตอบผู้ส่งเดิมไม่เกิน 1 ครั้งต่อ N วัน (record มี TTL)

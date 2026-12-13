@@ -5,7 +5,8 @@ import { buildApp, STACK_IDS } from '../lib/app';
 import { parseConfig } from '../lib/config';
 
 function build(extraContext: Record<string, string> = {}): App {
-  const app = new App();
+  // Skip Go bundling in unit tests; `cdk synth` bundles for real.
+  const app = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
   const config = parseConfig((key) => ({ alertEmail: 'ops@example.com', ...extraContext })[key]);
   buildApp(app, config, '123456789012');
   return app;
@@ -18,7 +19,7 @@ describe('buildApp', () => {
     const stacks = app.node.children.filter((c): c is Stack => c instanceof Stack);
 
     expect(stacks.map((s) => s.node.id).sort()).toEqual(
-      [STACK_IDS.foundation, STACK_IDS.githubOidc, STACK_IDS.data].sort(),
+      [STACK_IDS.foundation, STACK_IDS.githubOidc, STACK_IDS.data, STACK_IDS.inbound].sort(),
     );
     for (const stack of stacks) {
       expect(stack.region).toBe('ap-southeast-1');

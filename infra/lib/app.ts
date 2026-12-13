@@ -4,12 +4,14 @@ import { type AppConfig, PROJECT_NAME, REGION } from './config';
 import { DataStack } from './data-stack';
 import { FoundationStack } from './foundation-stack';
 import { GithubOidcStack } from './github-oidc-stack';
+import { InboundStack } from './inbound-stack';
 
 export const STACK_IDS = {
   githubOidc: 'MailGithubOidc',
   foundation: 'MailFoundation',
   access: 'MailAccess',
   data: 'MailData',
+  inbound: 'MailInbound',
 } as const;
 
 /** Adds every stack to `app`. `account` comes from CDK_DEFAULT_ACCOUNT at deploy time. */
@@ -23,17 +25,25 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     existingProviderArn: config.existingGithubOidcProviderArn,
   });
 
-  new FoundationStack(app, STACK_IDS.foundation, {
+  const foundation = new FoundationStack(app, STACK_IDS.foundation, {
     env,
     description: 'Account guardrails (budgets) for aws-serverless-mail',
     alertEmail: config.alertEmail,
     monthlyBudgetUsd: config.monthlyBudgetUsd,
   });
 
-  new DataStack(app, STACK_IDS.data, {
+  const data = new DataStack(app, STACK_IDS.data, {
     env,
     description: 'Mailbox table and S3 mail store for aws-serverless-mail',
     terminationProtection: true,
+  });
+
+  new InboundStack(app, STACK_IDS.inbound, {
+    env,
+    description: 'Inbound mail: SES receipt rule, SNS, SQS and the ingest Lambda for aws-serverless-mail',
+    table: data.table,
+    bucket: data.bucket,
+    alarmTopic: foundation.alarmTopic,
   });
 
   if (config.identityCenter) {

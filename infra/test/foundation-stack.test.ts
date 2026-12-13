@@ -45,4 +45,11 @@ describe('FoundationStack', () => {
       expect(alert.Subscribers).toEqual([{ SubscriptionType: 'EMAIL', Address: 'ops@example.com' }]);
     }
   });
+
+  it('has an alarm topic that emails the owner', () => {
+    const template = synth();
+
+    template.hasResourceProperties('AWS::SNS::Topic', { TopicName: 'aws-serverless-mail-alarms' });
+    template.hasResourceProperties('AWS::SNS::Subscription', { Protocol: 'email', Endpoint: 'ops@example.com' });
+  });
 });

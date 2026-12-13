@@ -60,6 +60,11 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: infra/package-lock.json
+      # cdk synth builds the Go Lambdas (infra/lib/go-code.ts)
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
@@ -108,6 +113,11 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: infra/package-lock.json
+      # cdk synth builds the Go Lambdas (infra/lib/go-code.ts)
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
       - run: npm ci
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
@@ -155,6 +165,11 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: infra/package-lock.json
+      # cdk synth builds the Go Lambdas (infra/lib/go-code.ts)
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
       - run: npm ci
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:

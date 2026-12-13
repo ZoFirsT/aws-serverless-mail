@@ -90,6 +90,12 @@ describe('DataStack mail store bucket', () => {
           Match.objectLike({ NoncurrentVersionExpiration: { NoncurrentDays: 30 }, Status: 'Enabled' }),
           Match.objectLike({ AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 }, Status: 'Enabled' }),
           Match.objectLike({
+            Prefix: 'inbound/',
+            TagFilters: [{ Key: 'unrouted', Value: 'true' }],
+            ExpirationInDays: 30,
+            Status: 'Enabled',
+          }),
+          Match.objectLike({
             ObjectSizeGreaterThan: 131072,
             Transitions: [{ StorageClass: 'GLACIER_IR', TransitionInDays: 180 }],
             Status: 'Enabled',
