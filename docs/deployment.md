@@ -49,7 +49,13 @@ gh secret set ALERT_EMAIL --body "you@example.com"
 
 Deploy role assume ได้เฉพาะ workflow บน `main` และทำได้แค่ assume CDK bootstrap roles. Diff role assume ได้เฉพาะ pull request จาก branch ใน repo นี้ (ไม่รวม fork และ Dependabot) และอ่าน CloudFormation template ได้อย่างเดียว
 
-> ชื่อ repo ใน trust condition เทียบแบบ case-sensitive ถ้าส่ง `-c githubRepository=...` ต้องสะกดตรงกับ GitHub ทุกตัวอักษร
+> Trust condition เทียบค่า `sub` ของ OIDC token แบบตรงทุกตัวอักษร GitHub ใช้รูปแบบ immutable `repo:owner@id/name@id`
+> (มี ID ของเจ้าของและ repo จึงกันกรณีลบ repo แล้วสร้างชื่อเดิมใหม่) ถ้า fork ไปใช้ ให้ส่ง prefix ของ repo ตัวเอง:
+>
+> ```bash
+> PREFIX=$(gh api repos/OWNER/REPO/actions/oidc/customization/sub --jq .sub_claim_prefix)
+> npx cdk deploy MailGithubOidc -c githubSubjectPrefix="$PREFIX" -c alertEmail=you@example.com
+> ```
 
 ## 4. ป้องกัน branch `main` (ทำเมื่อ repo เป็น public หรือมี GitHub Pro)
 

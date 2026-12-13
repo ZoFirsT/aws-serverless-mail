@@ -1,7 +1,7 @@
 import { CfnOutput, Duration, Stack, type StackProps } from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import type { Construct } from 'constructs';
-import { isGithubRepository, PROJECT_NAME } from './config';
+import { isGithubSubjectPrefix, PROJECT_NAME } from './config';
 
 const GITHUB_OIDC_HOST = 'token.actions.githubusercontent.com';
 const STS_AUDIENCE = 'sts.amazonaws.com';
@@ -10,8 +10,8 @@ const CDK_QUALIFIER = 'hnb659fds';
 const SESSION_DURATION = Duration.hours(1);
 
 export interface GithubOidcStackProps extends StackProps {
-  /** "owner/name" of the repository whose workflows may assume the roles. */
-  readonly repository: string;
+  /** OIDC `sub` prefix of the repository whose workflows may assume the roles, e.g. `repo:owner@id/name@id`. */
+  readonly subjectPrefix: string;
   /** Reuse the account's GitHub OIDC provider instead of creating one. */
   readonly existingProviderArn?: string | undefined;
 }
@@ -21,8 +21,8 @@ export interface GithubOidcStackProps extends StackProps {
  * - deploy role: workflows on main only; may only assume the CDK bootstrap roles.
  * - diff role: pull requests only; reads deployed templates for `cdk diff`.
  *
- * Trust conditions compare `sub` case-sensitively, so `repository` must match
- * the GitHub owner/name exactly.
+ * Trust conditions compare `sub` exactly (case-sensitive), so `subjectPrefix`
+ * must match what GitHub issues for the repository.
  */
 export class GithubOidcStack extends Stack {
   public readonly deployRole: iam.Role;
@@ -30,8 +30,8 @@ export class GithubOidcStack extends Stack {
 
   constructor(scope: Construct, id: string, props: GithubOidcStackProps) {
     super(scope, id, props);
-    if (!isGithubRepository(props.repository)) {
-      throw new Error(`GithubOidcStack: repository must look like "owner/name": ${props.repository}`);
+    if (!isGithubSubjectPrefix(props.subjectPrefix)) {
+      throw new Error(`GithubOidcStack: subjectPrefix must look like "repo:owner@id/name@id": ${props.subjectPrefix}`);
     }
 
     const providerArn = props.existingProviderArn ?? this.createProvider().oidcProviderArn;
@@ -39,7 +39,7 @@ export class GithubOidcStack extends Stack {
     this.deployRole = new iam.Role(this, 'DeployRole', {
       roleName: `${PROJECT_NAME}-github-deploy`,
       description: 'GitHub Actions on main: cdk deploy through the CDK bootstrap roles',
-      assumedBy: githubPrincipal(providerArn, `repo:${props.repository}:ref:refs/heads/main`),
+      assumedBy: githubPrincipal(providerArn, `${props.subjectPrefix}:ref:refs/heads/main`),
       maxSessionDuration: SESSION_DURATION,
     });
     this.deployRole.addToPolicy(
@@ -53,7 +53,7 @@ export class GithubOidcStack extends Stack {
     this.diffRole = new iam.Role(this, 'DiffRole', {
       roleName: `${PROJECT_NAME}-github-diff`,
       description: 'GitHub Actions on pull requests: read-only cdk diff',
-      assumedBy: githubPrincipal(providerArn, `repo:${props.repository}:pull_request`),
+      assumedBy: githubPrincipal(providerArn, `${props.subjectPrefix}:pull_request`),
       maxSessionDuration: SESSION_DURATION,
     });
     this.grantDiff(this.diffRole);

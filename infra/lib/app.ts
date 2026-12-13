@@ -15,7 +15,7 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
   new GithubOidcStack(app, STACK_IDS.githubOidc, {
     env,
     description: 'GitHub Actions OIDC roles for aws-serverless-mail',
-    repository: config.githubRepository,
+    subjectPrefix: config.githubSubjectPrefix,
     existingProviderArn: config.existingGithubOidcProviderArn,
   });
 

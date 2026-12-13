@@ -3,12 +3,12 @@ import { Match, Template } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
 import { GithubOidcStack } from '../lib/github-oidc-stack';
 
-const REPO = 'octo-org/mail-repo';
+const PREFIX = 'repo:octo-org@1234/mail-repo@5678';
 const ENV = { account: '123456789012', region: 'ap-southeast-1' };
 
 function synth(existingProviderArn?: string): Template {
   const app = new App();
-  const stack = new GithubOidcStack(app, 'TestGithubOidc', { env: ENV, repository: REPO, existingProviderArn });
+  const stack = new GithubOidcStack(app, 'TestGithubOidc', { env: ENV, subjectPrefix: PREFIX, existingProviderArn });
   return Template.fromStack(stack);
 }
 
@@ -46,7 +46,7 @@ describe('GithubOidcStack', () => {
             Condition: {
               StringEquals: {
                 'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
-                'token.actions.githubusercontent.com:sub': `repo:${REPO}:ref:refs/heads/main`,
+                'token.actions.githubusercontent.com:sub': `${PREFIX}:ref:refs/heads/main`,
               },
             },
           }),
@@ -65,7 +65,7 @@ describe('GithubOidcStack', () => {
           Match.objectLike({
             Condition: {
               StringEquals: Match.objectLike({
-                'token.actions.githubusercontent.com:sub': `repo:${REPO}:pull_request`,
+                'token.actions.githubusercontent.com:sub': `${PREFIX}:pull_request`,
               }),
             },
           }),
@@ -127,9 +127,11 @@ describe('GithubOidcStack', () => {
     template.hasOutput('DiffRoleArn', {});
   });
 
-  it('rejects a malformed repository name', () => {
+  it('rejects a malformed subject prefix', () => {
     const app = new App();
 
-    expect(() => new GithubOidcStack(app, 'Bad', { env: ENV, repository: 'not a repo' })).toThrow(/repository/);
+    expect(() => new GithubOidcStack(app, 'Bad', { env: ENV, subjectPrefix: 'octo-org/mail-repo' })).toThrow(
+      /subjectPrefix/,
+    );
   });
 });

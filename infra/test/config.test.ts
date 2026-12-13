@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_GITHUB_REPOSITORY, DEFAULT_MONTHLY_BUDGET_USD, parseConfig } from '../lib/config';
+import { DEFAULT_GITHUB_SUBJECT_PREFIX, DEFAULT_MONTHLY_BUDGET_USD, parseConfig } from '../lib/config';
 
 const contextOf =
   (values: Record<string, unknown>) =>
@@ -13,7 +13,7 @@ describe('parseConfig', () => {
     expect(config).toEqual({
       alertEmail: 'ops@example.com',
       monthlyBudgetUsd: DEFAULT_MONTHLY_BUDGET_USD,
-      githubRepository: DEFAULT_GITHUB_REPOSITORY,
+      githubSubjectPrefix: DEFAULT_GITHUB_SUBJECT_PREFIX,
       existingGithubOidcProviderArn: undefined,
     });
   });
@@ -44,11 +44,23 @@ describe('parseConfig', () => {
     );
   });
 
-  it.each(['no-slash', 'owner/', '/repo', 'owner/repo/extra', 'own er/repo'])(
-    'rejects githubRepository %s',
-    (githubRepository) => {
-      expect(() => parseConfig(contextOf({ alertEmail: 'ops@example.com', githubRepository }))).toThrow(
-        /githubRepository/,
+  it('defaults to the immutable OIDC subject of this repository', () => {
+    // GitHub's immutable subject adds owner and repository IDs, so a deleted and
+    // re-created repository with the same name cannot assume the roles.
+    expect(DEFAULT_GITHUB_SUBJECT_PREFIX).toBe('repo:ZoFirsT@93702985/aws-serverless-mail@1494556135');
+  });
+
+  it.each(['repo:octo@1/mail@2', 'repo:octo/mail'])('accepts githubSubjectPrefix %s', (githubSubjectPrefix) => {
+    const config = parseConfig(contextOf({ alertEmail: 'ops@example.com', githubSubjectPrefix }));
+
+    expect(config.githubSubjectPrefix).toBe(githubSubjectPrefix);
+  });
+
+  it.each(['octo/mail', 'repo:octo', 'repo:octo/mail:ref', 'repo:octo@x/mail', 'repo:o ct/mail', 42])(
+    'rejects githubSubjectPrefix %s',
+    (githubSubjectPrefix) => {
+      expect(() => parseConfig(contextOf({ alertEmail: 'ops@example.com', githubSubjectPrefix }))).toThrow(
+        /githubSubjectPrefix/,
       );
     },
   );

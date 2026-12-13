@@ -3,12 +3,18 @@
 export const PROJECT_NAME = 'aws-serverless-mail';
 /** SES email receiving is not available in ap-southeast-7 (Thailand); see ADR-003. */
 export const REGION = 'ap-southeast-1';
-export const DEFAULT_GITHUB_REPOSITORY = 'ZoFirsT/aws-serverless-mail';
+/**
+ * Prefix of the GitHub Actions OIDC `sub` claim for this repository. GitHub's
+ * immutable subject format adds the owner and repository IDs. Read it with:
+ * gh api repos/OWNER/REPO/actions/oidc/customization/sub --jq .sub_claim_prefix
+ */
+export const DEFAULT_GITHUB_SUBJECT_PREFIX = 'repo:ZoFirsT@93702985/aws-serverless-mail@1494556135';
 export const DEFAULT_MONTHLY_BUDGET_USD = 10;
 const MAX_MONTHLY_BUDGET_USD = 10_000;
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const GITHUB_REPOSITORY_PATTERN = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
+/** `repo:owner/name`, or the immutable `repo:owner@id/name@id`. */
+const GITHUB_SUBJECT_PREFIX_PATTERN = /^repo:[A-Za-z0-9-]+(@\d+)?\/[A-Za-z0-9._-]+(@\d+)?$/;
 const GITHUB_OIDC_PROVIDER_ARN_PATTERN =
   /^arn:aws[a-z-]*:iam::\d{12}:oidc-provider\/token\.actions\.githubusercontent\.com$/;
 
@@ -16,8 +22,8 @@ export interface AppConfig {
   /** Receives budget alerts. Passed at deploy time, never committed. */
   readonly alertEmail: string;
   readonly monthlyBudgetUsd: number;
-  /** "owner/name" of the GitHub repository allowed to deploy. */
-  readonly githubRepository: string;
+  /** OIDC `sub` prefix of the GitHub repository allowed to deploy. */
+  readonly githubSubjectPrefix: string;
   /** Set when the account already has a GitHub OIDC provider (only one is allowed per URL). */
   readonly existingGithubOidcProviderArn: string | undefined;
 }
@@ -25,8 +31,8 @@ export interface AppConfig {
 /** Reads one CDK context value, e.g. `(key) => app.node.tryGetContext(key)`. */
 export type ContextReader = (key: string) => unknown;
 
-export function isGithubRepository(value: string): boolean {
-  return GITHUB_REPOSITORY_PATTERN.test(value);
+export function isGithubSubjectPrefix(value: string): boolean {
+  return GITHUB_SUBJECT_PREFIX_PATTERN.test(value);
 }
 
 /** Validates CDK context and fails fast with a message that says how to fix it. */
@@ -34,7 +40,7 @@ export function parseConfig(read: ContextReader): AppConfig {
   return Object.freeze({
     alertEmail: parseAlertEmail(read('alertEmail')),
     monthlyBudgetUsd: parseBudget(read('monthlyBudgetUsd')),
-    githubRepository: parseRepository(read('githubRepository')),
+    githubSubjectPrefix: parseSubjectPrefix(read('githubSubjectPrefix')),
     existingGithubOidcProviderArn: parseProviderArn(read('githubOidcProviderArn')),
   });
 }
@@ -62,12 +68,14 @@ function parseBudget(value: unknown): number {
   return amount;
 }
 
-function parseRepository(value: unknown): string {
+function parseSubjectPrefix(value: unknown): string {
   if (value === undefined) {
-    return DEFAULT_GITHUB_REPOSITORY;
+    return DEFAULT_GITHUB_SUBJECT_PREFIX;
   }
-  if (typeof value !== 'string' || !isGithubRepository(value)) {
-    throw new Error(`Context "githubRepository" must look like "owner/name": ${String(value)}`);
+  if (typeof value !== 'string' || !isGithubSubjectPrefix(value)) {
+    throw new Error(
+      `Context "githubSubjectPrefix" must look like "repo:owner@id/name@id" or "repo:owner/name": ${String(value)}`,
+    );
   }
   return value;
 }
