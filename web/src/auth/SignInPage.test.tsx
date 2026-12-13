@@ -28,6 +28,8 @@ describe('SignInPage', () => {
     render(<SignInPage auth={auth} onSignedIn={onSignedIn} />)
     await signIn()
 
+    // The hint matches the pool's policy (infra/lib/auth-stack.ts): no symbol is required.
+    expect(await screen.findByText('At least 12 characters, with upper and lower case letters and a number.')).toBeInTheDocument()
     await userEvent.type(await screen.findByLabelText('New password'), 'A-much-better-pw-1')
     await userEvent.type(screen.getByLabelText('Confirm new password'), 'A-different-pw-1')
     await userEvent.click(screen.getByRole('button', { name: 'Set password' }))
