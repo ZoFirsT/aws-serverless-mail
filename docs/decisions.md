@@ -15,7 +15,8 @@
 | [009](#adr-009) | Search แบบไม่มีค่าคงที่ แทน OpenSearch | Accepted |
 | [010](#adr-010) | Go backend ใช้ร่วม Lambda + gateway, React frontend, CDK TypeScript | Accepted |
 | [011](#adr-011) | Webmail เขียนเองบน API ของเรา, IMAP เป็น Phase 2 | Accepted |
-| [012](#adr-012) | แยก AWS account + SES à la carte | Accepted |
+| [012](#adr-012) | แยก AWS account + SES à la carte | Amended (2026-12-13) |
+| [013](#adr-013) | Hostname ที่ไม่บอกว่าเป็นระบบเมล + wildcard certificate | Accepted |
 
 ---
 
@@ -156,3 +157,24 @@
 **การตัดสินใจ**: สร้าง AWS account ใหม่ใน AWS Organizations สำหรับโปรเจกต์นี้ แล้วเปลี่ยน SES เป็น à la carte
 
 **ผลที่ตามมา**: แยกค่าใช้จ่ายและ blast radius ได้ชัดเจน ค่าส่งออก $0.10 แทน $0.16 ต่อ 1,000 ฉบับ (ก่อนเปลี่ยนควรตรวจราคา inbound ของแต่ละ plan ใน console)
+
+**แก้ไข (2026-12-13)**: deployment จริงใช้ AWS account ที่มีอยู่แล้ว ซึ่ง SES ได้ production access แล้วและยังไม่มี active receipt rule set
+- ทุก resource ขึ้นต้นด้วย `aws-serverless-mail` และติด tag `Project` เพื่อแยกค่าใช้จ่าย
+- ก่อน stack เปิดใช้ receipt rule set ต้องตรวจว่าไม่มีชุดอื่น active อยู่ เพราะการ activate จะปิดชุดเดิมของ account
+- คง SES plan Essentials ไว้: ที่ปริมาณ < 10,000 ฉบับ/เดือน ส่วนต่างไม่ถึง $0.60/เดือน, Essentials รวม Virtual Deliverability Manager แล้ว และ plan เป็นค่าระดับ account ที่กระทบ workload อื่น
+- ทบทวนเมื่อส่งเกิน 100,000 ฉบับ/เดือน หรือเมื่อ workload อื่นต้องการ SES reputation แยก
+
+---
+
+<a id="adr-013"></a>
+## ADR-013: Hostname ที่ไม่บอกว่าเป็นระบบเมล + wildcard certificate
+
+**บริบท**: บอทสแกนหา `mail.`, `webmail.`, `imap.`, `smtp.` จาก wordlist ทุกวัน และทุกใบรับรอง TLS ถูกบันทึกใน Certificate Transparency (CT) log สาธารณะ ทำให้ hostname ใหม่ถูกพบภายในไม่กี่นาที
+
+**การตัดสินใจ**
+- ตั้งชื่อ host ของ webmail และ gateway เป็นคำที่ไม่บอกหน้าที่ (เช่น ศัพท์ distributed systems) และให้ตั้งค่าได้ ไม่ hardcode
+- ใช้ wildcard certificate `*.<platform-domain>` ทั้ง ACM (CloudFront) และ Let's Encrypt (gateway, DNS-01) ใน CT log จึงเห็นแค่ `*`
+- ไม่ประกาศ SRV/autoconfig records สำหรับแอปเมล ผู้ใช้กรอก server เองครั้งเดียว
+- ชื่อจริงอยู่ใน GitHub secrets และ CDK context บนเครื่องเท่านั้น ไม่อยู่ใน repo, issue หรือ log ของ CI
+
+**ผลที่ตามมา**: ลดการโดนสแกนแบบหว่าน แต่เป็นแค่ชั้นเสริม (security through obscurity) ความปลอดภัยหลักยังเป็น auth, rate limit, MFA และ TLS ตามเดิม ผู้ใช้แอปเมลต้องตั้งค่าเอง

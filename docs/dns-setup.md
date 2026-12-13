@@ -4,10 +4,12 @@
 
 | ประเภท | ตัวอย่าง | ใช้ทำอะไร |
 |---|---|---|
-| **Platform domain** (ตั้งครั้งเดียว) | `example.net` | ที่อยู่ของ webmail/admin (`mail.example.net`) และ gateway (`imap.` / `smtp.`) |
+| **Platform domain** (ตั้งครั้งเดียว) | `example.net` | ที่อยู่ของ webmail/admin (`<web-host>.example.net`) และ gateway (`<gateway-host>.example.net`) |
 | **Mail domain** (ทุกบริษัท/โดเมนที่เพิ่ม) | `company-a.com` | ที่อยู่อีเมลของผู้ใช้ `alice@company-a.com` |
 
-ผู้ใช้ทุกโดเมนเข้า webmail ที่ `https://mail.example.net` แล้ว login ด้วยอีเมลเต็ม (แบบเดียวกับ Mailu ที่มี hostname เดียวแต่รองรับหลายโดเมน)
+ผู้ใช้ทุกโดเมนเข้า webmail ที่ `https://<web-host>.example.net` แล้ว login ด้วยอีเมลเต็ม (แบบเดียวกับ Mailu ที่มี hostname เดียวแต่รองรับหลายโดเมน)
+
+> `<web-host>`, `<gateway-host>` และ label ของ MAIL FROM (ค่าเริ่มต้น `bounce`) ตั้งเป็นคำที่ไม่บอกว่าเป็นระบบเมล เพื่อลดการโดนสแกน ดู [ADR-013](decisions.md#adr-013)
 
 > **กฎสำหรับ Cloudflare**: ทุก record ในเอกสารนี้ต้องเป็น **DNS only (เมฆสีเทา)**. CNAME ของ DKIM ที่เปิด proxy จะทำให้ verify ไม่ผ่าน
 > และถ้าโดเมนเคยเปิด **Cloudflare Email Routing** ต้องปิดก่อน เพราะ Email Routing จะยึด MX record ไว้
@@ -38,11 +40,13 @@
 
 | Type | Name | Content | หน้าที่ |
 |---|---|---|---|
-| SRV | `_imaps._tcp` | `0 1 993 imap.example.net` | ให้แอปเมลค้นหา IMAP server เอง (RFC 6186) |
-| SRV | `_submissions._tcp` | `0 1 465 smtp.example.net` | SMTP submission (implicit TLS) |
-| SRV | `_submission._tcp` | `0 1 587 smtp.example.net` | SMTP submission (STARTTLS) |
+| SRV | `_imaps._tcp` | `0 1 993 <gateway-host>.example.net` | ให้แอปเมลค้นหา IMAP server เอง (RFC 6186) |
+| SRV | `_submissions._tcp` | `0 1 465 <gateway-host>.example.net` | SMTP submission (implicit TLS) |
+| SRV | `_submission._tcp` | `0 1 587 <gateway-host>.example.net` | SMTP submission (STARTTLS) |
 | TXT | `_mta-sts` | `v=STSv1; id=2026120101` | MTA-STS (ต้องมีไฟล์ policy ที่ `https://mta-sts.company-a.com`) |
 | TXT | `_smtp._tls` | `v=TLSRPTv1; rua=mailto:tlsrpt@company-a.com` | รายงานปัญหา TLS |
+
+SRV records ทำให้ตั้งค่าแอปเมลง่ายขึ้น แต่เปิดเผยชื่อ gateway ถ้าต้องการซ่อนชื่อ ([ADR-013](decisions.md#adr-013)) ให้ข้ามไป
 
 ---
 
@@ -50,10 +54,10 @@
 
 | Type | Name | Content | หน้าที่ |
 |---|---|---|---|
-| CNAME | `mail` | `dxxxxxxxxxxxx.cloudfront.net` | webmail + admin + API |
-| CNAME | `_xxxxxxxx.mail` | `_yyyyyyyy.acm-validations.aws` | validate ใบรับรอง ACM ของ CloudFront |
-| A | `imap`, `smtp` | Elastic IP ของ gateway | Phase 2 |
-| AAAA | `imap`, `smtp` | IPv6 ของ gateway (ฟรี) | Phase 2 (ไม่บังคับ) |
+| CNAME | `<web-host>` | `dxxxxxxxxxxxx.cloudfront.net` | webmail + admin + API |
+| CNAME | `_xxxxxxxx` | `_yyyyyyyy.acm-validations.aws` | validate wildcard certificate `*.example.net` ของ ACM |
+| A | `<gateway-host>` | Elastic IP ของ gateway (IMAP + SMTP submission) | Phase 2 |
+| AAAA | `<gateway-host>` | IPv6 ของ gateway (ฟรี) | Phase 2 (ไม่บังคับ) |
 
 ถ้า platform domain ใช้รับ-ส่งเมลด้วย ให้ตั้ง record ทั้ง 8 ตัวในข้อ 1 เพิ่ม
 

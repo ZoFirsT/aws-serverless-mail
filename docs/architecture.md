@@ -341,7 +341,7 @@ tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจ
 - **Go**: `emersion/go-imap` v2 (server), `emersion/go-smtp`, `emersion/go-message` (ตรวจความพร้อมของ go-imap v2 ก่อนเริ่ม เพราะเวอร์ชัน v2 อยู่ในสถานะ beta มานาน)
 - รองรับ IMAP4rev1 + IDLE + MOVE + UIDPLUS (CONDSTORE ภายหลัง), SMTP submission 465 (implicit TLS) / 587 (STARTTLS)
 - **Stateless**: ข้อมูลทั้งหมดอยู่ใน DynamoDB/S3 จึงรันบน **Spot** ได้ ASG min = max = 1 (t4g.nano/micro/small แบบ capacity-optimized) ตอน boot user-data ผูก Elastic IP ให้ instance ใหม่ ถ้า Spot ถูกเรียกคืน client จะ reconnect เองภายในไม่กี่วินาที
-- **TLS**: Let's Encrypt ผ่าน certmagic + DNS-01 challenge กับ Cloudflare (ACM export cert ให้ EC2 ฟรีไม่ได้)
+- **TLS**: Let's Encrypt ผ่าน certmagic + DNS-01 challenge กับ Cloudflare (ACM export cert ให้ EC2 ฟรีไม่ได้) ขอเป็น wildcard เพื่อไม่ให้ชื่อ host อยู่ใน CT log ([ADR-013](decisions.md#adr-013))
 - **IDLE notification**: ingest publish ไป SNS `mailbox-events` → SQS ของ gateway (long polling)
 - **ไม่ต้องขอปลด port 25 และไม่ต้องตั้ง PTR** เพราะ gateway ไม่ได้ส่งเมลไปหา MTA อื่นโดยตรง การส่งออกทั้งหมดไปผ่าน SQS outbound → SES
 - Security group เปิด 993/465/587 เท่านั้น, ไม่มี SSH (ใช้ SSM Session Manager), IMDSv2, rate limit การ login ต่อ IP/บัญชี
@@ -389,7 +389,8 @@ tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจ
 - [ ] HTML sanitize 2 ชั้น + sandboxed iframe + บล็อกรูปภายนอก
 - [ ] Outbound guardrails (สิทธิ์ From, quota, auto-suspend เมื่อ bounce/complaint สูง)
 - [ ] MFA สำหรับ admin, app passwords สำหรับ IMAP/SMTP
-- [ ] GitHub Actions → AWS ผ่าน OIDC (ไม่มี access key), แยก AWS account ของโปรเจกต์นี้โดยเฉพาะ
+- [x] GitHub Actions → AWS ผ่าน OIDC (ไม่มี access key), diff role อ่านอย่างเดียวสำหรับ PR
+- [ ] Hostname ไม่บอกหน้าที่ + wildcard certificate + ไม่มี SRV/autoconfig ([ADR-013](decisions.md#adr-013))
 - [ ] Audit log การกระทำของ admin + CloudTrail
 - [ ] Secrets ใน SSM Parameter Store เท่านั้น, ไม่มีใน repo
 
