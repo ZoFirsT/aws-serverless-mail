@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"sort"
+	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -165,7 +168,7 @@ func TestCreateUser_CreatesAddressStateAndSystemFolders(t *testing.T) {
 	if got := number(t, getItem(t, client, s.table, "USR#"+user.ID, "#STATE"), "quotaBytes"); got != "5000" {
 		t.Errorf("quotaBytes = %s", got)
 	}
-	for _, folder := range SystemFolders {
+	for _, folder := range SystemFolders() {
 		if item := getItem(t, client, s.table, "USR#"+user.ID, "FLD#"+string(folder)); item == nil {
 			t.Errorf("system folder %s missing", folder)
 		}
@@ -286,10 +289,17 @@ func TestDeliver_CountsBlobReferencesAcrossMailboxes(t *testing.T) {
 	}
 }
 
-func TestDeliver_CreatesAMissingFolder(t *testing.T) {
+func TestDeliver_RecreatesAMissingSystemFolder(t *testing.T) {
 	s, client := newTestStore(t)
 	ctx := context.Background()
-	d := delivery("legacy-user", "ses-1", "m@example.com")
+	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com"})
+	if _, err := client.DeleteItem(ctx, &dynamodb.DeleteItemInput{
+		TableName: aws.String(s.table),
+		Key:       map[string]types.AttributeValue{"PK": &types.AttributeValueMemberS{Value: "USR#" + user.ID}, "SK": &types.AttributeValueMemberS{Value: "FLD#junk"}},
+	}); err != nil {
+		t.Fatalf("delete folder: %v", err)
+	}
+	d := delivery(user.ID, "ses-1", "m@example.com")
 	d.Folder = routing.FolderJunk
 
 	got, err := s.Deliver(ctx, d)
@@ -297,8 +307,124 @@ func TestDeliver_CreatesAMissingFolder(t *testing.T) {
 	if err != nil || got.UID != 1 {
 		t.Fatalf("Deliver = %+v, %v", got, err)
 	}
-	if item := getItem(t, client, s.table, "USR#legacy-user", "FLD#junk"); item == nil {
-		t.Error("junk folder was not created")
+	if item := getItem(t, client, s.table, "USR#"+user.ID, "FLD#junk"); item == nil {
+		t.Error("junk folder was not recreated")
+	}
+}
+
+func TestDeliver_UnknownUserCreatesNothing(t *testing.T) {
+	s, client := newTestStore(t)
+	ctx := context.Background()
+
+	_, err := s.Deliver(ctx, delivery("ghost-user", "ses-1", "m@example.com"))
+
+	if !errors.Is(err, ErrNoSuchUser) {
+		t.Errorf("Deliver error = %v, want ErrNoSuchUser", err)
+	}
+	for _, sk := range []string{"#STATE", "FLD#inbox", "MSG#inbox#0000000001", "DLV#ses-1"} {
+		if item := getItem(t, client, s.table, "USR#ghost-user", sk); item != nil {
+			t.Errorf("item %s was created for an unknown user", sk)
+		}
+	}
+}
+
+func TestDeliver_DuplicateNearQuotaIsADuplicateNotQuotaError(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com", QuotaBytes: 1500})
+	if _, err := s.Deliver(ctx, delivery(user.ID, "ses-1", "m1@example.com")); err != nil {
+		t.Fatalf("first Deliver: %v", err)
+	}
+
+	again, err := s.Deliver(ctx, delivery(user.ID, "ses-1", "m1@example.com"))
+
+	if err != nil || !again.Duplicate {
+		t.Errorf("redelivery = %+v, %v; want Duplicate", again, err)
+	}
+}
+
+func TestDeliver_ConcurrentDeliveriesGetGapFreeOrderedIDs(t *testing.T) {
+	s, client := newTestStore(t)
+	ctx := context.Background()
+	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com"})
+	const n = 8
+
+	var wg sync.WaitGroup
+	results := make([]Delivered, n)
+	errs := make([]error, n)
+	for i := range n {
+		wg.Go(func() {
+			results[i], errs[i] = s.Deliver(ctx, delivery(user.ID, "ses-"+strconv.Itoa(i), "m"+strconv.Itoa(i)+"@example.com"))
+		})
+	}
+	wg.Wait()
+
+	var uids, modseqs []int
+	for i := range n {
+		if errs[i] != nil {
+			t.Fatalf("Deliver %d: %v", i, errs[i])
+		}
+		uids = append(uids, int(results[i].UID))
+		modseqs = append(modseqs, int(results[i].ModSeq))
+	}
+	sort.Ints(uids)
+	sort.Ints(modseqs)
+	for i := range n {
+		if uids[i] != i+1 || modseqs[i] != i+1 {
+			t.Fatalf("UIDs %v and modseqs %v are not 1..%d", uids, modseqs, n)
+		}
+	}
+	if got := number(t, getItem(t, client, s.table, "USR#"+user.ID, "FLD#inbox"), "total"); got != strconv.Itoa(n) {
+		t.Errorf("total = %s, want %d", got, n)
+	}
+}
+
+func TestDeliver_RejectsInvalidKeys(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com"})
+	tests := map[string]func(*Delivery){
+		"empty folder":   func(d *Delivery) { d.Folder = "" },
+		"folder with #":  func(d *Delivery) { d.Folder = "in#box" },
+		"empty SES id":   func(d *Delivery) { d.SESMessageID = "" },
+		"SES id with #":  func(d *Delivery) { d.SESMessageID = "a#b" },
+		"empty blob key": func(d *Delivery) { d.BlobKey = "" },
+		"negative size":  func(d *Delivery) { d.Size = -1 },
+	}
+	for name, mutate := range tests {
+		t.Run(name, func(t *testing.T) {
+			d := delivery(user.ID, "ses-x", "m@example.com")
+			mutate(&d)
+
+			if _, err := s.Deliver(ctx, d); !errors.Is(err, ErrInvalidDelivery) {
+				t.Errorf("Deliver error = %v, want ErrInvalidDelivery", err)
+			}
+		})
+	}
+}
+
+func TestDeliver_CapsLargeAddressLists(t *testing.T) {
+	s, client := newTestStore(t)
+	ctx := context.Background()
+	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com"})
+	d := delivery(user.ID, "ses-1", "m@example.com")
+	for i := range 100 {
+		d.Message.To = append(d.Message.To, mailparse.Address{Name: fmt.Sprintf("%0500d", i), Email: fmt.Sprintf("u%d@example.com", i)})
+	}
+
+	if _, err := s.Deliver(ctx, d); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+
+	to, _ := getItem(t, client, s.table, "USR#"+user.ID, "MSG#inbox#0000000001")["to"].(*types.AttributeValueMemberL)
+	if to == nil || len(to.Value) > maxStoredAddresses {
+		t.Errorf("stored %v recipients, limit %d", to, maxStoredAddresses)
+	}
+}
+
+func TestMarkerTTLOutlivesSQSRetention(t *testing.T) {
+	if markerTTL < 15*24*time.Hour {
+		t.Errorf("markerTTL = %v, want at least 15 days (SQS keeps messages up to 14)", markerTTL)
 	}
 }
 

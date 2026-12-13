@@ -2,11 +2,15 @@ package store
 
 import (
 	"context"
-	"crypto/sha1" //nolint:gosec // a non-secret lookup key for Message-ID, not a security use
+	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
-	"strconv"
+	"math/rand/v2"
+	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
@@ -17,9 +21,25 @@ import (
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 )
 
-// Index of the delivery marker in the delivery transaction; its condition
-// failing means this message was already delivered to this mailbox.
-const deliveryMarkerIndex = 1
+const (
+	maxDeliverAttempts = 20
+	retryBaseDelay     = 5 * time.Millisecond
+	maxRetryDelay      = 200 * time.Millisecond
+	// Caps that keep a message item far below the 400 KB item limit.
+	maxStoredAddresses = 20
+	maxAddressBytes    = 320
+	// BatchGetItem accepts at most 100 keys.
+	maxThreadParents      = 100
+	maxThreadLookupPasses = 3
+	transactionConflict   = "TransactionConflict"
+)
+
+// Order of the items in the delivery transaction.
+const (
+	txState = iota
+	txFolder
+	txMarker
+)
 
 // Delivery is one copy of an inbound message for one mailbox.
 type Delivery struct {
@@ -64,94 +84,158 @@ type messageItem struct {
 	GSI2SK         string              `dynamodbav:"GSI2SK"`
 }
 
-// Deliver stores one copy: it reserves a modseq (checking the quota), takes
-// the next UID of the folder, finds the thread, then writes the message,
-// counters, blob reference and a delivery marker in one transaction. A retry
-// of the same SES message is reported as Duplicate; a failed attempt only
-// leaves gaps in UIDs and modseqs, which IMAP allows.
+type userState struct {
+	ModSeq     int64 `dynamodbav:"modseq"`
+	UsedBytes  int64 `dynamodbav:"usedBytes"`
+	QuotaBytes int64 `dynamodbav:"quotaBytes"`
+}
+
+// Deliver stores one copy of a message. The next modseq and UID are read
+// consistently and written in the same transaction as the message, guarded by
+// conditions on their old values, so they become visible in commit order with
+// no gaps; a concurrent delivery makes the transaction retry. A message
+// already delivered to this mailbox (an SQS retry) is reported as Duplicate.
 func (s *Store) Deliver(ctx context.Context, d Delivery) (Delivered, error) {
+	if err := validateDelivery(d); err != nil {
+		return Delivered{}, err
+	}
 	msg := d.Message
 	if msg == nil {
 		msg = &mailparse.Message{}
 	}
-	modseq, err := s.reserveModSeq(ctx, d.UserID, d.Size)
-	if err != nil {
-		return Delivered{}, err
-	}
-	uid, err := s.allocateUID(ctx, d.UserID, d.Folder)
-	if err != nil {
-		return Delivered{}, err
+	var marker struct{}
+	duplicate, err := s.get(ctx, "USR#"+d.UserID, "DLV#"+d.SESMessageID, &marker)
+	if err != nil || duplicate {
+		return Delivered{Duplicate: duplicate}, err
 	}
 	threadID, err := s.threadID(ctx, d.UserID, msg.ThreadParents())
 	if err != nil {
 		return Delivered{}, err
 	}
-	items, err := s.deliveryItems(d, msg, uid, modseq, threadID)
+	for attempt := range maxDeliverAttempts {
+		result, retry, err := s.tryDeliver(ctx, d, msg, threadID)
+		if !retry {
+			return result, err
+		}
+		if err := sleepWithJitter(ctx, attempt); err != nil {
+			return Delivered{}, err
+		}
+	}
+	return Delivered{}, fmt.Errorf("%w: deliver %s to %s", ErrContention, d.SESMessageID, d.UserID)
+}
+
+// tryDeliver makes one attempt; retry reports a lost race on the counters.
+func (s *Store) tryDeliver(ctx context.Context, d Delivery, msg *mailparse.Message, threadID string) (Delivered, bool, error) {
+	var state userState
+	found, err := s.get(ctx, "USR#"+d.UserID, "#STATE", &state)
 	if err != nil {
-		return Delivered{}, err
+		return Delivered{}, false, err
+	}
+	if !found {
+		return Delivered{}, false, fmt.Errorf("%w: %s", ErrNoSuchUser, d.UserID)
+	}
+	if state.QuotaBytes > 0 && state.UsedBytes+d.Size > state.QuotaBytes {
+		return Delivered{}, false, fmt.Errorf("%w: user %s", ErrQuotaExceeded, d.UserID)
+	}
+	var folder struct {
+		LastUID int64 `dynamodbav:"lastUid"`
+	}
+	folderExists, err := s.get(ctx, "USR#"+d.UserID, "FLD#"+string(d.Folder), &folder)
+	if err != nil {
+		return Delivered{}, false, err
+	}
+
+	next := Delivered{UID: folder.LastUID + 1, ModSeq: state.ModSeq + 1, ThreadID: threadID}
+	items, err := s.deliveryItems(d, msg, next, state.ModSeq, folder.LastUID, folderExists)
+	if err != nil {
+		return Delivered{}, false, err
 	}
 	_, err = s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
-	if conditionFailedAt(err, deliveryMarkerIndex) {
-		return Delivered{Duplicate: true}, nil
+	switch {
+	case err == nil:
+		return next, false, nil
+	case cancellationCode(err, txMarker) == conditionFailed:
+		return Delivered{Duplicate: true}, false, nil
+	case isContention(err):
+		return Delivered{}, true, nil
+	default:
+		return Delivered{}, false, fmt.Errorf("store: deliver %s to %s: %w", d.SESMessageID, d.UserID, err)
 	}
-	if err != nil {
-		return Delivered{}, fmt.Errorf("store: deliver %s to %s: %w", d.SESMessageID, d.UserID, err)
-	}
-	return Delivered{UID: uid, ModSeq: modseq, ThreadID: threadID}, nil
 }
 
-// reserveModSeq increments the user's modseq and checks the quota. Concurrent
-// deliveries can overshoot the quota slightly; that is accepted.
-func (s *Store) reserveModSeq(ctx context.Context, userID string, size int64) (int64, error) {
-	out, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
-		TableName:                 aws.String(s.table),
-		Key:                       itemKey("USR#"+userID, "#STATE"),
-		UpdateExpression:          aws.String("ADD modseq :one"),
-		ExpressionAttributeValues: map[string]types.AttributeValue{":one": num(1)},
-		ReturnValues:              types.ReturnValueAllNew,
-	})
+func (s *Store) deliveryItems(d Delivery, msg *mailparse.Message, next Delivered, oldModSeq, oldUID int64, folderExists bool) ([]types.TransactWriteItem, error) {
+	userPK := "USR#" + d.UserID
+	message, err := s.messageAttributes(d, msg, next)
 	if err != nil {
-		return 0, fmt.Errorf("store: reserve modseq for %s: %w", userID, err)
+		return nil, err
 	}
-	var state struct {
-		ModSeq     int64 `dynamodbav:"modseq"`
-		UsedBytes  int64 `dynamodbav:"usedBytes"`
-		QuotaBytes int64 `dynamodbav:"quotaBytes"`
+	items := []types.TransactWriteItem{
+		txState: {Update: &types.Update{
+			TableName: aws.String(s.table), Key: itemKey(userPK, "#STATE"),
+			UpdateExpression:          aws.String("SET modseq = :new ADD usedBytes :size"),
+			ConditionExpression:       aws.String("modseq = :old"),
+			ExpressionAttributeValues: map[string]types.AttributeValue{":new": num(next.ModSeq), ":old": num(oldModSeq), ":size": num(d.Size)},
+		}},
+		txFolder: s.folderWrite(d, next.UID, oldUID, folderExists),
+		txMarker: {Put: &types.Put{
+			TableName:           aws.String(s.table),
+			Item:                map[string]types.AttributeValue{"PK": str(userPK), "SK": str("DLV#" + d.SESMessageID), "expiresAt": num(s.expiresAt())},
+			ConditionExpression: aws.String("attribute_not_exists(PK)"),
+		}},
+		{Put: &types.Put{TableName: aws.String(s.table), Item: message, ConditionExpression: aws.String("attribute_not_exists(PK)")}},
+		s.update(itemKey("BLOB#"+d.BlobKey, "#"), "ADD refs :one SET #size = if_not_exists(#size, :size)",
+			map[string]string{"#size": "size"}, map[string]types.AttributeValue{":one": num(1), ":size": num(d.Size)}),
 	}
-	if err := attributevalue.UnmarshalMap(out.Attributes, &state); err != nil {
-		return 0, fmt.Errorf("store: decode state of %s: %w", userID, err)
+	if msg.MessageID != "" {
+		items = append(items, s.update(itemKey(threadKey(d.UserID, msg.MessageID), "#"),
+			"SET threadId = if_not_exists(threadId, :thread)", nil, map[string]types.AttributeValue{":thread": str(next.ThreadID)}))
 	}
-	if state.QuotaBytes > 0 && state.UsedBytes+size > state.QuotaBytes {
-		return 0, fmt.Errorf("%w: user %s", ErrQuotaExceeded, userID)
-	}
-	return state.ModSeq, nil
+	return items, nil
 }
 
-// allocateUID takes the next UID of a folder, creating the folder if needed.
-func (s *Store) allocateUID(ctx context.Context, userID string, folder routing.Folder) (int64, error) {
-	out, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
-		TableName: aws.String(s.table),
-		Key:       itemKey("USR#"+userID, "FLD#"+string(folder)),
-		UpdateExpression: aws.String("SET #role = if_not_exists(#role, :role), #name = if_not_exists(#name, :name), " +
-			"uidValidity = if_not_exists(uidValidity, :uv) ADD lastUid :one"),
-		ExpressionAttributeNames: map[string]string{"#role": "role", "#name": "name"},
-		ExpressionAttributeValues: map[string]types.AttributeValue{
-			":role": str(string(folder)), ":name": str(folderName(folder)), ":uv": num(s.now().Unix()), ":one": num(1),
-		},
-		ReturnValues: types.ReturnValueUpdatedNew,
+// folderWrite bumps an existing folder guarded by its last UID, or creates a
+// missing folder guarded by its absence.
+func (s *Store) folderWrite(d Delivery, uid, oldUID int64, exists bool) types.TransactWriteItem {
+	key := itemKey("USR#"+d.UserID, "FLD#"+string(d.Folder))
+	if exists {
+		return types.TransactWriteItem{Update: &types.Update{
+			TableName: aws.String(s.table), Key: key,
+			UpdateExpression:          aws.String("SET lastUid = :uid ADD #total :one, unseen :one, sizeBytes :size"),
+			ConditionExpression:       aws.String("lastUid = :old"),
+			ExpressionAttributeNames:  map[string]string{"#total": "total"},
+			ExpressionAttributeValues: map[string]types.AttributeValue{":uid": num(uid), ":old": num(oldUID), ":one": num(1), ":size": num(d.Size)},
+		}}
+	}
+	item := folderItem(d.UserID, d.Folder, s.now().Unix())
+	item["lastUid"], item["total"], item["unseen"], item["sizeBytes"] = num(uid), num(1), num(1), num(d.Size)
+	return types.TransactWriteItem{Put: &types.Put{
+		TableName: aws.String(s.table), Item: item, ConditionExpression: aws.String("attribute_not_exists(PK)"),
+	}}
+}
+
+func (s *Store) messageAttributes(d Delivery, msg *mailparse.Message, next Delivered) (map[string]types.AttributeValue, error) {
+	internalDate := d.InternalDate.UTC().Format(time.RFC3339Nano)
+	item, err := attributevalue.MarshalMap(messageItem{
+		PK: "USR#" + d.UserID, SK: fmt.Sprintf("MSG#%s#%010d", d.Folder, next.UID),
+		UID: next.UID, FolderID: string(d.Folder), SESMessageID: d.SESMessageID, BlobKey: d.BlobKey,
+		MessageID: msg.MessageID, ThreadID: next.ThreadID, InternalDate: internalDate, Size: d.Size,
+		Subject: msg.Subject, From: limitAddresses(msg.From), To: limitAddresses(msg.To), Snippet: msg.Snippet,
+		HasAttachments: msg.HasAttachments(), SearchText: msg.SearchText(), ModSeq: next.ModSeq,
+		GSI1PK: "THR#" + d.UserID + "#" + next.ThreadID, GSI1SK: internalDate,
+		GSI2PK: "USR#" + d.UserID, GSI2SK: fmt.Sprintf("MOD#%015d", next.ModSeq),
 	})
 	if err != nil {
-		return 0, fmt.Errorf("store: allocate UID in %s/%s: %w", userID, folder, err)
+		return nil, fmt.Errorf("store: encode message: %w", err)
 	}
-	n, ok := out.Attributes["lastUid"].(*types.AttributeValueMemberN)
-	if !ok {
-		return 0, fmt.Errorf("store: allocate UID in %s/%s: no lastUid returned", userID, folder)
-	}
-	return strconv.ParseInt(n.Value, 10, 64)
+	return item, nil
 }
 
 // threadID returns the thread of the most recent known parent, or a new ID.
+// A reply that arrives before its parent starts its own thread.
 func (s *Store) threadID(ctx context.Context, userID string, parents []string) (string, error) {
+	if len(parents) > maxThreadParents {
+		parents = parents[len(parents)-maxThreadParents:]
+	}
 	if len(parents) == 0 {
 		return s.newID(), nil
 	}
@@ -159,61 +243,37 @@ func (s *Store) threadID(ctx context.Context, userID string, parents []string) (
 	for _, p := range parents {
 		keys = append(keys, itemKey(threadKey(userID, p), "#"))
 	}
-	out, err := s.db.BatchGetItem(ctx, &dynamodb.BatchGetItemInput{
-		RequestItems: map[string]types.KeysAndAttributes{s.table: {Keys: keys}},
-	})
+	found, err := s.batchGetThreads(ctx, keys)
 	if err != nil {
 		return "", fmt.Errorf("store: look up thread for %s: %w", userID, err)
 	}
-	found := map[string]string{}
-	for _, item := range out.Responses[s.table] {
-		pk, _ := item["PK"].(*types.AttributeValueMemberS)
-		thread, _ := item["threadId"].(*types.AttributeValueMemberS)
-		if pk != nil && thread != nil {
-			found[pk.Value] = thread.Value
-		}
-	}
-	for i := len(parents) - 1; i >= 0; i-- {
-		if thread, ok := found[threadKey(userID, parents[i])]; ok {
+	for _, parent := range slices.Backward(parents) {
+		if thread, ok := found[threadKey(userID, parent)]; ok {
 			return thread, nil
 		}
 	}
 	return s.newID(), nil
 }
 
-func (s *Store) deliveryItems(d Delivery, msg *mailparse.Message, uid, modseq int64, threadID string) ([]types.TransactWriteItem, error) {
-	internalDate := d.InternalDate.UTC().Format(time.RFC3339Nano)
-	message, err := attributevalue.MarshalMap(messageItem{
-		PK: "USR#" + d.UserID, SK: fmt.Sprintf("MSG#%s#%010d", d.Folder, uid),
-		UID: uid, FolderID: string(d.Folder), SESMessageID: d.SESMessageID, BlobKey: d.BlobKey,
-		MessageID: msg.MessageID, ThreadID: threadID, InternalDate: internalDate, Size: d.Size,
-		Subject: msg.Subject, From: msg.From, To: msg.To, Snippet: msg.Snippet,
-		HasAttachments: msg.HasAttachments(), SearchText: msg.SearchText(), ModSeq: modseq,
-		GSI1PK: "THR#" + d.UserID + "#" + threadID, GSI1SK: internalDate,
-		GSI2PK: "USR#" + d.UserID, GSI2SK: fmt.Sprintf("MOD#%015d", modseq),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("store: encode message: %w", err)
+// batchGetThreads maps thread-index keys to thread IDs, retrying unprocessed keys.
+func (s *Store) batchGetThreads(ctx context.Context, keys []map[string]types.AttributeValue) (map[string]string, error) {
+	found := map[string]string{}
+	request := map[string]types.KeysAndAttributes{s.table: {Keys: keys, ConsistentRead: aws.Bool(true)}}
+	for pass := 0; pass < maxThreadLookupPasses && len(request) > 0; pass++ {
+		out, err := s.db.BatchGetItem(ctx, &dynamodb.BatchGetItemInput{RequestItems: request})
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range out.Responses[s.table] {
+			pk, _ := item["PK"].(*types.AttributeValueMemberS)
+			thread, _ := item["threadId"].(*types.AttributeValueMemberS)
+			if pk != nil && thread != nil {
+				found[pk.Value] = thread.Value
+			}
+		}
+		request = out.UnprocessedKeys
 	}
-	items := []types.TransactWriteItem{
-		{Put: &types.Put{TableName: aws.String(s.table), Item: message, ConditionExpression: aws.String("attribute_not_exists(PK)")}},
-		{Put: &types.Put{
-			TableName:           aws.String(s.table),
-			Item:                map[string]types.AttributeValue{"PK": str("USR#" + d.UserID), "SK": str("DLV#" + d.SESMessageID), "expiresAt": num(s.expiresAt())},
-			ConditionExpression: aws.String("attribute_not_exists(PK)"),
-		}},
-		s.update(itemKey("USR#"+d.UserID, "FLD#"+string(d.Folder)), "ADD #total :one, unseen :one, sizeBytes :size",
-			map[string]string{"#total": "total"}, map[string]types.AttributeValue{":one": num(1), ":size": num(d.Size)}),
-		s.update(itemKey("USR#"+d.UserID, "#STATE"), "ADD usedBytes :size", nil,
-			map[string]types.AttributeValue{":size": num(d.Size)}),
-		s.update(itemKey("BLOB#"+d.BlobKey, "#"), "ADD refs :one SET #size = :size",
-			map[string]string{"#size": "size"}, map[string]types.AttributeValue{":one": num(1), ":size": num(d.Size)}),
-	}
-	if msg.MessageID != "" {
-		items = append(items, s.update(itemKey(threadKey(d.UserID, msg.MessageID), "#"),
-			"SET threadId = if_not_exists(threadId, :thread)", nil, map[string]types.AttributeValue{":thread": str(threadID)}))
-	}
-	return items, nil
+	return found, nil
 }
 
 func (s *Store) update(key map[string]types.AttributeValue, expr string, names map[string]string, values map[string]types.AttributeValue) types.TransactWriteItem {
@@ -223,8 +283,71 @@ func (s *Store) update(key map[string]types.AttributeValue, expr string, names m
 	}}
 }
 
+func validateDelivery(d Delivery) error {
+	switch {
+	case !validKeyPart(d.UserID), !validKeyPart(string(d.Folder)), !validKeyPart(d.SESMessageID):
+		return fmt.Errorf("%w: user, folder and SES message ID must be non-empty and contain no '#'", ErrInvalidDelivery)
+	case d.BlobKey == "" || d.Size < 0:
+		return fmt.Errorf("%w: blob key %q, size %d", ErrInvalidDelivery, d.BlobKey, d.Size)
+	default:
+		return nil
+	}
+}
+
+func validKeyPart(s string) bool {
+	return s != "" && !strings.Contains(s, "#")
+}
+
+func limitAddresses(list []mailparse.Address) []mailparse.Address {
+	if len(list) > maxStoredAddresses {
+		list = list[:maxStoredAddresses]
+	}
+	out := make([]mailparse.Address, 0, len(list))
+	for _, a := range list {
+		out = append(out, mailparse.Address{Name: cutBytes(a.Name, maxAddressBytes), Email: cutBytes(a.Email, maxAddressBytes)})
+	}
+	return out
+}
+
+func cutBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// isContention reports a transaction lost to a concurrent delivery: another
+// writer changed the counters, or DynamoDB saw a conflicting transaction.
+func isContention(err error) bool {
+	var cancelled *types.TransactionCanceledException
+	if !errors.As(err, &cancelled) {
+		return false
+	}
+	for i, reason := range cancelled.CancellationReasons {
+		code := aws.ToString(reason.Code)
+		if code == transactionConflict || (code == conditionFailed && (i == txState || i == txFolder)) {
+			return true
+		}
+	}
+	return false
+}
+
+func sleepWithJitter(ctx context.Context, attempt int) error {
+	delay := min(retryBaseDelay<<min(attempt, 5), maxRetryDelay)
+	delay += rand.N(delay) //nolint:gosec // retry jitter, not a security use
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("store: deliver cancelled: %w", ctx.Err())
+	case <-time.After(delay):
+		return nil
+	}
+}
+
 // threadKey indexes a Message-ID per user; hashing bounds the key length.
 func threadKey(userID, messageID string) string {
-	sum := sha1.Sum([]byte(messageID)) //nolint:gosec // see import
+	sum := sha256.Sum256([]byte(messageID))
 	return "MID#" + userID + "#" + hex.EncodeToString(sum[:])
 }
