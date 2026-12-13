@@ -57,6 +57,10 @@ func TestCheckSignIn(t *testing.T) {
 	}{
 		{name: "active user on an active domain", dir: directoryWith(activePrincipal(), routing.DomainActive), domainAttr: "example.com"},
 		{name: "domain still being verified", dir: directoryWith(activePrincipal(), routing.DomainVerifying), domainAttr: "example.com"},
+		{name: "domain waiting for DNS", dir: directoryWith(activePrincipal(), routing.DomainPendingDNS), domainAttr: "example.com"},
+		{name: "domain that failed verification", dir: directoryWith(activePrincipal(), routing.DomainFailed), domainAttr: "example.com"},
+		{name: "domain without a status", dir: directoryWith(activePrincipal(), ""), domainAttr: "example.com", wantErr: ErrNotActive},
+		{name: "domain with an unknown status", dir: directoryWith(activePrincipal(), "DELETING"), domainAttr: "example.com", wantErr: ErrNotActive},
 		{name: "no principal for the sub", dir: fakeDirectory{}, domainAttr: "example.com", wantErr: ErrNotActive},
 		{name: "suspended user", dir: directoryWith(suspended, routing.DomainActive), domainAttr: "example.com", wantErr: ErrNotActive},
 		{name: "user without a status", dir: directoryWith(noStatus, routing.DomainActive), domainAttr: "example.com", wantErr: ErrNotActive},
@@ -134,29 +138,39 @@ func TestParseRole(t *testing.T) {
 	}
 }
 
-func TestPrincipalValidate(t *testing.T) {
+func validLink() Link {
+	return Link{Sub: "sub-1", UserID: "u1", Email: "alice@example.com", Domain: "example.com", Role: RoleUser}
+}
+
+func TestLinkValidate(t *testing.T) {
 	tests := []struct {
 		name   string
-		change func(*Principal)
+		change func(*Link)
 	}{
-		{name: "empty sub", change: func(p *Principal) { p.Sub = "" }},
-		{name: "sub with a key separator", change: func(p *Principal) { p.Sub = "a#b" }},
-		{name: "empty user ID", change: func(p *Principal) { p.UserID = "" }},
-		{name: "user ID with a key separator", change: func(p *Principal) { p.UserID = "u#1" }},
-		{name: "email on another domain", change: func(p *Principal) { p.Email = "alice@other.com" }},
-		{name: "email without a domain", change: func(p *Principal) { p.Email = "alice" }},
-		{name: "unknown role", change: func(p *Principal) { p.Role = "ROOT" }},
-		{name: "unknown status", change: func(p *Principal) { p.Status = "PAUSED" }},
+		{name: "empty sub", change: func(l *Link) { l.Sub = "" }},
+		{name: "sub with a key separator", change: func(l *Link) { l.Sub = "a#b" }},
+		{name: "empty user ID", change: func(l *Link) { l.UserID = "" }},
+		{name: "user ID with a key separator", change: func(l *Link) { l.UserID = "u#1" }},
+		{name: "email on another domain", change: func(l *Link) { l.Email = "alice@other.com" }},
+		{name: "email without a domain", change: func(l *Link) { l.Email = "alice" }},
+		{name: "email without a local part", change: func(l *Link) { l.Email = "@example.com" }},
+		{name: "email in upper case", change: func(l *Link) { l.Email = "Alice@example.com" }},
+		{name: "email with spaces around it", change: func(l *Link) { l.Email = " alice@example.com" }},
+		{name: "unknown role", change: func(l *Link) { l.Role = "ROOT" }},
 	}
-	if err := activePrincipal().Validate(); err != nil {
-		t.Fatalf("Validate() on a valid principal = %v", err)
+	for _, role := range []Role{RoleUser, RoleDomainAdmin, RoleSuperAdmin, ""} {
+		l := validLink()
+		l.Role = role
+		if err := l.Validate(); err != nil {
+			t.Fatalf("Validate() with role %q = %v", role, err)
+		}
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := activePrincipal()
-			tt.change(p)
+			l := validLink()
+			tt.change(&l)
 
-			if err := p.Validate(); !errors.Is(err, ErrInvalidPrincipal) {
+			if err := l.Validate(); !errors.Is(err, ErrInvalidPrincipal) {
 				t.Errorf("Validate() = %v, want ErrInvalidPrincipal", err)
 			}
 		})

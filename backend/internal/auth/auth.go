@@ -50,20 +50,30 @@ type Principal struct {
 	Status Status
 }
 
-// Validate checks the fields a stored principal must have.
-func (p Principal) Validate() error {
-	_, domain, _ := strings.Cut(p.Email, "@")
+// Link asks for a Cognito user to be tied to a mailbox. It has no status, so
+// linking can never lift a suspension.
+type Link struct {
+	Sub    string
+	UserID string
+	Email  string // the mailbox's address, lowercase
+	Domain string
+	Role   Role // empty keeps the stored role; a new principal is a USER
+}
+
+// Validate checks the fields of a link before it is stored.
+func (l Link) Validate() error {
+	local, domain, _ := strings.Cut(l.Email, "@")
 	switch {
-	case !isKeyPart(p.Sub):
-		return fmt.Errorf("%w: sub %q", ErrInvalidPrincipal, p.Sub)
-	case !isKeyPart(p.UserID):
-		return fmt.Errorf("%w: user ID %q", ErrInvalidPrincipal, p.UserID)
-	case p.Domain == "" || domain != p.Domain:
-		return fmt.Errorf("%w: email is not on domain %q", ErrInvalidPrincipal, p.Domain)
-	case !p.Role.valid():
-		return fmt.Errorf("%w: role %q", ErrInvalidPrincipal, p.Role)
-	case p.Status != StatusActive && p.Status != StatusSuspended:
-		return fmt.Errorf("%w: status %q", ErrInvalidPrincipal, p.Status)
+	case !isKeyPart(l.Sub):
+		return fmt.Errorf("%w: sub %q", ErrInvalidPrincipal, l.Sub)
+	case !isKeyPart(l.UserID):
+		return fmt.Errorf("%w: user ID %q", ErrInvalidPrincipal, l.UserID)
+	case l.Email != strings.ToLower(strings.TrimSpace(l.Email)):
+		return fmt.Errorf("%w: email is not lowercase and trimmed", ErrInvalidPrincipal)
+	case local == "" || l.Domain == "" || domain != l.Domain:
+		return fmt.Errorf("%w: email is not on domain %q", ErrInvalidPrincipal, l.Domain)
+	case l.Role != "" && !l.Role.valid():
+		return fmt.Errorf("%w: role %q", ErrInvalidPrincipal, l.Role)
 	}
 	return nil
 }
@@ -87,8 +97,19 @@ type Directory interface {
 	GetDomain(ctx context.Context, name string) (*routing.Domain, error)
 }
 
+// domainAllowsSignIn is an allow-list, so a status added later denies until it
+// is listed here. Domain admins sign in during onboarding, before ACTIVE.
+func domainAllowsSignIn(s routing.DomainStatus) bool {
+	switch s {
+	case routing.DomainPendingDNS, routing.DomainVerifying, routing.DomainActive, routing.DomainFailed:
+		return true
+	default:
+		return false
+	}
+}
+
 // CheckSignIn returns ErrNotActive unless the Cognito user sub belongs to an
-// active principal on a domain that is not suspended. domainAttr is the
+// active principal on a domain whose status allows sign-in. domainAttr is the
 // user's custom:domain attribute; it must match the principal. Directory
 // errors are returned as they are, so the caller fails closed.
 func CheckSignIn(ctx context.Context, dir Directory, sub, domainAttr string) error {
@@ -112,8 +133,8 @@ func CheckSignIn(ctx context.Context, dir Directory, sub, domainAttr string) err
 	if domain == nil {
 		return fmt.Errorf("%w: domain not found", ErrNotActive)
 	}
-	if domain.Status == routing.DomainSuspended {
-		return fmt.Errorf("%w: domain suspended", ErrNotActive)
+	if !domainAllowsSignIn(domain.Status) {
+		return fmt.Errorf("%w: domain status %q", ErrNotActive, domain.Status)
 	}
 	return nil
 }

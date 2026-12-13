@@ -12,8 +12,10 @@
 //
 // "user add" creates the mailbox and its sign-in; Cognito emails the
 // invitation. "user invite" creates the sign-in for a mailbox that has none,
-// or retries one that failed. Roles: USER, DOMAIN_ADMIN, SUPER_ADMIN.
-// TABLE_NAME and USER_POOL_ID override the defaults.
+// retries one that failed, or changes the role (without --role the role stays;
+// neither command lifts a suspension). Roles: USER, DOMAIN_ADMIN, SUPER_ADMIN.
+// The domain must exist first. TABLE_NAME and USER_POOL_ID override the
+// defaults.
 package main
 
 import (
@@ -50,8 +52,9 @@ type adminStore interface {
 	CreateUser(ctx context.Context, u store.NewUser) (store.User, error)
 	PutAddress(ctx context.Context, a routing.AddressEntry) error
 	GetAddress(ctx context.Context, email string) (*routing.AddressEntry, error)
+	GetDomain(ctx context.Context, name string) (*routing.Domain, error)
 	GetPrincipal(ctx context.Context, sub string) (*auth.Principal, error)
-	PutPrincipal(ctx context.Context, p auth.Principal) error
+	LinkPrincipal(ctx context.Context, l auth.Link) error
 }
 
 // loginProvider creates a mailbox's sign-in (Cognito).
@@ -144,6 +147,9 @@ func addUser(ctx context.Context, svc services, args []string, out io.Writer) er
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUsage, err)
 	}
+	if err := requireDomain(ctx, svc, normalize(fs.Arg(0))); err != nil {
+		return err
+	}
 	user, err := svc.store.CreateUser(ctx, store.NewUser{Email: fs.Arg(0), QuotaBytes: *quotaMB * bytesPerMB})
 	if err != nil {
 		return err
@@ -151,21 +157,55 @@ func addUser(ctx context.Context, svc services, args []string, out io.Writer) er
 	if _, err := fmt.Fprintf(out, "user %s created (id %s)\n", user.Email, user.ID); err != nil {
 		return err
 	}
-	if err := invite(ctx, svc, user.ID, user.Email, role, out); err != nil {
-		return fmt.Errorf("mailbox created, but its sign-in is not; retry with `mailctl user invite %s`: %w", user.Email, err)
+	err = invite(ctx, svc, user.ID, user.Email, role, out)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, store.ErrPrincipalConflict):
+		return fmt.Errorf("mailbox created, but its sign-in is not: %w", err)
+	default:
+		return fmt.Errorf("mailbox created, but its sign-in is not; retry with `%s`: %w", retryCommand(user.Email, role), err)
+	}
+}
+
+// retryCommand repeats the role, which "user invite" would otherwise not set.
+func retryCommand(email string, role auth.Role) string {
+	if role == auth.RoleUser {
+		return "mailctl user invite " + email
+	}
+	return fmt.Sprintf("mailctl user invite --role %s %s", role, email)
+}
+
+// requireDomain stops before a mailbox or a Cognito user is created for a
+// domain the table does not have, which nobody could sign in to.
+func requireDomain(ctx context.Context, svc services, email string) error {
+	_, name, _ := strings.Cut(email, "@")
+	if name == "" {
+		return fmt.Errorf("%w: %q", store.ErrInvalidEmail, email)
+	}
+	domain, err := svc.store.GetDomain(ctx, name)
+	if err != nil {
+		return err
+	}
+	if domain == nil {
+		return fmt.Errorf("domain %s does not exist; add it with `mailctl domain add %s`", name, name)
 	}
 	return nil
 }
 
 func inviteUser(ctx context.Context, svc services, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("user invite", flag.ContinueOnError)
-	roleName := fs.String("role", string(auth.RoleUser), "USER, DOMAIN_ADMIN or SUPER_ADMIN")
+	roleName := fs.String("role", "", "USER, DOMAIN_ADMIN or SUPER_ADMIN (default: keep the current role; USER for a new sign-in)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
 		return errUsage
 	}
-	role, err := auth.ParseRole(*roleName)
-	if err != nil {
-		return fmt.Errorf("%w: %w", errUsage, err)
+	var role auth.Role
+	if *roleName != "" {
+		parsed, err := auth.ParseRole(*roleName)
+		if err != nil {
+			return fmt.Errorf("%w: %w", errUsage, err)
+		}
+		role = parsed
 	}
 	email := normalize(fs.Arg(0))
 	entry, err := svc.store.GetAddress(ctx, email)
@@ -175,34 +215,42 @@ func inviteUser(ctx context.Context, svc services, args []string, out io.Writer)
 	if entry == nil || entry.Type != routing.AddressUser {
 		return fmt.Errorf("%s is not a mailbox; create it with `mailctl user add`", email)
 	}
+	if err := requireDomain(ctx, svc, email); err != nil {
+		return err
+	}
 	return invite(ctx, svc, entry.UserID, email, role, out)
 }
 
-// invite creates the Cognito user and links it to the mailbox. A principal
-// that exists keeps its status, so a retried invite never lifts a suspension.
+// invite creates the Cognito user and links it to the mailbox. An empty role
+// keeps the stored one, and a link never changes the status.
 func invite(ctx context.Context, svc services, userID, email string, role auth.Role, out io.Writer) error {
 	_, domain, _ := strings.Cut(email, "@")
 	l, err := svc.logins.CreateLogin(ctx, email, domain)
 	if err != nil {
 		return err
 	}
-	status := auth.StatusActive
-	existing, err := svc.store.GetPrincipal(ctx, l.Sub)
+	err = svc.store.LinkPrincipal(ctx, auth.Link{Sub: l.Sub, UserID: userID, Email: email, Domain: domain, Role: role})
+	if errors.Is(err, store.ErrPrincipalConflict) {
+		table := envOr("TABLE_NAME", defaultTable)
+		return fmt.Errorf("%w\nif a Cognito user was deleted and made again, the old link is stale: "+
+			"in table %s remove the cognitoSub attribute of USR#%s / #STATE and delete the old SUB# item, "+
+			"then run `mailctl user invite` again", err, table, userID)
+	}
 	if err != nil {
 		return err
 	}
-	if existing != nil {
-		status = existing.Status
-	}
-	p := auth.Principal{Sub: l.Sub, UserID: userID, Email: email, Domain: domain, Role: role, Status: status}
-	if err := svc.store.PutPrincipal(ctx, p); err != nil {
+	p, err := svc.store.GetPrincipal(ctx, l.Sub)
+	if err != nil {
 		return err
+	}
+	if p == nil {
+		return fmt.Errorf("the principal of Cognito user %s is missing after the link", l.Sub)
 	}
 	how := "Cognito emailed the invitation with a temporary password"
 	if !l.Created {
 		how = "linked the existing Cognito user; no email sent"
 	}
-	_, err = fmt.Fprintf(out, "sign-in for %s is %s as %s: %s\n", email, status, role, how)
+	_, err = fmt.Fprintf(out, "sign-in for %s is %s as %s: %s\n", email, p.Status, p.Role, how)
 	return err
 }
 

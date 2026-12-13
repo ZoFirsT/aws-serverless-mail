@@ -248,10 +248,12 @@ stateDiagram-v2
 - **Cognito User Pool (Lite)**: username = อีเมลเต็ม, attribute `custom:domain` (immutable)
 - Login ผ่าน SRP จากหน้า login ของเราเอง (custom UI, ไม่ใช้ Hosted UI) → access token → API Gateway JWT authorizer
 - `λ api` โหลด principal จาก DynamoDB ด้วย `sub` (cache ใน memory 60 วินาที) ได้ role + domain + status ล่าสุดเสมอ ระงับผู้ใช้แล้วมีผลทันที โดยไม่ต้องใช้ access token customization (ฟีเจอร์นั้นต้องใช้ tier Essentials)
-- **Pre-authentication trigger** (`λ preauth`): ปฏิเสธการ login ถ้าผู้ใช้หรือโดเมนถูกระงับ ไม่มี `SUB#` หรือ `custom:domain` ไม่ตรงกับ principal และปฏิเสธเมื่ออ่านตารางไม่ได้ (fail closed) ข้อความที่ client เห็นเป็นข้อความกลางๆ ส่วนเหตุผลลง log พร้อม sub
-  - ผู้ใช้ที่ไม่มีใน Cognito (`userNotFound`) ปล่อยผ่าน ให้ Cognito ตอบเหมือนรหัสผ่านผิด trigger จึงไม่ช่วยให้เดาได้ว่าบัญชีไหนมีอยู่
-  - Cognito ไม่เรียก trigger นี้ตอนต่ออายุ session ด้วย refresh token การระงับจึงต้องเช็คใน `λ api` ทุก request ด้วย (ข้อด้านบน) และควรเรียก `AdminUserGlobalSignOut` ตอนระงับ
-- **สร้างผู้ใช้** (จนกว่าจะมี admin API, #15): `mailctl user add [--role …]` สร้าง mailbox, Cognito user (`AdminCreateUser`, Cognito ส่งอีเมลเชิญ) และ `SUB#` ส่วน `mailctl user invite` สร้าง login ให้ mailbox ที่ยังไม่มี หรือลองใหม่เมื่อครั้งก่อนล้ม (ไม่ปลดการระงับ)
+- **Sign-in guard** (`λ signin-guard`, Pre Token Generation trigger แบบ `V1_0` ซึ่ง tier Lite ใช้ได้): Cognito เรียกหลังตรวจรหัสผ่านและ MFA ผ่านแล้ว และทุกครั้งที่ต่ออายุ token ด้วย refresh token ถ้า Lambda คืน error จะไม่ออก token
+  - ปฏิเสธเมื่อไม่มี `SUB#`, ผู้ใช้ไม่ `ACTIVE`, `custom:domain` ไม่ตรงกับ principal, สถานะโดเมนไม่ใช่ `PENDING_DNS`/`VERIFYING`/`ACTIVE`/`FAILED` (domain admin ต้อง login ได้ระหว่าง onboarding) หรืออ่านตารางไม่ได้ (fail closed)
+  - ไม่แก้ claim ใดใน token ข้อความที่ client เห็นเป็นข้อความกลางๆ ส่วนเหตุผลลง log พร้อม sub
+  - เพราะทำงานหลังตรวจรหัสผ่าน คนที่ไม่รู้รหัสผ่านจึงแยกไม่ออกว่าบัญชีถูกระงับหรือไม่มีอยู่ จึงไม่ใช้ Pre-authentication trigger ซึ่งทำงานก่อนตรวจรหัสผ่านและไม่ทำงานตอน refresh
+  - token ที่ออกไปแล้วยังใช้ได้จนหมดอายุ การระงับจึงต้องเช็คใน `λ api` ทุก request ด้วย (ข้อด้านบน) และเรียก `AdminUserGlobalSignOut` ตอนระงับ
+- **สร้างผู้ใช้** (จนกว่าจะมี admin API, #15): `mailctl user add [--role …]` สร้าง mailbox, Cognito user (`AdminCreateUser`, Cognito ส่งอีเมลเชิญ) และ `SUB#` ส่วน `mailctl user invite` สร้าง login ให้ mailbox ที่ยังไม่มี ลองใหม่เมื่อครั้งก่อนล้ม หรือเปลี่ยน role (ไม่ใส่ `--role` = คง role เดิม) ทั้งสองคำสั่งไม่ปลดการระงับ ต้องมีโดเมนอยู่ก่อน และผูก login กับ mailbox ได้เฉพาะเมื่ออีเมลตรงกัน
 - **Roles**: `SUPER_ADMIN` (ทั้งระบบ), `DOMAIN_ADMIN` (เฉพาะโดเมนตัวเอง, กำหนดได้หลายคน), `USER`
 - **MFA**: TOTP บังคับสำหรับ admin, เปิด/บังคับรายโดเมนได้ (app บังคับ setup flow)
 - **IMAP/SMTP (Phase 2)** ใช้ **app passwords** (argon2id hash ใน DynamoDB) แยกจากรหัสผ่านเว็บ จึงใช้กับ MFA ได้ เพิกถอนได้ทีละเครื่อง แบบ Gmail/Fastmail
@@ -268,7 +270,7 @@ stateDiagram-v2
 | Domain | `DOM#{domain}` | `#META` | status, type (`PRIMARY`/`ALIAS`), dkimTokens, limits, catchAll |
 | User | `DOM#{domain}` | `USR#{localpart}` | userId (ULID), role, quotaBytes, usedBytes, status, cognitoSub |
 | Address lookup | `ADDR#{email}` | `#` | type (`USER`/`ALIAS`), userId หรือ targets[], sendAs[] (hot path ของ ingest: GetItem ครั้งเดียวต่อผู้รับ) |
-| Principal lookup | `SUB#{cognitoSub}` | `#` | userId, email, domain, role, status (`ACTIVE`/`SUSPENDED`) อ่านครั้งเดียวรู้ครบ ทั้ง pre-auth trigger และ `λ api` |
+| Principal lookup | `SUB#{cognitoSub}` | `#` | userId, email, domain, role, status (`ACTIVE`/`SUSPENDED`) อ่านครั้งเดียวรู้ครบ ทั้ง sign-in guard และ `λ api` |
 | User state | `USR#{userId}` | `#STATE` | email, modseq, usedBytes, quotaBytes, cognitoSub (เขียนใน transaction เดียวกับ `SUB#` กันไม่ให้ mailbox เดียวมีสอง login) |
 | Folder | `USR#{userId}` | `FLD#{folderId}` | name, role (inbox/sent/drafts/junk/trash/archive), uidValidity, uidNext, counts |
 | Message | `USR#{userId}` | `MSG#{folderId}#{uid:010d}` | blobKey, threadId, internalDate, size, flags, from, to, subject, snippet, hasAttachments, modseq |
