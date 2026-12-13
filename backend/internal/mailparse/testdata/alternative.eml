@@ -1,0 +1,24 @@
+From: =?UTF-8?B?4Liq4Lih4LiK4Liy4LiiIOC5g+C4iOC4lOC4tQ==?= <somchai@example.co.th>
+To: bob@company-a.com
+Date: Sat, 12 Dec 2026 10:00:00 +0700
+Message-ID: <alt-1@example.co.th>
+Subject: =?UTF-8?B?4LiZ4Lix4LiU4Lib4Lij4Liw4LiK4Li44Lih4Lin4Lix4LiZ4LiI4Lix4LiZ4LiX4Lij4LmM?=
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="ALT"
+
+--ALT
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+สวัสดีครับ Bob นัดประชุมวันจันทร์ 10 โมง
+--ALT
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+<html><head><style>body{color:red}</style><script>alert(1)</script></head>
+<body><p onclick=3D"steal()">Hello <b>Bob</b></p>
+<a href=3D"javascript:alert(2)">click</a> <a href=3D"https://example.com/do=
+c">doc</a>
+<img src=3D"https://tracker.example.net/pixel.gif" onerror=3D"x()">
+<iframe src=3D"https://evil.example"></iframe></body></html>
+--ALT--

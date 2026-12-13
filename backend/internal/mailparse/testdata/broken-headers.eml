@@ -1,0 +1,7 @@
+From: not an address at all
+To: bob@company-a.com, ,,
+Date: yesterday-ish
+Subject: Broken but readable
+Content-Type: text/plain
+
+body survives

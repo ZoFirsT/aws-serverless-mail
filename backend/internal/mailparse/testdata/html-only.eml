@@ -1,0 +1,10 @@
+From: news@example.com
+To: bob@company-a.com
+Date: Sat, 12 Dec 2026 08:00:00 +0700
+Message-ID: <html-1@example.com>
+Subject: Newsletter
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<html><body><h1>December&nbsp;news</h1>
+<p>Line   one</p><p>Line two &amp; more</p></body></html>
