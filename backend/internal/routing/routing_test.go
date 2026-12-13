@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -68,21 +69,21 @@ func TestResolve(t *testing.T) {
 			name:       "user address goes to the inbox",
 			recipients: []string{"alice@company-a.com"},
 			verdicts:   clean,
-			want:       Decision{Deliver: []Target{{UserID: "u-alice", Email: "alice@company-a.com", Folder: FolderInbox}}},
+			want:       Decision{Deliver: []Target{{UserID: "u-alice", Email: "alice@company-a.com", Folder: FolderInbox, Recipient: "alice@company-a.com"}}},
 		},
 		{
 			name:       "recipients are trimmed, lowercased and deduplicated",
 			recipients: []string{" Alice@Company-A.com ", "alice@company-a.com"},
 			verdicts:   clean,
-			want:       Decision{Deliver: []Target{{UserID: "u-alice", Email: "alice@company-a.com", Folder: FolderInbox}}},
+			want:       Decision{Deliver: []Target{{UserID: "u-alice", Email: "alice@company-a.com", Folder: FolderInbox, Recipient: "alice@company-a.com"}}},
 		},
 		{
 			name:       "alias fans out to local users once, skipping external targets",
 			recipients: []string{"team@company-a.com", "bob@company-a.com"},
 			verdicts:   clean,
 			want: Decision{Deliver: []Target{
-				{UserID: "u-alice", Email: "alice@company-a.com", Folder: FolderInbox},
-				{UserID: "u-bob", Email: "bob@company-a.com", Folder: FolderInbox},
+				{UserID: "u-alice", Email: "alice@company-a.com", Folder: FolderInbox, Recipient: "team@company-a.com"},
+				{UserID: "u-bob", Email: "bob@company-a.com", Folder: FolderInbox, Recipient: "team@company-a.com"},
 			}},
 		},
 		{
@@ -90,8 +91,8 @@ func TestResolve(t *testing.T) {
 			recipients: []string{"all@company-a.com"},
 			verdicts:   clean,
 			want: Decision{Deliver: []Target{
-				{UserID: "u-alice", Email: "alice@company-a.com", Folder: FolderInbox},
-				{UserID: "u-bob", Email: "bob@company-a.com", Folder: FolderInbox},
+				{UserID: "u-alice", Email: "alice@company-a.com", Folder: FolderInbox, Recipient: "all@company-a.com"},
+				{UserID: "u-bob", Email: "bob@company-a.com", Folder: FolderInbox, Recipient: "all@company-a.com"},
 			}},
 		},
 		{
@@ -104,13 +105,13 @@ func TestResolve(t *testing.T) {
 			name:       "unknown address falls back to the domain catch-all",
 			recipients: []string{"nobody@company-a.com"},
 			verdicts:   clean,
-			want:       Decision{Deliver: []Target{{UserID: "u-info", Email: "info@company-a.com", Folder: FolderInbox}}},
+			want:       Decision{Deliver: []Target{{UserID: "u-info", Email: "info@company-a.com", Folder: FolderInbox, Recipient: "nobody@company-a.com"}}},
 		},
 		{
 			name:       "alias domain maps to the primary domain",
 			recipients: []string{"alice@a-alias.com"},
 			verdicts:   clean,
-			want:       Decision{Deliver: []Target{{UserID: "u-alice", Email: "alice@company-a.com", Folder: FolderInbox}}},
+			want:       Decision{Deliver: []Target{{UserID: "u-alice", Email: "alice@company-a.com", Folder: FolderInbox, Recipient: "alice@a-alias.com"}}},
 		},
 		{
 			name:       "unknown recipient is bounced when SPF passes and DMARC does not fail",
@@ -140,19 +141,19 @@ func TestResolve(t *testing.T) {
 			name:       "a domain we do not host is ignored without a bounce",
 			recipients: []string{"someone@elsewhere.net", "carol@company-b.com"},
 			verdicts:   clean,
-			want:       Decision{Deliver: []Target{{UserID: "u-carol", Email: "carol@company-b.com", Folder: FolderInbox}}},
+			want:       Decision{Deliver: []Target{{UserID: "u-carol", Email: "carol@company-b.com", Folder: FolderInbox, Recipient: "carol@company-b.com"}}},
 		},
 		{
 			name:       "spam goes to junk",
 			recipients: []string{"alice@company-a.com"},
 			verdicts:   Verdicts{SPF: VerdictPass, DMARC: VerdictPass, Spam: VerdictFail, Virus: VerdictPass},
-			want:       Decision{Deliver: []Target{{UserID: "u-alice", Email: "alice@company-a.com", Folder: FolderJunk}}},
+			want:       Decision{Deliver: []Target{{UserID: "u-alice", Email: "alice@company-a.com", Folder: FolderJunk, Recipient: "alice@company-a.com"}}},
 		},
 		{
 			name:       "DMARC failure goes to junk",
 			recipients: []string{"alice@company-a.com"},
 			verdicts:   Verdicts{SPF: VerdictPass, DMARC: VerdictFail, Spam: VerdictPass, Virus: VerdictPass},
-			want:       Decision{Deliver: []Target{{UserID: "u-alice", Email: "alice@company-a.com", Folder: FolderJunk}}},
+			want:       Decision{Deliver: []Target{{UserID: "u-alice", Email: "alice@company-a.com", Folder: FolderJunk, Recipient: "alice@company-a.com"}}},
 		},
 		{
 			name:       "virus drops the whole message",
@@ -164,7 +165,7 @@ func TestResolve(t *testing.T) {
 			name:       "malformed recipients are ignored",
 			recipients: []string{"", "no-at-sign", "@company-a.com", "alice@company-a.com"},
 			verdicts:   clean,
-			want:       Decision{Deliver: []Target{{UserID: "u-alice", Email: "alice@company-a.com", Folder: FolderInbox}}},
+			want:       Decision{Deliver: []Target{{UserID: "u-alice", Email: "alice@company-a.com", Folder: FolderInbox, Recipient: "alice@company-a.com"}}},
 		},
 	}
 	for _, tt := range tests {
@@ -208,22 +209,34 @@ func TestResolve_DirectoryErrorIsReturnedForRetry(t *testing.T) {
 
 func TestShouldBounce(t *testing.T) {
 	tests := []struct {
-		spf, dmarc string
-		want       bool
+		spf, dmarc, spam string
+		want             bool
 	}{
-		{VerdictPass, VerdictPass, true},
-		{VerdictPass, VerdictGray, true},
-		{VerdictPass, VerdictProcessingFailed, true},
-		{VerdictPass, VerdictFail, false},
-		{VerdictFail, VerdictPass, false},
-		{VerdictGray, VerdictPass, false},
-		{VerdictProcessingFailed, VerdictPass, false},
+		{VerdictPass, VerdictPass, VerdictPass, true},
+		{VerdictPass, VerdictGray, VerdictPass, true},
+		{VerdictPass, VerdictProcessingFailed, VerdictPass, true},
+		{VerdictPass, VerdictFail, VerdictPass, false},
+		{VerdictFail, VerdictPass, VerdictPass, false},
+		{VerdictGray, VerdictPass, VerdictPass, false},
+		{VerdictProcessingFailed, VerdictPass, VerdictPass, false},
+		{VerdictPass, VerdictPass, VerdictFail, false}, // spam is never bounced
 	}
 	for _, tt := range tests {
-		got := Verdicts{SPF: tt.spf, DMARC: tt.dmarc}.ShouldBounce()
+		got := Verdicts{SPF: tt.spf, DMARC: tt.dmarc, Spam: tt.spam}.ShouldBounce()
 
 		if got != tt.want {
-			t.Errorf("ShouldBounce(SPF=%s, DMARC=%s) = %v, want %v", tt.spf, tt.dmarc, got, tt.want)
+			t.Errorf("ShouldBounce(SPF=%s, DMARC=%s, Spam=%s) = %v, want %v", tt.spf, tt.dmarc, tt.spam, got, tt.want)
 		}
+	}
+}
+
+func TestResolve_ErrorsDoNotCarryAddresses(t *testing.T) {
+	dir := directory()
+	dir.err = errors.New("throttled")
+
+	_, err := Resolve(context.Background(), dir, []string{"alice@company-a.com"}, clean)
+
+	if err == nil || strings.Contains(err.Error(), "alice@") {
+		t.Errorf("Resolve() error = %v; addresses must not reach logs", err)
 	}
 }

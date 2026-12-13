@@ -15,16 +15,23 @@ import (
 )
 
 type fakeS3 struct {
-	put     *s3.PutObjectInput
-	deleted *s3.DeleteObjectInput
-	err     error
+	put      *s3.PutObjectInput
+	deleted  *s3.DeleteObjectInput
+	tagged   *s3.PutObjectTaggingInput
+	untagged *s3.DeleteObjectTaggingInput
+	err      error
+	noLength bool
 }
 
 func (f *fakeS3) GetObject(_ context.Context, _ *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	return &s3.GetObjectOutput{Body: io.NopCloser(strings.NewReader("raw")), ContentLength: aws.Int64(3)}, nil
+	out := &s3.GetObjectOutput{Body: io.NopCloser(strings.NewReader("raw")), ContentLength: aws.Int64(3)}
+	if f.noLength {
+		out.ContentLength = nil
+	}
+	return out, nil
 }
 
 func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
@@ -35,6 +42,16 @@ func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*
 func (f *fakeS3) DeleteObject(_ context.Context, in *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
 	f.deleted = in
 	return &s3.DeleteObjectOutput{}, f.err
+}
+
+func (f *fakeS3) PutObjectTagging(_ context.Context, in *s3.PutObjectTaggingInput, _ ...func(*s3.Options)) (*s3.PutObjectTaggingOutput, error) {
+	f.tagged = in
+	return &s3.PutObjectTaggingOutput{}, f.err
+}
+
+func (f *fakeS3) DeleteObjectTagging(_ context.Context, in *s3.DeleteObjectTaggingInput, _ ...func(*s3.Options)) (*s3.DeleteObjectTaggingOutput, error) {
+	f.untagged = in
+	return &s3.DeleteObjectTaggingOutput{}, f.err
 }
 
 func TestS3Objects_ReadWriteDelete(t *testing.T) {
@@ -58,6 +75,15 @@ func TestS3Objects_ReadWriteDelete(t *testing.T) {
 	if err := objects.Delete(ctx, "inbound/x"); err != nil || aws.ToString(client.deleted.Key) != "inbound/x" {
 		t.Errorf("Delete = %v, %+v", err, client.deleted)
 	}
+	if err := objects.MarkUnrouted(ctx, "inbound/x"); err != nil || aws.ToString(client.tagged.Tagging.TagSet[0].Key) != "unrouted" {
+		t.Errorf("MarkUnrouted = %v, %+v", err, client.tagged)
+	}
+	if err := objects.ClearUnrouted(ctx, "inbound/x"); err != nil || aws.ToString(client.untagged.Key) != "inbound/x" {
+		t.Errorf("ClearUnrouted = %v, %+v", err, client.untagged)
+	}
+	if _, _, err := (S3Objects{Client: &fakeS3{noLength: true}}).Get(ctx, "inbound/x"); err == nil {
+		t.Error("Get without a content length returned nil error")
+	}
 }
 
 func TestS3Objects_WrapErrors(t *testing.T) {
@@ -68,9 +94,11 @@ func TestS3Objects_WrapErrors(t *testing.T) {
 	_, _, getErr := objects.Get(ctx, "k")
 	putErr := objects.PutJSON(ctx, "k", 1)
 	deleteErr := objects.Delete(ctx, "k")
+	tagErr := objects.MarkUnrouted(ctx, "k")
+	untagErr := objects.ClearUnrouted(ctx, "k")
 	encodeErr := S3Objects{Client: &fakeS3{}}.PutJSON(ctx, "k", make(chan int))
 
-	for name, err := range map[string]error{"get": getErr, "put": putErr, "delete": deleteErr} {
+	for name, err := range map[string]error{"get": getErr, "put": putErr, "delete": deleteErr, "tag": tagErr, "untag": untagErr} {
 		if !errors.Is(err, cause) {
 			t.Errorf("%s error = %v, want it to wrap the S3 error", name, err)
 		}

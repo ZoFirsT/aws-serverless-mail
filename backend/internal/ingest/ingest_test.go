@@ -33,6 +33,8 @@ type fakeMailboxes struct {
 	deliveries []store.Delivery
 	deliverErr map[string]error
 	lookupErr  error
+	markErr    error
+	claims     map[string]bool
 }
 
 func newMailboxes() *fakeMailboxes {
@@ -46,6 +48,7 @@ func newMailboxes() *fakeMailboxes {
 		},
 		ingested:   map[string]bool{},
 		deliverErr: map[string]error{},
+		claims:     map[string]bool{},
 	}
 }
 
@@ -62,8 +65,19 @@ func (f *fakeMailboxes) WasIngested(_ context.Context, id string) (bool, error) 
 }
 
 func (f *fakeMailboxes) MarkIngested(_ context.Context, id string) error {
+	if f.markErr != nil {
+		return f.markErr
+	}
 	f.ingested[id] = true
 	return nil
+}
+
+func (f *fakeMailboxes) ClaimBounce(_ context.Context, id string) (bool, error) {
+	if f.claims[id] {
+		return false, nil
+	}
+	f.claims[id] = true
+	return true, nil
 }
 
 func (f *fakeMailboxes) Deliver(_ context.Context, d store.Delivery) (store.Delivered, error) {
@@ -75,14 +89,16 @@ func (f *fakeMailboxes) Deliver(_ context.Context, d store.Delivery) (store.Deli
 }
 
 type fakeObjects struct {
-	objects map[string][]byte
-	json    map[string][]byte
-	deleted []string
-	getErr  error
+	objects  map[string][]byte
+	json     map[string][]byte
+	deleted  []string
+	unrouted map[string]bool
+	getErr   error
+	reader   io.Reader // overrides the object body when set
 }
 
 func newObjects() *fakeObjects {
-	return &fakeObjects{objects: map[string][]byte{"inbound/ses-1": []byte(rawMessage)}, json: map[string][]byte{}}
+	return &fakeObjects{objects: map[string][]byte{"inbound/ses1": []byte(rawMessage)}, json: map[string][]byte{}, unrouted: map[string]bool{}}
 }
 
 func (f *fakeObjects) Get(_ context.Context, key string) (io.ReadCloser, int64, error) {
@@ -93,7 +109,20 @@ func (f *fakeObjects) Get(_ context.Context, key string) (io.ReadCloser, int64, 
 	if !ok {
 		return nil, 0, errors.New("no such key")
 	}
+	if f.reader != nil {
+		return io.NopCloser(f.reader), int64(len(data)), nil
+	}
 	return io.NopCloser(bytes.NewReader(data)), int64(len(data)), nil
+}
+
+func (f *fakeObjects) MarkUnrouted(_ context.Context, key string) error {
+	f.unrouted[key] = true
+	return nil
+}
+
+func (f *fakeObjects) ClearUnrouted(_ context.Context, key string) error {
+	delete(f.unrouted, key)
+	return nil
 }
 
 func (f *fakeObjects) PutJSON(_ context.Context, key string, v any) error {
@@ -128,7 +157,7 @@ func newFixture() fixture {
 	f := fixture{mailboxes: newMailboxes(), objects: newObjects(), bouncer: &fakeBouncer{}}
 	f.processor = &Processor{
 		Mailboxes: f.mailboxes, Objects: f.objects, Bouncer: f.bouncer,
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Bucket: "b", Prefix: "inbound/",
 	}
 	return f
 }
@@ -139,8 +168,8 @@ func notification(recipients []string, spf, dmarc, spam, virus string) Notificat
 	n.Receipt.Recipients = recipients
 	n.Receipt.SPFVerdict.Status, n.Receipt.DMARCVerdict.Status = spf, dmarc
 	n.Receipt.SpamVerdict.Status, n.Receipt.VirusVerdict.Status = spam, virus
-	n.Receipt.Action.Type, n.Receipt.Action.ObjectKey = "S3", "inbound/ses-1"
-	n.Mail.MessageID = "ses-1"
+	n.Receipt.Action.Type, n.Receipt.Action.BucketName, n.Receipt.Action.ObjectKey = "S3", "b", "inbound/ses1"
+	n.Mail.MessageID = "ses1"
 	n.Mail.CommonHeaders.Subject = "Lunch?"
 	return n
 }
@@ -155,8 +184,8 @@ const sesJSON = `{"notificationType":"Received",
  "receipt":{"timestamp":"2026-12-13T03:00:00.000Z","recipients":["bob@company-a.com"],
   "spamVerdict":{"status":"PASS"},"virusVerdict":{"status":"PASS"},"spfVerdict":{"status":"PASS"},
   "dkimVerdict":{"status":"PASS"},"dmarcVerdict":{"status":"GRAY"},
-  "action":{"type":"S3","topicArn":"arn:aws:sns:ap-southeast-1:111122223333:t","bucketName":"b","objectKey":"inbound/ses-1"}},
- "mail":{"timestamp":"2026-12-13T03:00:00.000Z","source":"alice@example.com","messageId":"ses-1",
+  "action":{"type":"S3","topicArn":"arn:aws:sns:ap-southeast-1:111122223333:t","bucketName":"b","objectKey":"inbound/ses1"}},
+ "mail":{"timestamp":"2026-12-13T03:00:00.000Z","source":"alice@example.com","messageId":"ses1",
   "commonHeaders":{"from":["Alice <alice@example.com>"],"subject":"Lunch?"}}}`
 
 func TestParseNotification_RawAndSNSWrapped(t *testing.T) {
@@ -168,7 +197,7 @@ func TestParseNotification_RawAndSNSWrapped(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ParseNotification() error: %v", err)
 			}
-			if n.Mail.MessageID != "ses-1" || n.Receipt.Action.ObjectKey != "inbound/ses-1" {
+			if n.Mail.MessageID != "ses1" || n.Receipt.Action.ObjectKey != "inbound/ses1" {
 				t.Errorf("ids = %q, %q", n.Mail.MessageID, n.Receipt.Action.ObjectKey)
 			}
 			want := routing.Verdicts{SPF: "PASS", DKIM: "PASS", DMARC: "GRAY", Spam: "PASS", Virus: "PASS"}
@@ -184,11 +213,11 @@ func TestParseNotification_RawAndSNSWrapped(t *testing.T) {
 
 func TestParseNotification_RejectsUnusableNotifications(t *testing.T) {
 	tests := map[string]string{
-		"not JSON":             "{",
-		"not a receipt":        strings.Replace(sesJSON, `"Received"`, `"Bounce"`, 1),
-		"not an S3 action":     strings.Replace(sesJSON, `"type":"S3"`, `"type":"Lambda"`, 1),
-		"missing object key":   strings.Replace(sesJSON, `"objectKey":"inbound/ses-1"`, `"objectKey":""`, 1),
-		"message ID with hash": strings.Replace(sesJSON, `"messageId":"ses-1"`, `"messageId":"a#b"`, 1),
+		"not JSON":                        "{",
+		"not a receipt":                   strings.Replace(sesJSON, `"Received"`, `"Bounce"`, 1),
+		"not an S3 action":                strings.Replace(sesJSON, `"type":"S3"`, `"type":"Lambda"`, 1),
+		"missing object key":              strings.Replace(sesJSON, `"objectKey":"inbound/ses1"`, `"objectKey":""`, 1),
+		"message ID with path characters": strings.Replace(sesJSON, `"messageId":"ses1"`, `"messageId":"..%2Fx"`, 1),
 	}
 	for name, body := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -213,24 +242,34 @@ func TestProcess_DeliversParsedMessageToEachMailbox(t *testing.T) {
 		t.Fatalf("deliveries = %+v", f.mailboxes.deliveries)
 	}
 	d := f.mailboxes.deliveries[0]
-	if d.UserID != "u-bob" || d.Folder != routing.FolderInbox || d.SESMessageID != "ses-1" ||
-		d.BlobKey != "inbound/ses-1" || d.Size != int64(len(rawMessage)) || !d.InternalDate.Equal(receivedAt) {
+	if d.UserID != "u-bob" || d.Folder != routing.FolderInbox || d.SESMessageID != "ses1" ||
+		d.BlobKey != "inbound/ses1" || d.Size != int64(len(rawMessage)) || !d.InternalDate.Equal(receivedAt) {
 		t.Errorf("delivery = %+v", d)
 	}
 	if d.Message == nil || d.Message.Subject != "Lunch?" || d.Message.Snippet != "Are you free at noon?" {
 		t.Errorf("parsed message = %+v", d.Message)
 	}
-	if _, ok := f.objects.json["parsed/ses-1.json"]; !ok {
+	if _, ok := f.objects.json["parsed/ses1.json"]; !ok {
 		t.Error("parsed/ses-1.json was not written")
 	}
-	if !f.mailboxes.ingested["ses-1"] || len(f.objects.deleted) != 0 || len(f.bouncer.bounces) != 0 {
+	if !f.mailboxes.ingested["ses1"] || len(f.objects.deleted) != 0 || len(f.bouncer.bounces) != 0 {
 		t.Errorf("ingested=%v deleted=%v bounces=%v", f.mailboxes.ingested, f.objects.deleted, f.bouncer.bounces)
+	}
+}
+
+func TestProcess_SpamGoesToJunk(t *testing.T) {
+	f := newFixture()
+
+	err := f.processor.Process(context.Background(), notification([]string{"bob@company-a.com"}, "PASS", "PASS", "FAIL", "PASS"))
+
+	if err != nil || len(f.mailboxes.deliveries) != 1 || f.mailboxes.deliveries[0].Folder != routing.FolderJunk {
+		t.Errorf("err=%v deliveries=%+v; want one copy in Junk", err, f.mailboxes.deliveries)
 	}
 }
 
 func TestProcess_SkipsMessagesAlreadyIngested(t *testing.T) {
 	f := newFixture()
-	f.mailboxes.ingested["ses-1"] = true
+	f.mailboxes.ingested["ses1"] = true
 
 	if err := f.processor.Process(context.Background(), clean("bob@company-a.com")); err != nil {
 		t.Fatalf("Process() error: %v", err)
@@ -248,10 +287,10 @@ func TestProcess_VirusDeletesTheRawMessage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Process() error: %v", err)
 	}
-	if len(f.mailboxes.deliveries) != 0 || !reflect.DeepEqual(f.objects.deleted, []string{"inbound/ses-1"}) {
+	if len(f.mailboxes.deliveries) != 0 || !reflect.DeepEqual(f.objects.deleted, []string{"inbound/ses1"}) {
 		t.Errorf("deliveries=%v deleted=%v", f.mailboxes.deliveries, f.objects.deleted)
 	}
-	if !f.mailboxes.ingested["ses-1"] {
+	if !f.mailboxes.ingested["ses1"] {
 		t.Error("virus message not marked ingested")
 	}
 }
@@ -264,14 +303,14 @@ func TestProcess_UnknownRecipientIsBouncedAndRawDeleted(t *testing.T) {
 	}
 
 	want := []Bounce{{
-		SESMessageID: "ses-1", Sender: "MAILER-DAEMON@company-a.com",
+		SESMessageID: "ses1", Sender: "MAILER-DAEMON@company-a.com",
 		Recipients: []BouncedRecipient{{Email: "ghost@company-a.com", Reason: ReasonDoesNotExist}},
 	}}
 	if !reflect.DeepEqual(f.bouncer.bounces, want) {
 		t.Errorf("bounces = %+v, want %+v", f.bouncer.bounces, want)
 	}
-	if !reflect.DeepEqual(f.objects.deleted, []string{"inbound/ses-1"}) {
-		t.Errorf("deleted = %v; mail for nobody must not be kept", f.objects.deleted)
+	if len(f.objects.deleted) != 0 || !f.objects.unrouted["inbound/ses1"] {
+		t.Errorf("deleted=%v unrouted=%v; mail for nobody is tagged for expiry, not deleted", f.objects.deleted, f.objects.unrouted)
 	}
 }
 
@@ -303,7 +342,7 @@ func TestProcess_FullMailboxIsBouncedOthersStillDelivered(t *testing.T) {
 
 func TestProcess_UnreadableMessageIsStillDelivered(t *testing.T) {
 	f := newFixture()
-	f.objects.objects["inbound/ses-1"] = []byte("garbage without a header separator \x00")
+	f.objects.objects["inbound/ses1"] = []byte("garbage without a header separator \x00")
 
 	if err := f.processor.Process(context.Background(), clean("bob@company-a.com")); err != nil {
 		t.Fatalf("Process() error: %v", err)
@@ -331,8 +370,8 @@ func TestProcess_TransientErrorsAreReturnedAndNotMarked(t *testing.T) {
 
 			err := f.processor.Process(context.Background(), clean("bob@company-a.com"))
 
-			if err == nil || f.mailboxes.ingested["ses-1"] {
-				t.Errorf("err=%v ingested=%v; want an error and no marker so SQS retries", err, f.mailboxes.ingested["ses-1"])
+			if err == nil || f.mailboxes.ingested["ses1"] {
+				t.Errorf("err=%v ingested=%v; want an error and no marker so SQS retries", err, f.mailboxes.ingested["ses1"])
 			}
 		})
 	}
@@ -344,43 +383,163 @@ func TestProcess_BounceFailureDoesNotFailTheMessage(t *testing.T) {
 
 	err := f.processor.Process(context.Background(), clean("ghost@company-a.com"))
 
-	if err != nil || !f.mailboxes.ingested["ses-1"] {
-		t.Errorf("err=%v ingested=%v; a failed bounce is logged, not retried", err, f.mailboxes.ingested["ses-1"])
+	if err != nil || !f.mailboxes.ingested["ses1"] {
+		t.Errorf("err=%v ingested=%v; a failed bounce is logged, not retried", err, f.mailboxes.ingested["ses1"])
 	}
 }
 
-func TestProcess_MissingUserStateIsSkippedNotRetried(t *testing.T) {
+func TestProcess_MissingUserStateIsRetriedThenDeadLettered(t *testing.T) {
 	f := newFixture()
 	f.mailboxes.deliverErr["u-bob"] = store.ErrNoSuchUser
 
-	err := f.processor.Process(context.Background(), clean("bob@company-a.com", "carol@company-a.com"))
+	err := f.processor.Process(context.Background(), clean("bob@company-a.com"))
 
-	if err != nil || len(f.mailboxes.deliveries) != 1 {
-		t.Errorf("err=%v deliveries=%+v", err, f.mailboxes.deliveries)
+	if !errors.Is(err, store.ErrNoSuchUser) || f.mailboxes.ingested["ses1"] {
+		t.Errorf("err=%v ingested=%v; want the error so it reaches the DLQ and alarm", err, f.mailboxes.ingested["ses1"])
 	}
 }
 
+func TestProcess_RejectsObjectsOutsideTheMessage(t *testing.T) {
+	tests := map[string]func(*Notification){
+		"other message's key": func(n *Notification) { n.Receipt.Action.ObjectKey = "inbound/victim" },
+		"parsed output key":   func(n *Notification) { n.Receipt.Action.ObjectKey = "parsed/ses1.json" },
+		"other bucket":        func(n *Notification) { n.Receipt.Action.BucketName = "attacker" },
+	}
+	for name, forge := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture()
+			n := notification([]string{"bob@company-a.com"}, "PASS", "PASS", "PASS", "FAIL") // virus path deletes
+			forge(&n)
+
+			err := f.processor.Process(context.Background(), n)
+
+			if !errors.Is(err, ErrInvalidNotification) || len(f.objects.deleted) != 0 || len(f.mailboxes.deliveries) != 0 {
+				t.Errorf("err=%v deleted=%v deliveries=%d", err, f.objects.deleted, len(f.mailboxes.deliveries))
+			}
+		})
+	}
+}
+
+func TestProcess_StreamErrorIsRetriedNotTreatedAsUnreadable(t *testing.T) {
+	f := newFixture()
+	f.objects.reader = io.MultiReader(strings.NewReader("From: a@example.com\r\n"), errReader{errors.New("connection reset")})
+
+	err := f.processor.Process(context.Background(), clean("bob@company-a.com"))
+
+	if err == nil || len(f.mailboxes.deliveries) != 0 {
+		t.Errorf("err=%v deliveries=%+v; a dropped connection must be retried", err, f.mailboxes.deliveries)
+	}
+}
+
+func TestProcess_RetryAfterMarkFailureBouncesOnlyOnce(t *testing.T) {
+	f := newFixture()
+	f.mailboxes.markErr = errors.New("throttled")
+	n := clean("ghost@company-a.com")
+
+	if err := f.processor.Process(context.Background(), n); err == nil {
+		t.Fatal("first attempt should fail on MarkIngested")
+	}
+	f.mailboxes.markErr = nil
+	if err := f.processor.Process(context.Background(), n); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+
+	if len(f.bouncer.bounces) != 1 {
+		t.Errorf("bounces sent = %d, want 1", len(f.bouncer.bounces))
+	}
+}
+
+func TestProcess_BouncesPerDomainNamingTheAddressedRecipient(t *testing.T) {
+	f := newFixture()
+	f.mailboxes.domains["company-b.com"] = &routing.Domain{Name: "company-b.com", Status: routing.DomainActive, Type: routing.DomainPrimary}
+	f.mailboxes.addresses["sales@company-a.com"] = &routing.AddressEntry{Email: "sales@company-a.com", Type: routing.AddressAlias, Targets: []string{"bob@company-a.com"}}
+	f.mailboxes.deliverErr["u-bob"] = store.ErrQuotaExceeded
+
+	err := f.processor.Process(context.Background(), clean("sales@company-a.com", "ghost@company-b.com"))
+
+	if err != nil {
+		t.Fatalf("Process() error: %v", err)
+	}
+	want := []Bounce{
+		{SESMessageID: "ses1", Sender: "MAILER-DAEMON@company-b.com", Recipients: []BouncedRecipient{{Email: "ghost@company-b.com", Reason: ReasonDoesNotExist}}},
+		{SESMessageID: "ses1", Sender: "MAILER-DAEMON@company-a.com", Recipients: []BouncedRecipient{{Email: "sales@company-a.com", Reason: ReasonExceededQuota}}},
+	}
+	if !reflect.DeepEqual(f.bouncer.bounces, want) {
+		t.Errorf("bounces =\n %+v\nwant\n %+v", f.bouncer.bounces, want)
+	}
+}
+
+func TestProcess_DeliveryClearsAnEarlierUnroutedTag(t *testing.T) {
+	f := newFixture()
+	f.objects.unrouted["inbound/ses1"] = true
+
+	if err := f.processor.Process(context.Background(), clean("bob@company-a.com")); err != nil {
+		t.Fatalf("Process() error: %v", err)
+	}
+	if f.objects.unrouted["inbound/ses1"] {
+		t.Error("delivered message is still tagged for expiry")
+	}
+}
+
+type errReader struct{ err error }
+
+func (r errReader) Read([]byte) (int, error) { return 0, r.err }
+
 // --- SQS handler ---
 
-func TestHandler_ReportsOnlyFailedRecords(t *testing.T) {
+func TestHandler_ReportsOnlyFailedRecordsAndDropsInvalidOnes(t *testing.T) {
 	f := newFixture()
+	f.mailboxes.deliverErr["u-carol"] = errors.New("throttled")
 	h := Handler{Processor: f.processor, Log: f.processor.Log}
+	failing := strings.Replace(strings.Replace(sesJSON, `"bob@company-a.com"`, `"carol@company-a.com"`, 1), "ses1", "ses2", 2)
 	event := events.SQSEvent{Records: []events.SQSMessage{
 		{MessageId: "good", Body: sesJSON},
-		{MessageId: "bad", Body: "not json"},
+		{MessageId: "invalid", Body: "not json"},
+		{MessageId: "failing", Body: failing},
 	}}
+	f.objects.objects["inbound/ses2"] = []byte(rawMessage)
 
 	resp, err := h.Handle(context.Background(), event)
 
 	if err != nil {
 		t.Fatalf("Handle() error: %v", err)
 	}
-	want := []events.SQSBatchItemFailure{{ItemIdentifier: "bad"}}
+	want := []events.SQSBatchItemFailure{{ItemIdentifier: "failing"}}
 	if !reflect.DeepEqual(resp.BatchItemFailures, want) {
 		t.Errorf("BatchItemFailures = %+v, want %+v", resp.BatchItemFailures, want)
 	}
 	if len(f.mailboxes.deliveries) != 1 {
 		t.Errorf("good record not delivered: %+v", f.mailboxes.deliveries)
+	}
+}
+
+func TestHandler_NearTheDeadlineReturnsTheRestOfTheBatch(t *testing.T) {
+	f := newFixture()
+	h := Handler{Processor: f.processor}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	event := events.SQSEvent{Records: []events.SQSMessage{{MessageId: "a", Body: sesJSON}, {MessageId: "b", Body: sesJSON}}}
+
+	resp, _ := h.Handle(ctx, event)
+
+	if len(resp.BatchItemFailures) != 2 || len(f.mailboxes.deliveries) != 0 {
+		t.Errorf("failures=%+v deliveries=%d; want both records returned unprocessed", resp.BatchItemFailures, len(f.mailboxes.deliveries))
+	}
+}
+
+type panickingMailboxes struct{ *fakeMailboxes }
+
+func (panickingMailboxes) WasIngested(context.Context, string) (bool, error) { panic("boom") }
+
+func TestHandler_APanicFailsOnlyThatRecord(t *testing.T) {
+	f := newFixture()
+	f.processor.Mailboxes = panickingMailboxes{f.mailboxes}
+	h := Handler{Processor: f.processor, Log: f.processor.Log}
+
+	resp, err := h.Handle(context.Background(), events.SQSEvent{Records: []events.SQSMessage{{MessageId: "p", Body: sesJSON}}})
+
+	if err != nil || len(resp.BatchItemFailures) != 1 {
+		t.Errorf("err=%v failures=%+v", err, resp.BatchItemFailures)
 	}
 }
 

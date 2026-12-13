@@ -444,3 +444,17 @@ func TestIngestMarker(t *testing.T) {
 		t.Errorf("WasIngested after = %v, %v", after, err)
 	}
 }
+
+func TestClaimBounce_IsAtMostOnce(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+
+	first, err := s.ClaimBounce(ctx, "ses-7")
+	if err != nil || !first {
+		t.Fatalf("first ClaimBounce = %v, %v; want true", first, err)
+	}
+	second, err := s.ClaimBounce(ctx, "ses-7")
+	if err != nil || second {
+		t.Errorf("second ClaimBounce = %v, %v; want false", second, err)
+	}
+}
