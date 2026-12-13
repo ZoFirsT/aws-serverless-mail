@@ -52,11 +52,13 @@ describe('AuthStack user pool', () => {
     });
   });
 
-  it('offers TOTP but never SMS, and recovers accounts by email only', () => {
+  it('requires TOTP for everyone, never SMS, and recovers accounts by email only', () => {
     const template = synth();
 
     template.hasResourceProperties('AWS::Cognito::UserPool', {
-      MfaConfiguration: 'OPTIONAL',
+      // ON: Cognito itself makes every user set up TOTP at sign-in, so no
+      // account, admin or not, gets tokens with a password alone (#49).
+      MfaConfiguration: 'ON',
       EnabledMfas: ['SOFTWARE_TOKEN_MFA'],
       AccountRecoverySetting: { RecoveryMechanisms: [{ Name: 'verified_email', Priority: 1 }] },
       Policies: {
