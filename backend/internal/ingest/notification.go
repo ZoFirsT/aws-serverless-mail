@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
+	"regexp"
 	"time"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
@@ -15,6 +15,9 @@ import (
 
 // ErrInvalidNotification means the SQS body is not a usable SES S3-action receipt.
 var ErrInvalidNotification = errors.New("ingest: invalid SES notification")
+
+// SES message IDs are alphanumeric; anything else could escape the object key.
+var messageIDPattern = regexp.MustCompile(`^[A-Za-z0-9]{1,128}$`)
 
 type verdict struct {
 	Status string `json:"status"`
@@ -67,7 +70,7 @@ func ParseNotification(body string) (Notification, error) {
 		return Notification{}, fmt.Errorf("%w: type %q", ErrInvalidNotification, n.NotificationType)
 	case n.Receipt.Action.Type != "S3" || n.Receipt.Action.ObjectKey == "":
 		return Notification{}, fmt.Errorf("%w: not an S3 action with an object key", ErrInvalidNotification)
-	case n.Mail.MessageID == "" || strings.Contains(n.Mail.MessageID, "#"):
+	case !messageIDPattern.MatchString(n.Mail.MessageID):
 		return Notification{}, fmt.Errorf("%w: message ID %q", ErrInvalidNotification, n.Mail.MessageID)
 	}
 	return n, nil

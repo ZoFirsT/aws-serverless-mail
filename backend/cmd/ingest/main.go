@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -19,6 +20,9 @@ import (
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
 
+// rawPrefix is where the SES receipt rule writes raw messages.
+const rawPrefix = "inbound/"
+
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	handler, err := newHandler(context.Background(), log)
@@ -32,7 +36,7 @@ func main() {
 func newHandler(ctx context.Context, log *slog.Logger) (ingest.Handler, error) {
 	table, bucket := os.Getenv("TABLE_NAME"), os.Getenv("BUCKET_NAME")
 	if table == "" || bucket == "" {
-		return ingest.Handler{}, fmt.Errorf("TABLE_NAME and BUCKET_NAME must be set")
+		return ingest.Handler{}, errors.New("TABLE_NAME and BUCKET_NAME must be set")
 	}
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
@@ -43,6 +47,8 @@ func newHandler(ctx context.Context, log *slog.Logger) (ingest.Handler, error) {
 		Objects:   ingest.S3Objects{Client: s3.NewFromConfig(cfg), Bucket: bucket},
 		Bouncer:   ingest.SESBouncer{Client: ses.NewFromConfig(cfg)},
 		Log:       log,
+		Bucket:    bucket,
+		Prefix:    rawPrefix,
 	}
 	return ingest.Handler{Processor: processor, Log: log}, nil
 }

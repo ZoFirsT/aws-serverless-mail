@@ -195,6 +195,26 @@ func (s *Store) MarkIngested(ctx context.Context, sesMessageID string) error {
 	return nil
 }
 
+// ClaimBounce records that the bounce for an SES message is being sent. It
+// returns false if it was claimed before, so a retried message never bounces
+// twice; a bounce that fails after the claim is not retried (no backscatter).
+func (s *Store) ClaimBounce(ctx context.Context, sesMessageID string) (bool, error) {
+	_, err := s.db.PutItem(ctx, &dynamodb.PutItemInput{
+		TableName:           aws.String(s.table),
+		Item:                map[string]types.AttributeValue{"PK": str("BNC#" + sesMessageID), "SK": str("#"), "expiresAt": num(s.expiresAt())},
+		ConditionExpression: aws.String("attribute_not_exists(PK)"),
+	})
+	var failed *types.ConditionalCheckFailedException
+	switch {
+	case errors.As(err, &failed):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("store: claim bounce %s: %w", sesMessageID, err)
+	default:
+		return true, nil
+	}
+}
+
 func (s *Store) get(ctx context.Context, pk, sk string, out any) (bool, error) {
 	res, err := s.db.GetItem(ctx, &dynamodb.GetItemInput{
 		TableName: aws.String(s.table), Key: itemKey(pk, sk), ConsistentRead: aws.Bool(true),

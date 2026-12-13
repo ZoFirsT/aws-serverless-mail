@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/mail"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
@@ -20,7 +21,10 @@ const (
 	ReasonExceededQuota = "ExceededQuota"
 )
 
-const unreadableSubject = "(unreadable message)"
+const (
+	unreadableSubject = "(unreadable message)"
+	maxSubjectBytes   = 1024
+)
 
 // Mailboxes is the part of the store ingest needs.
 type Mailboxes interface {
@@ -28,13 +32,18 @@ type Mailboxes interface {
 	WasIngested(ctx context.Context, sesMessageID string) (bool, error)
 	MarkIngested(ctx context.Context, sesMessageID string) error
 	Deliver(ctx context.Context, d store.Delivery) (store.Delivered, error)
+	ClaimBounce(ctx context.Context, sesMessageID string) (bool, error)
 }
 
-// Objects reads and writes the S3 mail store.
+// Objects reads and writes the S3 mail store. Unrouted objects (mail for no
+// mailbox here) are tagged so the bucket lifecycle expires them; they are not
+// deleted, because a retry might still deliver them.
 type Objects interface {
 	Get(ctx context.Context, key string) (io.ReadCloser, int64, error)
 	PutJSON(ctx context.Context, key string, v any) error
 	Delete(ctx context.Context, key string) error
+	MarkUnrouted(ctx context.Context, key string) error
+	ClearUnrouted(ctx context.Context, key string) error
 }
 
 // Bouncer sends a bounce (DSN) for recipients of a received message.
@@ -56,36 +65,56 @@ type BouncedRecipient struct {
 }
 
 // Processor handles one notification at a time. It is safe to run again for
-// the same message: delivery is idempotent per mailbox.
+// the same message: delivery is idempotent per mailbox and a bounce is claimed
+// once. Bucket and Prefix pin which objects a notification may refer to.
 type Processor struct {
 	Mailboxes Mailboxes
 	Objects   Objects
 	Bouncer   Bouncer
 	Log       *slog.Logger
+	Bucket    string
+	Prefix    string
 }
 
 // Process routes, stores and bounces one received message. Errors that may be
 // transient are returned so SQS retries; the message is marked ingested only
 // when everything it needs is done.
 func (p *Processor) Process(ctx context.Context, n Notification) error {
+	if err := p.checkObject(n); err != nil {
+		return err
+	}
 	id, key := n.Mail.MessageID, n.Receipt.Action.ObjectKey
 	log := p.Log.With("sesMessageId", id)
-	if done, err := p.Mailboxes.WasIngested(ctx, id); err != nil || done {
+	done, err := p.Mailboxes.WasIngested(ctx, id)
+	if err != nil {
 		return err
+	}
+	if done {
+		return nil
 	}
 	decision, err := routing.Resolve(ctx, p.Mailboxes, n.Receipt.Recipients, n.Verdicts())
 	if err != nil {
 		return err
 	}
 	if decision.Drop {
+		// The virus verdict is fixed for this message, so deleting is retry-safe.
 		log.Warn("virus detected; message dropped")
-		return p.discardAndMark(ctx, id, key)
+		if err := p.Objects.Delete(ctx, key); err != nil {
+			return fmt.Errorf("ingest: delete infected message: %w", err)
+		}
+		return p.Mailboxes.MarkIngested(ctx, id)
 	}
 
 	bounces := recipients(decision.Bounce, ReasonDoesNotExist)
 	if len(decision.Deliver) == 0 {
-		p.bounce(ctx, n, bounces, log)
-		return p.discardAndMark(ctx, id, key) // keep no copy of mail for nobody here
+		if err := p.Objects.MarkUnrouted(ctx, key); err != nil {
+			return fmt.Errorf("ingest: tag unrouted message: %w", err)
+		}
+		p.bounce(ctx, id, bounces, log)
+		return p.Mailboxes.MarkIngested(ctx, id)
+	}
+	if err := p.Objects.ClearUnrouted(ctx, key); err != nil {
+		return fmt.Errorf("ingest: untag message: %w", err)
 	}
 	overQuota, err := p.deliver(ctx, n, decision.Deliver, log)
 	if err != nil {
@@ -94,12 +123,22 @@ func (p *Processor) Process(ctx context.Context, n Notification) error {
 	if n.Verdicts().ShouldBounce() {
 		bounces = append(bounces, recipients(overQuota, ReasonExceededQuota)...)
 	}
-	p.bounce(ctx, n, bounces, log)
+	p.bounce(ctx, id, bounces, log)
 	return p.Mailboxes.MarkIngested(ctx, id)
 }
 
+// checkObject rejects a notification that points anywhere but this message's
+// own raw object, so a forged queue message cannot read or tag other mail.
+func (p *Processor) checkObject(n Notification) error {
+	action := n.Receipt.Action
+	if action.BucketName != p.Bucket || action.ObjectKey != p.Prefix+n.Mail.MessageID {
+		return fmt.Errorf("%w: object is not %s%s in the mail store", ErrInvalidNotification, p.Prefix, n.Mail.MessageID)
+	}
+	return nil
+}
+
 // deliver parses the message once, saves the parsed form and stores a copy
-// per target. It returns the addresses whose mailbox is full.
+// per target. It returns the envelope recipients whose mailbox is full.
 func (p *Processor) deliver(ctx context.Context, n Notification, targets []routing.Target, log *slog.Logger) ([]string, error) {
 	id, key := n.Mail.MessageID, n.Receipt.Action.ObjectKey
 	msg, size, err := p.parse(ctx, n, log)
@@ -117,11 +156,10 @@ func (p *Processor) deliver(ctx context.Context, n Notification, targets []routi
 		})
 		switch {
 		case errors.Is(err, store.ErrQuotaExceeded):
-			overQuota = append(overQuota, t.Email)
-		case errors.Is(err, store.ErrNoSuchUser):
-			log.Error("address points to a user without state; skipped", "userId", t.UserID)
+			overQuota = append(overQuota, t.Recipient)
 		case err != nil:
-			return nil, fmt.Errorf("ingest: deliver to %s: %w", t.UserID, err)
+			// Includes ErrNoSuchUser: retried, then dead-lettered and alarmed.
+			return nil, fmt.Errorf("ingest: deliver to user %s: %w", t.UserID, err)
 		case res.Duplicate:
 			log.Info("already delivered", "userId", t.UserID)
 		}
@@ -129,17 +167,21 @@ func (p *Processor) deliver(ctx context.Context, n Notification, targets []routi
 	return overQuota, nil
 }
 
-// parse reads and parses the raw message. A message that cannot be parsed is
-// still delivered, with the subject and sender SES reported.
+// parse reads and parses the raw message. A failed read is returned for a
+// retry; a message the parser rejects is still delivered as a placeholder.
 func (p *Processor) parse(ctx context.Context, n Notification, log *slog.Logger) (*mailparse.Message, int64, error) {
 	body, size, err := p.Objects.Get(ctx, n.Receipt.Action.ObjectKey)
 	if err != nil {
 		return nil, 0, fmt.Errorf("ingest: read raw message: %w", err)
 	}
 	defer func() { _ = body.Close() }()
-	msg, err := mailparse.Parse(body)
+	tracked := &trackingReader{r: body}
+	msg, err := mailparse.Parse(tracked)
+	if tracked.err != nil {
+		return nil, 0, fmt.Errorf("ingest: read raw message: %w", tracked.err)
+	}
 	if err != nil {
-		log.Warn("message could not be parsed; delivering a placeholder", "error", err)
+		log.Warn("message could not be parsed; delivering a placeholder")
 		return fallbackMessage(n, err), size, nil
 	}
 	if len(msg.Warnings) > 0 {
@@ -148,24 +190,35 @@ func (p *Processor) parse(ctx context.Context, n Notification, log *slog.Logger)
 	return msg, size, nil
 }
 
-// bounce is best effort: SES only bounces messages received in the last day,
-// and a failure must not undo the deliveries.
-func (p *Processor) bounce(ctx context.Context, n Notification, list []BouncedRecipient, log *slog.Logger) {
+// bounce sends at most one bounce per message, one SendBounce per recipient
+// domain with that domain's MAILER-DAEMON. It is best effort: SES only bounces
+// mail received in the last day, and a failure must not undo the deliveries.
+func (p *Processor) bounce(ctx context.Context, id string, list []BouncedRecipient, log *slog.Logger) {
 	if len(list) == 0 {
 		return
 	}
-	_, domain, _ := strings.Cut(list[0].Email, "@")
-	b := Bounce{SESMessageID: n.Mail.MessageID, Sender: "MAILER-DAEMON@" + domain, Recipients: list}
-	if err := p.Bouncer.Bounce(ctx, b); err != nil {
-		log.Warn("bounce failed", "error", err, "recipients", len(list))
+	claimed, err := p.Mailboxes.ClaimBounce(ctx, id)
+	if err != nil || !claimed {
+		if err != nil {
+			log.Warn("bounce skipped: claim failed", "error", err)
+		}
+		return
 	}
-}
-
-func (p *Processor) discardAndMark(ctx context.Context, id, key string) error {
-	if err := p.Objects.Delete(ctx, key); err != nil {
-		return fmt.Errorf("ingest: delete raw message: %w", err)
+	var domains []string
+	byDomain := map[string][]BouncedRecipient{}
+	for _, r := range list {
+		_, domain, _ := strings.Cut(r.Email, "@")
+		if _, seen := byDomain[domain]; !seen {
+			domains = append(domains, domain)
+		}
+		byDomain[domain] = append(byDomain[domain], r)
 	}
-	return p.Mailboxes.MarkIngested(ctx, id)
+	for _, domain := range domains {
+		b := Bounce{SESMessageID: id, Sender: "MAILER-DAEMON@" + domain, Recipients: byDomain[domain]}
+		if err := p.Bouncer.Bounce(ctx, b); err != nil {
+			log.Warn("bounce failed", "domain", domain, "recipients", len(b.Recipients), "error", err)
+		}
+	}
 }
 
 func recipients(emails []string, reason string) []BouncedRecipient {
@@ -179,18 +232,47 @@ func recipients(emails []string, reason string) []BouncedRecipient {
 // fallbackMessage stands in for a message the parser rejected; the raw
 // message stays on S3 for download.
 func fallbackMessage(n Notification, cause error) *mailparse.Message {
+	warning := "message could not be parsed"
+	if errors.Is(cause, mailparse.ErrTooComplex) {
+		warning = "message is too complex to parse safely"
+	}
 	msg := &mailparse.Message{
-		Subject:  n.Mail.CommonHeaders.Subject,
+		Subject:  truncate(strings.TrimSpace(n.Mail.CommonHeaders.Subject), maxSubjectBytes),
 		Snippet:  "This message could not be displayed. Download the original to read it.",
-		Warnings: []string{cause.Error()},
+		Warnings: []string{warning},
 	}
 	if msg.Subject == "" {
 		msg.Subject = unreadableSubject
 	}
 	if len(n.Mail.CommonHeaders.From) > 0 {
 		if a, err := mail.ParseAddress(n.Mail.CommonHeaders.From[0]); err == nil {
-			msg.From = []mailparse.Address{{Name: a.Name, Email: a.Address}}
+			msg.From = []mailparse.Address{{Name: truncate(a.Name, maxSubjectBytes), Email: truncate(a.Address, maxSubjectBytes)}}
 		}
 	}
 	return msg
+}
+
+// trackingReader remembers the first read error from S3, so a dropped
+// connection is retried instead of being mistaken for a malformed message.
+type trackingReader struct {
+	r   io.Reader
+	err error
+}
+
+func (t *trackingReader) Read(p []byte) (int, error) {
+	n, err := t.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) && t.err == nil {
+		t.err = err
+	}
+	return n, err
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }

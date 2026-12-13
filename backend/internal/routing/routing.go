@@ -91,10 +91,10 @@ type Verdicts struct {
 	Virus string
 }
 
-// ShouldBounce allows a bounce only when the sender is likely genuine, so the
-// system never sends backscatter to forged senders (ADR-008).
+// ShouldBounce allows a bounce only when the sender is likely genuine and the
+// message is not spam, so the system never sends backscatter (ADR-008).
 func (v Verdicts) ShouldBounce() bool {
-	return v.SPF == VerdictPass && v.DMARC != VerdictFail
+	return v.SPF == VerdictPass && v.DMARC != VerdictFail && v.Spam != VerdictFail
 }
 
 func (v Verdicts) folder() Folder {
@@ -104,11 +104,14 @@ func (v Verdicts) folder() Folder {
 	return FolderInbox
 }
 
-// Target is one mailbox that receives a copy.
+// Target is one mailbox that receives a copy. Recipient is the envelope
+// address that led to it; bounces name it rather than the mailbox, so an
+// alias does not reveal where it points.
 type Target struct {
-	UserID string
-	Email  string
-	Folder Folder
+	UserID    string
+	Email     string
+	Folder    Folder
+	Recipient string
 }
 
 // Decision is the routing result for one message.
@@ -138,7 +141,8 @@ func Resolve(ctx context.Context, dir Directory, recipients []string, verdicts V
 	for _, rcpt := range normalizeRecipients(recipients) {
 		targets, result, err := r.resolveRecipient(rcpt)
 		if err != nil {
-			return Decision{}, fmt.Errorf("routing: resolve %s: %w", rcpt, err)
+			// No address in the error: it ends up in logs.
+			return Decision{}, fmt.Errorf("routing: resolve recipient: %w", err)
 		}
 		if result == outcomeUnknown && verdicts.ShouldBounce() {
 			decision.Bounce = append(decision.Bounce, rcpt)
@@ -146,6 +150,7 @@ func Resolve(ctx context.Context, dir Directory, recipients []string, verdicts V
 		for _, t := range targets {
 			if !delivered[t.UserID] {
 				delivered[t.UserID] = true
+				t.Recipient = rcpt
 				decision.Deliver = append(decision.Deliver, t)
 			}
 		}
