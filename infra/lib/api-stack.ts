@@ -1,4 +1,5 @@
 import { CfnOutput, Duration, Stack, type StackProps } from 'aws-cdk-lib';
+import { AccessLogFormat } from 'aws-cdk-lib/aws-apigateway';
 import * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpUserPoolAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
@@ -8,6 +9,7 @@ import type * as cognito from 'aws-cdk-lib/aws-cognito';
 import type * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import type * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as logs from 'aws-cdk-lib/aws-logs';
 import type * as s3 from 'aws-cdk-lib/aws-s3';
 import type * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
@@ -18,6 +20,22 @@ const API_TIMEOUT = Duration.seconds(10);
 const API_MEMORY_MB = 256;
 /** The account's Lambda concurrency quota is 10 until raised (#3). */
 const THROTTLE = { rateLimit: 10, burstLimit: 20 };
+const ACCESS_LOG_RETENTION = logs.RetentionDays.THREE_MONTHS;
+/**
+ * One JSON line per request, rejected ones included. IDs and status only:
+ * no emails (ADR-013), no headers, paths or query strings.
+ */
+const ACCESS_LOG_FORMAT = {
+  requestId: '$context.requestId',
+  time: '$context.requestTimeEpoch',
+  ip: '$context.identity.sourceIp',
+  route: '$context.routeKey',
+  status: '$context.status',
+  sub: '$context.authorizer.claims.sub',
+  authError: '$context.authorizer.error',
+  integrationError: '$context.integrationErrorMessage',
+  ms: '$context.responseLatency',
+};
 const ALARM_PERIOD = Duration.minutes(5);
 /** A few 503s from a throttled table are normal; a burst is not. */
 const SERVER_ERROR_THRESHOLD = 5;
@@ -84,11 +102,19 @@ export class ApiStack extends Stack {
         userPoolClients: [userPoolClient],
       }),
     });
+    const accessLogs = new logs.LogGroup(this, 'AccessLogs', {
+      logGroupName: `/aws/vendedlogs/${HTTP_API_NAME}-access`,
+      retention: ACCESS_LOG_RETENTION,
+    });
     new apigw.HttpStage(this, 'DefaultStage', {
       httpApi: api,
       stageName: '$default',
       autoDeploy: true,
       throttle: THROTTLE,
+      accessLogSettings: {
+        destination: new apigw.LogGroupLogDestination(accessLogs),
+        format: AccessLogFormat.custom(JSON.stringify(ACCESS_LOG_FORMAT)),
+      },
     });
     api.addRoutes({
       path: '/api/{proxy+}',
@@ -102,7 +128,7 @@ export class ApiStack extends Stack {
     const alarm = api
       .metricServerError({ period: ALARM_PERIOD, statistic: 'Sum' })
       .createAlarm(this, 'ServerErrorAlarm', {
-        alarmName: `${API_FUNCTION_NAME}-5xx`,
+        alarmName: `${HTTP_API_NAME}-5xx`,
         alarmDescription: 'The webmail API returned many 5xx responses. Check the aws-serverless-mail-api logs.',
         threshold: SERVER_ERROR_THRESHOLD,
         evaluationPeriods: 1,

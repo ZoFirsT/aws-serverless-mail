@@ -75,8 +75,14 @@ describe('ApiStack HTTP API', () => {
     template.hasResourceProperties('AWS::ApiGatewayV2::Authorizer', {
       AuthorizerType: 'JWT',
       IdentitySource: ['$request.header.Authorization'],
-      JwtConfiguration: { Audience: [Match.anyValue()], Issuer: Match.anyValue() },
+      JwtConfiguration: {
+        Audience: [{ 'Fn::ImportValue': Match.stringLikeRegexp('^Support:.*PoolClient') }],
+        Issuer: { 'Fn::Join': Match.anyValue() },
+      },
     });
+    const issuer = JSON.stringify(template.findResources('AWS::ApiGatewayV2::Authorizer'));
+    expect(issuer).toMatch(/cognito-idp\.ap-southeast-1\.amazonaws\.com\//);
+    expect(issuer).toMatch(/Support:ExportsOutputRefPool/);
     template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
       RouteKey: 'GET /api/{proxy+}',
       AuthorizationType: 'JWT',
@@ -98,13 +104,36 @@ describe('ApiStack HTTP API', () => {
     }
   });
 
-  it('throttles the default stage', () => {
+  it('has one stage, $default, throttled to fit the Lambda quota', () => {
     const template = synth();
 
+    template.resourceCountIs('AWS::ApiGatewayV2::Stage', 1);
     template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
       StageName: '$default',
       AutoDeploy: true,
-      DefaultRouteSettings: { ThrottlingRateLimit: Match.anyValue(), ThrottlingBurstLimit: Match.anyValue() },
+      DefaultRouteSettings: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 20 },
+    });
+  });
+
+  it('logs every request, including rejected ones, without emails, tokens or query strings', () => {
+    const template = synth();
+
+    template.hasResourceProperties('AWS::Logs::LogGroup', {
+      LogGroupName: '/aws/vendedlogs/aws-serverless-mail-api-access',
+      RetentionInDays: 90,
+    });
+    const stage = Object.values(template.findResources('AWS::ApiGatewayV2::Stage'))[0];
+    const format = JSON.parse(stage?.Properties.AccessLogSettings.Format as string) as Record<string, string>;
+    expect(Object.values(format)).toEqual(
+      expect.arrayContaining(['$context.requestId', '$context.status', '$context.authorizer.claims.sub', '$context.authorizer.error']),
+    );
+    expect(JSON.stringify(format)).not.toMatch(/email|header|querystring|path/i);
+  });
+
+  it('keeps 14 days of function logs', () => {
+    synth().hasResourceProperties('AWS::Logs::LogGroup', {
+      LogGroupName: '/aws/lambda/aws-serverless-mail-api',
+      RetentionInDays: 14,
     });
   });
 
@@ -112,6 +141,7 @@ describe('ApiStack HTTP API', () => {
     const template = synth();
 
     template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'aws-serverless-mail-api-5xx',
       MetricName: '5xx',
       Namespace: 'AWS/ApiGateway',
       AlarmActions: Match.anyValue(),
