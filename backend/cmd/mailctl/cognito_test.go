@@ -19,6 +19,8 @@ type fakeCognito struct {
 	createErr error
 	created   []*cip.AdminCreateUserInput
 	subs      map[string]string // username -> sub of users that already exist
+	domains   map[string]string // username -> custom:domain of those users
+	noSub     bool              // the created user comes back without a sub
 }
 
 func (f *fakeCognito) ListUserPools(_ context.Context, in *cip.ListUserPoolsInput, _ ...func(*cip.Options)) (*cip.ListUserPoolsOutput, error) {
@@ -48,10 +50,11 @@ func (f *fakeCognito) AdminCreateUser(_ context.Context, in *cip.AdminCreateUser
 	if _, ok := f.subs[aws.ToString(in.Username)]; ok {
 		return nil, &types.UsernameExistsException{Message: aws.String("exists")}
 	}
-	return &cip.AdminCreateUserOutput{User: &types.UserType{Attributes: []types.AttributeType{
-		{Name: aws.String("email"), Value: in.Username},
-		{Name: aws.String("sub"), Value: aws.String("new-sub")},
-	}}}, nil
+	attrs := []types.AttributeType{{Name: aws.String("email"), Value: in.Username}}
+	if !f.noSub {
+		attrs = append(attrs, types.AttributeType{Name: aws.String("sub"), Value: aws.String("new-sub")})
+	}
+	return &cip.AdminCreateUserOutput{User: &types.UserType{Attributes: attrs}}, nil
 }
 
 func (f *fakeCognito) AdminGetUser(_ context.Context, in *cip.AdminGetUserInput, _ ...func(*cip.Options)) (*cip.AdminGetUserOutput, error) {
@@ -59,7 +62,11 @@ func (f *fakeCognito) AdminGetUser(_ context.Context, in *cip.AdminGetUserInput,
 	if !ok {
 		return nil, &types.UserNotFoundException{Message: aws.String("no user")}
 	}
-	return &cip.AdminGetUserOutput{UserAttributes: []types.AttributeType{{Name: aws.String("sub"), Value: aws.String(sub)}}}, nil
+	attrs := []types.AttributeType{{Name: aws.String("sub"), Value: aws.String(sub)}}
+	if domain := f.domains[aws.ToString(in.Username)]; domain != "" {
+		attrs = append(attrs, types.AttributeType{Name: aws.String("custom:domain"), Value: aws.String(domain)})
+	}
+	return &cip.AdminGetUserOutput{UserAttributes: attrs}, nil
 }
 
 func pool(name, id string) types.UserPoolDescriptionType {
@@ -100,7 +107,10 @@ func TestCreateLogin_FindsThePoolByNameAndCreatesTheUser(t *testing.T) {
 }
 
 func TestCreateLogin_LinksAnExistingUser(t *testing.T) {
-	fake := &fakeCognito{subs: map[string]string{"alice@example.com": "old-sub"}}
+	fake := &fakeCognito{
+		subs:    map[string]string{"alice@example.com": "old-sub"},
+		domains: map[string]string{"alice@example.com": "example.com"},
+	}
 	logins := &cognitoLogins{client: fake, poolName: defaultUserPool, poolID: "p1"}
 
 	got, err := logins.CreateLogin(context.Background(), "alice@example.com", "example.com")
@@ -134,6 +144,34 @@ func TestCreateLogin_Errors(t *testing.T) {
 				t.Errorf("CreateLogin error = %v, want one containing %q", err, tt.wantMsg)
 			}
 		})
+	}
+}
+
+func TestCreateLogin_RejectsAnExistingUserOfAnotherDomain(t *testing.T) {
+	for name, domain := range map[string]string{"another domain": "other.com", "no domain": ""} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeCognito{
+				subs:    map[string]string{"alice@example.com": "old-sub"},
+				domains: map[string]string{"alice@example.com": domain},
+			}
+			logins := &cognitoLogins{client: fake, poolName: defaultUserPool, poolID: "p1"}
+
+			got, err := logins.CreateLogin(context.Background(), "alice@example.com", "example.com")
+
+			if err == nil || !strings.Contains(err.Error(), "custom:domain") || got != (login{}) {
+				t.Errorf("CreateLogin = %+v, %v; want a custom:domain error and no login", got, err)
+			}
+		})
+	}
+}
+
+func TestCreateLogin_ReturnsNoLoginWithoutASub(t *testing.T) {
+	logins := &cognitoLogins{client: &fakeCognito{noSub: true}, poolName: defaultUserPool, poolID: "p1"}
+
+	got, err := logins.CreateLogin(context.Background(), "alice@example.com", "example.com")
+
+	if err == nil || got != (login{}) {
+		t.Errorf("CreateLogin = %+v, %v; want an error and no login", got, err)
 	}
 }
 

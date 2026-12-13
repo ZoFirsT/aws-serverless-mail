@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -14,11 +15,30 @@ import (
 )
 
 type fakeStore struct {
-	domains    []routing.Domain
-	users      []store.NewUser
-	addresses  []routing.AddressEntry
-	principals []auth.Principal
-	existing   map[string]*auth.Principal // sub -> principal already stored
+	domains   []routing.Domain
+	users     []store.NewUser
+	addresses []routing.AddressEntry
+	links     []auth.Link
+	existing  map[string]*auth.Principal // sub -> principal already stored
+	linkErr   error
+}
+
+func (f *fakeStore) GetDomain(_ context.Context, name string) (*routing.Domain, error) {
+	for _, d := range f.domains {
+		if d.Name == name {
+			return &d, nil
+		}
+	}
+	return nil, nil
+}
+
+// withDomains returns a store that already has these domains.
+func withDomains(names ...string) *fakeStore {
+	f := &fakeStore{}
+	for _, name := range names {
+		f.domains = append(f.domains, routing.Domain{Name: name, Status: routing.DomainActive, Type: routing.DomainPrimary})
+	}
+	return f
 }
 
 func (f *fakeStore) PutDomain(_ context.Context, d routing.Domain) error {
@@ -49,8 +69,27 @@ func (f *fakeStore) GetPrincipal(_ context.Context, sub string) (*auth.Principal
 	return f.existing[sub], nil
 }
 
-func (f *fakeStore) PutPrincipal(_ context.Context, p auth.Principal) error {
-	f.principals = append(f.principals, p)
+// LinkPrincipal mirrors the store: it never changes a status, and an empty
+// role keeps the stored one.
+func (f *fakeStore) LinkPrincipal(_ context.Context, l auth.Link) error {
+	f.links = append(f.links, l)
+	if f.linkErr != nil {
+		return f.linkErr
+	}
+	p := auth.Principal{Sub: l.Sub, UserID: l.UserID, Email: l.Email, Domain: l.Domain, Role: l.Role, Status: auth.StatusActive}
+	if old := f.existing[l.Sub]; old != nil {
+		p.Status = old.Status
+		if p.Role == "" {
+			p.Role = old.Role
+		}
+	}
+	if p.Role == "" {
+		p.Role = auth.RoleUser
+	}
+	if f.existing == nil {
+		f.existing = map[string]*auth.Principal{}
+	}
+	f.existing[l.Sub] = &p
 	return nil
 }
 
@@ -91,7 +130,7 @@ func TestRun_DomainAdd(t *testing.T) {
 }
 
 func TestRun_UserAddConvertsQuotaAndCreatesTheSignIn(t *testing.T) {
-	s, l := &fakeStore{}, newLogins()
+	s, l := withDomains("example.com"), newLogins()
 
 	out, err := runWith(t, s, l, "user", "add", "--quota-mb", "5", "Hello@Example.com")
 
@@ -101,69 +140,131 @@ func TestRun_UserAddConvertsQuotaAndCreatesTheSignIn(t *testing.T) {
 	if !reflect.DeepEqual(l.calls, [][2]string{{"hello@example.com", "example.com"}}) {
 		t.Errorf("CreateLogin calls = %v", l.calls)
 	}
-	want := []auth.Principal{{Sub: "sub-1", UserID: "u1", Email: "hello@example.com", Domain: "example.com", Role: auth.RoleUser, Status: auth.StatusActive}}
-	if !reflect.DeepEqual(s.principals, want) {
-		t.Errorf("principals = %+v, want %+v", s.principals, want)
+	want := []auth.Link{{Sub: "sub-1", UserID: "u1", Email: "hello@example.com", Domain: "example.com", Role: auth.RoleUser}}
+	if !reflect.DeepEqual(s.links, want) {
+		t.Errorf("links = %+v, want %+v", s.links, want)
 	}
-	if !strings.Contains(out, "invitation") {
-		t.Errorf("output does not mention the invitation: %q", out)
+	if !strings.Contains(out, "ACTIVE as USER") || !strings.Contains(out, "invitation") {
+		t.Errorf("output = %q", out)
 	}
 }
 
 func TestRun_UserAddWithRole(t *testing.T) {
-	s := &fakeStore{}
+	s := withDomains("example.com")
 
 	if _, err := runWith(t, s, newLogins(), "user", "add", "--role", "domain-admin", "admin@example.com"); err != nil {
 		t.Fatalf("user add: %v", err)
 	}
 
-	if len(s.principals) != 1 || s.principals[0].Role != auth.RoleDomainAdmin {
-		t.Errorf("principals = %+v, want one DOMAIN_ADMIN", s.principals)
+	if len(s.links) != 1 || s.links[0].Role != auth.RoleDomainAdmin {
+		t.Errorf("links = %+v, want one DOMAIN_ADMIN", s.links)
+	}
+}
+
+func TestRun_UserAddAndInviteNeedAKnownDomain(t *testing.T) {
+	mailbox := []routing.AddressEntry{{Email: "hello@nowhere.com", Type: routing.AddressUser, UserID: "u7"}}
+	for _, args := range [][]string{
+		{"user", "add", "hello@nowhere.com"},
+		{"user", "invite", "hello@nowhere.com"},
+	} {
+		s, l := withDomains("example.com"), newLogins()
+		s.addresses = mailbox
+
+		_, err := runWith(t, s, l, args...)
+
+		if err == nil || !strings.Contains(err.Error(), "mailctl domain add nowhere.com") {
+			t.Errorf("run(%q) error = %v, want a domain hint", args, err)
+		}
+		if len(s.users) != 0 || len(l.calls) != 0 {
+			t.Errorf("run(%q) created users=%d Cognito calls=%d; want none", args, len(s.users), len(l.calls))
+		}
 	}
 }
 
 func TestRun_UserAddSaysHowToRetryWhenCognitoFails(t *testing.T) {
-	s := &fakeStore{}
-	l := &fakeLogins{err: errors.New("user pool not found")}
-
-	out, err := runWith(t, s, l, "user", "add", "hello@example.com")
-
-	if err == nil || !strings.Contains(err.Error(), "mailctl user invite hello@example.com") {
-		t.Errorf("error = %v, want a retry hint", err)
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "default role", args: []string{"user", "add", "hello@example.com"}, want: "`mailctl user invite hello@example.com`"},
+		{name: "admin role", args: []string{"user", "add", "--role", "super_admin", "hello@example.com"}, want: "`mailctl user invite --role SUPER_ADMIN hello@example.com`"},
 	}
-	if !strings.Contains(out, "created") || len(s.principals) != 0 {
-		t.Errorf("out=%q principals=%+v; want the mailbox reported and no principal", out, s.principals)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := withDomains("example.com")
+
+			out, err := runWith(t, s, &fakeLogins{err: errors.New("user pool not found")}, tt.args...)
+
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error = %v, want the retry hint %s", err, tt.want)
+			}
+			if !strings.Contains(out, "created") || len(s.links) != 0 {
+				t.Errorf("out=%q links=%+v; want the mailbox reported and no principal", out, s.links)
+			}
+		})
+	}
+}
+
+func TestRun_ConflictSaysHowToRecoverInsteadOfRetrying(t *testing.T) {
+	for _, args := range [][]string{
+		{"user", "add", "hello@example.com"},
+		{"user", "invite", "hello@example.com"},
+	} {
+		s := withDomains("example.com")
+		s.linkErr = fmt.Errorf("%w: mailbox u1 is linked to another Cognito user", store.ErrPrincipalConflict)
+		if args[1] == "invite" {
+			s.addresses = []routing.AddressEntry{{Email: "hello@example.com", Type: routing.AddressUser, UserID: "u1"}}
+		}
+
+		_, err := runWith(t, s, newLogins(), args...)
+
+		if !errors.Is(err, store.ErrPrincipalConflict) {
+			t.Fatalf("run(%q) error = %v, want ErrPrincipalConflict", args, err)
+		}
+		if strings.Contains(err.Error(), "retry with") {
+			t.Errorf("run(%q) suggests a retry that cannot work: %v", args, err)
+		}
+		for _, want := range []string{"cognitoSub", "USR#u1", "SUB#"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("run(%q) error does not mention %s: %v", args, want, err)
+			}
+		}
 	}
 }
 
 func TestRun_UserInviteLinksAnExistingMailbox(t *testing.T) {
-	s := &fakeStore{addresses: []routing.AddressEntry{{Email: "hello@example.com", Type: routing.AddressUser, UserID: "u7"}}}
+	s := withDomains("example.com")
+	s.addresses = []routing.AddressEntry{{Email: "hello@example.com", Type: routing.AddressUser, UserID: "u7"}}
 	l := &fakeLogins{result: login{Sub: "sub-7"}}
 
 	out, err := runWith(t, s, l, "user", "invite", "--role", "SUPER_ADMIN", "Hello@Example.com")
 
-	want := []auth.Principal{{Sub: "sub-7", UserID: "u7", Email: "hello@example.com", Domain: "example.com", Role: auth.RoleSuperAdmin, Status: auth.StatusActive}}
-	if err != nil || !reflect.DeepEqual(s.principals, want) {
-		t.Errorf("err=%v principals=%+v", err, s.principals)
+	want := []auth.Link{{Sub: "sub-7", UserID: "u7", Email: "hello@example.com", Domain: "example.com", Role: auth.RoleSuperAdmin}}
+	if err != nil || !reflect.DeepEqual(s.links, want) {
+		t.Errorf("err=%v links=%+v", err, s.links)
 	}
 	if !strings.Contains(out, "existing") {
 		t.Errorf("output does not say the Cognito user already existed: %q", out)
 	}
 }
 
-func TestRun_UserInviteKeepsASuspension(t *testing.T) {
-	s := &fakeStore{
-		addresses: []routing.AddressEntry{{Email: "hello@example.com", Type: routing.AddressUser, UserID: "u7"}},
-		existing:  map[string]*auth.Principal{"sub-7": {Sub: "sub-7", UserID: "u7", Status: auth.StatusSuspended}},
-	}
+func TestRun_UserInviteKeepsTheStoredRoleAndSuspension(t *testing.T) {
+	s := withDomains("example.com")
+	s.addresses = []routing.AddressEntry{{Email: "hello@example.com", Type: routing.AddressUser, UserID: "u7"}}
+	s.existing = map[string]*auth.Principal{"sub-7": {Sub: "sub-7", UserID: "u7", Role: auth.RoleDomainAdmin, Status: auth.StatusSuspended}}
 	l := &fakeLogins{result: login{Sub: "sub-7"}}
 
-	if _, err := runWith(t, s, l, "user", "invite", "hello@example.com"); err != nil {
+	out, err := runWith(t, s, l, "user", "invite", "hello@example.com")
+
+	if err != nil {
 		t.Fatalf("user invite: %v", err)
 	}
-
-	if len(s.principals) != 1 || s.principals[0].Status != auth.StatusSuspended {
-		t.Errorf("principals = %+v, want the suspension kept", s.principals)
+	if len(s.links) != 1 || s.links[0].Role != "" {
+		t.Errorf("links = %+v, want one link that keeps the role", s.links)
+	}
+	if !strings.Contains(out, "SUSPENDED as DOMAIN_ADMIN") {
+		t.Errorf("output does not show the stored status and role: %q", out)
 	}
 }
 

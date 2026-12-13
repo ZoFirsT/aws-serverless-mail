@@ -1,5 +1,5 @@
-// Command preauth is the Cognito pre-authentication trigger: it denies a
-// sign-in when the user or the domain is suspended (architecture section 7).
+// Command signin-guard is the Cognito pre token generation trigger: it denies
+// tokens when the user or the domain is suspended (architecture section 7).
 // Configuration comes from the environment, which the CDK auth stack sets.
 package main
 
@@ -22,20 +22,20 @@ func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	handler, err := newHandler(context.Background(), log)
 	if err != nil {
-		log.Error("preauth cannot start", "error", err)
+		log.Error("signin-guard cannot start", "error", err)
 		os.Exit(1)
 	}
 	lambda.Start(handler.Handle)
 }
 
-func newHandler(ctx context.Context, log *slog.Logger) (auth.PreAuthHandler, error) {
+func newHandler(ctx context.Context, log *slog.Logger) (auth.SignInGuard, error) {
 	table := os.Getenv("TABLE_NAME")
 	if table == "" {
-		return auth.PreAuthHandler{}, errors.New("TABLE_NAME must be set")
+		return auth.SignInGuard{}, errors.New("TABLE_NAME must be set")
 	}
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
-		return auth.PreAuthHandler{}, fmt.Errorf("load AWS config: %w", err)
+		return auth.SignInGuard{}, fmt.Errorf("load AWS config: %w", err)
 	}
-	return auth.PreAuthHandler{Dir: store.New(dynamodb.NewFromConfig(cfg), table), Log: log}, nil
+	return auth.SignInGuard{Dir: store.New(dynamodb.NewFromConfig(cfg), table), Log: log}, nil
 }

@@ -54,7 +54,7 @@ func (c *cognitoLogins) CreateLogin(ctx context.Context, email, domain string) (
 	})
 	var exists *types.UsernameExistsException
 	if errors.As(err, &exists) {
-		return c.existingLogin(ctx, poolID, email)
+		return c.existingLogin(ctx, poolID, email, domain)
 	}
 	if err != nil {
 		return login{}, fmt.Errorf("cognito: create user: %w", err)
@@ -63,16 +63,27 @@ func (c *cognitoLogins) CreateLogin(ctx context.Context, email, domain string) (
 		return login{}, errors.New("cognito: create user returned no user")
 	}
 	sub, err := subOf(out.User.Attributes)
-	return login{Sub: sub, Created: true}, err
+	if err != nil {
+		return login{}, err
+	}
+	return login{Sub: sub, Created: true}, nil
 }
 
-func (c *cognitoLogins) existingLogin(ctx context.Context, poolID, email string) (login, error) {
+// existingLogin reuses a Cognito user only if it belongs to the same domain:
+// custom:domain is immutable, and the sign-in guard denies a mismatch.
+func (c *cognitoLogins) existingLogin(ctx context.Context, poolID, email, domain string) (login, error) {
 	out, err := c.client.AdminGetUser(ctx, &cip.AdminGetUserInput{UserPoolId: aws.String(poolID), Username: aws.String(email)})
 	if err != nil {
 		return login{}, fmt.Errorf("cognito: get existing user: %w", err)
 	}
+	if got := attributeOf(out.UserAttributes, "custom:domain"); got != domain {
+		return login{}, fmt.Errorf("cognito: the existing user has custom:domain %q, want %q; delete that Cognito user and invite again", got, domain)
+	}
 	sub, err := subOf(out.UserAttributes)
-	return login{Sub: sub}, err
+	if err != nil {
+		return login{}, err
+	}
+	return login{Sub: sub}, nil
 }
 
 // userPoolID finds the pool by name; the pool ID is not known before deploy.
@@ -104,10 +115,18 @@ func (c *cognitoLogins) userPoolID(ctx context.Context) (string, error) {
 }
 
 func subOf(attrs []types.AttributeType) (string, error) {
-	for _, a := range attrs {
-		if aws.ToString(a.Name) == "sub" && aws.ToString(a.Value) != "" {
-			return aws.ToString(a.Value), nil
-		}
+	if sub := attributeOf(attrs, "sub"); sub != "" {
+		return sub, nil
 	}
 	return "", errors.New("cognito: user has no sub attribute")
+}
+
+// attributeOf returns the value of a user attribute, or "".
+func attributeOf(attrs []types.AttributeType, name string) string {
+	for _, a := range attrs {
+		if aws.ToString(a.Name) == name {
+			return aws.ToString(a.Value)
+		}
+	}
+	return ""
 }

@@ -30,7 +30,7 @@
 - [ ] UID/modseq allocation, quota, refcount
 
 **1b: Auth & admin**
-- [ ] Cognito User Pool (Lite) + pre-authentication trigger
+- [ ] Cognito User Pool (Lite) + sign-in guard (pre token generation trigger)
 - [ ] λ api (Lambdalith) + HTTP API JWT authorizer + principal cache
 - [ ] Admin: domains (CreateEmailIdentity, DNS table, BIND export), users, aliases, quotas
 - [ ] Step Functions domain verification → `ACTIVE`
