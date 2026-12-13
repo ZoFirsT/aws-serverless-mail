@@ -6,7 +6,7 @@ GitHub Actions deploy ผ่าน OIDC (ไม่มี access key) แต่ r
 ## สิ่งที่ต้องมี
 
 - AWS account แยกสำหรับโปรเจกต์นี้ ([ADR-012](decisions.md#adr-012)) และ login ด้วย AWS CLI ได้
-- Node.js 24, Go (ตาม `backend/go.mod`), GitHub CLI (`gh`)
+- Node.js 26 LTS (ตาม `.nvmrc`), Go (ตาม `backend/go.mod`), GitHub CLI (`gh`)
 
 ## 1. Bootstrap (ครั้งแรก)
 
