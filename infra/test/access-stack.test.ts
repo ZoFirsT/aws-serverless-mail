@@ -1,4 +1,4 @@
-import { App } from 'aws-cdk-lib';
+import { App, CliCredentialsStackSynthesizer } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
 import { AccessStack } from '../lib/access-stack';
@@ -7,14 +7,17 @@ const ENV = { account: '123456789012', region: 'ap-southeast-1' };
 const INSTANCE_ARN = 'arn:aws:sso:::instance/ssoins-1234567890abcdef';
 const IDENTITY_STORE_ID = 'd-1234567890';
 
-function synth(): Template {
+function build(): AccessStack {
   const app = new App();
-  const stack = new AccessStack(app, 'TestAccess', {
+  return new AccessStack(app, 'TestAccess', {
     env: ENV,
     instanceArn: INSTANCE_ARN,
     identityStoreId: IDENTITY_STORE_ID,
   });
-  return Template.fromStack(stack);
+}
+
+function synth(): Template {
+  return Template.fromStack(build());
 }
 
 type Statement = {
@@ -68,13 +71,43 @@ describe('AccessStack', () => {
     });
   });
 
-  it('lets the operator deploy only through the CDK bootstrap roles', () => {
+  it('lets the operator assume only the named CDK bootstrap roles', () => {
     const template = synth();
 
     const deploy = operatorStatements(template).find((s) => s.Sid === 'DeployThroughCdk');
+    const resources = JSON.stringify(deploy?.Resource);
 
     expect(deploy?.Action).toBe('sts:AssumeRole');
-    expect(JSON.stringify(deploy?.Resource)).toContain(':role/cdk-hnb659fds-*-role-123456789012-ap-southeast-1');
+    for (const kind of ['deploy', 'file-publishing', 'image-publishing', 'lookup']) {
+      expect(resources).toContain(`:role/cdk-hnb659fds-${kind}-role-123456789012-ap-southeast-1`);
+    }
+    // A wildcard would let a CDK-created role named cdk-hnb659fds-x-role be assumed for admin access.
+    expect(resources).not.toContain('*');
+  });
+
+  it('gives the operator no SES write actions, because SES is shared with other workloads', () => {
+    const template = synth();
+
+    const actions = operatorStatements(template).flatMap(actionsOf);
+
+    expect(actions.filter((a) => a.startsWith('ses:'))).toEqual([]);
+  });
+
+  it('keeps the owners group if the stack is deleted or the group replaced', () => {
+    const template = synth();
+
+    template.hasResource('AWS::IdentityStore::Group', {
+      DeletionPolicy: 'Retain',
+      UpdateReplacePolicy: 'Retain',
+    });
+  });
+
+  it('deploys only with direct admin credentials and is protected from deletion', () => {
+    const stack = build();
+
+    // Not through the CDK bootstrap roles, so CI and the operator cannot change human access.
+    expect(stack.synthesizer).toBeInstanceOf(CliCredentialsStackSynthesizer);
+    expect(stack.terminationProtection).toBe(true);
   });
 
   it('limits operator writes to resources named after the project', () => {

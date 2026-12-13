@@ -75,8 +75,12 @@ Ruleset นี้กันการลบ/force push, บังคับ PR แ�
 ตั้งครั้งเดียว (ต้องใช้ root หรือ admin):
 
 1. Console → **IAM Identity Center** ที่ region `ap-southeast-1` → **Enable** (แบบ with AWS Organizations)
-2. Settings → Authentication → Standard authentication → Configure → ติ๊ก **Send email OTP** (ให้ user ที่สร้างผ่าน CLI ตั้งรหัสผ่านเองได้)
-3. Deploy group และ permission sets แล้วเพิ่มตัวเองเข้า group
+   - เลือก **Single-Region instance** (multi-Region บังคับใช้ KMS key แบบเสียเงิน ≈ $2/เดือน เพิ่ม region ทีหลังได้)
+2. Settings → Authentication
+   - Standard authentication → Configure → ติ๊ก **Send email OTP** (ให้ user ที่สร้างผ่าน CLI ตั้งรหัสผ่านเองได้ ปิดได้หลังตั้งรหัสผ่านแล้ว)
+   - Multi-factor authentication → Configure → **Every time they sign in** และ **Require them to register an MFA device at sign in**
+3. Deploy group และ permission sets ด้วยสิทธิ์ admin โดยตรง (ครั้งแรกใช้ root, ครั้งต่อไปใช้ `--profile mail-admin`) แล้วเพิ่มตัวเองเข้า group
+   CI ไม่ deploy stack นี้ ([ADR-014](decisions.md#adr-014))
 
 ```bash
 INSTANCE_ARN=$(aws sso-admin list-instances --query 'Instances[0].InstanceArn' --output text)
@@ -90,9 +94,6 @@ GROUP_ID=$(aws identitystore get-group-id --identity-store-id "$STORE_ID" \
   --alternate-identifier '{"UniqueAttribute":{"AttributePath":"displayName","AttributeValue":"aws-serverless-mail-owners"}}' \
   --query GroupId --output text)
 aws identitystore create-group-membership --identity-store-id "$STORE_ID" --group-id "$GROUP_ID" --member-id UserId="$USER_ID"
-
-gh variable set IDENTITY_CENTER_INSTANCE_ARN --body "$INSTANCE_ARN"   # ให้ CI ดูแล stack นี้ต่อ
-gh variable set IDENTITY_STORE_ID --body "$STORE_ID"
 ```
 
 4. เพิ่ม profile ใน `~/.aws/config` (ค่าจริงดูได้จาก Identity Center → Settings → AWS access portal URL)

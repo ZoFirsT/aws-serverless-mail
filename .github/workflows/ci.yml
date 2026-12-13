@@ -108,14 +108,11 @@ jobs:
       - name: cdk diff
         env:
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
-          IDENTITY_CENTER_INSTANCE_ARN: ${{ vars.IDENTITY_CENTER_INSTANCE_ARN }}
-          IDENTITY_STORE_ID: ${{ vars.IDENTITY_STORE_ID }}
         # Without --fail, cdk diff exits 0 when stacks differ, so any non-zero
         # status is a real error (broken OIDC trust, missing secret, synth error).
         run: |
           set +e
-          npx cdk diff --no-change-set --no-notices -c alertEmail="$ALERT_EMAIL" \
-            -c identityCenterInstanceArn="$IDENTITY_CENTER_INSTANCE_ARN" -c identityStoreId="$IDENTITY_STORE_ID" > cdk-diff.txt 2>&1
+          npx cdk diff --no-change-set --no-notices -c alertEmail="$ALERT_EMAIL" > cdk-diff.txt 2>&1
           status=$?
           set -e
           {
@@ -156,9 +153,6 @@ jobs:
       - name: cdk deploy
         env:
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
-          IDENTITY_CENTER_INSTANCE_ARN: ${{ vars.IDENTITY_CENTER_INSTANCE_ARN }}
-          IDENTITY_STORE_ID: ${{ vars.IDENTITY_STORE_ID }}
-        # Identity Center values are optional; unset variables skip the MailAccess stack.
-        run: |
-          npx cdk deploy --all --require-approval never --no-notices -c alertEmail="$ALERT_EMAIL" \
-            -c identityCenterInstanceArn="$IDENTITY_CENTER_INSTANCE_ARN" -c identityStoreId="$IDENTITY_STORE_ID"
+        # MailAccess (human access) is never in the CI app: it is deployed only with
+        # direct admin credentials (ADR-014), so a merge to main cannot change it.
+        run: npx cdk deploy --all --require-approval never --no-notices -c alertEmail="$ALERT_EMAIL"

@@ -81,7 +81,11 @@ describe('GithubOidcStack', () => {
 
     expect(statements).toHaveLength(1);
     expect(statements[0]?.Action).toBe('sts:AssumeRole');
-    expect(JSON.stringify(statements[0]?.Resource)).toContain(':role/cdk-hnb659fds-*-role-123456789012-ap-southeast-1');
+    const resources = JSON.stringify(statements[0]?.Resource);
+    for (const kind of ['deploy', 'file-publishing', 'image-publishing']) {
+      expect(resources).toContain(`:role/cdk-hnb659fds-${kind}-role-123456789012-ap-southeast-1`);
+    }
+    expect(resources).not.toContain('*');
   });
 
   it('gives the diff role read-only template access and no role chaining', () => {
