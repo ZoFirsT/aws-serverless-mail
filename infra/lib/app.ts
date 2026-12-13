@@ -79,6 +79,8 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     env,
     description: 'Webmail hosting (CloudFront, S3) for aws-serverless-mail',
     httpApi: api.httpApi,
+    userPool: auth.userPool,
+    userPoolClient: auth.userPoolClient,
     siteDir: options.siteDir ?? WEB_DIST_DIR,
     web: config.web,
   });

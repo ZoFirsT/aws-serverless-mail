@@ -282,6 +282,7 @@ stateDiagram-v2
     - ไฟล์อื่นได้ `no-cache` และอัปโหลดทีหลัง แล้ว invalidate `/*`
     - ไม่ prune ไฟล์เก่า เพื่อให้แท็บที่ยังเปิด build เก่าอยู่โหลด asset ได้
     - Lambda ที่ทำการ copy ตั้งชื่อเป็น `aws-serverless-mail-web-deploy`
+    - `/config.json` (ไปพร้อมชุด `no-cache`) มี `region`, `userPoolId` และ `userPoolClientId` ซึ่ง CDK ใส่ค่าให้ตอน deploy แอปอ่านไฟล์นี้ตอนเริ่ม build เดียวจึงใช้ได้กับทุก deployment ค่าพวกนี้ไม่ใช่ความลับ (อยู่ในทุก request ของ SRP อยู่แล้ว)
   - โดเมน: context `webDomain` + `webCertificateArn` (GitHub secrets) ใช้ wildcard cert ใน us-east-1 ที่ขอนอก CDK (ดู [deployment](deployment.md)) และกำหนด policy `TLSv1.2_2025` ขึ้นไป ถ้าไม่ตั้งจะใช้ชื่อ `*.cloudfront.net`
 
 ---
