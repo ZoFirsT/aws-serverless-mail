@@ -135,6 +135,22 @@ make lint      # go vet, golangci-lint, type-check, oxlint
 make build     # cdk synth + vite build
 ```
 
+## Redrive DLQ ของเมลขาเข้า
+
+เมื่อ alarm `aws-serverless-mail-inbound-dlq` ดังแล้วแก้สาเหตุเรียบร้อย ให้ย้ายข้อความกลับเข้าคิวหลักด้วย profile `mail` (operator):
+
+```bash
+export AWS_PROFILE=mail
+DLQ_ARN=$(aws sqs get-queue-attributes --queue-url "$(aws sqs get-queue-url --queue-name aws-serverless-mail-inbound-dlq --query QueueUrl --output text)" --attribute-names QueueArn --query Attributes.QueueArn --output text)
+QUEUE_ARN=$(aws sqs get-queue-attributes --queue-url "$(aws sqs get-queue-url --queue-name aws-serverless-mail-inbound --query QueueUrl --output text)" --attribute-names QueueArn --query Attributes.QueueArn --output text)
+
+aws sqs start-message-move-task --source-arn "$DLQ_ARN" --destination-arn "$QUEUE_ARN"
+aws sqs list-message-move-tasks --source-arn "$DLQ_ARN"
+```
+
+- ต้องใส่ `--destination-arn` เสมอ ข้อความที่ถูกส่งเข้า DLQ โดยตรง (ไม่ได้ย้ายมาจากคิวหลักเพราะรับเกินจำนวนครั้ง) ไม่มีข้อมูลว่ามาจากคิวไหน ถ้าไม่ระบุ การย้ายจะล้มด้วย `CouldNotDetermineMessageSource`
+- ingest ทำงานแบบ idempotent (`ING#` / `DLV#`) จึง redrive ซ้ำได้โดยเมลไม่ซ้ำ
+
 ## ลบทุกอย่าง
 
 ```bash
