@@ -230,12 +230,6 @@ func invite(ctx context.Context, svc services, userID, email string, role auth.R
 		return err
 	}
 	err = svc.store.LinkPrincipal(ctx, auth.Link{Sub: l.Sub, UserID: userID, Email: email, Domain: domain, Role: role})
-	if errors.Is(err, store.ErrPrincipalConflict) {
-		table := envOr("TABLE_NAME", defaultTable)
-		return fmt.Errorf("%w\nif a Cognito user was deleted and made again, the old link is stale: "+
-			"in table %s remove the cognitoSub attribute of USR#%s / #STATE and delete the old SUB# item, "+
-			"then run `mailctl user invite` again", err, table, userID)
-	}
 	if err != nil {
 		return err
 	}

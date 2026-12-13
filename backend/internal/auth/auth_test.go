@@ -153,6 +153,7 @@ func TestLinkValidate(t *testing.T) {
 		{name: "user ID with a key separator", change: func(l *Link) { l.UserID = "u#1" }},
 		{name: "email on another domain", change: func(l *Link) { l.Email = "alice@other.com" }},
 		{name: "email without a domain", change: func(l *Link) { l.Email = "alice" }},
+		{name: "email with two at signs", change: func(l *Link) { l.Email, l.Domain = "a@b@c", "b@c" }},
 		{name: "email without a local part", change: func(l *Link) { l.Email = "@example.com" }},
 		{name: "email in upper case", change: func(l *Link) { l.Email = "Alice@example.com" }},
 		{name: "email with spaces around it", change: func(l *Link) { l.Email = " alice@example.com" }},
