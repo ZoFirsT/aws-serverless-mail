@@ -17,6 +17,7 @@
 | [011](#adr-011) | Webmail เขียนเองบน API ของเรา, IMAP เป็น Phase 2 | Accepted |
 | [012](#adr-012) | แยก AWS account + SES à la carte | Amended (2026-12-13) |
 | [013](#adr-013) | Hostname ที่ไม่บอกว่าเป็นระบบเมล + wildcard certificate | Accepted |
+| [014](#adr-014) | คนเข้า AWS ผ่าน IAM Identity Center, permission sets เป็นโค้ด | Accepted |
 
 ---
 
@@ -178,3 +179,24 @@
 - ชื่อจริงอยู่ใน GitHub secrets และ CDK context บนเครื่องเท่านั้น ไม่อยู่ใน repo, issue หรือ log ของ CI
 
 **ผลที่ตามมา**: ลดการโดนสแกนแบบหว่าน แต่เป็นแค่ชั้นเสริม (security through obscurity) ความปลอดภัยหลักยังเป็น auth, rate limit, MFA และ TLS ตามเดิม ผู้ใช้แอปเมลต้องตั้งค่าเอง
+
+---
+
+<a id="adr-014"></a>
+## ADR-014: คนเข้า AWS ผ่าน IAM Identity Center, permission sets เป็นโค้ด
+
+**บริบท**: ใช้ root ทำงานประจำเสี่ยงเกินไป, IAM user มี credential ระยะยาว และ account นี้มี workload อื่นอยู่ด้วย ([ADR-012](#adr-012))
+
+**การตัดสินใจ**
+- เปิด AWS Organizations (account นี้เป็น management account) เพื่อใช้ organization instance ของ IAM Identity Center ที่ `ap-southeast-1` เพราะ account instance ให้สิทธิ์เข้า AWS account ไม่ได้
+- Stack `MailAccess` สร้าง group `aws-serverless-mail-owners` และ permission set 2 ระดับ
+  - `aws-serverless-mail-operator` (session 8 ชม.): `ReadOnlyAccess`, deploy ได้เฉพาะผ่าน CDK bootstrap roles, แก้ข้อมูลได้เฉพาะ resource ที่ชื่อขึ้นต้น `aws-serverless-mail-` (Lambda invoke, SQS redrive, DynamoDB, S3, Step Functions), จัดการผู้ใช้ Cognito เฉพาะ pool ที่มี tag `Project`, ส่งเมลทดสอบ, จัดการ suppression list และขอเพิ่ม quota
+  - `aws-serverless-mail-admin` (session 1 ชม.): `AdministratorAccess` สำหรับ `cdk bootstrap`, แก้ IAM และงานที่ operator ทำไม่ได้
+- เพิ่มคนเข้า group ผ่าน CLI/console ชื่อและอีเมลของคนจึงไม่อยู่ใน repo
+- root ใช้เฉพาะงานที่ต้องใช้ root จริงๆ เท่านั้น
+
+**ผลที่ตามมา**
+- ทุก resource ของโปรเจกต์ต้องตั้งชื่อขึ้นต้นด้วย `aws-serverless-mail-` operator ถึงจะแก้ข้อมูลได้
+- operator deploy อะไรก็ได้ผ่าน CloudFormation (execution role ของ CDK เป็น admin) สิ่งที่กันจริงคือ code review และ CI ไม่ใช่ permission set
+- `ReadOnlyAccess` อ่านข้อมูลของ workload อื่นใน account ได้ด้วย ยอมรับได้เพราะเจ้าของคนเดียวกัน
+- ทบทวนเมื่อ: มีคนอื่นเข้าร่วม หรือย้ายโปรเจกต์ไป account แยก

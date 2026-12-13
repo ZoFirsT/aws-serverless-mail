@@ -15,8 +15,15 @@ const MAX_MONTHLY_BUDGET_USD = 10_000;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** `repo:owner/name`, or the immutable `repo:owner@id/name@id`. */
 const GITHUB_SUBJECT_PREFIX_PATTERN = /^repo:[A-Za-z0-9-]+(@\d+)?\/[A-Za-z0-9._-]+(@\d+)?$/;
+const IDENTITY_CENTER_INSTANCE_ARN_PATTERN = /^arn:aws[a-z-]*:sso:::instance\/(sso)?ins-[a-zA-Z0-9-.]{16}$/;
+const IDENTITY_STORE_ID_PATTERN = /^(d-[0-9a-f]{10}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const GITHUB_OIDC_PROVIDER_ARN_PATTERN =
   /^arn:aws[a-z-]*:iam::\d{12}:oidc-provider\/token\.actions\.githubusercontent\.com$/;
+
+export interface IdentityCenterConfig {
+  readonly instanceArn: string;
+  readonly identityStoreId: string;
+}
 
 export interface AppConfig {
   /** Receives budget alerts. Passed at deploy time, never committed. */
@@ -26,6 +33,8 @@ export interface AppConfig {
   readonly githubSubjectPrefix: string;
   /** Set when the account already has a GitHub OIDC provider (only one is allowed per URL). */
   readonly existingGithubOidcProviderArn: string | undefined;
+  /** Set once the organization instance of IAM Identity Center exists (ADR-014). */
+  readonly identityCenter: IdentityCenterConfig | undefined;
 }
 
 /** Reads one CDK context value, e.g. `(key) => app.node.tryGetContext(key)`. */
@@ -35,6 +44,14 @@ export function isGithubSubjectPrefix(value: string): boolean {
   return GITHUB_SUBJECT_PREFIX_PATTERN.test(value);
 }
 
+export function isIdentityCenterInstanceArn(value: string): boolean {
+  return IDENTITY_CENTER_INSTANCE_ARN_PATTERN.test(value);
+}
+
+export function isIdentityStoreId(value: string): boolean {
+  return IDENTITY_STORE_ID_PATTERN.test(value);
+}
+
 /** Validates CDK context and fails fast with a message that says how to fix it. */
 export function parseConfig(read: ContextReader): AppConfig {
   return Object.freeze({
@@ -42,6 +59,7 @@ export function parseConfig(read: ContextReader): AppConfig {
     monthlyBudgetUsd: parseBudget(read('monthlyBudgetUsd')),
     githubSubjectPrefix: parseSubjectPrefix(read('githubSubjectPrefix')),
     existingGithubOidcProviderArn: parseProviderArn(read('githubOidcProviderArn')),
+    identityCenter: parseIdentityCenter(read('identityCenterInstanceArn'), read('identityStoreId')),
   });
 }
 
@@ -88,4 +106,22 @@ function parseProviderArn(value: unknown): string | undefined {
     throw new Error(`Context "githubOidcProviderArn" is not a GitHub Actions OIDC provider ARN: ${String(value)}`);
   }
   return value;
+}
+
+/** Both values or neither; empty strings (unset CI variables) count as not set. */
+function parseIdentityCenter(instanceArn: unknown, identityStoreId: unknown): IdentityCenterConfig | undefined {
+  const isUnset = (value: unknown): boolean => value === undefined || value === '';
+  if (isUnset(instanceArn) && isUnset(identityStoreId)) {
+    return undefined;
+  }
+  if (isUnset(instanceArn) || isUnset(identityStoreId)) {
+    throw new Error('Context "identityCenterInstanceArn" and "identityStoreId" must be set together (identityCenter).');
+  }
+  if (typeof instanceArn !== 'string' || !isIdentityCenterInstanceArn(instanceArn)) {
+    throw new Error(`Context "identityCenterInstanceArn" is not an Identity Center instance ARN: ${String(instanceArn)}`);
+  }
+  if (typeof identityStoreId !== 'string' || !isIdentityStoreId(identityStoreId)) {
+    throw new Error(`Context "identityStoreId" is not an Identity Center directory ID: ${String(identityStoreId)}`);
+  }
+  return Object.freeze({ instanceArn, identityStoreId });
 }

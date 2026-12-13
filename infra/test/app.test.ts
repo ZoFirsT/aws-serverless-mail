@@ -4,9 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { buildApp, STACK_IDS } from '../lib/app';
 import { parseConfig } from '../lib/config';
 
-function build(): App {
+function build(extraContext: Record<string, string> = {}): App {
   const app = new App();
-  const config = parseConfig((key) => ({ alertEmail: 'ops@example.com' })[key]);
+  const config = parseConfig((key) => ({ alertEmail: 'ops@example.com', ...extraContext })[key]);
   buildApp(app, config, '123456789012');
   return app;
 }
@@ -22,6 +22,17 @@ describe('buildApp', () => {
       expect(stack.region).toBe('ap-southeast-1');
       expect(stack.account).toBe('123456789012');
     }
+  });
+
+  it('adds the access stack once Identity Center is configured', () => {
+    const app = build({
+      identityCenterInstanceArn: 'arn:aws:sso:::instance/ssoins-1234567890abcdef',
+      identityStoreId: 'd-1234567890',
+    });
+
+    const ids = app.node.children.filter((c): c is Stack => c instanceof Stack).map((s) => s.node.id);
+
+    expect(ids).toContain(STACK_IDS.access);
   });
 
   it('tags taggable resources with the project name', () => {
