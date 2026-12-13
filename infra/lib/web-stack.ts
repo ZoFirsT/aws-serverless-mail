@@ -11,7 +11,13 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import type { Construct } from 'constructs';
 import type { WebConfig } from './config';
-import { SECURITY_HEADERS_POLICY_NAME, SPA_FUNCTION_NAME, WEB_DEPLOY_FUNCTION_NAME, webBucketName } from './names';
+import {
+  API_HEADERS_POLICY_NAME,
+  SECURITY_HEADERS_POLICY_NAME,
+  SPA_FUNCTION_NAME,
+  WEB_DEPLOY_FUNCTION_NAME,
+  webBucketName,
+} from './names';
 
 /** The Vite build of web/, which `cdk synth` uploads. */
 export const WEB_DIST_DIR = path.join(__dirname, '..', '..', 'web', 'dist');
@@ -22,6 +28,8 @@ const NO_CACHE = s3deploy.CacheControl.fromString('no-cache');
 /** Vite puts content-hashed files here; nothing else may be cached for long. */
 const HASHED_ASSETS = 'assets/*';
 const DEPLOY_LOG_RETENTION = logs.RetentionDays.TWO_WEEKS;
+/** The copy runs the AWS CLI; 128 MB (the default) is tight for a real build. */
+const DEPLOY_MEMORY_MB = 512;
 
 /**
  * The webmail's Content-Security-Policy.
@@ -38,7 +46,7 @@ function contentSecurityPolicy(region: string): string {
     "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
     `connect-src 'self' https://cognito-idp.${region}.amazonaws.com`,
-    "frame-src 'self' blob:",
+    "frame-src 'self'",
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",
@@ -46,11 +54,15 @@ function contentSecurityPolicy(region: string): string {
   ].join('; ');
 }
 
-/** Sends app routes such as /inbox/42 to index.html; files pass through. */
-const SPA_REWRITE = `function handler(event) {
+/**
+ * Sends app routes to index.html. Only real files pass through: anything under
+ * /assets/ (so a missing asset is an error, not a page) and known files at the
+ * root. Routes may contain dots, e.g. /domains/example.net.
+ */
+export const SPA_REWRITE = String.raw`function handler(event) {
   var request = event.request;
-  var last = request.uri.split('/').pop();
-  if (last.indexOf('.') === -1) {
+  var uri = request.uri;
+  if (uri.indexOf('/assets/') !== 0 && !/^\/[^/]+\.(html|ico|png|svg|txt|webmanifest|json|xml)$/.test(uri)) {
     request.uri = '/index.html';
   }
   return request;
@@ -88,8 +100,10 @@ export class WebStack extends Stack {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED,
       enforceSSL: true,
-      // The site is rebuilt from git, but RETAIN needs no extra cleanup Lambda.
-      removalPolicy: RemovalPolicy.RETAIN,
+      // Rebuilt from git, so nothing to keep; a retained bucket with this fixed
+      // name would block the next create. Deleting fails while it holds files:
+      // empty it first (docs/deployment.md).
+      removalPolicy: RemovalPolicy.DESTROY,
     });
   }
 
@@ -98,7 +112,12 @@ export class WebStack extends Stack {
     httpApi: apigw.IHttpApi,
     web: WebConfig | undefined,
   ): cloudfront.Distribution {
-    const securityHeaders = this.createSecurityHeaders();
+    const webHeaders = this.createSecurityHeaders(SECURITY_HEADERS_POLICY_NAME, []);
+    // API Gateway's own errors (authorizer 401, throttling 429) carry no
+    // Cache-Control; override false keeps the handler's own header.
+    const apiHeaders = this.createSecurityHeaders(API_HEADERS_POLICY_NAME, [
+      { header: 'Cache-Control', value: 'no-store', override: false },
+    ]);
     const apiDomain = `${httpApi.apiId}.execute-api.${this.region}.${this.urlSuffix}`;
     return new cloudfront.Distribution(this, 'Distribution', {
       comment: 'aws-serverless-mail webmail',
@@ -108,14 +127,14 @@ export class WebStack extends Stack {
       ...(web && {
         domainNames: [web.domain],
         certificate: acm.Certificate.fromCertificateArn(this, 'Certificate', web.certificateArn),
-        minimumProtocolVersion: cloudfront.SecurityPolicyProtocol.TLS_V1_2_2021,
+        minimumProtocolVersion: cloudfront.SecurityPolicyProtocol.TLS_V1_2_2025,
       }),
       defaultBehavior: {
         origin: origins.S3BucketOrigin.withOriginAccessControl(bucket),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
-        allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD_OPTIONS,
+        allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
         cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
-        responseHeadersPolicy: securityHeaders,
+        responseHeadersPolicy: webHeaders,
         functionAssociations: [
           {
             eventType: cloudfront.FunctionEventType.VIEWER_REQUEST,
@@ -132,18 +151,22 @@ export class WebStack extends Stack {
         '/api/*': {
           origin: new origins.HttpOrigin(apiDomain, { protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY }),
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
-          allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+          // Read-only for now; #21 widens this with the write routes.
+          allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD_OPTIONS,
           cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
           originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
-          responseHeadersPolicy: securityHeaders,
+          responseHeadersPolicy: apiHeaders,
         },
       },
     });
   }
 
-  private createSecurityHeaders(): cloudfront.ResponseHeadersPolicy {
-    return new cloudfront.ResponseHeadersPolicy(this, 'SecurityHeaders', {
-      responseHeadersPolicyName: SECURITY_HEADERS_POLICY_NAME,
+  private createSecurityHeaders(
+    name: string,
+    extraHeaders: cloudfront.ResponseCustomHeader[],
+  ): cloudfront.ResponseHeadersPolicy {
+    return new cloudfront.ResponseHeadersPolicy(this, name, {
+      responseHeadersPolicyName: name,
       securityHeadersBehavior: {
         strictTransportSecurity: { accessControlMaxAge: HSTS_MAX_AGE, includeSubdomains: true, override: true },
         frameOptions: { frameOption: cloudfront.HeadersFrameOption.DENY, override: true },
@@ -156,6 +179,7 @@ export class WebStack extends Stack {
         customHeaders: [
           { header: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), payment=()', override: true },
           { header: 'Cross-Origin-Opener-Policy', value: 'same-origin', override: true },
+          ...extraHeaders,
         ],
       },
     });
@@ -172,7 +196,13 @@ export class WebStack extends Stack {
       retention: DEPLOY_LOG_RETENTION,
       removalPolicy: RemovalPolicy.DESTROY,
     });
-    const common = { sources: [s3deploy.Source.asset(siteDir)], destinationBucket: bucket, prune: false, logGroup };
+    const common = {
+      sources: [s3deploy.Source.asset(siteDir)],
+      destinationBucket: bucket,
+      prune: false,
+      logGroup,
+      memoryLimit: DEPLOY_MEMORY_MB,
+    };
     const assets = new s3deploy.BucketDeployment(this, 'DeployAssets', {
       ...common,
       exclude: ['*'],
@@ -190,7 +220,11 @@ export class WebStack extends Stack {
     this.nameDeployFunction();
   }
 
-  /** BucketDeployment has no name option; the operator role needs the prefix (ADR-014). */
+  /**
+   * BucketDeployment has no name option; the operator role needs the prefix
+   * (ADR-014). A fixed name means a change that replaces the function (e.g. a
+   * new runtime after a CDK upgrade) needs a new name: bump the suffix.
+   */
   private nameDeployFunction(): void {
     const unnamed = this.node
       .findAll()

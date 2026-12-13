@@ -3,7 +3,7 @@ import { App, Stack } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
 import { describe, expect, it } from 'vitest';
-import { WebStack } from '../lib/web-stack';
+import { SPA_REWRITE, WebStack } from '../lib/web-stack';
 
 const ENV = { account: '123456789012', region: 'ap-southeast-1' };
 const SITE = path.join(__dirname, 'fixtures', 'site');
@@ -24,12 +24,14 @@ function distributionConfig(template: Template): Record<string, unknown> {
 }
 
 function headersConfig(template: Template): Record<string, unknown> {
-  const policy = Object.values(template.findResources('AWS::CloudFront::ResponseHeadersPolicy'))[0];
+  const policy = Object.values(template.findResources('AWS::CloudFront::ResponseHeadersPolicy')).find(
+    (p) => p.Properties.ResponseHeadersPolicyConfig.Name === 'aws-serverless-mail-web-security',
+  );
   return policy?.Properties.ResponseHeadersPolicyConfig as Record<string, unknown>;
 }
 
 describe('WebStack site bucket', () => {
-  it('is private, encrypted, TLS-only and kept when the stack goes', () => {
+  it('is private, encrypted and TLS-only, and goes with the stack (a retained bucket would block a redeploy)', () => {
     const template = synth();
 
     template.hasResource('AWS::S3::Bucket', {
@@ -43,7 +45,7 @@ describe('WebStack site bucket', () => {
         },
         BucketEncryption: Match.objectLike({}),
       },
-      DeletionPolicy: 'Retain',
+      DeletionPolicy: 'Delete',
     });
   });
 
@@ -51,10 +53,13 @@ describe('WebStack site bucket', () => {
     const template = synth();
 
     template.resourceCountIs('AWS::CloudFront::OriginAccessControl', 1);
-    const policy = JSON.stringify(template.findResources('AWS::S3::BucketPolicy'));
-    expect(policy).toContain('cloudfront.amazonaws.com');
-    expect(policy).toContain('AWS:SourceArn');
-    expect(policy).toContain('aws:SecureTransport');
+    const policy = Object.values(template.findResources('AWS::S3::BucketPolicy'))[0];
+    const statements = policy?.Properties.PolicyDocument.Statement as Record<string, unknown>[];
+    const cloudfrontRead = statements.filter((s) => JSON.stringify(s.Principal).includes('cloudfront.amazonaws.com'));
+    expect(cloudfrontRead).toHaveLength(1);
+    expect(cloudfrontRead[0]).toMatchObject({ Effect: 'Allow', Action: 's3:GetObject' });
+    expect(JSON.stringify(cloudfrontRead[0]?.Condition)).toContain('AWS:SourceArn');
+    expect(JSON.stringify(statements)).toContain('aws:SecureTransport');
   });
 });
 
@@ -65,7 +70,7 @@ describe('WebStack distribution', () => {
     const behavior = config.DefaultCacheBehavior as Behavior;
     expect(config.DefaultRootObject).toBe('index.html');
     expect(behavior.ViewerProtocolPolicy).toBe('redirect-to-https');
-    expect(behavior.AllowedMethods).toEqual(['GET', 'HEAD', 'OPTIONS']);
+    expect(behavior.AllowedMethods).toEqual(['GET', 'HEAD']);
   });
 
   it('rewrites app routes to index.html at the edge, not with error pages that would hide API errors', () => {
@@ -86,7 +91,9 @@ describe('WebStack distribution', () => {
 
     const api = (config.CacheBehaviors as Behavior[]).find((b) => b.PathPattern === '/api/*');
     expect(api?.ViewerProtocolPolicy).toBe('https-only');
-    expect(api?.AllowedMethods).toEqual(['GET', 'HEAD', 'OPTIONS', 'PUT', 'PATCH', 'POST', 'DELETE']);
+    // The API only reads for now; #21 widens this with the write routes.
+    expect(api?.AllowedMethods).toEqual(['GET', 'HEAD', 'OPTIONS']);
+    expect(JSON.stringify(config.Origins)).not.toContain('OriginPath');
     // Managed-CachingDisabled and Managed-AllViewerExceptHostHeader
     expect(api?.CachePolicyId).toBe('4135ea2d-6df8-44a3-9df3-4b5a84be39ad');
     expect(api?.OriginRequestPolicyId).toBe('b689b0a8-53d0-40ab-baf2-68738e2966ac');
@@ -108,7 +115,7 @@ describe('WebStack distribution', () => {
     expect(config.Aliases).toEqual(['portal.example.net']);
     expect(config.ViewerCertificate).toEqual({
       AcmCertificateArn: CERT,
-      MinimumProtocolVersion: 'TLSv1.2_2021',
+      MinimumProtocolVersion: 'TLSv1.2_2025',
       SslSupportMethod: 'sni-only',
     });
   });
@@ -122,15 +129,20 @@ describe('WebStack distribution', () => {
 });
 
 describe('WebStack security headers', () => {
-  it('apply to the app and the API', () => {
+  it('apply to the app and the API, and the API never lets browsers or proxies store a response', () => {
     const template = synth();
 
     const config = distributionConfig(template);
     const behaviors = [config.DefaultCacheBehavior as Behavior, ...(config.CacheBehaviors as Behavior[])];
-    for (const behavior of behaviors) {
-      expect(behavior.ResponseHeadersPolicyId).toEqual(expect.anything());
-    }
-    expect(headersConfig(template).Name).toBe('aws-serverless-mail-web-security');
+    expect(new Set(behaviors.map((b) => JSON.stringify(b.ResponseHeadersPolicyId))).size).toBe(2);
+    const policies = Object.values(template.findResources('AWS::CloudFront::ResponseHeadersPolicy')).map(
+      (p) => p.Properties.ResponseHeadersPolicyConfig as { Name: string } & Record<string, unknown>,
+    );
+    expect(policies.map((p) => p.Name).sort()).toEqual(['aws-serverless-mail-api-security', 'aws-serverless-mail-web-security']);
+    const api = policies.find((p) => p.Name === 'aws-serverless-mail-api-security');
+    // override false: an API error from API Gateway gets no-store, the Go handler's own header still wins.
+    expect(api?.CustomHeadersConfig).toEqual({ Items: expect.arrayContaining([{ Header: 'Cache-Control', Value: 'no-store', Override: false }]) });
+    expect(api?.SecurityHeadersConfig).toEqual(headersConfig(template).SecurityHeadersConfig);
   });
 
   it('pin HTTPS, forbid framing and sniffing, and send no referrer', () => {
@@ -158,6 +170,7 @@ describe('WebStack security headers', () => {
     expect(csp['object-src']).toEqual(["'none'"]);
     expect(csp['frame-ancestors']).toEqual(["'none'"]);
     expect(csp['base-uri']).toEqual(["'none'"]);
+    expect(csp['frame-src']).toEqual(["'self'"]);
   });
 });
 
@@ -180,11 +193,34 @@ describe('WebStack site deployment', () => {
     }
   });
 
-  it('runs its copy function under the project prefix', () => {
+  it('runs its one copy function under the project prefix, with room for a real site', () => {
     const template = synth();
 
+    template.resourceCountIs('AWS::Lambda::Function', 1);
+    template.hasResourceProperties('AWS::Lambda::Function', { MemorySize: 512 });
     template.hasResourceProperties('AWS::Lambda::Function', { FunctionName: 'aws-serverless-mail-web-deploy' });
     const names = Object.values(template.findResources('AWS::Lambda::Function')).map((f) => f.Properties.FunctionName);
     expect(names.every((n) => typeof n === 'string' && n.startsWith('aws-serverless-mail-'))).toBe(true);
   });
+});
+
+describe('SPA rewrite function', () => {
+  const handler = new Function(`${SPA_REWRITE}; return handler;`)() as (e: { request: { uri: string } }) => {
+    uri: string;
+  };
+  const rewrite = (uri: string): string => handler({ request: { uri } }).uri;
+
+  it.each(['/', '/inbox', '/inbox/42', '/domains/example.net', '/users/first.last', '/settings/'])(
+    'serves the app for the route %s',
+    (uri) => {
+      expect(rewrite(uri)).toBe('/index.html');
+    },
+  );
+
+  it.each(['/index.html', '/favicon.svg', '/robots.txt', '/assets/index-abc.js', '/assets/missing.css'])(
+    'serves the file %s as is, so a missing asset is an error and not a page',
+    (uri) => {
+      expect(rewrite(uri)).toBe(uri);
+    },
+  );
 });

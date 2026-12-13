@@ -21,6 +21,7 @@ export const API_FUNCTION_NAME = `${PROJECT_NAME}-api`;
 export const HTTP_API_NAME = `${PROJECT_NAME}-api`;
 export const SPA_FUNCTION_NAME = `${PROJECT_NAME}-web-spa`;
 export const SECURITY_HEADERS_POLICY_NAME = `${PROJECT_NAME}-web-security`;
+export const API_HEADERS_POLICY_NAME = `${PROJECT_NAME}-api-security`;
 export const WEB_DEPLOY_FUNCTION_NAME = `${PROJECT_NAME}-web-deploy`;
 
 /** Where the receipt rule writes raw messages; ingest only reads keys under it. */
