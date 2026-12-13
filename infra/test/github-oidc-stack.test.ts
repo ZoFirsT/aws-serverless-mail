@@ -84,17 +84,16 @@ describe('GithubOidcStack', () => {
     expect(JSON.stringify(statements[0]?.Resource)).toContain(':role/cdk-hnb659fds-*-role-123456789012-ap-southeast-1');
   });
 
-  it('gives the diff role read-only access and only the lookup role', () => {
+  it('gives the diff role read-only template access and no role chaining', () => {
     const template = synth();
 
     const statements = roleStatements(template, 'DiffRole');
     const actions = statements.flatMap((s) => (Array.isArray(s.Action) ? s.Action : [s.Action]));
 
+    // PR code runs with this role, so it must not reach the broad CDK lookup role.
     expect(actions.sort()).toEqual(
-      ['cloudformation:DescribeStacks', 'cloudformation:GetTemplate', 'ssm:GetParameter', 'sts:AssumeRole'].sort(),
+      ['cloudformation:DescribeStacks', 'cloudformation:GetTemplate', 'ssm:GetParameter'].sort(),
     );
-    const assume = statements.find((s) => s.Action === 'sts:AssumeRole');
-    expect(JSON.stringify(assume?.Resource)).toContain(':role/cdk-hnb659fds-lookup-role-123456789012-ap-southeast-1');
   });
 
   it('never grants wildcard actions or resources', () => {
