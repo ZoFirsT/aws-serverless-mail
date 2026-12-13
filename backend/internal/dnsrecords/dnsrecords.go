@@ -72,7 +72,11 @@ func Required(p Params) ([]Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	return build(cfg), nil
+	records := build(cfg)
+	if err := checkNameLengths(records); err != nil {
+		return nil, err
+	}
+	return records, nil
 }
 
 func build(c resolved) []Record {
