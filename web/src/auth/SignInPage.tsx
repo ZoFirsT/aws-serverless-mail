@@ -140,7 +140,7 @@ function NewPasswordForm({ busy, onMismatch, onSubmit }: NewPasswordFormProps) {
   }
   return (
     <Form title="Choose a new password" onSubmit={submit}>
-      <Text>At least 12 characters, with upper and lower case letters, a number and a symbol.</Text>
+      <Text>At least 12 characters, with upper and lower case letters and a number.</Text>
       <Field label="New password">
         <Input type="password" autoComplete="new-password" required value={password} onChange={(_, d) => setPassword(d.value)} />
       </Field>
