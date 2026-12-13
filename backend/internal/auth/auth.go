@@ -70,7 +70,7 @@ func (l Link) Validate() error {
 		return fmt.Errorf("%w: user ID %q", ErrInvalidPrincipal, l.UserID)
 	case l.Email != strings.ToLower(strings.TrimSpace(l.Email)):
 		return fmt.Errorf("%w: email is not lowercase and trimmed", ErrInvalidPrincipal)
-	case local == "" || l.Domain == "" || domain != l.Domain:
+	case local == "" || l.Domain == "" || domain != l.Domain || strings.Contains(domain, "@"):
 		return fmt.Errorf("%w: email is not on domain %q", ErrInvalidPrincipal, l.Domain)
 	case l.Role != "" && !l.Role.valid():
 		return fmt.Errorf("%w: role %q", ErrInvalidPrincipal, l.Role)

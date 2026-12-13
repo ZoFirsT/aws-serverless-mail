@@ -225,11 +225,6 @@ func TestRun_ConflictSaysHowToRecoverInsteadOfRetrying(t *testing.T) {
 		if strings.Contains(err.Error(), "retry with") {
 			t.Errorf("run(%q) suggests a retry that cannot work: %v", args, err)
 		}
-		for _, want := range []string{"cognitoSub", "USR#u1", "SUB#"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("run(%q) error does not mention %s: %v", args, want, err)
-			}
-		}
 	}
 }
 

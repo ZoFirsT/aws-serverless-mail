@@ -77,7 +77,8 @@ func (s *Store) principalUpdate(l auth.Link) *types.Update {
 		TableName:           aws.String(s.table),
 		Key:                 itemKey("SUB#"+l.Sub, "#"),
 		UpdateExpression:    aws.String("SET userId = :uid, email = :email, #domain = :domain, " + role + ", #status = if_not_exists(#status, :active)"),
-		ConditionExpression: aws.String("attribute_not_exists(PK) OR userId = :uid"),
+		ConditionExpression: aws.String("attribute_not_exists(PK) OR (userId = :uid AND attribute_exists(#status))"),
+		// A stored item without a status stays denied until repaired.
 		// domain, role and status are DynamoDB reserved words.
 		ExpressionAttributeNames: map[string]string{"#domain": "domain", "#role": "role", "#status": "status"},
 		ExpressionAttributeValues: map[string]types.AttributeValue{
@@ -113,5 +114,8 @@ func principalError(l auth.Link, err error) error {
 	if state.Email != l.Email {
 		return fmt.Errorf("%w: the address is not the one of mailbox %s", ErrPrincipalConflict, l.UserID)
 	}
-	return fmt.Errorf("%w: mailbox %s is linked to Cognito user %s", ErrPrincipalConflict, l.UserID, state.CognitoSub)
+	return fmt.Errorf("%w: mailbox %s is linked to Cognito user %s; if that user was deleted and made again, "+
+		"read the status and role of SUB#%s, delete that item, remove cognitoSub from USR#%s / #STATE, "+
+		"then run `mailctl user invite --role <role> <email>` and re-apply a suspension if there was one",
+		ErrPrincipalConflict, l.UserID, state.CognitoSub, state.CognitoSub, l.UserID)
 }

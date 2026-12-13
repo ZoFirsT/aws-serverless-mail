@@ -242,3 +242,25 @@ func TestPrincipalError(t *testing.T) {
 		t.Errorf("principalError(nil) = %v, want nil", got)
 	}
 }
+
+func TestLinkPrincipal_DoesNotAdoptAnItemWithoutAStatus(t *testing.T) {
+	s, client := newTestStore(t)
+	ctx := context.Background()
+	user := createTestUser(t, s, "alice@company-a.com")
+	_, err := client.PutItem(ctx, &dynamodb.PutItemInput{
+		TableName: aws.String(s.table),
+		Item:      map[string]types.AttributeValue{"PK": str("SUB#sub-a"), "SK": str("#"), "userId": str(user.ID)},
+	})
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	err = s.LinkPrincipal(ctx, linkFor(user, "sub-a", auth.RoleUser))
+
+	if err == nil {
+		t.Error("LinkPrincipal on an item without a status returned nil, want an error")
+	}
+	if got, _ := s.GetPrincipal(ctx, "sub-a"); got == nil || got.Status != "" {
+		t.Errorf("GetPrincipal = %+v, want the item left without a status", got)
+	}
+}

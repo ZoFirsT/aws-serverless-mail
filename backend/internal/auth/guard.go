@@ -31,16 +31,16 @@ func (g SignInGuard) Handle(ctx context.Context, event events.CognitoEventUserPo
 	sub := event.Request.UserAttributes["sub"]
 	if sub == "" {
 		g.Log.WarnContext(ctx, "sign-in denied", "reason", "no sub attribute", "trigger", event.TriggerSource)
-		return event, ErrNotActive
+		return events.CognitoEventUserPoolsPreTokenGen{}, ErrNotActive
 	}
 	err := CheckSignIn(ctx, g.Dir, sub, event.Request.UserAttributes["custom:domain"])
 	switch {
 	case errors.Is(err, ErrNotActive):
 		g.Log.InfoContext(ctx, "sign-in denied", "sub", sub, "reason", err.Error(), "trigger", event.TriggerSource)
-		return event, ErrNotActive
+		return events.CognitoEventUserPoolsPreTokenGen{}, ErrNotActive
 	case err != nil:
 		g.Log.ErrorContext(ctx, "sign-in check failed", "sub", sub, "error", err, "trigger", event.TriggerSource)
-		return event, ErrUnavailable
+		return events.CognitoEventUserPoolsPreTokenGen{}, ErrUnavailable
 	default:
 		return event, nil
 	}
