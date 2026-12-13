@@ -73,34 +73,12 @@ func New(db DB, table string) *Store {
 	return &Store{db: db, table: table, now: time.Now, newID: func() string { return ulid.Make().String() }}
 }
 
-type domainItem struct {
-	PK       string `dynamodbav:"PK"`
-	SK       string `dynamodbav:"SK"`
-	Status   string `dynamodbav:"status"`
-	Type     string `dynamodbav:"type"`
-	AliasOf  string `dynamodbav:"aliasOf,omitempty"`
-	CatchAll string `dynamodbav:"catchAll,omitempty"`
-}
-
 type addressItem struct {
 	PK      string   `dynamodbav:"PK"`
 	SK      string   `dynamodbav:"SK"`
 	Type    string   `dynamodbav:"type"`
 	UserID  string   `dynamodbav:"userId,omitempty"`
 	Targets []string `dynamodbav:"targets,omitempty"`
-}
-
-// GetDomain implements routing.Directory.
-func (s *Store) GetDomain(ctx context.Context, name string) (*routing.Domain, error) {
-	var item domainItem
-	found, err := s.get(ctx, "DOM#"+name, "#META", &item)
-	if err != nil || !found {
-		return nil, err
-	}
-	return &routing.Domain{
-		Name: name, Status: routing.DomainStatus(item.Status), Type: routing.DomainType(item.Type),
-		AliasOf: item.AliasOf, CatchAll: item.CatchAll,
-	}, nil
 }
 
 // GetAddress implements routing.Directory.
@@ -111,18 +89,6 @@ func (s *Store) GetAddress(ctx context.Context, email string) (*routing.AddressE
 		return nil, err
 	}
 	return &routing.AddressEntry{Email: email, Type: routing.AddressType(item.Type), UserID: item.UserID, Targets: item.Targets}, nil
-}
-
-// PutDomain creates or replaces a domain.
-func (s *Store) PutDomain(ctx context.Context, d routing.Domain) error {
-	return s.put(ctx, domainItem{
-		PK: "DOM#" + d.Name, SK: "#META", Status: string(d.Status), Type: string(d.Type), AliasOf: d.AliasOf, CatchAll: d.CatchAll,
-	})
-}
-
-// PutAddress creates or replaces an address entry.
-func (s *Store) PutAddress(ctx context.Context, a routing.AddressEntry) error {
-	return s.put(ctx, addressItem{PK: "ADDR#" + a.Email, SK: "#", Type: string(a.Type), UserID: a.UserID, Targets: a.Targets})
 }
 
 // NewUser is the input to CreateUser. QuotaBytes 0 means unlimited.
@@ -137,12 +103,13 @@ type User struct {
 	Email string
 }
 
-// CreateUser claims the address and creates the user's state and system folders
-// in one transaction. It returns ErrAddressTaken if the address exists.
+// CreateUser claims the address and creates the user's state, directory entry
+// and system folders in one transaction. It returns ErrAddressTaken if the address exists.
 func (s *Store) CreateUser(ctx context.Context, in NewUser) (User, error) {
 	email := strings.ToLower(strings.TrimSpace(in.Email))
-	if local, domain, ok := strings.Cut(email, "@"); !ok || local == "" || domain == "" {
-		return User{}, fmt.Errorf("%w: %q", ErrInvalidEmail, in.Email)
+	local, domain, err := splitAddress(email)
+	if err != nil {
+		return User{}, err
 	}
 	if in.QuotaBytes < 0 {
 		return User{}, fmt.Errorf("store: quota must not be negative: %d", in.QuotaBytes)
@@ -162,13 +129,17 @@ func (s *Store) CreateUser(ctx context.Context, in NewUser) (User, error) {
 				"modseq": num(0), "usedBytes": num(0), "quotaBytes": num(in.QuotaBytes),
 			},
 		}},
+		{Put: &types.Put{
+			TableName: aws.String(s.table),
+			Item:      map[string]types.AttributeValue{"PK": str("DOM#" + domain), "SK": str(userEntryPrefix + local), "userId": str(user.ID), "email": str(email)},
+		}},
 	}
 	for _, folder := range systemFolders {
 		items = append(items, types.TransactWriteItem{Put: &types.Put{
 			TableName: aws.String(s.table), Item: folderItem(user.ID, folder, s.now().Unix()),
 		}})
 	}
-	_, err := s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
+	_, err = s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
 	if cancellationCode(err, 0) == conditionFailed {
 		return User{}, fmt.Errorf("%w: %s", ErrAddressTaken, email)
 	}
@@ -230,17 +201,6 @@ func (s *Store) get(ctx context.Context, pk, sk string, out any) (bool, error) {
 		return false, fmt.Errorf("store: decode %s: %w", pk, err)
 	}
 	return true, nil
-}
-
-func (s *Store) put(ctx context.Context, item any) error {
-	av, err := attributevalue.MarshalMap(item)
-	if err != nil {
-		return fmt.Errorf("store: encode item: %w", err)
-	}
-	if _, err := s.db.PutItem(ctx, &dynamodb.PutItemInput{TableName: aws.String(s.table), Item: av}); err != nil {
-		return fmt.Errorf("store: put item: %w", err)
-	}
-	return nil
 }
 
 func (s *Store) expiresAt() int64 {

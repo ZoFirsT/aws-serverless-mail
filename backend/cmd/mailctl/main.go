@@ -9,6 +9,13 @@
 //	mailctl user invite [--role USER] alice@example.com
 //	mailctl alias add postmaster@example.com alice@example.com[,bob@example.com]
 //	mailctl dns --dkim t1,t2,t3 [--mail-from bounce] [--dmarc-rua dmarc@example.com] example.com
+//	mailctl directory reindex
+//
+// "domain add" never replaces a domain, so it cannot lift a suspension (#47).
+// "directory reindex" adds the directory entries the admin API lists (domain
+// registry, mailbox and alias entries) to data written before they existed.
+// It scans the table once and only creates missing entries, so it is safe to
+// run again.
 //
 // "user add" creates the mailbox and its sign-in; Cognito emails the
 // invitation. "user invite" creates the sign-in for a mailbox that has none,
@@ -44,13 +51,14 @@ const (
 	bytesPerMB      = 1 << 20
 )
 
-var errUsage = errors.New("usage: mailctl domain add | user add | user invite | alias add | dns (see the package comment)")
+var errUsage = errors.New("usage: mailctl domain add | user add | user invite | alias add | directory reindex | dns (see the package comment)")
 
 // adminStore is the part of the store mailctl reads and writes.
 type adminStore interface {
-	PutDomain(ctx context.Context, d routing.Domain) error
+	CreateDomain(ctx context.Context, d routing.Domain) error
 	CreateUser(ctx context.Context, u store.NewUser) (store.User, error)
-	PutAddress(ctx context.Context, a routing.AddressEntry) error
+	PutAlias(ctx context.Context, email string, targets []string) error
+	Reindex(ctx context.Context, scanner store.Scanner) (store.ReindexResult, error)
 	GetAddress(ctx context.Context, email string) (*routing.AddressEntry, error)
 	GetDomain(ctx context.Context, name string) (*routing.Domain, error)
 	GetPrincipal(ctx context.Context, sub string) (*auth.Principal, error)
@@ -63,8 +71,9 @@ type loginProvider interface {
 }
 
 type services struct {
-	store  adminStore
-	logins loginProvider
+	store   adminStore
+	logins  loginProvider
+	scanner store.Scanner
 }
 
 type command func(ctx context.Context, svc services, args []string, out io.Writer) error
@@ -82,9 +91,11 @@ func openServices(ctx context.Context) (services, error) {
 	if err != nil {
 		return services{}, fmt.Errorf("load AWS config: %w", err)
 	}
+	db := dynamodb.NewFromConfig(cfg)
 	return services{
-		store:  store.New(dynamodb.NewFromConfig(cfg), envOr("TABLE_NAME", defaultTable)),
-		logins: &cognitoLogins{client: cip.NewFromConfig(cfg), poolName: defaultUserPool, poolID: os.Getenv("USER_POOL_ID")},
+		store:   store.New(db, envOr("TABLE_NAME", defaultTable)),
+		logins:  &cognitoLogins{client: cip.NewFromConfig(cfg), poolName: defaultUserPool, poolID: os.Getenv("USER_POOL_ID")},
+		scanner: db,
 	}, nil
 }
 
@@ -116,6 +127,8 @@ func lookup(name string) command {
 		return inviteUser
 	case "alias add":
 		return addAlias
+	case "directory reindex":
+		return reindex
 	default:
 		return nil
 	}
@@ -129,7 +142,10 @@ func addDomain(ctx context.Context, svc services, args []string, out io.Writer) 
 	}
 	name := normalize(fs.Arg(0))
 	d := routing.Domain{Name: name, Status: routing.DomainActive, Type: routing.DomainPrimary, CatchAll: normalize(*catchAll)}
-	if err := svc.store.PutDomain(ctx, d); err != nil {
+	if err := svc.store.CreateDomain(ctx, d); err != nil {
+		if errors.Is(err, store.ErrDomainExists) {
+			return fmt.Errorf("%w; its status is unchanged", err)
+		}
 		return err
 	}
 	_, err := fmt.Fprintf(out, "domain %s is ACTIVE\n", name)
@@ -257,10 +273,22 @@ func addAlias(ctx context.Context, svc services, args []string, out io.Writer) e
 		return errUsage
 	}
 	alias := normalize(args[0])
-	if err := svc.store.PutAddress(ctx, routing.AddressEntry{Email: alias, Type: routing.AddressAlias, Targets: targets}); err != nil {
+	if err := svc.store.PutAlias(ctx, alias, targets); err != nil {
 		return err
 	}
 	_, err := fmt.Fprintf(out, "alias %s -> %s\n", alias, strings.Join(targets, ", "))
+	return err
+}
+
+func reindex(ctx context.Context, svc services, args []string, out io.Writer) error {
+	if len(args) != 0 {
+		return errUsage
+	}
+	r, err := svc.store.Reindex(ctx, svc.scanner)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "indexed %d domains, %d mailboxes and %d aliases; skipped %d malformed addresses\n", r.Domains, r.Users, r.Aliases, r.Skipped)
 	return err
 }
 

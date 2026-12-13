@@ -21,6 +21,8 @@ type fakeStore struct {
 	links     []auth.Link
 	existing  map[string]*auth.Principal // sub -> principal already stored
 	linkErr   error
+	reindexed store.ReindexResult
+	scanner   store.Scanner
 }
 
 func (f *fakeStore) GetDomain(_ context.Context, name string) (*routing.Domain, error) {
@@ -41,9 +43,18 @@ func withDomains(names ...string) *fakeStore {
 	return f
 }
 
-func (f *fakeStore) PutDomain(_ context.Context, d routing.Domain) error {
+// CreateDomain mirrors the store: it never replaces a domain.
+func (f *fakeStore) CreateDomain(ctx context.Context, d routing.Domain) error {
+	if old, _ := f.GetDomain(ctx, d.Name); old != nil {
+		return fmt.Errorf("%w: %s", store.ErrDomainExists, d.Name)
+	}
 	f.domains = append(f.domains, d)
 	return nil
+}
+
+func (f *fakeStore) Reindex(_ context.Context, scanner store.Scanner) (store.ReindexResult, error) {
+	f.scanner = scanner
+	return f.reindexed, nil
 }
 
 func (f *fakeStore) CreateUser(_ context.Context, u store.NewUser) (store.User, error) {
@@ -51,8 +62,8 @@ func (f *fakeStore) CreateUser(_ context.Context, u store.NewUser) (store.User, 
 	return store.User{ID: "u1", Email: strings.ToLower(u.Email)}, nil
 }
 
-func (f *fakeStore) PutAddress(_ context.Context, a routing.AddressEntry) error {
-	f.addresses = append(f.addresses, a)
+func (f *fakeStore) PutAlias(_ context.Context, email string, targets []string) error {
+	f.addresses = append(f.addresses, routing.AddressEntry{Email: email, Type: routing.AddressAlias, Targets: targets})
 	return nil
 }
 
@@ -109,10 +120,13 @@ func runWith(t *testing.T, s *fakeStore, l *fakeLogins, args ...string) (string,
 	t.Helper()
 	var out bytes.Buffer
 	err := run(context.Background(), args, &out, func(context.Context) (services, error) {
-		return services{store: s, logins: l}, nil
+		return services{store: s, logins: l, scanner: fakeScanner{}}, nil
 	})
 	return out.String(), err
 }
+
+// fakeScanner is never called: the fake store does not scan.
+type fakeScanner struct{ store.Scanner }
 
 func newLogins() *fakeLogins {
 	return &fakeLogins{result: login{Sub: "sub-1", Created: true}}
@@ -126,6 +140,30 @@ func TestRun_DomainAdd(t *testing.T) {
 	want := []routing.Domain{{Name: "example.com", Status: routing.DomainActive, Type: routing.DomainPrimary, CatchAll: "info@example.com"}}
 	if err != nil || !reflect.DeepEqual(s.domains, want) || !strings.Contains(out, "ACTIVE") {
 		t.Errorf("err=%v domains=%+v out=%q", err, s.domains, out)
+	}
+}
+
+func TestRun_DomainAddNeverReplacesADomain(t *testing.T) {
+	s := &fakeStore{domains: []routing.Domain{{Name: "example.com", Status: routing.DomainSuspended, Type: routing.DomainPrimary}}}
+
+	_, err := runWith(t, s, newLogins(), "domain", "add", "example.com")
+
+	if !errors.Is(err, store.ErrDomainExists) || !strings.Contains(err.Error(), "unchanged") {
+		t.Errorf("domain add on an existing domain: err = %v", err)
+	}
+	if len(s.domains) != 1 || s.domains[0].Status != routing.DomainSuspended {
+		t.Errorf("domains = %+v, want the suspension kept", s.domains)
+	}
+}
+
+func TestRun_DirectoryReindexReportsWhatItIndexed(t *testing.T) {
+	s := &fakeStore{reindexed: store.ReindexResult{Domains: 1, Users: 2, Aliases: 3, Skipped: 4}}
+
+	out, err := runWith(t, s, newLogins(), "directory", "reindex")
+
+	want := "indexed 1 domains, 2 mailboxes and 3 aliases; skipped 4 malformed addresses\n"
+	if err != nil || out != want || s.scanner == nil {
+		t.Errorf("directory reindex: err = %v, out = %q, scanner = %v", err, out, s.scanner)
 	}
 }
 
@@ -303,7 +341,7 @@ func TestRun_RejectsBadUsage(t *testing.T) {
 	for _, args := range [][]string{
 		{}, {"domain"}, {"domain", "remove", "x.com"}, {"domain", "add"}, {"user", "add", "--quota-mb", "-1", "a@b.c"},
 		{"user", "add", "--role", "root", "a@b.c"}, {"user", "invite"}, {"user", "invite", "--role", "root", "a@b.c"},
-		{"alias", "add", "only-one-arg"}, {"alias", "add", "a@b.c", " , "}, {"widget", "add", "x"}, {"dns"},
+		{"alias", "add", "only-one-arg"}, {"directory", "reindex", "extra"}, {"alias", "add", "a@b.c", " , "}, {"widget", "add", "x"}, {"dns"},
 	} {
 		if _, err := runWith(t, &fakeStore{}, newLogins(), args...); !errors.Is(err, errUsage) {
 			t.Errorf("run(%q) error = %v, want errUsage", args, err)
