@@ -40,17 +40,17 @@ go run github.com/rhysd/actionlint/cmd/actionlint@latest -no-color   # after edi
 
 A merge to `main` runs `cdk deploy --all` through GitHub OIDC.
 
-- **Ask the owner before merging** any PR that creates or changes AWS resources (new stacks or resources, IAM, SES or account settings). Show the `cdk diff` first: `cd infra && AWS_PROFILE=mail npx cdk diff <Stack> -c alertEmail=<owner alert email> -c authMailFrom=<sender>`.
+- **Ask the owner before merging** any PR that creates or changes AWS resources (new stacks or resources, IAM, SES or account settings). Show the `cdk diff` first: `cd infra && AWS_PROFILE=default npx cdk diff <Stack> -c alertEmail=<owner alert email> -c authMailFrom=<sender>`.
 - Code-only changes to existing Lambdas can merge after CI and review.
 - **Ask before** Cloudflare DNS changes and account-level actions: SES identities, the receipt rule set, Organizations and Identity Center.
-- `MailAccess` (human access) is never deployed by CI. Deploy it only with the admin profile (ADR-014).
+- `MailAccess` (human access) is never deployed by CI. Deploy it by hand, after asking (ADR-014).
 
-## AWS access (IAM Identity Center, ADR-014)
+## AWS access
 
-- `aws sso login --profile mail`. Use `AWS_PROFILE=mail` (operator, 8 h) for daily work.
-- `mail-admin` (1 h) is only for SES, IAM, bootstrap, `MailAccess` and similar.
-- `default` is the root user. Do not use it.
-- The operator can change data only in resources named `aws-serverless-mail-*`. Every Lambda, queue, table, bucket and state machine must use that prefix; `infra/test/app.test.ts` enforces it.
+- **The owner's choice: use `AWS_PROFILE=default AWS_REGION=ap-southeast-1` for all AWS work.** This is the root user, with short sessions from `aws login`; there are no access keys. When the session expires, ask the owner to run `! aws login`.
+- Root bypasses every guardrail. Check resource names before each write, and keep asking before changes as "Deploy policy" says.
+- The Identity Center profiles from ADR-014 (`mail` operator, `mail-admin`) still exist but are not used. If the owner resets SSO, ask whether to switch back.
+- Every Lambda, queue, table, bucket and state machine still uses the `aws-serverless-mail-*` prefix (`infra/test/app.test.ts` enforces it), so the operator role keeps working.
 
 ## Privacy and secrets (ADR-013)
 
