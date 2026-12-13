@@ -12,7 +12,10 @@ const GO_BUILD_FLAGS = ['build', '-trimpath', '-ldflags=-s -w', '-tags', 'lambda
 const GO_ENV = { GOOS: 'linux', GOARCH: 'arm64', CGO_ENABLED: '0' };
 const LOG_RETENTION = logs.RetentionDays.TWO_WEEKS;
 
-export type GoFunctionOptions = Pick<lambda.FunctionProps, 'description' | 'memorySize' | 'timeout' | 'environment'>;
+export type GoFunctionOptions = Pick<lambda.FunctionProps, 'description' | 'memorySize' | 'timeout' | 'environment'> & {
+  /** Defaults to two weeks. */
+  readonly logRetention?: logs.RetentionDays;
+};
 
 /**
  * Lambda code for backend/cmd/<command>, built as a static linux/arm64
@@ -48,7 +51,7 @@ export function goLambdaCode(command: string): lambda.Code {
 
 /**
  * A Lambda function for backend/cmd/<command> with its own log group,
- * `/aws/lambda/<functionName>`, kept for two weeks.
+ * `/aws/lambda/<functionName>`, kept for two weeks unless `logRetention` says otherwise.
  */
 export function goFunction(
   scope: Construct,
@@ -57,8 +60,9 @@ export function goFunction(
   command: string,
   options: GoFunctionOptions,
 ): lambda.Function {
+  const { logRetention = LOG_RETENTION, ...functionOptions } = options;
   return new lambda.Function(scope, id, {
-    ...options,
+    ...functionOptions,
     functionName,
     runtime: lambda.Runtime.PROVIDED_AL2023,
     architecture: lambda.Architecture.ARM_64,
@@ -66,7 +70,7 @@ export function goFunction(
     code: goLambdaCode(command),
     logGroup: new logs.LogGroup(scope, `${id}Logs`, {
       logGroupName: `/aws/lambda/${functionName}`,
-      retention: LOG_RETENTION,
+      retention: logRetention,
       removalPolicy: RemovalPolicy.DESTROY,
     }),
   });

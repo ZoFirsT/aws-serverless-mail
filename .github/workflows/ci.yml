@@ -69,7 +69,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - name: cdk synth
-        run: npx cdk synth --quiet --no-notices -c alertEmail=ci@example.com
+        run: npx cdk synth --quiet --no-notices -c alertEmail=ci@example.com -c authMailFrom=no-reply@example.net
 
   web:
     name: Web (React)
@@ -130,6 +130,10 @@ jobs:
         # Without --fail, cdk diff exits 0 when stacks differ, so any non-zero
         # status is a real error (broken OIDC trust, missing secret, synth error).
         run: |
+          # GitHub masks only the whole secret, so mask its domain too (ADR-013).
+          # config.ts lowercases the address, so the diff shows the domain in lower case.
+          mail_domain=$(printf '%s' "${AUTH_MAIL_FROM#*@}" | tr '[:upper:]' '[:lower:]')
+          if [ -n "$mail_domain" ]; then echo "::add-mask::$mail_domain"; fi
           set +e
           npx cdk diff --no-change-set --no-notices -c alertEmail="$ALERT_EMAIL" -c authMailFrom="$AUTH_MAIL_FROM" > cdk-diff.txt 2>&1
           status=$?
@@ -137,11 +141,11 @@ jobs:
           # The summary is public once the repo is: hide the account ID and the
           # mail domain (ADR-013). An unset AUTH_MAIL_FROM leaves no domain to hide.
           account=$(aws sts get-caller-identity --query Account --output text)
-          mail_domain="${AUTH_MAIL_FROM#*@}"
+          domain_pattern="${mail_domain//./\\.}"
           {
             echo '### cdk diff'
             echo '```'
-            sed -e "s/${account}/<account>/g" -e "s/${mail_domain:-<mail-domain>}/<mail-domain>/g" cdk-diff.txt
+            sed -e "s/${account}/<account>/g" -e "s/${domain_pattern:-<mail-domain>}/<mail-domain>/gI" cdk-diff.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
@@ -184,4 +188,9 @@ jobs:
           AUTH_MAIL_FROM: ${{ secrets.AUTH_MAIL_FROM }}
         # MailAccess (human access) is never in the CI app: it is deployed only with
         # direct admin credentials (ADR-014), so a merge to main cannot change it.
-        run: npx cdk deploy --all --require-approval never --no-notices -c alertEmail="$ALERT_EMAIL" -c authMailFrom="$AUTH_MAIL_FROM"
+        run: |
+          # Deploy errors can print ARNs: mask the account and the mail domain (ADR-013).
+          echo "::add-mask::$(aws sts get-caller-identity --query Account --output text)"
+          mail_domain=$(printf '%s' "${AUTH_MAIL_FROM#*@}" | tr '[:upper:]' '[:lower:]')
+          if [ -n "$mail_domain" ]; then echo "::add-mask::$mail_domain"; fi
+          npx cdk deploy --all --require-approval never --no-notices -c alertEmail="$ALERT_EMAIL" -c authMailFrom="$AUTH_MAIL_FROM"
