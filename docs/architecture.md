@@ -255,7 +255,7 @@ stateDiagram-v2
 
 ## 8. Data model (DynamoDB single-table)
 
-ตารางเดียว `mail` (on-demand, PITR, TTL attribute `expiresAt`, Streams เปิดสำหรับ janitor)
+ตารางเดียว `aws-serverless-mail-data` (on-demand, PITR, TTL attribute `expiresAt`, Streams แบบ new + old image สำหรับ janitor, deletion protection)
 
 | Entity | PK | SK | ข้อมูลหลัก |
 |---|---|---|---|
@@ -283,7 +283,7 @@ stateDiagram-v2
 - **Trash/Junk auto-purge 30 วัน** ใช้ DynamoDB TTL (ลบฟรี) → Streams → `λ janitor` ลด refcount → ref = 0 จึงลบ S3 object และคืน quota
 - **Listing**: UID เพิ่มตามลำดับเวลาที่เข้า จึง Query SK แบบ descending ได้เรียงจากใหม่ไปเก่าทันที
 
-### S3 layout (bucket เดียว `mail-store-{account}`)
+### S3 layout (bucket เดียว `aws-serverless-mail-store-{account}-{region}`)
 
 ```
 inbound/{sesMessageId}            ← SES เขียน (raw MIME, source of truth)

@@ -12,12 +12,14 @@ function build(extraContext: Record<string, string> = {}): App {
 }
 
 describe('buildApp', () => {
-  it('creates the Phase 0 stacks in ap-southeast-1', () => {
+  it('creates the core stacks in ap-southeast-1', () => {
     const app = build();
 
     const stacks = app.node.children.filter((c): c is Stack => c instanceof Stack);
 
-    expect(stacks.map((s) => s.node.id).sort()).toEqual([STACK_IDS.foundation, STACK_IDS.githubOidc].sort());
+    expect(stacks.map((s) => s.node.id).sort()).toEqual(
+      [STACK_IDS.foundation, STACK_IDS.githubOidc, STACK_IDS.data].sort(),
+    );
     for (const stack of stacks) {
       expect(stack.region).toBe('ap-southeast-1');
       expect(stack.account).toBe('123456789012');
@@ -43,5 +45,41 @@ describe('buildApp', () => {
     oidc.hasResourceProperties('AWS::IAM::Role', {
       Tags: [{ Key: 'Project', Value: 'aws-serverless-mail' }],
     });
+  });
+});
+
+/** Name property of each resource type the operator permission set may change (ADR-014). */
+const NAMED_RESOURCE_TYPES: Readonly<Record<string, string>> = {
+  'AWS::Lambda::Function': 'FunctionName',
+  'AWS::SQS::Queue': 'QueueName',
+  'AWS::DynamoDB::Table': 'TableName',
+  'AWS::S3::Bucket': 'BucketName',
+  'AWS::StepFunctions::StateMachine': 'StateMachineName',
+};
+
+type CfnResource = { Type: string; Properties?: Record<string, unknown> };
+
+describe('resource naming (ADR-014, #36)', () => {
+  it('names every operable resource with the project prefix', () => {
+    const app = build();
+    const stacks = app.node.children.filter((c): c is Stack => c instanceof Stack);
+
+    const named: string[] = [];
+    const offenders: string[] = [];
+    for (const stack of stacks) {
+      const resources = (Template.fromStack(stack).toJSON().Resources ?? {}) as Record<string, CfnResource>;
+      for (const [logicalId, resource] of Object.entries(resources)) {
+        const nameProperty = NAMED_RESOURCE_TYPES[resource.Type];
+        if (!nameProperty) {
+          continue;
+        }
+        const name = resource.Properties?.[nameProperty];
+        const target = typeof name === 'string' && name.startsWith('aws-serverless-mail-') ? named : offenders;
+        target.push(`${stack.node.id}/${logicalId}`);
+      }
+    }
+
+    expect(offenders).toEqual([]);
+    expect(named.length).toBeGreaterThan(0);
   });
 });
