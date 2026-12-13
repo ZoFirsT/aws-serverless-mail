@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -61,14 +62,20 @@ func toRequest(ctx context.Context, event events.APIGatewayV2HTTPRequest) (*http
 	if auth := event.RequestContext.Authorizer; auth != nil && auth.JWT != nil {
 		ctx = WithClaims(ctx, auth.JWT.Claims)
 	}
-	target := event.RawPath
-	if event.RawQueryString != "" {
-		target += "?" + event.RawQueryString
-	}
-	req, err := http.NewRequestWithContext(ctx, event.RequestContext.HTTP.Method, target, bytes.NewReader(body))
+	// Built from fields, not parsed from a string, so a path that starts with
+	// "//" stays a path instead of naming a host.
+	path, err := url.PathUnescape(event.RawPath)
 	if err != nil {
 		return nil, err
 	}
+	req, err := http.NewRequestWithContext(ctx, event.RequestContext.HTTP.Method, "/", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.URL = &url.URL{Path: path, RawPath: event.RawPath, RawQuery: event.RawQueryString}
+	req.RequestURI = req.URL.RequestURI()
+	req.Host = event.RequestContext.DomainName
+	// API Gateway joins repeated headers with commas; cookies come separately.
 	for name, value := range event.Headers {
 		req.Header.Set(name, value)
 	}

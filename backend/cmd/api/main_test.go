@@ -13,14 +13,20 @@ func discardLog() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-func TestNewServer_RequiresTheTableAndTheBucket(t *testing.T) {
-	for name, env := range map[string][2]string{
-		"no table":  {"", "mail-bucket"},
-		"no bucket": {"aws-serverless-mail-data", ""},
-	} {
+func setEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("TABLE_NAME", "aws-serverless-mail-data")
+	t.Setenv("BUCKET_NAME", "mail-bucket")
+	t.Setenv("USER_POOL_ID", "ap-southeast-1_pool")
+	t.Setenv("CLIENT_ID", "web-client")
+	t.Setenv("AWS_REGION", "ap-southeast-1")
+}
+
+func TestNewServer_RequiresItsSettings(t *testing.T) {
+	for _, name := range []string{"TABLE_NAME", "BUCKET_NAME", "USER_POOL_ID", "CLIENT_ID"} {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv("TABLE_NAME", env[0])
-			t.Setenv("BUCKET_NAME", env[1])
+			setEnv(t)
+			t.Setenv(name, "")
 
 			if _, err := newServer(context.Background(), discardLog()); err == nil {
 				t.Error("newServer() returned nil error")
@@ -30,14 +36,15 @@ func TestNewServer_RequiresTheTableAndTheBucket(t *testing.T) {
 }
 
 func TestNewServer_WiresEveryDependency(t *testing.T) {
-	t.Setenv("TABLE_NAME", "aws-serverless-mail-data")
-	t.Setenv("BUCKET_NAME", "mail-bucket")
-	t.Setenv("AWS_REGION", "ap-southeast-1")
+	setEnv(t)
 
 	s, err := newServer(context.Background(), discardLog())
 
 	if err != nil {
 		t.Fatalf("newServer() error: %v", err)
+	}
+	if s.ClientID != "web-client" || s.Issuer != "https://cognito-idp.ap-southeast-1.amazonaws.com/ap-southeast-1_pool" {
+		t.Errorf("client %q issuer %q, want the web client and the pool's issuer", s.ClientID, s.Issuer)
 	}
 	if s.Principals == nil || s.Mailbox == nil || s.Log == nil {
 		t.Errorf("server not fully wired: %+v", s)

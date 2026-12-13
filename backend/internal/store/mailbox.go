@@ -134,6 +134,9 @@ func (s *Store) ListMessages(ctx context.Context, userID, folder string, beforeU
 	if err := attributevalue.UnmarshalListOfMaps(out.Items, &messages); err != nil {
 		return MessagePage{}, fmt.Errorf("store: decode messages of %s: %w", userID, err)
 	}
+	for i := range messages {
+		messages[i] = withEmptyLists(messages[i])
+	}
 	page := MessagePage{Messages: messages}
 	if out.LastEvaluatedKey != nil && len(messages) > 0 {
 		page.NextUID = messages[len(messages)-1].UID
@@ -154,7 +157,23 @@ func (s *Store) GetMessage(ctx context.Context, userID, folder string, uid int64
 	if err != nil || !found {
 		return nil, err
 	}
+	m = withEmptyLists(m)
 	return &m, nil
+}
+
+// withEmptyLists turns missing lists into empty ones, so clients get [] and
+// never null. Delivery writes no flags, and DynamoDB cannot store an empty set.
+func withEmptyLists(m Message) Message {
+	if m.Flags == nil {
+		m.Flags = []string{}
+	}
+	if m.From == nil {
+		m.From = []mailparse.Address{}
+	}
+	if m.To == nil {
+		m.To = []mailparse.Address{}
+	}
+	return m
 }
 
 func validateMessageKey(userID, folder string) error {

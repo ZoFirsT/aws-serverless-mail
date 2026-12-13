@@ -40,8 +40,9 @@ func main() {
 
 func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 	table, bucket := os.Getenv("TABLE_NAME"), os.Getenv("BUCKET_NAME")
-	if table == "" || bucket == "" {
-		return api.Server{}, errors.New("TABLE_NAME and BUCKET_NAME must be set")
+	poolID, clientID := os.Getenv("USER_POOL_ID"), os.Getenv("CLIENT_ID")
+	if table == "" || bucket == "" || poolID == "" || clientID == "" {
+		return api.Server{}, errors.New("TABLE_NAME, BUCKET_NAME, USER_POOL_ID and CLIENT_ID must be set")
 	}
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
@@ -55,6 +56,8 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		Blobs: api.S3Blobs{
 			Client: s3Client, Presigner: s3.NewPresignClient(s3Client), Bucket: bucket, MaxBodyBytes: maxBodyBytes,
 		},
-		Log: log,
+		ClientID: clientID,
+		Issuer:   fmt.Sprintf("https://cognito-idp.%s.amazonaws.com/%s", cfg.Region, poolID),
+		Log:      log,
 	}, nil
 }
