@@ -324,6 +324,16 @@ func TestProcess_ForgedSenderIsNotBounced(t *testing.T) {
 	}
 }
 
+func TestProcess_DMARCFailureIsNotBounced(t *testing.T) {
+	f := newFixture()
+
+	err := f.processor.Process(context.Background(), notification([]string{"ghost@company-a.com"}, "PASS", "FAIL", "PASS", "PASS"))
+
+	if err != nil || len(f.bouncer.bounces) != 0 {
+		t.Errorf("err=%v bounces=%v; a spoofed sender must not get a bounce", err, f.bouncer.bounces)
+	}
+}
+
 func TestProcess_FullMailboxIsBouncedOthersStillDelivered(t *testing.T) {
 	f := newFixture()
 	f.mailboxes.deliverErr["u-bob"] = store.ErrQuotaExceeded
