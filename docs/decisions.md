@@ -190,13 +190,16 @@
 **การตัดสินใจ**
 - เปิด AWS Organizations (account นี้เป็น management account) เพื่อใช้ organization instance ของ IAM Identity Center ที่ `ap-southeast-1` เพราะ account instance ให้สิทธิ์เข้า AWS account ไม่ได้
 - Stack `MailAccess` สร้าง group `aws-serverless-mail-owners` และ permission set 2 ระดับ
-  - `aws-serverless-mail-operator` (session 8 ชม.): `ReadOnlyAccess`, deploy ได้เฉพาะผ่าน CDK bootstrap roles, แก้ข้อมูลได้เฉพาะ resource ที่ชื่อขึ้นต้น `aws-serverless-mail-` (Lambda invoke, SQS redrive, DynamoDB, S3, Step Functions), จัดการผู้ใช้ Cognito เฉพาะ pool ที่มี tag `Project`, ส่งเมลทดสอบ, จัดการ suppression list และขอเพิ่ม quota
+  - `aws-serverless-mail-operator` (session 8 ชม.): `ReadOnlyAccess`, assume ได้เฉพาะ CDK bootstrap role ที่ระบุชื่อ (deploy, file-publishing, image-publishing, lookup), แก้ข้อมูลได้เฉพาะ resource ที่ชื่อขึ้นต้น `aws-serverless-mail-` (Lambda invoke, SQS redrive, DynamoDB, S3, Step Functions), จัดการผู้ใช้ Cognito เฉพาะ pool ที่มี tag `Project` และขอเพิ่ม quota ไม่มีสิทธิ์เขียน SES เพราะ identity และ suppression list ใช้ร่วมกับ workload อื่น
   - `aws-serverless-mail-admin` (session 1 ชม.): `AdministratorAccess` สำหรับ `cdk bootstrap`, แก้ IAM และงานที่ operator ทำไม่ได้
+- `MailAccess` deploy ด้วยสิทธิ์ admin โดยตรงเท่านั้น (`CliCredentialsStackSynthesizer`, เปิด termination protection) ไม่อยู่ใน app ที่ CI deploy การ merge เข้า `main` จึงแก้สิทธิ์ของคนไม่ได้
+- group ตั้ง `RemovalPolicy.RETAIN` เพราะ membership อยู่นอก stack ลบ group เท่ากับล็อกทุกคนออก
 - เพิ่มคนเข้า group ผ่าน CLI/console ชื่อและอีเมลของคนจึงไม่อยู่ใน repo
+- ตั้ง MFA ให้ถามทุกครั้งที่ sign in และบังคับลงทะเบียน MFA device
 - root ใช้เฉพาะงานที่ต้องใช้ root จริงๆ เท่านั้น
 
 **ผลที่ตามมา**
-- ทุก resource ของโปรเจกต์ต้องตั้งชื่อขึ้นต้นด้วย `aws-serverless-mail-` operator ถึงจะแก้ข้อมูลได้
-- operator deploy อะไรก็ได้ผ่าน CloudFormation (execution role ของ CDK เป็น admin) สิ่งที่กันจริงคือ code review และ CI ไม่ใช่ permission set
-- `ReadOnlyAccess` อ่านข้อมูลของ workload อื่นใน account ได้ด้วย ยอมรับได้เพราะเจ้าของคนเดียวกัน
+- **operator ที่ `cdk deploy` ได้ มีสิทธิ์ระดับ admin ทางอ้อม** เพราะ CloudFormation execution role ของ CDK เป็น `AdministratorAccess` stack ใดๆ จึงสร้าง IAM role หรือ Lambda ที่มีสิทธิ์อะไรก็ได้ และ account นี้เป็น management account ที่ SCP ใช้ไม่ได้ สองระดับจึงกันความผิดพลาดและการแก้ตรงผ่าน API/console ได้ แต่ไม่กัน session ของ operator ที่ถูกขโมย ตัวช่วยตอนนี้คือ MFA ทุกครั้ง, session 8 ชม., code review และ CI ทางแก้จริงอยู่ใน #35
+- ทุก resource ของโปรเจกต์ต้องตั้งชื่อขึ้นต้นด้วย `aws-serverless-mail-` operator ถึงจะแก้ข้อมูลได้ จะบังคับด้วย test ใน #36
+- `ReadOnlyAccess` อ่านข้อมูลทั้ง account รวมถึงข้อมูลของ workload อื่น, Organizations และ Identity Center ยอมรับได้เพราะเจ้าของคนเดียวกัน
 - ทบทวนเมื่อ: มีคนอื่นเข้าร่วม หรือย้ายโปรเจกต์ไป account แยก

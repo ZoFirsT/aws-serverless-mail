@@ -1,12 +1,11 @@
-import { ArnFormat, Stack, type StackProps } from 'aws-cdk-lib';
+import { ArnFormat, CliCredentialsStackSynthesizer, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as identitystore from 'aws-cdk-lib/aws-identitystore';
 import * as sso from 'aws-cdk-lib/aws-sso';
 import type { Construct } from 'constructs';
+import { cdkBootstrapRoleArn } from './cdk-bootstrap';
 import { isIdentityCenterInstanceArn, isIdentityStoreId, PROJECT_NAME } from './config';
 
-/** Default qualifier created by `cdk bootstrap`. */
-const CDK_QUALIFIER = 'hnb659fds';
 const OPERATOR_SESSION = 'PT8H';
 const ADMIN_SESSION = 'PT1H';
 /** Project resources must be named with this prefix for the operator to change them (ADR-014). */
@@ -25,10 +24,17 @@ export interface AccessStackProps extends StackProps {
  *   the account, and changes data only in resources named after the project.
  * - admin: break-glass AdministratorAccess with a short session.
  * Both are assigned to a group; people are added to it outside the code.
+ *
+ * Deployed only with direct admin credentials (CliCredentialsStackSynthesizer),
+ * not through the CDK bootstrap roles, so CI and the operator cannot change it.
  */
 export class AccessStack extends Stack {
   constructor(scope: Construct, id: string, props: AccessStackProps) {
-    super(scope, id, props);
+    super(scope, id, {
+      ...props,
+      synthesizer: new CliCredentialsStackSynthesizer(),
+      terminationProtection: true,
+    });
     if (!isIdentityCenterInstanceArn(props.instanceArn)) {
       throw new Error(`AccessStack: instanceArn is not an Identity Center instance ARN: ${props.instanceArn}`);
     }
@@ -41,6 +47,8 @@ export class AccessStack extends Stack {
       displayName: `${PROJECT_NAME}-owners`,
       description: `People who run ${PROJECT_NAME}`,
     });
+    // Memberships live outside the stack; losing the group would lock everyone out.
+    owners.applyRemovalPolicy(RemovalPolicy.RETAIN);
 
     const operator = new sso.CfnPermissionSet(this, 'OperatorPermissionSet', {
       instanceArn: props.instanceArn,
@@ -80,12 +88,10 @@ export class AccessStack extends Stack {
         sid: 'DeployThroughCdk',
         actions: ['sts:AssumeRole'],
         resources: [
-          this.formatArn({
-            service: 'iam',
-            region: '',
-            resource: 'role',
-            resourceName: `cdk-${CDK_QUALIFIER}-*-role-${this.account}-${this.region}`,
-          }),
+          cdkBootstrapRoleArn(this, 'deploy'),
+          cdkBootstrapRoleArn(this, 'file-publishing'),
+          cdkBootstrapRoleArn(this, 'image-publishing'),
+          cdkBootstrapRoleArn(this, 'lookup'),
         ],
       }),
       new iam.PolicyStatement({
@@ -128,21 +134,11 @@ export class AccessStack extends Stack {
         resources: [this.formatArn({ service: 'cognito-idp', resource: 'userpool', resourceName: '*' })],
         conditions: { StringEquals: { 'aws:ResourceTag/Project': PROJECT_NAME } },
       }),
+      // SES sending identities and the suppression list are shared with other
+      // workloads in this account, so SES changes need the admin permission set.
       new iam.PolicyStatement({
-        sid: 'SendTestMail',
-        actions: ['ses:SendEmail', 'ses:SendRawEmail'],
-        resources: [
-          this.formatArn({ service: 'ses', resource: 'identity', resourceName: '*' }),
-          this.formatArn({ service: 'ses', resource: 'configuration-set', resourceName: RESOURCE_PREFIX }),
-        ],
-      }),
-      new iam.PolicyStatement({
-        sid: 'ManageSuppressionAndQuotas',
-        actions: [
-          'ses:PutSuppressedDestination',
-          'ses:DeleteSuppressedDestination',
-          'servicequotas:RequestServiceQuotaIncrease',
-        ],
+        sid: 'RequestQuotaIncreases',
+        actions: ['servicequotas:RequestServiceQuotaIncrease'],
         resources: ['*'],
       }),
     ];
@@ -154,7 +150,6 @@ export class AccessStack extends Stack {
       this.formatArn({ service: 'lambda', resource: 'function', resourceName: RESOURCE_PREFIX, arnFormat: colon }),
       this.formatArn({ service: 'sqs', resource: RESOURCE_PREFIX }),
       this.formatArn({ service: 'dynamodb', resource: 'table', resourceName: RESOURCE_PREFIX }),
-      this.formatArn({ service: 'dynamodb', resource: 'table', resourceName: `${RESOURCE_PREFIX}/index/*` }),
       this.formatArn({ service: 's3', region: '', account: '', resource: RESOURCE_PREFIX, resourceName: '*' }),
       this.formatArn({ service: 'states', resource: 'stateMachine', resourceName: RESOURCE_PREFIX, arnFormat: colon }),
       this.formatArn({ service: 'states', resource: 'execution', resourceName: `${RESOURCE_PREFIX}:*`, arnFormat: colon }),

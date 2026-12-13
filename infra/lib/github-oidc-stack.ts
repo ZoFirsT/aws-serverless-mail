@@ -1,12 +1,11 @@
 import { CfnOutput, Duration, Stack, type StackProps } from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import type { Construct } from 'constructs';
+import { CDK_QUALIFIER, cdkBootstrapRoleArn } from './cdk-bootstrap';
 import { isGithubSubjectPrefix, PROJECT_NAME } from './config';
 
 const GITHUB_OIDC_HOST = 'token.actions.githubusercontent.com';
 const STS_AUDIENCE = 'sts.amazonaws.com';
-/** Default qualifier created by `cdk bootstrap`. */
-const CDK_QUALIFIER = 'hnb659fds';
 const SESSION_DURATION = Duration.hours(1);
 
 export interface GithubOidcStackProps extends StackProps {
@@ -18,7 +17,7 @@ export interface GithubOidcStackProps extends StackProps {
 
 /**
  * Lets GitHub Actions reach AWS without long-lived access keys.
- * - deploy role: workflows on main only; may only assume the CDK bootstrap roles.
+ * - deploy role: workflows on main only; may only assume the named CDK bootstrap roles.
  * - diff role: pull requests only; reads deployed templates for `cdk diff`.
  *
  * Trust conditions compare `sub` exactly (case-sensitive), so `subjectPrefix`
@@ -46,7 +45,11 @@ export class GithubOidcStack extends Stack {
       new iam.PolicyStatement({
         sid: 'AssumeCdkBootstrapRoles',
         actions: ['sts:AssumeRole'],
-        resources: [this.cdkRoleArn('*')],
+        resources: [
+          cdkBootstrapRoleArn(this, 'deploy'),
+          cdkBootstrapRoleArn(this, 'file-publishing'),
+          cdkBootstrapRoleArn(this, 'image-publishing'),
+        ],
       }),
     );
 
@@ -91,16 +94,6 @@ export class GithubOidcStack extends Stack {
         ],
       }),
     );
-  }
-
-  /** ARN of a CDK bootstrap role, e.g. cdk-hnb659fds-deploy-role-<account>-<region>. */
-  private cdkRoleArn(kind: string): string {
-    return this.formatArn({
-      service: 'iam',
-      region: '',
-      resource: 'role',
-      resourceName: `cdk-${CDK_QUALIFIER}-${kind}-role-${this.account}-${this.region}`,
-    });
   }
 }
 
