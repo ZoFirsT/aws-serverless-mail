@@ -53,12 +53,12 @@ describe('ApiStack function', () => {
     });
   });
 
-  it('may only read: items and queries on the table, parsed and raw mail in the bucket', () => {
+  it('may only read: items, batches and queries on the table, parsed and raw mail in the bucket', () => {
     const template = synth();
 
     const statements = apiStatements(template);
     const actions = statements.flatMap((s) => (Array.isArray(s.Action) ? s.Action : [s.Action])).sort();
-    expect(actions).toEqual(['dynamodb:GetItem', 'dynamodb:Query', 's3:GetObject']);
+    expect(actions).toEqual(['dynamodb:BatchGetItem', 'dynamodb:GetItem', 'dynamodb:Query', 's3:GetObject']);
     const s3 = statements.find((s) => s.Action === 's3:GetObject');
     const resources = JSON.stringify(s3?.Resource);
     expect(resources).toContain('/parsed/*');

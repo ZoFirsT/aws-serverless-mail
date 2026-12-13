@@ -266,7 +266,7 @@ stateDiagram-v2
   - stage `$default` ตั้ง throttle 10 rps, burst 20 (Lambda concurrency ของบัญชียังเป็น 10, #3) และมี alarm เมื่อมี 5xx ตั้งแต่ 5 ครั้งใน 5 นาที
   - access log ของ stage อยู่ที่ `/aws/vendedlogs/aws-serverless-mail-api-access` (เก็บ 90 วัน) บันทึกทุก request รวมถึงที่ authorizer ปฏิเสธ โดยเก็บแค่ requestId, IP, route, status, `sub` และ error ไม่เก็บอีเมล header path หรือ query string
   - throttle เป็นระดับ stage request ที่ token ไม่ผ่านก็นับด้วย ถ้าโดนยิงจะต้องใช้ WAF ซึ่งยังไม่คุ้มสำหรับตอนนี้
-  - `λ api` อ่านได้อย่างเดียว คือ `dynamodb:GetItem`/`Query` บนตาราง และ `s3:GetObject` บน `parsed/*` กับ `inbound/*` (ลิงก์ดาวน์โหลด raw เซ็นด้วยสิทธิ์นี้) ไม่มี `ListBucket` ดังนั้นไฟล์ที่หายไปจะได้ AccessDenied แทน NoSuchKey
+  - `λ api` อ่านได้อย่างเดียว คือ `dynamodb:GetItem`/`BatchGetItem`/`Query` บนตาราง (`BatchGetItem` สำหรับรายชื่อผู้ใช้ของ admin ที่รวม `#STATE` กับ `SUB#`) และ `s3:GetObject` บน `parsed/*` กับ `inbound/*` (ลิงก์ดาวน์โหลด raw เซ็นด้วยสิทธิ์นี้) ไม่มี `ListBucket` ดังนั้นไฟล์ที่หายไปจะได้ AccessDenied แทน NoSuchKey
   - เว็บเรียก API ผ่าน CloudFront `/api/*` (stack `MailWeb`) จึงไม่ต้องตั้ง CORS ส่วน URL ของ execute-api (output `ApiUrl`) ยังเรียกตรงได้ และมี authorizer ตัวเดียวกันคุ้มกันอยู่
 - **Stack `MailWeb`**: CloudFront distribution เดียว ทำให้เบราว์เซอร์เห็นแค่ origin เดียว
   - ค่าเริ่มต้น (`*`) ดึงไฟล์จาก bucket `aws-serverless-mail-web-<account>-<region>` ผ่าน OAC bucket เป็น private, TLS-only และ RETAIN
@@ -358,6 +358,7 @@ tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจ
 
 - **รูปแบบ response**: สำเร็จ `{"data": …, "meta": {…}}` ผิดพลาด `{"error": {"code", "message"}}` (`unauthorized` 401, `forbidden` 403, `bad_request` 400, `not_found` 404, `unavailable` 503 โดยไม่บอกสาเหตุ สาเหตุอยู่ใน log) ทุก response มี `Cache-Control: no-store`
 - **Principal**: เชื่อเฉพาะ `sub` ของ access token (`token_use=access`, `client_id` และ `iss` ต้องตรงกับ web client และ user pool ตรวจซ้ำกับ authorizer) แล้วอ่าน principal จาก `SUB#` ด้วยกฎเดียวกับ sign-in guard (`auth.Authorize`) cache ที่ผ่านไว้ 60 วินาทีต่อ instance และ cache การปฏิเสธ 10 วินาที (กันการยิงซ้ำ) ไม่ cache error ของตาราง
+- **Admin (อ่าน, #15)**: `GET /admin/domains` (super admin เห็นทุกโดเมน, domain admin เห็นแค่โดเมนตัวเอง), `GET /admin/domains/{d}` (สถานะ + ตาราง DNS + ไฟล์ BIND หรือ `meta.dnsPending` ถ้ายังไม่มี DKIM token), `GET /admin/domains/{d}/users?cursor=&limit=` (cursor คือ local part), `GET /admin/domains/{d}/aliases` ผู้ใช้ทั่วไปได้ 403 ก่อนอ่านอะไรเลย ส่วน domain admin ที่ถามโดเมนอื่นได้ 404 แบบเดียวกับโดเมนที่ไม่มีอยู่ จึงไม่รู้ว่าระบบ host โดเมนอะไรบ้าง
 - **IDOR**: request ระบุได้แค่ folder กับ UID ส่วน key ของ DynamoDB สร้างจาก `userId` ของ principal เสมอ mailbox ของคนอื่นจึงอ้างถึงไม่ได้ (ได้ 404)
 - **Pagination**: `cursor` คือ UID ของรายการสุดท้ายในหน้าก่อน (`meta.nextCursor`) `limit` ปริยาย 50 สูงสุด 100
 - เนื้อหาเมล (`parsed/{id}.json`) ส่งกลับใน response ถ้าไม่เกิน 4 MB ถ้าเกินจะได้ `meta.bodyTooLarge` ถ้าไม่มีไฟล์จะได้ `meta.bodyMissing` ทั้งสองกรณีให้ดาวน์โหลด raw แทน ฟิลด์ `html` มาจากผู้ส่ง ฝั่งเว็บต้องแสดงใน sandboxed iframe (#17)
