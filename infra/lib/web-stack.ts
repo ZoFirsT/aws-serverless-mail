@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps, Token } from 'aws-cdk-lib';
 import type * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
 import * as acm from 'aws-cdk-lib/aws-certificatemanager';
+import type * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
@@ -30,6 +31,8 @@ const HASHED_ASSETS = 'assets/*';
 const DEPLOY_LOG_RETENTION = logs.RetentionDays.TWO_WEEKS;
 /** The copy runs the AWS CLI; 128 MB (the default) is tight for a real build. */
 const DEPLOY_MEMORY_MB = 512;
+/** Read by web/src/config.ts; no-cache like the pages. */
+const RUNTIME_CONFIG_FILE = 'config.json';
 
 /**
  * The webmail's Content-Security-Policy.
@@ -70,6 +73,9 @@ export const SPA_REWRITE = String.raw`function handler(event) {
 
 export interface WebStackProps extends StackProps {
   readonly httpApi: apigw.IHttpApi;
+  /** The app signs in against these; they go to the browser in /config.json. */
+  readonly userPool: cognito.IUserPool;
+  readonly userPoolClient: cognito.IUserPoolClient;
   /** Directory with the built site; it must contain index.html. */
   readonly siteDir: string;
   /** Unset: served on the distribution's cloudfront.net name only. */
@@ -89,7 +95,7 @@ export class WebStack extends Stack {
     }
     const bucket = this.createBucket();
     const distribution = this.createDistribution(bucket, props.httpApi, props.web);
-    this.deploySite(bucket, distribution, props.siteDir);
+    this.deploySite(bucket, distribution, props.siteDir, this.runtimeConfig(props));
     new CfnOutput(this, 'DistributionDomainName', { value: distribution.distributionDomainName });
     new CfnOutput(this, 'WebUrl', { value: `https://${props.web?.domain ?? distribution.distributionDomainName}` });
   }
@@ -190,7 +196,24 @@ export class WebStack extends Stack {
    * gets an index.html whose assets are missing. Old assets stay (no prune) for
    * tabs still running the previous build.
    */
-  private deploySite(bucket: s3.IBucket, distribution: cloudfront.IDistribution, siteDir: string): void {
+  /**
+   * Public settings the app reads at startup, resolved at deploy time, so the
+   * same build works in any account. None of them is a secret.
+   */
+  private runtimeConfig(props: WebStackProps): s3deploy.ISource {
+    return s3deploy.Source.jsonData(RUNTIME_CONFIG_FILE, {
+      region: this.region,
+      userPoolId: props.userPool.userPoolId,
+      userPoolClientId: props.userPoolClient.userPoolClientId,
+    });
+  }
+
+  private deploySite(
+    bucket: s3.IBucket,
+    distribution: cloudfront.IDistribution,
+    siteDir: string,
+    config: s3deploy.ISource,
+  ): void {
     const logGroup = new logs.LogGroup(this, 'DeployLogs', {
       logGroupName: `/aws/lambda/${WEB_DEPLOY_FUNCTION_NAME}`,
       retention: DEPLOY_LOG_RETENTION,
@@ -211,6 +234,7 @@ export class WebStack extends Stack {
     });
     const pages = new s3deploy.BucketDeployment(this, 'DeployPages', {
       ...common,
+      sources: [...common.sources, config],
       exclude: [HASHED_ASSETS],
       cacheControl: [NO_CACHE],
       distribution,

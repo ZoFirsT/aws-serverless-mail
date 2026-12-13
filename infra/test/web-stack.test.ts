@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import { App, Stack } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
+import * as cognito from 'aws-cdk-lib/aws-cognito';
 import { describe, expect, it } from 'vitest';
 import { SPA_REWRITE, WebStack } from '../lib/web-stack';
 
@@ -13,7 +14,11 @@ function synth(web?: { domain: string; certificateArn: string }): Template {
   const app = new App();
   const support = new Stack(app, 'Support', { env: ENV });
   const httpApi = new apigw.HttpApi(support, 'Api', { createDefaultStage: false });
-  return Template.fromStack(new WebStack(app, 'TestWeb', { env: ENV, httpApi, siteDir: SITE, web }));
+  const userPool = new cognito.UserPool(support, 'Pool');
+  const userPoolClient = userPool.addClient('WebClient');
+  return Template.fromStack(
+    new WebStack(app, 'TestWeb', { env: ENV, httpApi, userPool, userPoolClient, siteDir: SITE, web }),
+  );
 }
 
 type Behavior = Record<string, unknown>;
@@ -201,6 +206,21 @@ describe('WebStack site deployment', () => {
     template.hasResourceProperties('AWS::Lambda::Function', { FunctionName: 'aws-serverless-mail-web-deploy' });
     const names = Object.values(template.findResources('AWS::Lambda::Function')).map((f) => f.Properties.FunctionName);
     expect(names.every((n) => typeof n === 'string' && n.startsWith('aws-serverless-mail-'))).toBe(true);
+  });
+});
+
+describe('WebStack runtime config', () => {
+  it('publishes the region, pool and client as /config.json with the pages, so one build fits any deployment', () => {
+    const template = synth();
+
+    const pages = Object.values(template.findResources('Custom::CDKBucketDeployment')).find(
+      (d) => JSON.stringify(d.Properties.SystemMetadata) === JSON.stringify({ 'cache-control': 'no-cache' }),
+    );
+    const sources = pages?.Properties.SourceObjectKeys as unknown[];
+    expect(sources).toHaveLength(2);
+    const markers = JSON.stringify(pages?.Properties.SourceMarkers);
+    expect(markers).toMatch(/Support:ExportsOutputRefPool/);
+    expect(markers).toMatch(/Support:ExportsOutputRefPoolWebClient/);
   });
 });
 
