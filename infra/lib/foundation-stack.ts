@@ -1,7 +1,10 @@
 import { Stack, type StackProps } from 'aws-cdk-lib';
 import * as budgets from 'aws-cdk-lib/aws-budgets';
+import * as sns from 'aws-cdk-lib/aws-sns';
+import * as subscriptions from 'aws-cdk-lib/aws-sns-subscriptions';
 import type { Construct } from 'constructs';
 import { PROJECT_NAME } from './config';
+import { ALARM_TOPIC_NAME } from './names';
 
 export interface FoundationStackProps extends StackProps {
   readonly alertEmail: string;
@@ -20,10 +23,19 @@ const BUDGET_ALERTS: readonly BudgetAlert[] = [
   { type: 'ACTUAL', percent: 250 },
 ];
 
-/** Account-wide guardrails. The budget covers the whole account, not only this project (ADR-012). */
+/**
+ * Account-wide guardrails. The budget covers the whole account, not only this
+ * project (ADR-012). Alarms from other stacks go to the owner by email; the
+ * owner confirms the SNS subscription once.
+ */
 export class FoundationStack extends Stack {
+  public readonly alarmTopic: sns.Topic;
+
   constructor(scope: Construct, id: string, props: FoundationStackProps) {
     super(scope, id, props);
+
+    this.alarmTopic = new sns.Topic(this, 'AlarmTopic', { topicName: ALARM_TOPIC_NAME, displayName: 'Mail alarms' });
+    this.alarmTopic.addSubscription(new subscriptions.EmailSubscription(props.alertEmail));
 
     new budgets.CfnBudget(this, 'MonthlyCostBudget', {
       budget: {

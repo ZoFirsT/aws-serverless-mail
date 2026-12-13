@@ -6,6 +6,18 @@ import { PROJECT_NAME } from './config';
  */
 export const TABLE_NAME = `${PROJECT_NAME}-data`;
 export const RECEIPT_RULE_SET_NAME = `${PROJECT_NAME}-inbound`;
+export const RECEIPT_RULE_NAME = `${PROJECT_NAME}-store`;
+export const INBOUND_TOPIC_NAME = `${PROJECT_NAME}-inbound`;
+export const INBOUND_QUEUE_NAME = `${PROJECT_NAME}-inbound`;
+export const INBOUND_DLQ_NAME = `${PROJECT_NAME}-inbound-dlq`;
+export const INGEST_FUNCTION_NAME = `${PROJECT_NAME}-ingest`;
+export const ACTIVATOR_FUNCTION_NAME = `${PROJECT_NAME}-ruleset-activator`;
+export const ALARM_TOPIC_NAME = `${PROJECT_NAME}-alarms`;
+
+/** Where the receipt rule writes raw messages; ingest only reads keys under it. */
+export const RAW_MAIL_PREFIX = 'inbound/';
+/** Tag on raw mail that no mailbox received; the bucket lifecycle expires it. */
+export const UNROUTED_TAG = { key: 'unrouted', value: 'true' } as const;
 
 /** S3 names are global, so the bucket name carries the account and region. */
 export function mailStoreBucketName(account: string, region: string): string {

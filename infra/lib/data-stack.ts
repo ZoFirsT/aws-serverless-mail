@@ -3,13 +3,15 @@ import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
-import { mailStoreBucketName, RECEIPT_RULE_SET_NAME, TABLE_NAME } from './names';
+import { mailStoreBucketName, RAW_MAIL_PREFIX, RECEIPT_RULE_SET_NAME, TABLE_NAME, UNROUTED_TAG } from './names';
 
 /** Glacier IR bills at least 128 KB per object, so smaller objects stay in Standard. */
 const ARCHIVE_MIN_OBJECT_BYTES = 128 * 1024;
 const ARCHIVE_AFTER = Duration.days(180);
 const TMP_RETENTION = Duration.days(1);
 const NONCURRENT_RETENTION = Duration.days(30);
+/** Raw mail that reached no mailbox here (another workload's domain, unknown recipients). */
+const UNROUTED_RETENTION = Duration.days(30);
 
 /**
  * Mailbox data (architecture section 8): the DynamoDB single table and the S3
@@ -62,6 +64,12 @@ export class DataStack extends Stack {
         { id: 'expire-noncurrent', noncurrentVersionExpiration: NONCURRENT_RETENTION },
         { id: 'abort-uploads', abortIncompleteMultipartUploadAfter: TMP_RETENTION },
         {
+          id: 'expire-unrouted',
+          prefix: RAW_MAIL_PREFIX,
+          tagFilters: { [UNROUTED_TAG.key]: UNROUTED_TAG.value },
+          expiration: UNROUTED_RETENTION,
+        },
+        {
           id: 'archive-large-old-mail',
           objectSizeGreaterThan: ARCHIVE_MIN_OBJECT_BYTES,
           transitions: [{ storageClass: s3.StorageClass.GLACIER_INSTANT_RETRIEVAL, transitionAfter: ARCHIVE_AFTER }],
@@ -73,7 +81,7 @@ export class DataStack extends Stack {
         sid: 'AllowSesInbound',
         principals: [new iam.ServicePrincipal('ses.amazonaws.com')],
         actions: ['s3:PutObject'],
-        resources: [bucket.arnForObjects('inbound/*')],
+        resources: [bucket.arnForObjects(`${RAW_MAIL_PREFIX}*`)],
         conditions: {
           StringEquals: { 'aws:SourceAccount': this.account },
           ArnLike: {
