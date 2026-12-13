@@ -216,7 +216,7 @@ func (s *Store) folderWrite(d Delivery, uid, oldUID int64, exists bool) types.Tr
 func (s *Store) messageAttributes(d Delivery, msg *mailparse.Message, next Delivered) (map[string]types.AttributeValue, error) {
 	internalDate := d.InternalDate.UTC().Format(time.RFC3339Nano)
 	item, err := attributevalue.MarshalMap(messageItem{
-		PK: "USR#" + d.UserID, SK: fmt.Sprintf("MSG#%s#%010d", d.Folder, next.UID),
+		PK: "USR#" + d.UserID, SK: messageSK(string(d.Folder), next.UID),
 		UID: next.UID, FolderID: string(d.Folder), SESMessageID: d.SESMessageID, BlobKey: d.BlobKey,
 		MessageID: msg.MessageID, ThreadID: next.ThreadID, InternalDate: internalDate, Size: d.Size,
 		Subject: msg.Subject, From: limitAddresses(msg.From), To: limitAddresses(msg.To), Snippet: msg.Snippet,
