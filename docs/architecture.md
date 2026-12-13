@@ -255,7 +255,7 @@ stateDiagram-v2
   - token ที่ออกไปแล้วยังใช้ได้จนหมดอายุ การระงับจึงต้องเช็คใน `λ api` ทุก request ด้วย (ข้อด้านบน) และเรียก `AdminUserGlobalSignOut` ตอนระงับ
 - **สร้างผู้ใช้** (จนกว่าจะมี admin API, #15): `mailctl user add [--role …]` สร้าง mailbox, Cognito user (`AdminCreateUser`, Cognito ส่งอีเมลเชิญ) และ `SUB#` ส่วน `mailctl user invite` สร้าง login ให้ mailbox ที่ยังไม่มี ลองใหม่เมื่อครั้งก่อนล้ม หรือเปลี่ยน role (ไม่ใส่ `--role` = คง role เดิม) ทั้งสองคำสั่งไม่ปลดการระงับ ต้องมีโดเมนอยู่ก่อน และผูก login กับ mailbox ได้เฉพาะเมื่ออีเมลตรงกัน
 - **Roles**: `SUPER_ADMIN` (ทั้งระบบ), `DOMAIN_ADMIN` (เฉพาะโดเมนตัวเอง, กำหนดได้หลายคน), `USER`
-- **MFA**: TOTP บังคับสำหรับ admin, เปิด/บังคับรายโดเมนได้ (app บังคับ setup flow)
+- **MFA**: TOTP บังคับ**ทุกคน**ทั้ง pool (`MfaConfiguration: ON`, #49 ตามที่เจ้าของเลือก) Cognito จะพาผู้ใช้ไปตั้ง TOTP ตอน sign-in ครั้งแรก (ขั้น `CONTINUE_SIGN_IN_WITH_TOTP_SETUP`) จึงไม่มีบัญชีไหนได้ token ด้วยรหัสผ่านอย่างเดียว และ admin คนใหม่ไม่โดนล็อก
 - **IMAP/SMTP (Phase 2)** ใช้ **app passwords** (argon2id hash ใน DynamoDB) แยกจากรหัสผ่านเว็บ จึงใช้กับ MFA ได้ เพิกถอนได้ทีละเครื่อง แบบ Gmail/Fastmail
 - ผู้ใช้ใหม่ได้อีเมลเชิญจาก Cognito ที่ส่งผ่าน SES ด้วยโดเมนของระบบ (context `authMailFrom`, เช่น `no-reply@example.net`) ถ้าไม่ตั้ง จะใช้ผู้ส่งของ Cognito
 - **Stack `MailAuth`**: user pool `aws-serverless-mail-users` (ติด tag `Project` เพราะสิทธิ์ cognito-idp ของ operator อิง tag นี้), app client `aws-serverless-mail-web` (SRP อย่างเดียว ไม่มี secret ไม่มี OAuth เขียน `custom:domain` ไม่ได้ ส่วน `email` ต้องอยู่ใน write attributes เพราะ Cognito บังคับให้ required attribute เขียนได้ แต่ `email` เป็น immutable และปิด sign-up อยู่ จึงไม่มีใครแก้ได้), access/ID token 15 นาที (API Gateway เพิกถอน access token ไม่ได้ อายุสั้นจึงจำกัดผลของ token ที่หลุด), refresh token 7 วัน
@@ -371,7 +371,7 @@ tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจ
 - Auth ใช้ Amplify v6 (SRP เท่านั้น) อ่านค่า pool จาก `/config.json` ตอนเปิดแอป ส่ง access token (ไม่ใช่ ID token) ไปที่ `/api/*` cache ของ React Query สร้างใหม่ทุก session และ API ตอบ 401 เมื่อไรจะกลับไปหน้า sign-in
   - token เก็บใน `localStorage` ตามค่าเริ่มต้นของ Amplify (เลือกแล้ว: เปิดแท็บใหม่ไม่ต้อง sign-in ซ้ำ) ความเสี่ยงคือ XSS ขโมย refresh token ได้ จึงคุมด้วย CSP `script-src 'self'`, access token อายุ 15 นาที, refresh token 7 วัน และเปิด token revocation ไว้ `signOut()` จึง revoke refresh token ที่ฝั่ง Cognito ด้วย
   - ลิงก์ดาวน์โหลด `/raw` ต้องเป็น `https://*.amazonaws.com` เท่านั้นก่อนเปลี่ยนหน้า
-  - TOTP: ตั้งได้จากเมนู account → Security (side panel) และจากขั้น `CONTINUE_SIGN_IN_WITH_TOTP_SETUP` ตอน sign-in ใช้ `setUpTOTP` → `verifyTOTPSetup` → `updateMFAPreference({ totp: 'PREFERRED' })` QR code วาดในเบราว์เซอร์เป็น SVG data URL (secret ไม่ถูกส่งไปบริการภายนอก) admin (SUPER_ADMIN, DOMAIN_ADMIN) ที่ยังไม่เปิดจะเห็นแบนเนอร์เตือน การบังคับจริงอยู่ที่ #49
+  - TOTP: ตั้งได้จากเมนู account → Security (side panel) และจากขั้น `CONTINUE_SIGN_IN_WITH_TOTP_SETUP` ตอน sign-in ใช้ `setUpTOTP` → `verifyTOTPSetup` → `updateMFAPreference({ totp: 'PREFERRED' })` QR code วาดในเบราว์เซอร์เป็น SVG data URL (secret ไม่ถูกส่งไปบริการภายนอก) ตั้งแต่ #49 pool บังคับ MFA ทุกคน ขั้นตั้งค่าตอน sign-in จึงเป็นทางหลัก
 - Editor: TipTap (rich text) + plain text, signatures, identities (ส่งในนาม alias)
 - **ความปลอดภัยของการแสดง HTML email** (ความเสี่ยงอันดับ 1 ของ webmail):
   - sanitize ฝั่ง server ตอน ingest (bluemonday) และ sanitize ซ้ำฝั่ง client (DOMPurify)

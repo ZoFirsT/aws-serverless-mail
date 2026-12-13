@@ -8,7 +8,6 @@ import { SignInPage } from './auth/SignInPage'
 import type { AuthService } from './auth/types'
 import type { Services } from './boot'
 import { MailPage } from './mail/MailPage'
-import { AdminMfaReminder } from './shell/AdminMfaReminder'
 import { SecurityPanel } from './shell/SecurityPanel'
 import { TopBar } from './shell/TopBar'
 import { appTheme } from './theme'
@@ -149,7 +148,6 @@ function SignedInApp({ auth, onSignOut }: { auth: AuthService; onSignOut: () => 
         onOpenSecurity={() => setSecurityOpen(true)}
         onSignOut={onSignOut}
       />
-      {me.data && <AdminMfaReminder auth={auth} role={me.data.role} onSetUp={() => setSecurityOpen(true)} />}
       <MailPage navOpen={navOpen} />
       {me.data && (
         <SecurityPanel auth={auth} email={me.data.email} open={securityOpen} onClose={() => setSecurityOpen(false)} />

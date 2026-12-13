@@ -69,8 +69,10 @@ export class AuthStack extends Stack {
       customAttributes: {
         domain: new cognito.StringAttribute({ minLen: 1, maxLen: MAX_DOMAIN_LENGTH, mutable: false }),
       },
-      // Admin roles must enrol TOTP; the API and the web app enforce that (#15, #17).
-      mfa: cognito.Mfa.OPTIONAL,
+      // Everyone must use TOTP (#49, owner's decision): Cognito makes users set it
+      // up at their first sign-in (the web app handles that step), so no account
+      // gets tokens with a password alone and new admins are never locked out.
+      mfa: cognito.Mfa.REQUIRED,
       mfaSecondFactor: { sms: false, otp: true },
       passwordPolicy: {
         minLength: MIN_PASSWORD_LENGTH,
