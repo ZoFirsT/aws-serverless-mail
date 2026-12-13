@@ -122,6 +122,16 @@ describe('AuthStack app client', () => {
     });
   });
 
+  it('issues 15-minute tokens, since the API cannot revoke an access token', () => {
+    const template = synth();
+
+    template.hasResourceProperties('AWS::Cognito::UserPoolClient', {
+      AccessTokenValidity: 15,
+      IdTokenValidity: 15,
+      TokenValidityUnits: Match.objectLike({ AccessToken: 'minutes', IdToken: 'minutes' }),
+    });
+  });
+
   it('cannot write custom:domain, and may write email only because Cognito requires it (it is immutable)', () => {
     const template = synth();
 

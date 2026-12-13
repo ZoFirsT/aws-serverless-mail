@@ -21,7 +21,8 @@ const MIN_PASSWORD_LENGTH = 12;
 const TEMP_PASSWORD_VALIDITY = Duration.days(3);
 /** The longest a domain name can be. */
 const MAX_DOMAIN_LENGTH = 253;
-const ACCESS_TOKEN_VALIDITY = Duration.hours(1);
+/** API Gateway cannot revoke an access token, so a sign-out leaves it valid until it expires. */
+const ACCESS_TOKEN_VALIDITY = Duration.minutes(15);
 /** The guard runs again on every refresh; a global sign-out revokes refresh tokens at once. */
 const REFRESH_TOKEN_VALIDITY = Duration.days(7);
 const ALARM_PERIOD = Duration.minutes(5);
@@ -43,14 +44,17 @@ export interface AuthStackProps extends StackProps {
  * principals on every sign-in and refresh.
  */
 export class AuthStack extends Stack {
+  readonly userPool: cognito.UserPool;
+  readonly userPoolClient: cognito.UserPoolClient;
+
   constructor(scope: Construct, id: string, props: AuthStackProps) {
     // Deleting this stack would orphan every sign-in, so it is protected like MailData.
     super(scope, id, { ...props, terminationProtection: true });
     const guard = this.createGuard(props.table, props.alarmTopic);
-    const pool = this.createUserPool(guard, props.mailFrom);
-    const client = this.createClient(pool);
-    new CfnOutput(this, 'UserPoolId', { value: pool.userPoolId });
-    new CfnOutput(this, 'UserPoolClientId', { value: client.userPoolClientId });
+    this.userPool = this.createUserPool(guard, props.mailFrom);
+    this.userPoolClient = this.createClient(this.userPool);
+    new CfnOutput(this, 'UserPoolId', { value: this.userPool.userPoolId });
+    new CfnOutput(this, 'UserPoolClientId', { value: this.userPoolClient.userPoolClientId });
   }
 
   private createUserPool(guard: lambda.IFunction, mailFrom: string | undefined): cognito.UserPool {

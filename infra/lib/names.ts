@@ -17,6 +17,8 @@ export const ALARM_TOPIC_NAME = `${PROJECT_NAME}-alarms`;
 export const USER_POOL_NAME = `${PROJECT_NAME}-users`;
 export const USER_POOL_CLIENT_NAME = `${PROJECT_NAME}-web`;
 export const SIGNIN_GUARD_FUNCTION_NAME = `${PROJECT_NAME}-signin-guard`;
+export const API_FUNCTION_NAME = `${PROJECT_NAME}-api`;
+export const HTTP_API_NAME = `${PROJECT_NAME}-api`;
 
 /** Where the receipt rule writes raw messages; ingest only reads keys under it. */
 export const RAW_MAIL_PREFIX = 'inbound/';
