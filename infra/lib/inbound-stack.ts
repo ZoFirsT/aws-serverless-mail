@@ -1,18 +1,16 @@
-import { CustomResource, Duration, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
+import { CustomResource, Duration, Stack, type StackProps } from 'aws-cdk-lib';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as cloudwatchActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import type * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
-import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { SqsEventSource } from 'aws-cdk-lib/aws-lambda-event-sources';
-import * as logs from 'aws-cdk-lib/aws-logs';
 import type * as s3 from 'aws-cdk-lib/aws-s3';
 import * as ses from 'aws-cdk-lib/aws-ses';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as subscriptions from 'aws-cdk-lib/aws-sns-subscriptions';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
-import { goLambdaCode } from './go-code';
+import { goFunction } from './go-code';
 import {
   ACTIVATOR_FUNCTION_NAME,
   INBOUND_DLQ_NAME,
@@ -35,7 +33,6 @@ const MAX_RECEIVES = 5;
 const QUEUE_RETENTION = Duration.days(14);
 /** AWS recommends at least six times the function timeout. */
 const VISIBILITY_TIMEOUT = Duration.seconds(INGEST_TIMEOUT.toSeconds() * 6);
-const LOG_RETENTION = logs.RetentionDays.TWO_WEEKS;
 
 export interface InboundStackProps extends StackProps {
   readonly table: dynamodb.ITable;
@@ -96,7 +93,7 @@ export class InboundStack extends Stack {
   }
 
   private createIngest(queue: sqs.Queue, props: InboundStackProps): void {
-    const fn = this.goFunction('IngestFunction', INGEST_FUNCTION_NAME, 'ingest', {
+    const fn = goFunction(this, 'IngestFunction', INGEST_FUNCTION_NAME, 'ingest', {
       description: 'Stores inbound mail from SES receipt notifications',
       memorySize: INGEST_MEMORY_MB,
       timeout: INGEST_TIMEOUT,
@@ -143,7 +140,7 @@ export class InboundStack extends Stack {
     rule.node.addDependency(ruleSet);
     rule.node.addDependency(topic); // SES checks it may publish when the rule is created
 
-    const activator = this.goFunction('RuleSetActivator', ACTIVATOR_FUNCTION_NAME, 'ruleset-activator', {
+    const activator = goFunction(this, 'RuleSetActivator', ACTIVATOR_FUNCTION_NAME, 'ruleset-activator', {
       description: 'Activates the receipt rule set (custom resource)',
       memorySize: 128,
       timeout: Duration.seconds(30),
@@ -173,27 +170,6 @@ export class InboundStack extends Stack {
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
     alarm.addAlarmAction(new cloudwatchActions.SnsAction(alarmTopic));
-  }
-
-  private goFunction(
-    id: string,
-    functionName: string,
-    command: string,
-    options: Pick<lambda.FunctionProps, 'description' | 'memorySize' | 'timeout' | 'environment'>,
-  ): lambda.Function {
-    return new lambda.Function(this, id, {
-      ...options,
-      functionName,
-      runtime: lambda.Runtime.PROVIDED_AL2023,
-      architecture: lambda.Architecture.ARM_64,
-      handler: 'bootstrap',
-      code: goLambdaCode(command),
-      logGroup: new logs.LogGroup(this, `${id}Logs`, {
-        logGroupName: `/aws/lambda/${functionName}`,
-        retention: LOG_RETENTION,
-        removalPolicy: RemovalPolicy.DESTROY,
-      }),
-    });
   }
 
   private ruleArnPattern(): string {

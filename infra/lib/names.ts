@@ -13,6 +13,10 @@ export const INBOUND_DLQ_NAME = `${PROJECT_NAME}-inbound-dlq`;
 export const INGEST_FUNCTION_NAME = `${PROJECT_NAME}-ingest`;
 export const ACTIVATOR_FUNCTION_NAME = `${PROJECT_NAME}-ruleset-activator`;
 export const ALARM_TOPIC_NAME = `${PROJECT_NAME}-alarms`;
+/** mailctl finds the pool by this name, so exactly one pool may carry it. */
+export const USER_POOL_NAME = `${PROJECT_NAME}-users`;
+export const USER_POOL_CLIENT_NAME = `${PROJECT_NAME}-web`;
+export const SIGNIN_GUARD_FUNCTION_NAME = `${PROJECT_NAME}-signin-guard`;
 
 /** Where the receipt rule writes raw messages; ingest only reads keys under it. */
 export const RAW_MAIL_PREFIX = 'inbound/';

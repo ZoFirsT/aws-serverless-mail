@@ -1,5 +1,6 @@
 import { type App, Tags } from 'aws-cdk-lib';
 import { AccessStack } from './access-stack';
+import { AuthStack } from './auth-stack';
 import { type AppConfig, PROJECT_NAME, REGION } from './config';
 import { DataStack } from './data-stack';
 import { FoundationStack } from './foundation-stack';
@@ -12,6 +13,7 @@ export const STACK_IDS = {
   access: 'MailAccess',
   data: 'MailData',
   inbound: 'MailInbound',
+  auth: 'MailAuth',
 } as const;
 
 /** Adds every stack to `app`. `account` comes from CDK_DEFAULT_ACCOUNT at deploy time. */
@@ -44,6 +46,14 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     table: data.table,
     bucket: data.bucket,
     alarmTopic: foundation.alarmTopic,
+  });
+
+  new AuthStack(app, STACK_IDS.auth, {
+    env,
+    description: 'Cognito user pool and sign-in guard for aws-serverless-mail',
+    table: data.table,
+    alarmTopic: foundation.alarmTopic,
+    mailFrom: config.authMailFrom,
   });
 
   if (config.identityCenter) {

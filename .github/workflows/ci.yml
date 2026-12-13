@@ -126,19 +126,22 @@ jobs:
       - name: cdk diff
         env:
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+          AUTH_MAIL_FROM: ${{ secrets.AUTH_MAIL_FROM }}
         # Without --fail, cdk diff exits 0 when stacks differ, so any non-zero
         # status is a real error (broken OIDC trust, missing secret, synth error).
         run: |
           set +e
-          npx cdk diff --no-change-set --no-notices -c alertEmail="$ALERT_EMAIL" > cdk-diff.txt 2>&1
+          npx cdk diff --no-change-set --no-notices -c alertEmail="$ALERT_EMAIL" -c authMailFrom="$AUTH_MAIL_FROM" > cdk-diff.txt 2>&1
           status=$?
           set -e
-          # The summary is public once the repo is: hide the account ID.
+          # The summary is public once the repo is: hide the account ID and the
+          # mail domain (ADR-013). An unset AUTH_MAIL_FROM leaves no domain to hide.
           account=$(aws sts get-caller-identity --query Account --output text)
+          mail_domain="${AUTH_MAIL_FROM#*@}"
           {
             echo '### cdk diff'
             echo '```'
-            sed "s/${account}/<account>/g" cdk-diff.txt
+            sed -e "s/${account}/<account>/g" -e "s/${mail_domain:-<mail-domain>}/<mail-domain>/g" cdk-diff.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
@@ -178,6 +181,7 @@ jobs:
       - name: cdk deploy
         env:
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+          AUTH_MAIL_FROM: ${{ secrets.AUTH_MAIL_FROM }}
         # MailAccess (human access) is never in the CI app: it is deployed only with
         # direct admin credentials (ADR-014), so a merge to main cannot change it.
-        run: npx cdk deploy --all --require-approval never --no-notices -c alertEmail="$ALERT_EMAIL"
+        run: npx cdk deploy --all --require-approval never --no-notices -c alertEmail="$ALERT_EMAIL" -c authMailFrom="$AUTH_MAIL_FROM"

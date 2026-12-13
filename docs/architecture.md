@@ -257,7 +257,10 @@ stateDiagram-v2
 - **Roles**: `SUPER_ADMIN` (ทั้งระบบ), `DOMAIN_ADMIN` (เฉพาะโดเมนตัวเอง, กำหนดได้หลายคน), `USER`
 - **MFA**: TOTP บังคับสำหรับ admin, เปิด/บังคับรายโดเมนได้ (app บังคับ setup flow)
 - **IMAP/SMTP (Phase 2)** ใช้ **app passwords** (argon2id hash ใน DynamoDB) แยกจากรหัสผ่านเว็บ จึงใช้กับ MFA ได้ เพิกถอนได้ทีละเครื่อง แบบ Gmail/Fastmail
-- ผู้ใช้ใหม่ได้อีเมลเชิญจาก Cognito ที่ส่งผ่าน SES ด้วยโดเมนของระบบ
+- ผู้ใช้ใหม่ได้อีเมลเชิญจาก Cognito ที่ส่งผ่าน SES ด้วยโดเมนของระบบ (context `authMailFrom`, เช่น `no-reply@example.net`) ถ้าไม่ตั้ง จะใช้ผู้ส่งของ Cognito
+- **Stack `MailAuth`**: user pool `aws-serverless-mail-users` (ติด tag `Project` เพราะสิทธิ์ cognito-idp ของ operator อิง tag นี้), app client `aws-serverless-mail-web` (SRP อย่างเดียว ไม่มี secret ไม่มี OAuth เขียน `email`/`custom:domain` ไม่ได้), access/ID token 1 ชั่วโมง, refresh token 7 วัน
+  - `λ signin-guard` มีสิทธิ์แค่ `dynamodb:GetItem` บนตาราง, timeout 5 วินาที (เพดานของ Cognito)
+  - การปฏิเสธเป็น Lambda error โดยตั้งใจ จึงไม่ตั้ง alarm บน Errors แต่ตั้งบน log `sign-in check failed` (อ่านตารางไม่ได้) และ Throttles เพราะสองกรณีนี้ทำให้ทุกคน login ไม่ได้
 
 ---
 

@@ -1,13 +1,18 @@
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
-import { DockerImage } from 'aws-cdk-lib';
+import { DockerImage, RemovalPolicy } from 'aws-cdk-lib';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as logs from 'aws-cdk-lib/aws-logs';
+import type { Construct } from 'constructs';
 
 const BACKEND_DIR = path.join(__dirname, '..', '..', 'backend');
 /** Used only when Go is not installed locally. */
 const GO_IMAGE = 'public.ecr.aws/docker/library/golang:1.27';
 const GO_BUILD_FLAGS = ['build', '-trimpath', '-ldflags=-s -w', '-tags', 'lambda.norpc'];
 const GO_ENV = { GOOS: 'linux', GOARCH: 'arm64', CGO_ENABLED: '0' };
+const LOG_RETENTION = logs.RetentionDays.TWO_WEEKS;
+
+export type GoFunctionOptions = Pick<lambda.FunctionProps, 'description' | 'memorySize' | 'timeout' | 'environment'>;
 
 /**
  * Lambda code for backend/cmd/<command>, built as a static linux/arm64
@@ -38,5 +43,31 @@ export function goLambdaCode(command: string): lambda.Code {
         },
       },
     },
+  });
+}
+
+/**
+ * A Lambda function for backend/cmd/<command> with its own log group,
+ * `/aws/lambda/<functionName>`, kept for two weeks.
+ */
+export function goFunction(
+  scope: Construct,
+  id: string,
+  functionName: string,
+  command: string,
+  options: GoFunctionOptions,
+): lambda.Function {
+  return new lambda.Function(scope, id, {
+    ...options,
+    functionName,
+    runtime: lambda.Runtime.PROVIDED_AL2023,
+    architecture: lambda.Architecture.ARM_64,
+    handler: 'bootstrap',
+    code: goLambdaCode(command),
+    logGroup: new logs.LogGroup(scope, `${id}Logs`, {
+      logGroupName: `/aws/lambda/${functionName}`,
+      retention: LOG_RETENTION,
+      removalPolicy: RemovalPolicy.DESTROY,
+    }),
   });
 }

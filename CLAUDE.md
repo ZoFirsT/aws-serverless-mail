@@ -15,8 +15,8 @@ Multi-domain, serverless mail platform on AWS (SES, S3, SQS, Lambda in Go, Dynam
 
 | Path | What |
 |---|---|
-| `backend/` | Go module. `internal/` has `dnsrecords`, `mailparse`, `routing`, `store` (DynamoDB), `ingest` and `rulesets`. `cmd/` holds Lambdas (`ingest`, `ruleset-activator`) and `mailctl` (operator CLI) |
-| `infra/` | CDK app. Stacks: `MailGithubOidc`, `MailFoundation`, `MailData`, `MailInbound`, and `MailAccess` (manual deploy only). Physical names live in `lib/names.ts`; Go Lambdas are built by `lib/go-code.ts` |
+| `backend/` | Go module. `internal/` has `auth`, `dnsrecords`, `mailparse`, `routing`, `store` (DynamoDB), `ingest` and `rulesets`. `cmd/` holds Lambdas (`ingest`, `ruleset-activator`, `signin-guard`) and `mailctl` (operator CLI) |
+| `infra/` | CDK app. Stacks: `MailGithubOidc`, `MailFoundation`, `MailData`, `MailInbound`, `MailAuth`, and `MailAccess` (manual deploy only). Physical names live in `lib/names.ts`; Go Lambdas are built by `lib/go-code.ts` |
 | `web/` | React + Vite webmail (a placeholder until #17) |
 
 ```bash
@@ -40,7 +40,7 @@ go run github.com/rhysd/actionlint/cmd/actionlint@latest -no-color   # after edi
 
 A merge to `main` runs `cdk deploy --all` through GitHub OIDC.
 
-- **Ask the owner before merging** any PR that creates or changes AWS resources (new stacks or resources, IAM, SES or account settings). Show the `cdk diff` first: `cd infra && AWS_PROFILE=mail npx cdk diff <Stack> -c alertEmail=<owner alert email>`.
+- **Ask the owner before merging** any PR that creates or changes AWS resources (new stacks or resources, IAM, SES or account settings). Show the `cdk diff` first: `cd infra && AWS_PROFILE=mail npx cdk diff <Stack> -c alertEmail=<owner alert email> -c authMailFrom=<sender>`.
 - Code-only changes to existing Lambdas can merge after CI and review.
 - **Ask before** Cloudflare DNS changes and account-level actions: SES identities, the receipt rule set, Organizations and Identity Center.
 - `MailAccess` (human access) is never deployed by CI. Deploy it only with the admin profile (ADR-014).

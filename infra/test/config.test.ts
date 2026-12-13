@@ -16,6 +16,7 @@ describe('parseConfig', () => {
       githubSubjectPrefix: DEFAULT_GITHUB_SUBJECT_PREFIX,
       existingGithubOidcProviderArn: undefined,
       identityCenter: undefined,
+      authMailFrom: undefined,
     });
   });
 
@@ -117,5 +118,21 @@ describe('parseConfig', () => {
     expect(() => parseConfig(contextOf({ alertEmail: 'ops@example.com', githubOidcProviderArn: arn }))).toThrow(
       /githubOidcProviderArn/,
     );
+  });
+
+  it('reads authMailFrom in lower case', () => {
+    const config = parseConfig(contextOf({ alertEmail: 'ops@example.com', authMailFrom: 'No-Reply@Example.net' }));
+
+    expect(config.authMailFrom).toBe('no-reply@example.net');
+  });
+
+  it('treats an empty authMailFrom from an unset CI secret as not configured', () => {
+    const config = parseConfig(contextOf({ alertEmail: 'ops@example.com', authMailFrom: '' }));
+
+    expect(config.authMailFrom).toBeUndefined();
+  });
+
+  it.each(['no-reply', 'a@b', 'a b@example.net', 'a@b@example.net', 42])('rejects authMailFrom %s', (authMailFrom) => {
+    expect(() => parseConfig(contextOf({ alertEmail: 'ops@example.com', authMailFrom }))).toThrow(/authMailFrom/);
   });
 });
