@@ -55,6 +55,15 @@ describe('createAmplifyAuth', () => {
     expect(amplify.confirmSignIn).toHaveBeenNthCalledWith(2, { challengeResponse: '123456' })
   })
 
+  it('clears a leftover session and tries once more when Amplify says a user is already signed in', async () => {
+    const leftover = Object.assign(new Error('There is already a signed in user.'), { name: 'UserAlreadyAuthenticatedException' })
+    amplify.signIn.mockRejectedValueOnce(leftover).mockResolvedValueOnce({ nextStep: { signInStep: 'DONE' } })
+
+    await expect(createAmplifyAuth(CONFIG).signIn('a@example.net', 'pw')).resolves.toEqual({ kind: 'done' })
+    expect(amplify.signOut).toHaveBeenCalledOnce()
+    expect(amplify.signIn).toHaveBeenCalledTimes(2)
+  })
+
   it('gives the access token, never the ID token, to the API', async () => {
     amplify.fetchAuthSession.mockResolvedValue({
       tokens: { accessToken: { toString: () => 'access' }, idToken: { toString: () => 'id' } },

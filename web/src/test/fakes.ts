@@ -1,5 +1,5 @@
 import { vi } from 'vitest'
-import type { ApiClient, ApiResult } from '../api/client'
+import { ApiError, type ApiClient, type ApiResult } from '../api/client'
 import type { AuthService, SignInStep } from '../auth/types'
 
 export function fakeAuth(overrides: Partial<AuthService> = {}): AuthService {
@@ -23,7 +23,7 @@ export function fakeApi(routes: Record<string, ApiResult<unknown> | Error>): Api
       throw answer
     }
     if (!answer) {
-      throw Object.assign(new Error('not found'), { status: 404, code: 'not_found' })
+      throw new ApiError(404, 'not_found', `no fake answer for ${path}`)
     }
     return answer
   })

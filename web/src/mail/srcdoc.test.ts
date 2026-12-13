@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildSrcdoc } from './srcdoc'
+import { buildSrcdoc, hasRemoteContent } from './srcdoc'
 
 function parse(srcdoc: string): Document {
   return new DOMParser().parseFromString(srcdoc, 'text/html')
@@ -13,7 +13,9 @@ describe('buildSrcdoc', () => {
   it('blocks remote images, scripts and everything else by default', () => {
     const doc = parse(buildSrcdoc({ html: '<p>Hi <img src="https://tracker.example/p.gif"></p>' }, false))
 
-    expect(csp(doc)).toBe("default-src 'none'; img-src data: cid:; style-src 'unsafe-inline'; font-src data:")
+    expect(csp(doc)).toBe(
+      "default-src 'none'; img-src data: cid:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'; frame-src 'none'",
+    )
     expect(doc.body.textContent).toContain('Hi')
   })
 
@@ -48,6 +50,26 @@ describe('buildSrcdoc', () => {
     const link = doc.querySelector('a')
     expect(link?.getAttribute('target')).toBe('_blank')
     expect(link?.getAttribute('rel')).toBe('noopener noreferrer')
+  })
+
+  it('drops image maps and makes SVG links open in a new tab too', () => {
+    const doc = parse(
+      buildSrcdoc({ html: '<map><area href="https://evil.example/a"></map><svg><a href="https://example.org/s"><text>s</text></a></svg>' }, false),
+    )
+
+    expect(doc.querySelector('area')).toBeNull()
+    expect(doc.querySelector('svg a')?.getAttribute('target')).toBe('_blank')
+  })
+
+  it.each([
+    ['<img src="https://t.example/p.gif">', true],
+    ['<img src="//t.example/p.gif">', true],
+    ['<img srcset="https://t.example/p.gif 2x">', true],
+    ['<td style="background:url(https://t.example/bg.png)">', true],
+    ['<td background="http://t.example/bg.png">', true],
+    ['<img src="data:image/png;base64,AAAA"><a href="https://example.org">link</a>', false],
+  ])('knows whether %s loads anything remote', (html, remote) => {
+    expect(hasRemoteContent(html)).toBe(remote)
   })
 
   it('shows a plain-text message as escaped text', () => {

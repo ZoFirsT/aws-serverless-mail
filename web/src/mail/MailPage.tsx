@@ -10,8 +10,8 @@ import {
   mergeClasses,
   tokens,
 } from '@fluentui/react-components'
-import { Fragment } from 'react'
 import { useFolders, useMessages } from '../api/queries'
+import { DEFAULT_FOLDER } from '../routes'
 import { useRoute } from '../useRoute'
 import { ErrorState } from './ErrorState'
 import { FolderNav } from './FolderNav'
@@ -43,21 +43,19 @@ export function MailPage({ navOpen = true }: { navOpen?: boolean }) {
   const [route, navigate] = useRoute()
   const folders = useFolders()
   const folderName = folders.data?.find((f) => f.id === route.folder)?.name ?? route.folder
-  const crumbs = ['Mail', folderName]
 
   return (
     <div className={styles.page}>
       <FolderNav open={navOpen} selected={route.folder} onSelect={(folder) => navigate({ folder })} />
       <main className={styles.content}>
         <Breadcrumb className={styles.breadcrumb} aria-label="Location">
-          {crumbs.map((crumb, index) => (
-            <Fragment key={crumb + index}>
-              {index > 0 && <BreadcrumbDivider />}
-              <BreadcrumbItem>
-                <BreadcrumbButton current={index === crumbs.length - 1}>{crumb}</BreadcrumbButton>
-              </BreadcrumbItem>
-            </Fragment>
-          ))}
+          <BreadcrumbItem>
+            <BreadcrumbButton onClick={() => navigate({ folder: DEFAULT_FOLDER })}>Mail</BreadcrumbButton>
+          </BreadcrumbItem>
+          <BreadcrumbDivider />
+          <BreadcrumbItem>
+            <BreadcrumbButton current>{folderName}</BreadcrumbButton>
+          </BreadcrumbItem>
         </Breadcrumb>
         <div className={styles.blades}>
           <section
@@ -106,7 +104,7 @@ function FolderMessages({ folder, label, selectedUid, onOpen }: FolderMessagesPr
   if (messages.isPending) {
     return <Spinner className={styles.empty} label="Loading messages" />
   }
-  if (messages.isError) {
+  if (!messages.data) {
     return <ErrorState error={messages.error} onRetry={() => void messages.refetch()} />
   }
   const all = messages.data.pages.flatMap((page) => page.messages)
@@ -116,6 +114,12 @@ function FolderMessages({ folder, label, selectedUid, onOpen }: FolderMessagesPr
   return (
     <MessageList
       label={label}
+      folder={folder}
+      footer={
+        messages.isFetchNextPageError && (
+          <ErrorState error={messages.error} onRetry={() => void messages.fetchNextPage()} />
+        )
+      }
       messages={all}
       selectedUid={selectedUid}
       hasMore={messages.hasNextPage}

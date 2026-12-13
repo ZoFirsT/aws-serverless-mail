@@ -10,7 +10,9 @@ import {
 } from '@fluentui/react-icons'
 import type { ReactElement } from 'react'
 import { useFolders } from '../api/queries'
+import { handleInAppClick } from '../links'
 import { formatRoute } from '../routes'
+import { ErrorState } from './ErrorState'
 
 const ROLE_ICONS: Readonly<Record<string, ReactElement>> = {
   inbox: <Mail20Regular />,
@@ -30,8 +32,8 @@ interface FolderNavProps {
 export function FolderNav({ selected, open, onSelect }: FolderNavProps) {
   const folders = useFolders()
   return (
-    <nav aria-label="Folders">
-      <NavDrawer type="inline" open={open} selectedValue={selected}>
+    // NavDrawer is the navigation landmark itself.
+    <NavDrawer type="inline" open={open} selectedValue={selected} aria-label="Folders">
         <NavDrawerBody>
           {folders.isPending && (
             <Skeleton aria-label="Loading folders">
@@ -39,18 +41,13 @@ export function FolderNav({ selected, open, onSelect }: FolderNavProps) {
               <SkeletonItem />
             </Skeleton>
           )}
+          {folders.isError && <ErrorState error={folders.error} onRetry={() => void folders.refetch()} />}
           {folders.data?.map((folder) => (
             <NavItem
               key={folder.id}
               value={folder.id}
               href={formatRoute({ folder: folder.id })}
-              onClick={(event) => {
-                // A real link, so it can open in a new tab; a plain click stays in the app.
-                if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
-                  event.preventDefault()
-                  onSelect(folder.id)
-                }
-              }}
+              onClick={(event) => handleInAppClick(event, () => onSelect(folder.id))}
               icon={ROLE_ICONS[folder.role ?? ''] ?? <Folder20Regular />}
             >
               {folder.name}
@@ -60,7 +57,6 @@ export function FolderNav({ selected, open, onSelect }: FolderNavProps) {
             </NavItem>
           ))}
         </NavDrawerBody>
-      </NavDrawer>
-    </nav>
+    </NavDrawer>
   )
 }

@@ -71,13 +71,14 @@ export function SignInPage({ auth, onSignedIn }: SignInPageProps) {
           <NewPasswordForm busy={busy} onMismatch={setError} onSubmit={(p) => advance(() => auth.confirmNewPassword(p))} />
         )}
         {stage === 'totp' && <TotpForm busy={busy} onSubmit={(c) => advance(() => auth.confirmTotp(c))} />}
-        {error && (
-          <div role="alert">
+        {/* Always mounted, so screen readers announce the message when it appears. */}
+        <div role="alert">
+          {error && (
             <MessageBar intent="error">
               <MessageBarBody>{error}</MessageBarBody>
             </MessageBar>
-          </div>
-        )}
+          )}
+        </div>
       </Card>
     </main>
   )

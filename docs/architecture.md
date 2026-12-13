@@ -369,6 +369,8 @@ tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจ
 - Layout 3-pane แบบ Roundcube, ปรับเป็น 1-pane บนมือถือ, dark mode, keyboard shortcuts, i18n ไทย/อังกฤษ
 - UI ใช้ Fluent UI 2 (`@fluentui/react-components`) วาง layout แบบ cloud console: top bar สีเข้มบางๆ, folder nav ซ้ายที่ซ่อนได้, breadcrumb และ blade รายการเมลกับ blade อ่านเมลวางเคียงกัน ไม่ใช้ชื่อ โลโก้ หรือไอคอนผลิตภัณฑ์ของใคร
 - Auth ใช้ Amplify v6 (SRP เท่านั้น) อ่านค่า pool จาก `/config.json` ตอนเปิดแอป ส่ง access token (ไม่ใช่ ID token) ไปที่ `/api/*` cache ของ React Query สร้างใหม่ทุก session และ API ตอบ 401 เมื่อไรจะกลับไปหน้า sign-in
+  - token เก็บใน `localStorage` ตามค่าเริ่มต้นของ Amplify (เลือกแล้ว: เปิดแท็บใหม่ไม่ต้อง sign-in ซ้ำ) ความเสี่ยงคือ XSS ขโมย refresh token ได้ จึงคุมด้วย CSP `script-src 'self'`, access token อายุ 15 นาที, refresh token 7 วัน และเปิด token revocation ไว้ `signOut()` จึง revoke refresh token ที่ฝั่ง Cognito ด้วย
+  - ลิงก์ดาวน์โหลด `/raw` ต้องเป็น `https://*.amazonaws.com` เท่านั้นก่อนเปลี่ยนหน้า
 - Editor: TipTap (rich text) + plain text, signatures, identities (ส่งในนาม alias)
 - **ความปลอดภัยของการแสดง HTML email** (ความเสี่ยงอันดับ 1 ของ webmail):
   - sanitize ฝั่ง server ตอน ingest (bluemonday) และ sanitize ซ้ำฝั่ง client (DOMPurify)

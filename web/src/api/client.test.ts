@@ -18,6 +18,7 @@ describe('createApiClient', () => {
     expect(result).toEqual({ data: [{ id: 'inbox' }], meta: { nextCursor: '7' } })
     expect(fetch).toHaveBeenCalledWith('/api/folders', {
       headers: { Authorization: 'Bearer token-1', Accept: 'application/json' },
+      signal: undefined,
     })
   })
 
@@ -36,6 +37,32 @@ describe('createApiClient', () => {
 
     expect(error).toBeInstanceOf(ApiError)
     expect(error).toMatchObject({ status: 403, code: 'forbidden', message: 'account not active' })
+  })
+
+  it('passes the abort signal on, so a query that is no longer needed stops', async () => {
+    reply(200, { data: {} })
+    const controller = new AbortController()
+
+    await createApiClient(async () => 't').get('/api/me', controller.signal)
+
+    expect(fetch).toHaveBeenCalledWith('/api/me', expect.objectContaining({ signal: controller.signal }))
+  })
+
+  it('rejects a success response that is not the envelope', async () => {
+    reply(200, '<html>login page</html>')
+
+    const error = await createApiClient(async () => 't').get('/api/me').catch((e: unknown) => e)
+
+    expect(error).toMatchObject({ status: 200, code: 'unavailable' })
+  })
+
+  it('does not show server error text for a 5xx', async () => {
+    reply(500, { error: { code: 'internal', message: 'dynamodb: ValidationException on key PK' } })
+
+    const error = await createApiClient(async () => 't').get('/api/me').catch((e: unknown) => e)
+
+    expect(error).toMatchObject({ status: 500, code: 'internal' })
+    expect((error as Error).message).not.toContain('dynamodb')
   })
 
   it('reports a body that is not the envelope as unavailable', async () => {

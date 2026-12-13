@@ -30,19 +30,26 @@ const useStyles = makeStyles({
 })
 
 interface TopBarProps {
+  readonly navOpen: boolean
   readonly onToggleNav: () => void
   readonly onSignOut: () => void
 }
 
 /** The dark, thin bar of a cloud console: menu, product name, account. */
-export function TopBar({ onToggleNav, onSignOut }: TopBarProps) {
+export function TopBar({ navOpen, onToggleNav, onSignOut }: TopBarProps) {
   const styles = useStyles()
   const me = useMe()
   const email = me.data?.email ?? ''
   return (
     <FluentProvider theme={headerTheme}>
       <header className={styles.bar}>
-        <Button appearance="subtle" icon={<Navigation20Regular />} aria-label="Show or hide folders" onClick={onToggleNav} />
+        <Button
+          appearance="subtle"
+          icon={<Navigation20Regular />}
+          aria-label="Folders"
+          aria-expanded={navOpen}
+          onClick={onToggleNav}
+        />
         <Text className={styles.product}>Serverless Mail</Text>
         <Menu positioning="below-end">
           <MenuTrigger disableButtonEnhancement>
