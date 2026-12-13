@@ -27,3 +27,20 @@ export function describeAuthError(error: unknown): string {
   }
   return MESSAGES[error.name] ?? GENERIC
 }
+
+const SETUP_MESSAGES: Readonly<Record<string, string>> = {
+  // While signed in this means the session, not the password.
+  NotAuthorizedException: 'Your session has expired. Sign out and sign in again.',
+  TotpNotOnError: 'Two-step verification did not turn on. Try again.',
+}
+
+/** Messages for setting up two-step verification while signed in. */
+export function describeSetupError(error: unknown): string {
+  if (error instanceof Error) {
+    const message = SETUP_MESSAGES[error.name] ?? MESSAGES[error.name]
+    if (message) {
+      return message
+    }
+  }
+  return 'Could not turn on two-step verification. Try again.'
+}

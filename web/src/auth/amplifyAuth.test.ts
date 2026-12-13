@@ -69,18 +69,20 @@ describe('createAmplifyAuth', () => {
   })
 
   it('asks a user who must set up TOTP to add this account to an authenticator app', async () => {
-    const getSetupUri = vi.fn().mockReturnValue(new URL('otpauth://totp/Serverless%20Mail:a%40example.net?secret=ABC'))
-    amplify.signIn.mockResolvedValue({
-      nextStep: { signInStep: 'CONTINUE_SIGN_IN_WITH_TOTP_SETUP', totpSetupDetails: { sharedSecret: 'ABC', getSetupUri } },
+    amplify.signIn.mockResolvedValue({ nextStep: { signInStep: 'CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED' } })
+    amplify.confirmSignIn.mockResolvedValue({
+      nextStep: { signInStep: 'CONTINUE_SIGN_IN_WITH_TOTP_SETUP', totpSetupDetails: { sharedSecret: 'ABC' } },
     })
+    const auth = createAmplifyAuth(CONFIG)
 
-    const step = await createAmplifyAuth(CONFIG).signIn('A@example.net', 'pw')
+    // The first sign-in: a new password, then TOTP setup, labelled with the email.
+    await auth.signIn('A@example.net', 'pw')
+    const step = await auth.confirmNewPassword('new-pw')
 
     expect(step).toEqual({
       kind: 'totpSetup',
-      setup: { secret: 'ABC', uri: 'otpauth://totp/Serverless%20Mail:a%40example.net?secret=ABC' },
+      setup: { secret: 'ABC', uri: 'otpauth://totp/Serverless%20Mail:a%40example.net?secret=ABC&issuer=Serverless%20Mail' },
     })
-    expect(getSetupUri).toHaveBeenCalledWith('Serverless Mail', 'a@example.net')
   })
 
   it('reports whether TOTP is on', async () => {
@@ -91,15 +93,16 @@ describe('createAmplifyAuth', () => {
     await expect(auth.isTotpEnabled()).resolves.toBe(false)
   })
 
-  it('sets up TOTP for a signed-in user and makes it the preferred method', async () => {
-    const getSetupUri = vi.fn().mockReturnValue(new URL('otpauth://totp/x?secret=XYZ'))
-    amplify.setUpTOTP.mockResolvedValue({ sharedSecret: 'XYZ', getSetupUri })
+  it('sets up TOTP for a signed-in user in two steps: check the code, then prefer TOTP', async () => {
+    amplify.setUpTOTP.mockResolvedValue({ sharedSecret: 'XYZ' })
     const auth = createAmplifyAuth(CONFIG)
 
-    await expect(auth.startTotpSetup('a@example.net')).resolves.toEqual({ secret: 'XYZ', uri: 'otpauth://totp/x?secret=XYZ' })
-    await auth.finishTotpSetup('654321')
+    const setup = await auth.startTotpSetup('a@example.net')
+    await auth.verifyTotpSetup('654321')
+    await auth.preferTotp()
 
-    expect(getSetupUri).toHaveBeenCalledWith('Serverless Mail', 'a@example.net')
+    expect(setup.secret).toBe('XYZ')
+    expect(new URL(setup.uri).searchParams.get('secret')).toBe('XYZ')
     expect(amplify.verifyTOTPSetup).toHaveBeenCalledWith({ code: '654321' })
     expect(amplify.updateMFAPreference).toHaveBeenCalledWith({ totp: 'PREFERRED' })
   })

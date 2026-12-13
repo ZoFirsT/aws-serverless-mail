@@ -1,9 +1,10 @@
 import { Body1, Button, Caption1, Field, Input, Spinner, makeStyles, tokens } from '@fluentui/react-components'
-import { type FormEvent, useEffect, useState } from 'react'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { formatSecret, qrDataUrl } from './totp'
 import type { TotpSetupInfo } from './types'
 
 const QR_SIZE = 180
+const WHITESPACE = /\s/g
 
 const useStyles = makeStyles({
   form: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM },
@@ -11,6 +12,9 @@ const useStyles = makeStyles({
   qrSpace: { width: `${QR_SIZE}px`, height: `${QR_SIZE}px`, alignSelf: 'center', display: 'grid', placeItems: 'center' },
   secret: { fontFamily: tokens.fontFamilyMonospace, letterSpacing: '0.05em', wordBreak: 'break-all', userSelect: 'all' },
 })
+
+/** The drawing belongs to one link, so a new secret never shows an old code. */
+type QrState = { readonly uri: string; readonly url?: string; readonly failed?: boolean }
 
 interface TotpSetupProps {
   readonly setup: TotpSetupInfo
@@ -21,24 +25,37 @@ interface TotpSetupProps {
 /** Shows the QR code and secret for an authenticator app, then asks for its first code. */
 export function TotpSetup({ setup, busy, onVerify }: TotpSetupProps) {
   const styles = useStyles()
-  const [qr, setQr] = useState<string>()
+  const [qr, setQr] = useState<QrState>()
   const [code, setCode] = useState('')
+  const codeInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     let current = true
     qrDataUrl(setup.uri).then(
-      (url) => current && setQr(url),
-      // Without a QR code the secret below still works.
-      () => current && setQr(undefined),
+      (url) => {
+        if (current) {
+          setQr({ uri: setup.uri, url })
+        }
+      },
+      () => {
+        if (current) {
+          setQr({ uri: setup.uri, failed: true })
+        }
+      },
     )
     return () => {
       current = false
     }
   }, [setup.uri])
 
+  // The button that opened this view is gone, so move focus to the next thing to do.
+  useEffect(() => codeInput.current?.focus(), [])
+
+  const drawing = qr?.uri === setup.uri ? qr : undefined
+
   function submit(event: FormEvent): void {
     event.preventDefault()
-    onVerify(code.trim())
+    onVerify(code.replace(WHITESPACE, ''))
   }
 
   return (
@@ -46,9 +63,9 @@ export function TotpSetup({ setup, busy, onVerify }: TotpSetupProps) {
       <Body1>
         Scan this code with an authenticator app, such as Google Authenticator, Microsoft Authenticator or 1Password.
       </Body1>
-      {qr ? (
-        <img className={styles.qr} src={qr} alt="QR code for your authenticator app" />
-      ) : (
+      {drawing?.url && <img className={styles.qr} src={drawing.url} alt="QR code for your authenticator app" />}
+      {drawing?.failed && <Body1>The QR code could not be drawn. Enter the key below instead.</Body1>}
+      {!drawing && (
         <div className={styles.qrSpace}>
           <Spinner size="small" label="Drawing QR code" />
         </div>
@@ -57,6 +74,7 @@ export function TotpSetup({ setup, busy, onVerify }: TotpSetupProps) {
       <code className={styles.secret}>{formatSecret(setup.secret)}</code>
       <Field label="Code from your authenticator app">
         <Input
+          ref={codeInput}
           autoComplete="one-time-code"
           inputMode="numeric"
           maxLength={8}

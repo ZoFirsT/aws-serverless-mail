@@ -24,6 +24,8 @@ export interface AuthService {
   isTotpEnabled(): Promise<boolean>
   /** Starts adding TOTP for the signed-in user; `accountName` labels the entry in the app. */
   startTotpSetup(accountName: string): Promise<TotpSetupInfo>
-  /** Checks the first code from the app, then makes TOTP the user's MFA method. */
-  finishTotpSetup(code: string): Promise<void>
+  /** Checks the first code from the app. A code works once, so a retry after this goes to preferTotp. */
+  verifyTotpSetup(code: string): Promise<void>
+  /** Makes the verified TOTP the user's MFA method. */
+  preferTotp(): Promise<void>
 }

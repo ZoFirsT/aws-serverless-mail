@@ -71,6 +71,22 @@ describe('SignInPage', () => {
     expect(onSignedIn).toHaveBeenCalledOnce()
   })
 
+  it('goes back to the start when a later step finds the sign-in has expired', async () => {
+    const expired = Object.assign(new Error('Invalid session for the user, session is expired.'), { name: 'NotAuthorizedException' })
+    const auth = fakeAuth({
+      signIn: vi.fn().mockResolvedValue({ kind: 'totp' }),
+      confirmTotp: vi.fn().mockRejectedValue(expired),
+    })
+    render(<SignInPage auth={auth} onSignedIn={vi.fn()} />)
+    await signIn()
+
+    await userEvent.type(await screen.findByLabelText('Code from your authenticator app'), '123456')
+    await userEvent.click(screen.getByRole('button', { name: 'Verify' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The sign-in took too long. Sign in again.')
+    expect(screen.getByLabelText('Email')).toBeInTheDocument()
+  })
+
   it('shows why sign-in failed and lets the user try again', async () => {
     const error = Object.assign(new Error('Incorrect username or password.'), { name: 'NotAuthorizedException' })
     const auth = fakeAuth({ signIn: vi.fn().mockRejectedValueOnce(error).mockResolvedValue({ kind: 'done' }) })

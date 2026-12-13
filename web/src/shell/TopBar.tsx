@@ -65,9 +65,11 @@ export function TopBar({ navOpen, onToggleNav, onOpenSecurity, onSignOut }: TopB
           </MenuTrigger>
           <MenuPopover>
             <MenuList>
-              <MenuItem icon={<Shield20Regular />} onClick={onOpenSecurity}>
-                Security
-              </MenuItem>
+              {email && (
+                <MenuItem icon={<Shield20Regular />} onClick={onOpenSecurity}>
+                  Security
+                </MenuItem>
+              )}
               <MenuItem icon={<SignOut20Regular />} onClick={onSignOut}>
                 Sign out
               </MenuItem>
