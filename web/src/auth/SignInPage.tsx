@@ -13,6 +13,7 @@ import {
 } from '@fluentui/react-components'
 import { type FormEvent, type ReactNode, useState } from 'react'
 import { describeAuthError } from './errors'
+import { TotpSetup } from './TotpSetup'
 import type { AuthService, SignInStep } from './types'
 
 const useStyles = makeStyles({
@@ -27,7 +28,7 @@ const useStyles = makeStyles({
   form: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalL },
 })
 
-type Stage = 'credentials' | 'newPassword' | 'totp'
+type Stage = { readonly kind: 'credentials' } | Exclude<SignInStep, { kind: 'done' } | { kind: 'unsupported' }>
 
 const UNSUPPORTED = 'This sign-in step is not supported yet. Contact your administrator.'
 
@@ -39,7 +40,7 @@ interface SignInPageProps {
 /** Email and password, then whatever Cognito asks next: a new password or a TOTP code. */
 export function SignInPage({ auth, onSignedIn }: SignInPageProps) {
   const styles = useStyles()
-  const [stage, setStage] = useState<Stage>('credentials')
+  const [stage, setStage] = useState<Stage>({ kind: 'credentials' })
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
 
@@ -53,7 +54,7 @@ export function SignInPage({ auth, onSignedIn }: SignInPageProps) {
       } else if (step.kind === 'unsupported') {
         setError(UNSUPPORTED)
       } else {
-        setStage(step.kind)
+        setStage(step)
       }
     } catch (e) {
       setError(describeAuthError(e))
@@ -66,11 +67,19 @@ export function SignInPage({ auth, onSignedIn }: SignInPageProps) {
     <main className={styles.page}>
       <Card className={styles.card}>
         <Title2 as="h1">Serverless Mail</Title2>
-        {stage === 'credentials' && <CredentialsForm busy={busy} onSubmit={(e, p) => advance(() => auth.signIn(e, p))} />}
-        {stage === 'newPassword' && (
+        {stage.kind === 'credentials' && (
+          <CredentialsForm busy={busy} onSubmit={(e, p) => advance(() => auth.signIn(e, p))} />
+        )}
+        {stage.kind === 'newPassword' && (
           <NewPasswordForm busy={busy} onMismatch={setError} onSubmit={(p) => advance(() => auth.confirmNewPassword(p))} />
         )}
-        {stage === 'totp' && <TotpForm busy={busy} onSubmit={(c) => advance(() => auth.confirmTotp(c))} />}
+        {stage.kind === 'totp' && <TotpForm busy={busy} onSubmit={(c) => advance(() => auth.confirmTotp(c))} />}
+        {stage.kind === 'totpSetup' && (
+          <>
+            <Subtitle2 as="h2">Set up two-step verification</Subtitle2>
+            <TotpSetup setup={stage.setup} busy={busy} onVerify={(c) => advance(() => auth.confirmTotp(c))} />
+          </>
+        )}
         {/* Always mounted, so screen readers announce the message when it appears. */}
         <div role="alert">
           {error && (

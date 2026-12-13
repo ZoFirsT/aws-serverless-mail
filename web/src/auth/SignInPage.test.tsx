@@ -56,6 +56,21 @@ describe('SignInPage', () => {
     expect(auth.confirmTotp).toHaveBeenCalledWith('123456')
   })
 
+  it('walks a user who must set up TOTP through adding the account to an app', async () => {
+    const setup = { secret: 'ABCDEFGHIJKLMNOP', uri: 'otpauth://totp/x?secret=ABCDEFGHIJKLMNOP' }
+    const auth = fakeAuth({ signIn: vi.fn().mockResolvedValue({ kind: 'totpSetup', setup }) })
+    const onSignedIn = vi.fn()
+    render(<SignInPage auth={auth} onSignedIn={onSignedIn} />)
+    await signIn()
+
+    expect(await screen.findByText('ABCD EFGH IJKL MNOP')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Code from your authenticator app'), '123456')
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+
+    expect(auth.confirmTotp).toHaveBeenCalledWith('123456')
+    expect(onSignedIn).toHaveBeenCalledOnce()
+  })
+
   it('shows why sign-in failed and lets the user try again', async () => {
     const error = Object.assign(new Error('Incorrect username or password.'), { name: 'NotAuthorizedException' })
     const auth = fakeAuth({ signIn: vi.fn().mockRejectedValueOnce(error).mockResolvedValue({ kind: 'done' }) })
@@ -70,7 +85,7 @@ describe('SignInPage', () => {
   })
 
   it('says so when Cognito asks for a step the app does not support yet', async () => {
-    const auth = fakeAuth({ signIn: vi.fn().mockResolvedValue({ kind: 'unsupported', detail: 'CONTINUE_SIGN_IN_WITH_TOTP_SETUP' }) })
+    const auth = fakeAuth({ signIn: vi.fn().mockResolvedValue({ kind: 'unsupported', detail: 'CONTINUE_SIGN_IN_WITH_MFA_SELECTION' }) })
     render(<SignInPage auth={auth} onSignedIn={vi.fn()} />)
 
     await signIn()

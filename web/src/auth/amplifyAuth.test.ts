@@ -7,6 +7,10 @@ const amplify = vi.hoisted(() => ({
   signOut: vi.fn(),
   getCurrentUser: vi.fn(),
   fetchAuthSession: vi.fn(),
+  fetchMFAPreference: vi.fn(),
+  setUpTOTP: vi.fn(),
+  verifyTOTPSetup: vi.fn(),
+  updateMFAPreference: vi.fn(),
 }))
 vi.mock('aws-amplify', () => ({ Amplify: { configure: amplify.configure } }))
 vi.mock('aws-amplify/auth', () => amplify)
@@ -30,7 +34,7 @@ describe('createAmplifyAuth', () => {
     ['DONE', { kind: 'done' }],
     ['CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED', { kind: 'newPassword' }],
     ['CONFIRM_SIGN_IN_WITH_TOTP_CODE', { kind: 'totp' }],
-    ['CONTINUE_SIGN_IN_WITH_TOTP_SETUP', { kind: 'unsupported', detail: 'CONTINUE_SIGN_IN_WITH_TOTP_SETUP' }],
+    ['CONTINUE_SIGN_IN_WITH_MFA_SELECTION', { kind: 'unsupported', detail: 'CONTINUE_SIGN_IN_WITH_MFA_SELECTION' }],
   ])('maps the %s step', async (signInStep, step) => {
     amplify.signIn.mockResolvedValue({ nextStep: { signInStep } })
 
@@ -62,6 +66,42 @@ describe('createAmplifyAuth', () => {
     await expect(createAmplifyAuth(CONFIG).signIn('a@example.net', 'pw')).resolves.toEqual({ kind: 'done' })
     expect(amplify.signOut).toHaveBeenCalledOnce()
     expect(amplify.signIn).toHaveBeenCalledTimes(2)
+  })
+
+  it('asks a user who must set up TOTP to add this account to an authenticator app', async () => {
+    const getSetupUri = vi.fn().mockReturnValue(new URL('otpauth://totp/Serverless%20Mail:a%40example.net?secret=ABC'))
+    amplify.signIn.mockResolvedValue({
+      nextStep: { signInStep: 'CONTINUE_SIGN_IN_WITH_TOTP_SETUP', totpSetupDetails: { sharedSecret: 'ABC', getSetupUri } },
+    })
+
+    const step = await createAmplifyAuth(CONFIG).signIn('A@example.net', 'pw')
+
+    expect(step).toEqual({
+      kind: 'totpSetup',
+      setup: { secret: 'ABC', uri: 'otpauth://totp/Serverless%20Mail:a%40example.net?secret=ABC' },
+    })
+    expect(getSetupUri).toHaveBeenCalledWith('Serverless Mail', 'a@example.net')
+  })
+
+  it('reports whether TOTP is on', async () => {
+    amplify.fetchMFAPreference.mockResolvedValueOnce({ enabled: ['TOTP'], preferred: 'TOTP' }).mockResolvedValueOnce({})
+    const auth = createAmplifyAuth(CONFIG)
+
+    await expect(auth.isTotpEnabled()).resolves.toBe(true)
+    await expect(auth.isTotpEnabled()).resolves.toBe(false)
+  })
+
+  it('sets up TOTP for a signed-in user and makes it the preferred method', async () => {
+    const getSetupUri = vi.fn().mockReturnValue(new URL('otpauth://totp/x?secret=XYZ'))
+    amplify.setUpTOTP.mockResolvedValue({ sharedSecret: 'XYZ', getSetupUri })
+    const auth = createAmplifyAuth(CONFIG)
+
+    await expect(auth.startTotpSetup('a@example.net')).resolves.toEqual({ secret: 'XYZ', uri: 'otpauth://totp/x?secret=XYZ' })
+    await auth.finishTotpSetup('654321')
+
+    expect(getSetupUri).toHaveBeenCalledWith('Serverless Mail', 'a@example.net')
+    expect(amplify.verifyTOTPSetup).toHaveBeenCalledWith({ code: '654321' })
+    expect(amplify.updateMFAPreference).toHaveBeenCalledWith({ totp: 'PREFERRED' })
   })
 
   it('gives the access token, never the ID token, to the API', async () => {
