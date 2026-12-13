@@ -1,0 +1,63 @@
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useApi } from './ApiContext'
+import type { Folder, Me, MessageBody, MessageDetail, MessageSummary } from './types'
+
+const PAGE_SIZE = '50'
+
+export interface MessagePage {
+  readonly messages: readonly MessageSummary[]
+  readonly nextCursor?: string
+}
+
+function folderPath(folder: string): string {
+  return encodeURIComponent(folder)
+}
+
+export function useMe() {
+  const api = useApi()
+  return useQuery({ queryKey: ['me'], queryFn: async () => (await api.get<Me>('/api/me')).data })
+}
+
+export function useFolders() {
+  const api = useApi()
+  return useQuery({ queryKey: ['folders'], queryFn: async () => (await api.get<Folder[]>('/api/folders')).data })
+}
+
+/** Newest first, one page of 50 at a time; the cursor is the last UID of the page before. */
+export function useMessages(folder: string) {
+  const api = useApi()
+  return useInfiniteQuery({
+    queryKey: ['messages', folder],
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }): Promise<MessagePage> => {
+      const query = new URLSearchParams({ limit: PAGE_SIZE })
+      if (pageParam) {
+        query.set('cursor', pageParam)
+      }
+      const { data, meta } = await api.get<MessageSummary[]>(`/api/folders/${folderPath(folder)}/messages?${query}`)
+      return { messages: data, nextCursor: typeof meta.nextCursor === 'string' ? meta.nextCursor : undefined }
+    },
+    getNextPageParam: (page) => page.nextCursor,
+  })
+}
+
+export function useMessage(folder: string, uid: number | undefined) {
+  const api = useApi()
+  return useQuery({
+    queryKey: ['message', folder, uid],
+    enabled: uid !== undefined,
+    queryFn: async (): Promise<MessageDetail> => {
+      const { data, meta } = await api.get<{ message: MessageSummary; body: MessageBody | null }>(
+        `/api/messages/${folderPath(folder)}/${uid}`,
+      )
+      return { ...data, bodyTooLarge: meta.bodyTooLarge === true, bodyMissing: meta.bodyMissing === true }
+    },
+  })
+}
+
+/** Asks for a short-lived link to the original message (.eml). */
+export function useRawLink() {
+  const api = useApi()
+  return async (folder: string, uid: number): Promise<string> =>
+    (await api.get<{ url: string }>(`/api/messages/${folderPath(folder)}/${uid}/raw`)).data.url
+}

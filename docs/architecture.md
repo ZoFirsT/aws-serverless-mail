@@ -367,9 +367,13 @@ tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจ
 
 - React + TypeScript + Vite, TanStack Query (cache + delta sync), TanStack Virtual (รายการเมลหลักหมื่นไม่กระตุก)
 - Layout 3-pane แบบ Roundcube, ปรับเป็น 1-pane บนมือถือ, dark mode, keyboard shortcuts, i18n ไทย/อังกฤษ
+- UI ใช้ Fluent UI 2 (`@fluentui/react-components`) วาง layout แบบ cloud console: top bar สีเข้มบางๆ, folder nav ซ้ายที่ซ่อนได้, breadcrumb และ blade รายการเมลกับ blade อ่านเมลวางเคียงกัน ไม่ใช้ชื่อ โลโก้ หรือไอคอนผลิตภัณฑ์ของใคร
+- Auth ใช้ Amplify v6 (SRP เท่านั้น) อ่านค่า pool จาก `/config.json` ตอนเปิดแอป ส่ง access token (ไม่ใช่ ID token) ไปที่ `/api/*` cache ของ React Query สร้างใหม่ทุก session และ API ตอบ 401 เมื่อไรจะกลับไปหน้า sign-in
 - Editor: TipTap (rich text) + plain text, signatures, identities (ส่งในนาม alias)
 - **ความปลอดภัยของการแสดง HTML email** (ความเสี่ยงอันดับ 1 ของ webmail):
   - sanitize ฝั่ง server ตอน ingest (bluemonday) และ sanitize ซ้ำฝั่ง client (DOMPurify)
+  - srcdoc ใส่ meta CSP ของตัวเองก่อนเนื้อเมลเสมอ (`default-src 'none'; img-src data: cid:` และเพิ่ม `https:` เมื่อกดแสดงรูป) DOMPurify ตัด `meta`, `base`, `link` และฟอร์มออก ลิงก์ทุกอันเปิดแท็บใหม่ด้วย `noopener noreferrer`
+  - iframe ใช้ `sandbox="allow-popups allow-popups-to-escape-sandbox"` (ไม่มี `allow-scripts` และ `allow-same-origin`)
   - แสดงใน `<iframe sandbox srcdoc>` ที่ไม่มี `allow-scripts` + CSP เข้มงวด
   - บล็อกรูปภาพภายนอกเป็นค่าเริ่มต้น (กัน tracking pixel) มีปุ่ม "แสดงรูป"
   - ไฟล์แนบดาวน์โหลดด้วย `Content-Disposition: attachment` จาก presigned URL

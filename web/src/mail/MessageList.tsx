@@ -1,0 +1,117 @@
+import { Body1, Body1Strong, Button, Caption1, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
+import { Attach16Regular } from '@fluentui/react-icons'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import { type KeyboardEvent, useRef } from 'react'
+import type { MessageSummary } from '../api/types'
+import { formatAddresses, formatListDate, isUnread } from './format'
+
+const ROW_HEIGHT = 76
+
+const useStyles = makeStyles({
+  scroller: { flexGrow: 1, overflowY: 'auto', minHeight: 0 },
+  list: { position: 'relative', margin: 0, padding: 0, listStyle: 'none' },
+  row: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    boxSizing: 'border-box',
+    height: `${ROW_HEIGHT}px`,
+    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+    borderLeft: '3px solid transparent',
+    cursor: 'pointer',
+    display: 'grid',
+    gridTemplateColumns: '1fr auto',
+    rowGap: '2px',
+    ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover },
+    ':focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '-2px' },
+  },
+  unread: { borderLeftColor: tokens.colorBrandStroke1 },
+  selected: { backgroundColor: tokens.colorNeutralBackground1Selected },
+  ellipsis: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  meta: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalXS, color: tokens.colorNeutralForeground3 },
+  snippet: { gridColumn: '1 / -1', color: tokens.colorNeutralForeground3 },
+  more: { margin: tokens.spacingVerticalM, alignSelf: 'center' },
+})
+
+function describe(message: MessageSummary): string {
+  const parts = [
+    isUnread(message.flags) ? 'Unread.' : '',
+    `From ${formatAddresses(message.from)}.`,
+    `${message.subject || '(no subject)'}.`,
+    message.hasAttachments ? 'Has attachments.' : '',
+  ]
+  return parts.filter(Boolean).join(' ')
+}
+
+interface MessageListProps {
+  readonly label: string
+  readonly messages: readonly MessageSummary[]
+  readonly selectedUid?: number
+  readonly hasMore: boolean
+  readonly loadingMore: boolean
+  readonly onOpen: (uid: number) => void
+  readonly onLoadMore: () => void
+}
+
+/** Virtualized, so a folder with thousands of messages stays fast. */
+export function MessageList({ label, messages, selectedUid, hasMore, loadingMore, onOpen, onLoadMore }: MessageListProps) {
+  const styles = useStyles()
+  const scroller = useRef<HTMLDivElement>(null)
+  // The app does not use the React Compiler, so the virtualizer's unstable functions are fine.
+  // eslint-disable-next-line react/incompatible-library
+  const virtualizer = useVirtualizer({
+    count: messages.length,
+    getScrollElement: () => scroller.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 8,
+  })
+
+  function onKeyDown(event: KeyboardEvent, uid: number): void {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      onOpen(uid)
+    }
+  }
+
+  return (
+    <div ref={scroller} className={styles.scroller}>
+      <ul aria-label={label} className={styles.list} style={{ height: `${virtualizer.getTotalSize()}px` }}>
+        {virtualizer.getVirtualItems().map((item) => {
+          const message = messages[item.index]
+          if (!message) {
+            return null
+          }
+          const unread = isUnread(message.flags)
+          const Sender = unread ? Body1Strong : Body1
+          return (
+            <li
+              key={message.uid}
+              aria-label={describe(message)}
+              aria-current={message.uid === selectedUid ? 'true' : undefined}
+              tabIndex={0}
+              className={mergeClasses(styles.row, unread && styles.unread, message.uid === selectedUid && styles.selected)}
+              style={{ transform: `translateY(${item.start}px)` }}
+              onClick={() => onOpen(message.uid)}
+              onKeyDown={(event) => onKeyDown(event, message.uid)}
+            >
+              <Sender className={styles.ellipsis}>{formatAddresses(message.from)}</Sender>
+              <Caption1 className={styles.meta}>
+                {message.hasAttachments && <Attach16Regular aria-hidden />}
+                {formatListDate(message.internalDate)}
+              </Caption1>
+              <Sender className={styles.ellipsis}>{message.subject || '(no subject)'}</Sender>
+              <span />
+              <Caption1 className={mergeClasses(styles.snippet, styles.ellipsis)}>{message.snippet}</Caption1>
+            </li>
+          )
+        })}
+      </ul>
+      {hasMore && (
+        <Button className={styles.more} appearance="subtle" disabled={loadingMore} onClick={onLoadMore}>
+          Load older messages
+        </Button>
+      )}
+    </div>
+  )
+}
