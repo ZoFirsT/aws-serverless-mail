@@ -19,7 +19,7 @@ describe('buildApp', () => {
     const stacks = app.node.children.filter((c): c is Stack => c instanceof Stack);
 
     expect(stacks.map((s) => s.node.id).sort()).toEqual(
-      [STACK_IDS.foundation, STACK_IDS.githubOidc, STACK_IDS.data, STACK_IDS.inbound, STACK_IDS.auth].sort(),
+      [STACK_IDS.foundation, STACK_IDS.githubOidc, STACK_IDS.data, STACK_IDS.inbound, STACK_IDS.auth, STACK_IDS.api].sort(),
     );
     for (const stack of stacks) {
       expect(stack.region).toBe('ap-southeast-1');

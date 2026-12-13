@@ -258,9 +258,14 @@ stateDiagram-v2
 - **MFA**: TOTP บังคับสำหรับ admin, เปิด/บังคับรายโดเมนได้ (app บังคับ setup flow)
 - **IMAP/SMTP (Phase 2)** ใช้ **app passwords** (argon2id hash ใน DynamoDB) แยกจากรหัสผ่านเว็บ จึงใช้กับ MFA ได้ เพิกถอนได้ทีละเครื่อง แบบ Gmail/Fastmail
 - ผู้ใช้ใหม่ได้อีเมลเชิญจาก Cognito ที่ส่งผ่าน SES ด้วยโดเมนของระบบ (context `authMailFrom`, เช่น `no-reply@example.net`) ถ้าไม่ตั้ง จะใช้ผู้ส่งของ Cognito
-- **Stack `MailAuth`**: user pool `aws-serverless-mail-users` (ติด tag `Project` เพราะสิทธิ์ cognito-idp ของ operator อิง tag นี้), app client `aws-serverless-mail-web` (SRP อย่างเดียว ไม่มี secret ไม่มี OAuth เขียน `custom:domain` ไม่ได้ ส่วน `email` ต้องอยู่ใน write attributes เพราะ Cognito บังคับให้ required attribute เขียนได้ แต่ `email` เป็น immutable และปิด sign-up อยู่ จึงไม่มีใครแก้ได้), access/ID token 1 ชั่วโมง, refresh token 7 วัน
+- **Stack `MailAuth`**: user pool `aws-serverless-mail-users` (ติด tag `Project` เพราะสิทธิ์ cognito-idp ของ operator อิง tag นี้), app client `aws-serverless-mail-web` (SRP อย่างเดียว ไม่มี secret ไม่มี OAuth เขียน `custom:domain` ไม่ได้ ส่วน `email` ต้องอยู่ใน write attributes เพราะ Cognito บังคับให้ required attribute เขียนได้ แต่ `email` เป็น immutable และปิด sign-up อยู่ จึงไม่มีใครแก้ได้), access/ID token 15 นาที (API Gateway เพิกถอน access token ไม่ได้ อายุสั้นจึงจำกัดผลของ token ที่หลุด), refresh token 7 วัน
   - `λ signin-guard` มีสิทธิ์แค่ `dynamodb:GetItem` บนตาราง, timeout 5 วินาที (เพดานของ Cognito)
   - การปฏิเสธเป็น Lambda error โดยตั้งใจ จึงไม่ตั้ง alarm บน Errors แต่ตั้งบน log `sign-in check failed` (อ่านตารางไม่ได้) และ Throttles เพราะสองกรณีนี้ทำให้ทุกคน login ไม่ได้
+- **Stack `MailApi`**: HTTP API `aws-serverless-mail-api` ที่มี route เดียวคือ `GET /api/{proxy+}` ส่งเข้า `λ api` (payload 2.0)
+  - ทุก route ผ่าน Cognito JWT authorizer (issuer = user pool, audience = web client) และ `λ api` ตรวจ `client_id`/`iss` ซ้ำอีกชั้น
+  - stage `$default` ตั้ง throttle 10 rps, burst 20 (Lambda concurrency ของบัญชียังเป็น 10, #3) และมี alarm เมื่อมี 5xx ตั้งแต่ 5 ครั้งใน 5 นาที
+  - `λ api` อ่านได้อย่างเดียว คือ `dynamodb:GetItem`/`Query` บนตาราง และ `s3:GetObject` บน `parsed/*` กับ `inbound/*` (ลิงก์ดาวน์โหลด raw เซ็นด้วยสิทธิ์นี้) ไม่มี `ListBucket` ดังนั้นไฟล์ที่หายไปจะได้ AccessDenied แทน NoSuchKey
+  - CloudFront `/api/*` และ CORS จะมาพร้อม web hosting (#17) ตอนนี้เรียกผ่าน URL ของ execute-api ใน output `ApiUrl`
 
 ---
 
