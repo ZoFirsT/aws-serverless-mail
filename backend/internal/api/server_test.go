@@ -30,8 +30,9 @@ func newDirectory() *fakeDirectory {
 		principals: map[string]*auth.Principal{
 			"sub-alice": {Sub: "sub-alice", UserID: "u-alice", Email: "alice@example.com", Domain: "example.com", Role: auth.RoleUser, Status: auth.StatusActive},
 			"sub-bob":   {Sub: "sub-bob", UserID: "u-bob", Email: "bob@example.com", Domain: "example.com", Role: auth.RoleDomainAdmin, Status: auth.StatusActive},
+			"sub-root":  {Sub: "sub-root", UserID: "u-root", Email: "root@example.net", Domain: "example.net", Role: auth.RoleSuperAdmin, Status: auth.StatusActive},
 		},
-		domains: map[string]routing.DomainStatus{"example.com": routing.DomainActive},
+		domains: map[string]routing.DomainStatus{"example.com": routing.DomainActive, "example.net": routing.DomainActive},
 	}
 }
 
@@ -165,6 +166,7 @@ type fixture struct {
 	dir     *fakeDirectory
 	mailbox *fakeMailbox
 	blobs   *fakeBlobs
+	admin   *fakeAdmin
 	logs    *strings.Builder
 	handler http.Handler
 	now     time.Time
@@ -172,14 +174,15 @@ type fixture struct {
 
 func newFixture() *fixture {
 	f := &fixture{
-		dir: newDirectory(), mailbox: newMailbox(), logs: &strings.Builder{},
+		dir: newDirectory(), mailbox: newMailbox(), admin: newAdmin(), logs: &strings.Builder{},
 		blobs: &fakeBlobs{parsed: map[string]string{"parsed/ses-alice-1.json": `{"subject":"alice-1","text":"hello"}`}},
 		now:   time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC),
 	}
 	principals := NewPrincipalCache(f.dir, time.Minute)
 	principals.now = func() time.Time { return f.now }
 	f.handler = Server{
-		Principals: principals, Mailbox: f.mailbox, Blobs: f.blobs, ClientID: testClientID, Issuer: testIssuer,
+		Principals: principals, Mailbox: f.mailbox, Blobs: f.blobs, Admin: f.admin, Region: "ap-southeast-1",
+		ClientID: testClientID, Issuer: testIssuer,
 		Log: slog.New(slog.NewJSONHandler(f.logs, nil)),
 	}.Handler()
 	return f

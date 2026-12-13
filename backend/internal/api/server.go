@@ -45,6 +45,9 @@ type Server struct {
 	Principals Authorizer
 	Mailbox    Mailbox
 	Blobs      Blobs
+	Admin      AdminDirectory
+	// Region is the SES region, for the DNS records a domain must publish.
+	Region string
 	// ClientID and Issuer are the web app client and the user pool. The JWT
 	// authorizer checks them too; checking again fails closed if it is ever
 	// misconfigured.
@@ -53,9 +56,10 @@ type Server struct {
 	Log      *slog.Logger
 }
 
-// Handler returns the API. Every route needs an allowed principal, and every
-// read is keyed by that principal's user ID, never by anything else in the
-// request, so one user cannot name another user's mail (IDOR).
+// Handler returns the API. Every route needs an allowed principal. Mail reads
+// are keyed by that principal's user ID, never by anything else in the
+// request, so one user cannot name another user's mail (IDOR). Admin reads
+// name a domain, which must be in the caller's scope (admin.go).
 func (s Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/me", s.me)
@@ -63,6 +67,7 @@ func (s Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/folders/{folder}/messages", s.messages)
 	mux.HandleFunc("GET /api/messages/{folder}/{uid}", s.message)
 	mux.HandleFunc("GET /api/messages/{folder}/{uid}/raw", s.raw)
+	s.registerAdmin(mux)
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such route")
 	})

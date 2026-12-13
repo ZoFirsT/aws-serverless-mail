@@ -77,8 +77,12 @@ export class ApiStack extends Stack {
         CLIENT_ID: userPoolClient.userPoolClientId,
       },
     });
+    // BatchGetItem: the admin lists join directory entries with #STATE and SUB# (#15).
     fn.addToRolePolicy(
-      new iam.PolicyStatement({ actions: ['dynamodb:GetItem', 'dynamodb:Query'], resources: [table.tableArn] }),
+      new iam.PolicyStatement({
+        actions: ['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Query'],
+        resources: [table.tableArn],
+      }),
     );
     // Parsed bodies are read; raw messages are signed for download with these credentials.
     fn.addToRolePolicy(
