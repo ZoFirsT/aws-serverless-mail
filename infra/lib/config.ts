@@ -35,6 +35,8 @@ export interface AppConfig {
   readonly existingGithubOidcProviderArn: string | undefined;
   /** Set once the organization instance of IAM Identity Center exists (ADR-014). */
   readonly identityCenter: IdentityCenterConfig | undefined;
+  /** Sender of Cognito invitations, on an SES-verified domain. Unset: the Cognito default sender. */
+  readonly authMailFrom: string | undefined;
 }
 
 /** Reads one CDK context value, e.g. `(key) => app.node.tryGetContext(key)`. */
@@ -60,6 +62,7 @@ export function parseConfig(read: ContextReader): AppConfig {
     githubSubjectPrefix: parseSubjectPrefix(read('githubSubjectPrefix')),
     existingGithubOidcProviderArn: parseProviderArn(read('githubOidcProviderArn')),
     identityCenter: parseIdentityCenter(read('identityCenterInstanceArn'), read('identityStoreId')),
+    authMailFrom: parseAuthMailFrom(read('authMailFrom')),
   });
 }
 
@@ -71,6 +74,17 @@ function parseAlertEmail(value: unknown): string {
     throw new Error(`Context "alertEmail" is not a valid email address: ${String(value)}`);
   }
   return value;
+}
+
+/** Empty counts as not set, so an unset CI secret falls back to the Cognito sender. */
+function parseAuthMailFrom(value: unknown): string | undefined {
+  if (value === undefined || value === '') {
+    return undefined;
+  }
+  if (typeof value !== 'string' || !EMAIL_PATTERN.test(value)) {
+    throw new Error('Context "authMailFrom" is not a valid email address.');
+  }
+  return value.toLowerCase();
 }
 
 function parseBudget(value: unknown): number {

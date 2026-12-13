@@ -37,9 +37,12 @@ output() {
 gh variable set AWS_DEPLOY_ROLE_ARN --body "$(output DeployRoleArn)"
 gh variable set AWS_DIFF_ROLE_ARN   --body "$(output DiffRoleArn)"
 gh secret set ALERT_EMAIL --body "you@example.com"
+gh secret set AUTH_MAIL_FROM --body "no-reply@example.net"   # ผู้ส่งอีเมลเชิญของ Cognito
 ```
 
 `ALERT_EMAIL` เป็น secret เพื่อให้ถูก mask ใน log (สำคัญเมื่อเปิด repo เป็น public)
+
+`AUTH_MAIL_FROM` ต้องอยู่บนโดเมนที่ verify ใน SES แล้ว ถ้าไม่ตั้ง Cognito จะส่งจากที่อยู่ของตัวเอง (วันละไม่เกิน 50 ฉบับ) CI จะซ่อนโดเมนนี้ใน job summary ของ `cdk diff`
 
 ## 3. หลังจากนี้
 

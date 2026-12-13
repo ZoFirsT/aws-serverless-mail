@@ -19,7 +19,7 @@ describe('buildApp', () => {
     const stacks = app.node.children.filter((c): c is Stack => c instanceof Stack);
 
     expect(stacks.map((s) => s.node.id).sort()).toEqual(
-      [STACK_IDS.foundation, STACK_IDS.githubOidc, STACK_IDS.data, STACK_IDS.inbound].sort(),
+      [STACK_IDS.foundation, STACK_IDS.githubOidc, STACK_IDS.data, STACK_IDS.inbound, STACK_IDS.auth].sort(),
     );
     for (const stack of stacks) {
       expect(stack.region).toBe('ap-southeast-1');
@@ -47,6 +47,16 @@ describe('buildApp', () => {
       Tags: [{ Key: 'Project', Value: 'aws-serverless-mail' }],
     });
   });
+
+  it('tags the user pool, which the operator may manage only by that tag (MailAccess)', () => {
+    const app = build();
+
+    const auth = Template.fromStack(app.node.findChild(STACK_IDS.auth) as Stack);
+
+    auth.hasResourceProperties('AWS::Cognito::UserPool', {
+      UserPoolTags: { Project: 'aws-serverless-mail' },
+    });
+  });
 });
 
 /** Name property of each resource type the operator permission set may change (ADR-014). */
@@ -56,6 +66,7 @@ const NAMED_RESOURCE_TYPES: Readonly<Record<string, string>> = {
   'AWS::DynamoDB::Table': 'TableName',
   'AWS::S3::Bucket': 'BucketName',
   'AWS::StepFunctions::StateMachine': 'StateMachineName',
+  'AWS::Cognito::UserPool': 'UserPoolName',
 };
 
 type CfnResource = { Type: string; Properties?: Record<string, unknown> };
