@@ -79,13 +79,15 @@ func normalizeDomain(raw string) (string, error) {
 		return "", fmt.Errorf("%w: %q: %w", ErrInvalidDomain, raw, err)
 	}
 	ascii = strings.ToLower(ascii)
-	if !isHostname(ascii) {
+	if !IsHostname(ascii) {
 		return "", fmt.Errorf("%w: %q", ErrInvalidDomain, raw)
 	}
 	return ascii, nil
 }
 
-func isHostname(name string) bool {
+// IsHostname reports whether name is already a normalized domain: lowercase
+// ASCII (punycode), at least two labels, and no trailing dot.
+func IsHostname(name string) bool {
 	if len(name) > maxDomainLength {
 		return false
 	}
@@ -170,10 +172,4 @@ func checkNameLengths(records []Record) error {
 
 func sprintf(format, region string) string {
 	return fmt.Sprintf(format, region)
-}
-
-// IsHostname reports whether name is already a normalized domain: lowercase
-// ASCII (punycode), at least two labels, and no trailing dot.
-func IsHostname(name string) bool {
-	return isHostname(name)
 }

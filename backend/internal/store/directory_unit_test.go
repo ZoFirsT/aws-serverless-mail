@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
@@ -25,11 +27,50 @@ func (f *stuckDB) BatchGetItem(_ context.Context, in *dynamodb.BatchGetItemInput
 func TestBatchGet_FailsWhenKeysStayUnprocessed(t *testing.T) {
 	db := &stuckDB{}
 	s := New(db, "t")
+	s.retryDelay = time.Microsecond
 
 	_, err := s.batchGet(context.Background(), []map[string]types.AttributeValue{itemKey("A", "B")})
 
 	if err == nil || db.batchCalls != maxBatchPasses {
 		t.Errorf("batchGet() error = %v after %d calls; want an error after %d", err, db.batchCalls, maxBatchPasses)
+	}
+}
+
+func TestBatchGet_StopsWhenTheContextEnds(t *testing.T) {
+	db := &stuckDB{}
+	s := New(db, "t")
+	s.retryDelay = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := s.batchGet(ctx, []map[string]types.AttributeValue{itemKey("A", "B")})
+
+	if !errors.Is(err, context.Canceled) || db.batchCalls != 1 {
+		t.Errorf("batchGet() error = %v after %d calls; want context.Canceled after 1", err, db.batchCalls)
+	}
+}
+
+// recordingDB records the keys of each BatchGetItem call.
+type recordingDB struct {
+	conflictDB
+	keys int
+}
+
+func (f *recordingDB) BatchGetItem(_ context.Context, in *dynamodb.BatchGetItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.BatchGetItemOutput, error) {
+	for _, ka := range in.RequestItems {
+		f.keys += len(ka.Keys)
+	}
+	return &dynamodb.BatchGetItemOutput{}, nil
+}
+
+func TestBatchGet_ReadsARepeatedKeyOnce(t *testing.T) {
+	db := &recordingDB{}
+	s := New(db, "t")
+
+	_, err := s.batchGet(context.Background(), []map[string]types.AttributeValue{itemKey("A", "B"), itemKey("A", "B"), itemKey("A", "C")})
+
+	if err != nil || db.keys != 2 {
+		t.Errorf("batchGet() sent %d keys, err %v; want 2", db.keys, err)
 	}
 }
 
@@ -48,7 +89,9 @@ func TestDirectory_RejectsBadInput(t *testing.T) {
 		{"alias domain with #", aliasErr(s.ListAliases(ctx, "a#b.com")), ErrInvalidDomain},
 		{"alias with a bad target", s.PutAlias(ctx, "team@a.com", []string{"not-an-address"}), ErrInvalidAlias},
 		{"alias in upper case", s.PutAlias(ctx, "Team@a.com", []string{"x@a.com"}), ErrInvalidAlias},
-		{"alias with too many targets", s.PutAlias(ctx, "team@a.com", make([]string, MaxAliasTargets+1)), ErrInvalidAlias},
+		{"alias with too many targets", s.PutAlias(ctx, "team@a.com", manyTargets(MaxAliasTargets+1)), ErrInvalidAlias},
+		{"alias with a control character", s.PutAlias(ctx, "te\nam@a.com", []string{"x@a.com"}), ErrInvalidAlias},
+		{"user on a bad domain", userErr(s.CreateUser(ctx, NewUser{Email: "x@a#b.com"})), ErrInvalidEmail},
 	}
 	for _, tc := range cases {
 		if !errors.Is(tc.err, tc.want) {
@@ -56,6 +99,16 @@ func TestDirectory_RejectsBadInput(t *testing.T) {
 		}
 	}
 }
+
+func manyTargets(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("u%d@a.com", i)
+	}
+	return out
+}
+
+func userErr(_ User, err error) error { return err }
 
 func pageErr(_ UserPage, err error) error { return err }
 

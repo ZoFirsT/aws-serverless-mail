@@ -19,6 +19,8 @@ func linkFor(user User, sub string, role auth.Role) auth.Link {
 
 func createTestUser(t *testing.T, s *Store, email string) User {
 	t.Helper()
+	_, domain, _ := strings.Cut(email, "@")
+	host(t, s, domain)
 	user, err := s.CreateUser(context.Background(), NewUser{Email: email})
 	if err != nil {
 		t.Fatalf("CreateUser(%s): %v", email, err)

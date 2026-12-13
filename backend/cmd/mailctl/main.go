@@ -144,7 +144,7 @@ func addDomain(ctx context.Context, svc services, args []string, out io.Writer) 
 	d := routing.Domain{Name: name, Status: routing.DomainActive, Type: routing.DomainPrimary, CatchAll: normalize(*catchAll)}
 	if err := svc.store.CreateDomain(ctx, d); err != nil {
 		if errors.Is(err, store.ErrDomainExists) {
-			return fmt.Errorf("%w; its status is unchanged", err)
+			return fmt.Errorf("%w; its status is unchanged (if `mailctl directory reindex` never ran, run it to list the domain)", err)
 		}
 		return err
 	}

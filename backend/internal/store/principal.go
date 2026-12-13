@@ -51,6 +51,9 @@ func (s *Store) LinkPrincipal(ctx context.Context, l auth.Link) error {
 	if err := l.Validate(); err != nil {
 		return err
 	}
+	if _, _, err := splitAddress(l.Email); err != nil {
+		return fmt.Errorf("%w: the email cannot be indexed: %w", auth.ErrInvalidPrincipal, err)
+	}
 	_, err := s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
 		{Update: s.principalUpdate(l)},
 		{Update: &types.Update{

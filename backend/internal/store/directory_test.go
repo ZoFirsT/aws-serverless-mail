@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -34,6 +35,13 @@ func TestCreateDomain_RegistersItAndNeverOverwrites(t *testing.T) {
 	// #47: adding the domain again must not lift its suspension.
 	if got, _ := s.GetDomain(ctx, "company-a.com"); got == nil || got.Status != routing.DomainSuspended {
 		t.Errorf("domain after the refused create = %+v, want it still SUSPENDED", got)
+	}
+}
+
+func TestSetDomainDNS_RejectsBadNames(t *testing.T) {
+	s, _ := newTestStore(t)
+	if err := s.SetDomainDNS(context.Background(), "a#b.com", DomainDNS{}); !errors.Is(err, ErrInvalidDomain) {
+		t.Errorf("SetDomainDNS(bad name) error = %v, want ErrInvalidDomain", err)
 	}
 }
 
@@ -125,6 +133,40 @@ func TestListUsers_PagesByLocalPart(t *testing.T) {
 	if emails(second.Users) != "c@company-a.com" || second.NextCursor != "" {
 		t.Errorf("page 2 = %s next %q", emails(second.Users), second.NextCursor)
 	}
+	// A full last page has no cursor, so the client never fetches an empty page.
+	if exact, err := s.ListUsers(ctx, "company-a.com", "", 3); err != nil || exact.NextCursor != "" || len(exact.Users) != 3 {
+		t.Errorf("exact page = %+v, %v; want 3 users and no cursor", exact, err)
+	}
+}
+
+func TestListUsers_IgnoresASignInThatPointsElsewhere(t *testing.T) {
+	s, client := newTestStore(t)
+	ctx := context.Background()
+	alice := mustCreateUser(t, s, "alice@company-a.com", 0)
+	// A stale entry: its sub now belongs to another mailbox.
+	putRaw(t, client, s.table, map[string]string{"PK": "DOM#company-a.com", "SK": "USR#alice", "userId": alice.ID, "email": alice.Email, "cognitoSub": "sub-x"})
+	putRaw(t, client, s.table, map[string]string{"PK": "SUB#sub-x", "SK": "#", "userId": "someone-else", "role": "SUPER_ADMIN", "status": "ACTIVE"})
+
+	page, err := s.ListUsers(ctx, "company-a.com", "", 10)
+
+	if err != nil || len(page.Users) != 1 || page.Users[0].SignIn || page.Users[0].Role != "" {
+		t.Errorf("ListUsers() = %+v, %v; want alice without a sign-in", page.Users, err)
+	}
+}
+
+func TestCreateUserAndPutAlias_NeedAHostedDomain(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+
+	_, userErr := s.CreateUser(ctx, NewUser{Email: "alice@nowhere.com"})
+	aliasErr := s.PutAlias(ctx, "team@nowhere.com", []string{"alice@company-a.com"})
+
+	if !errors.Is(userErr, ErrNoSuchDomain) || !errors.Is(aliasErr, ErrNoSuchDomain) {
+		t.Errorf("CreateUser error = %v, PutAlias error = %v; want ErrNoSuchDomain", userErr, aliasErr)
+	}
+	if entry, _ := s.GetAddress(ctx, "alice@nowhere.com"); entry != nil {
+		t.Errorf("address written on an unhosted domain: %+v", entry)
+	}
 }
 
 func TestPutAlias_IndexesItAndNeverReplacesAMailbox(t *testing.T) {
@@ -135,7 +177,7 @@ func TestPutAlias_IndexesItAndNeverReplacesAMailbox(t *testing.T) {
 	if err := s.PutAlias(ctx, "team@company-a.com", []string{"alice@company-a.com"}); err != nil {
 		t.Fatalf("PutAlias: %v", err)
 	}
-	if err := s.PutAlias(ctx, "team@company-a.com", []string{"alice@company-a.com", "x@else.com"}); err != nil {
+	if err := s.PutAlias(ctx, "team@company-a.com", []string{"alice@company-a.com", "x@else.com", "alice@company-a.com"}); err != nil {
 		t.Fatalf("PutAlias (update targets): %v", err)
 	}
 	// From the review of #45: an alias must never take over a mailbox's address.
@@ -187,8 +229,18 @@ func TestReindex_IndexesDataWrittenBeforeTheIndexExisted(t *testing.T) {
 	}
 }
 
+// host makes sure the domain is hosted, as CreateUser and PutAlias require.
+func host(t *testing.T, s *Store, name string) {
+	t.Helper()
+	if err := s.CreateDomain(context.Background(), primary(name)); err != nil && !errors.Is(err, ErrDomainExists) {
+		t.Fatalf("CreateDomain(%s): %v", name, err)
+	}
+}
+
 func mustCreateUser(t *testing.T, s *Store, email string, quota int64) User {
 	t.Helper()
+	_, domain, _ := strings.Cut(email, "@")
+	host(t, s, domain)
 	u, err := s.CreateUser(context.Background(), NewUser{Email: email, QuotaBytes: quota})
 	if err != nil {
 		t.Fatalf("CreateUser(%s): %v", email, err)
@@ -239,10 +291,11 @@ func TestReindex_CountsAddressesItCannotIndex(t *testing.T) {
 	s, client := newTestStore(t)
 	putRaw(t, client, s.table, map[string]string{"PK": "ADDR#no-at-sign", "SK": "#", "type": "USER", "userId": "u-x"})
 	putRaw(t, client, s.table, map[string]string{"PK": "ADDR#odd@old.com", "SK": "#", "type": "FORWARD"})
+	putRaw(t, client, s.table, map[string]string{"PK": "ADDR#nobody@old.com", "SK": "#", "type": "USER"})
 
 	got, err := s.Reindex(context.Background(), client)
 
-	if err != nil || got != (ReindexResult{Skipped: 2}) {
-		t.Errorf("Reindex() = %+v, %v; want 2 skipped", got, err)
+	if err != nil || got != (ReindexResult{Skipped: 3}) {
+		t.Errorf("Reindex() = %+v, %v; want 3 skipped", got, err)
 	}
 }
