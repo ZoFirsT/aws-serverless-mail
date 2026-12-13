@@ -2,7 +2,7 @@
 GOLANGCI_LINT_VERSION := v2.16.0
 CI_ALERT_EMAIL        := ci@example.com
 
-.PHONY: help install test lint build backend-test backend-lint infra-test infra-lint infra-synth web-test web-lint web-build
+.PHONY: ddb-local help install test lint build backend-test backend-lint infra-test infra-lint infra-synth web-test web-lint web-build
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -17,8 +17,11 @@ lint: backend-lint infra-lint web-lint ## Run every linter and type-check
 
 build: infra-synth web-build ## Synthesize CDK and build the web app
 
-backend-test: ## Go tests with race detector and coverage
+backend-test: ## Go tests with race detector and coverage (store tests need DYNAMODB_ENDPOINT, see ddb-local)
 	cd backend && go test -race -cover ./...
+
+ddb-local: ## Start DynamoDB Local on :8000, then: export DYNAMODB_ENDPOINT=http://localhost:8000
+	docker run -d --rm --name aws-serverless-mail-ddb -p 127.0.0.1:8000:8000 amazon/dynamodb-local -jar DynamoDBLocal.jar -inMemory
 
 backend-lint: ## go vet + golangci-lint
 	cd backend && go vet ./... && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run ./...
