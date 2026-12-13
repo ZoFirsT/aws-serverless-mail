@@ -7,6 +7,7 @@ import { DataStack } from './data-stack';
 import { FoundationStack } from './foundation-stack';
 import { GithubOidcStack } from './github-oidc-stack';
 import { InboundStack } from './inbound-stack';
+import { WEB_DIST_DIR, WebStack } from './web-stack';
 
 export const STACK_IDS = {
   githubOidc: 'MailGithubOidc',
@@ -16,10 +17,16 @@ export const STACK_IDS = {
   inbound: 'MailInbound',
   auth: 'MailAuth',
   api: 'MailApi',
+  web: 'MailWeb',
 } as const;
 
+export interface BuildOptions {
+  /** The built webmail; defaults to web/dist. */
+  readonly siteDir?: string;
+}
+
 /** Adds every stack to `app`. `account` comes from CDK_DEFAULT_ACCOUNT at deploy time. */
-export function buildApp(app: App, config: AppConfig, account: string | undefined): void {
+export function buildApp(app: App, config: AppConfig, account: string | undefined, options: BuildOptions = {}): void {
   const env = { account, region: REGION };
 
   new GithubOidcStack(app, STACK_IDS.githubOidc, {
@@ -58,7 +65,7 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     mailFrom: config.authMailFrom,
   });
 
-  new ApiStack(app, STACK_IDS.api, {
+  const api = new ApiStack(app, STACK_IDS.api, {
     env,
     description: 'Webmail REST API (HTTP API + Lambda) for aws-serverless-mail',
     table: data.table,
@@ -66,6 +73,14 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     userPool: auth.userPool,
     userPoolClient: auth.userPoolClient,
     alarmTopic: foundation.alarmTopic,
+  });
+
+  new WebStack(app, STACK_IDS.web, {
+    env,
+    description: 'Webmail hosting (CloudFront, S3) for aws-serverless-mail',
+    httpApi: api.httpApi,
+    siteDir: options.siteDir ?? WEB_DIST_DIR,
+    web: config.web,
   });
 
   if (config.identityCenter) {

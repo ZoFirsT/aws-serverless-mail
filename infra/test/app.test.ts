@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import { App, Stack } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
@@ -8,7 +9,7 @@ function build(extraContext: Record<string, string> = {}): App {
   // Skip Go bundling in unit tests; `cdk synth` bundles for real.
   const app = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
   const config = parseConfig((key) => ({ alertEmail: 'ops@example.com', ...extraContext })[key]);
-  buildApp(app, config, '123456789012');
+  buildApp(app, config, '123456789012', { siteDir: path.join(__dirname, 'fixtures', 'site') });
   return app;
 }
 
@@ -19,7 +20,7 @@ describe('buildApp', () => {
     const stacks = app.node.children.filter((c): c is Stack => c instanceof Stack);
 
     expect(stacks.map((s) => s.node.id).sort()).toEqual(
-      [STACK_IDS.foundation, STACK_IDS.githubOidc, STACK_IDS.data, STACK_IDS.inbound, STACK_IDS.auth, STACK_IDS.api].sort(),
+      [STACK_IDS.foundation, STACK_IDS.githubOidc, STACK_IDS.data, STACK_IDS.inbound, STACK_IDS.auth, STACK_IDS.api, STACK_IDS.web].sort(),
     );
     for (const stack of stacks) {
       expect(stack.region).toBe('ap-southeast-1');
@@ -68,6 +69,8 @@ const NAMED_RESOURCE_TYPES: Readonly<Record<string, string>> = {
   'AWS::StepFunctions::StateMachine': 'StateMachineName',
   'AWS::Cognito::UserPool': 'UserPoolName',
   'AWS::ApiGatewayV2::Api': 'Name',
+  'AWS::CloudFront::Function': 'Name',
+  'AWS::CloudFront::ResponseHeadersPolicy': 'ResponseHeadersPolicyConfig.Name',
 };
 
 type CfnResource = { Type: string; Properties?: Record<string, unknown> };
@@ -86,7 +89,10 @@ describe('resource naming (ADR-014, #36)', () => {
         if (!nameProperty) {
           continue;
         }
-        const name = resource.Properties?.[nameProperty];
+        const name = nameProperty.split('.').reduce<unknown>(
+          (value, key) => (value as Record<string, unknown> | undefined)?.[key],
+          resource.Properties,
+        );
         const target = typeof name === 'string' && name.startsWith('aws-serverless-mail-') ? named : offenders;
         target.push(`${stack.node.id}/${logicalId}`);
       }
