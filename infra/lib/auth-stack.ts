@@ -118,8 +118,10 @@ export class AuthStack extends Stack {
       accessTokenValidity: ACCESS_TOKEN_VALIDITY,
       idTokenValidity: ACCESS_TOKEN_VALIDITY,
       refreshTokenValidity: REFRESH_TOKEN_VALIDITY,
-      // Never email or custom:domain: the guard and the API trust them.
-      writeAttributes: new cognito.ClientAttributes().withStandardAttributes({ fullname: true }),
+      // Cognito requires every required attribute to be writable, so email is
+      // listed; it is immutable and sign-up is off, so nobody can change it.
+      // Never custom:domain: the guard and the API trust it.
+      writeAttributes: new cognito.ClientAttributes().withStandardAttributes({ email: true, fullname: true }),
     });
   }
 

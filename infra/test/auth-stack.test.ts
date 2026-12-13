@@ -122,15 +122,16 @@ describe('AuthStack app client', () => {
     });
   });
 
-  it('cannot write email or custom:domain', () => {
+  it('cannot write custom:domain, and may write email only because Cognito requires it (it is immutable)', () => {
     const template = synth();
 
     const clients = Object.values(template.findResources('AWS::Cognito::UserPoolClient'));
     expect(clients).toHaveLength(1);
     const writable = clients[0]?.Properties.WriteAttributes as string[];
-    expect(writable.length).toBeGreaterThan(0);
-    expect(writable).not.toContain('email');
+    // CreateUserPoolClient rejects a client that cannot write a required attribute.
+    expect(writable).toContain('email');
     expect(writable).not.toContain('custom:domain');
+    expect(writable).not.toContain('email_verified');
   });
 });
 
