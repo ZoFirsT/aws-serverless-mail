@@ -1,8 +1,10 @@
 import { Body1, Body1Strong, Button, Caption1, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
 import { Attach16Regular } from '@fluentui/react-icons'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { type KeyboardEvent, useRef } from 'react'
+import { type ReactNode, useRef } from 'react'
 import type { MessageSummary } from '../api/types'
+import { handleInAppClick } from '../links'
+import { formatRoute } from '../routes'
 import { formatAddresses, formatListDate, isUnread } from './format'
 
 const ROW_HEIGHT = 76
@@ -10,11 +12,11 @@ const ROW_HEIGHT = 76
 const useStyles = makeStyles({
   scroller: { flexGrow: 1, overflowY: 'auto', minHeight: 0 },
   list: { position: 'relative', margin: 0, padding: 0, listStyle: 'none' },
+  item: { position: 'absolute', left: 0, right: 0 },
   row: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
     boxSizing: 'border-box',
+    color: 'inherit',
+    textDecoration: 'none',
     height: `${ROW_HEIGHT}px`,
     padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
@@ -32,6 +34,7 @@ const useStyles = makeStyles({
   meta: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalXS, color: tokens.colorNeutralForeground3 },
   snippet: { gridColumn: '1 / -1', color: tokens.colorNeutralForeground3 },
   more: { margin: tokens.spacingVerticalM, alignSelf: 'center' },
+  footer: { display: 'flex', flexDirection: 'column', alignItems: 'center', padding: tokens.spacingVerticalS },
 })
 
 function describe(message: MessageSummary): string {
@@ -46,16 +49,23 @@ function describe(message: MessageSummary): string {
 
 interface MessageListProps {
   readonly label: string
+  readonly folder: string
   readonly messages: readonly MessageSummary[]
   readonly selectedUid?: number
   readonly hasMore: boolean
   readonly loadingMore: boolean
   readonly onOpen: (uid: number) => void
   readonly onLoadMore: () => void
+  /** Shown under the list, such as an error from loading older messages. */
+  readonly footer?: ReactNode
 }
 
-/** Virtualized, so a folder with thousands of messages stays fast. */
-export function MessageList({ label, messages, selectedUid, hasMore, loadingMore, onOpen, onLoadMore }: MessageListProps) {
+/**
+ * Virtualized, so a folder with thousands of messages stays fast. Each row is
+ * a real link, so it can open in a new tab and works from the keyboard.
+ */
+export function MessageList(props: MessageListProps) {
+  const { label, folder, messages, selectedUid, hasMore, loadingMore, onOpen, onLoadMore, footer } = props
   const styles = useStyles()
   const scroller = useRef<HTMLDivElement>(null)
   // The app does not use the React Compiler, so the virtualizer's unstable functions are fine.
@@ -67,13 +77,6 @@ export function MessageList({ label, messages, selectedUid, hasMore, loadingMore
     overscan: 8,
   })
 
-  function onKeyDown(event: KeyboardEvent, uid: number): void {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault()
-      onOpen(uid)
-    }
-  }
-
   return (
     <div ref={scroller} className={styles.scroller}>
       <ul aria-label={label} className={styles.list} style={{ height: `${virtualizer.getTotalSize()}px` }}>
@@ -83,35 +86,44 @@ export function MessageList({ label, messages, selectedUid, hasMore, loadingMore
             return null
           }
           const unread = isUnread(message.flags)
+          const selected = message.uid === selectedUid
           const Sender = unread ? Body1Strong : Body1
           return (
             <li
               key={message.uid}
-              aria-label={describe(message)}
-              aria-current={message.uid === selectedUid ? 'true' : undefined}
-              tabIndex={0}
-              className={mergeClasses(styles.row, unread && styles.unread, message.uid === selectedUid && styles.selected)}
+              className={styles.item}
+              aria-setsize={messages.length}
+              aria-posinset={item.index + 1}
               style={{ transform: `translateY(${item.start}px)` }}
-              onClick={() => onOpen(message.uid)}
-              onKeyDown={(event) => onKeyDown(event, message.uid)}
             >
-              <Sender className={styles.ellipsis}>{formatAddresses(message.from)}</Sender>
-              <Caption1 className={styles.meta}>
-                {message.hasAttachments && <Attach16Regular aria-hidden />}
-                {formatListDate(message.internalDate)}
-              </Caption1>
-              <Sender className={styles.ellipsis}>{message.subject || '(no subject)'}</Sender>
-              <span />
-              <Caption1 className={mergeClasses(styles.snippet, styles.ellipsis)}>{message.snippet}</Caption1>
+              <a
+                href={formatRoute({ folder, uid: message.uid })}
+                aria-label={describe(message)}
+                aria-current={selected ? 'true' : undefined}
+                className={mergeClasses(styles.row, unread && styles.unread, selected && styles.selected)}
+                onClick={(event) => handleInAppClick(event, () => onOpen(message.uid))}
+              >
+                <Sender className={styles.ellipsis}>{formatAddresses(message.from)}</Sender>
+                <Caption1 className={styles.meta}>
+                  {message.hasAttachments && <Attach16Regular aria-hidden />}
+                  {formatListDate(message.internalDate)}
+                </Caption1>
+                <Sender className={styles.ellipsis}>{message.subject || '(no subject)'}</Sender>
+                <span />
+                <Caption1 className={mergeClasses(styles.snippet, styles.ellipsis)}>{message.snippet}</Caption1>
+              </a>
             </li>
           )
         })}
       </ul>
-      {hasMore && (
-        <Button className={styles.more} appearance="subtle" disabled={loadingMore} onClick={onLoadMore}>
-          Load older messages
-        </Button>
-      )}
+      <div className={styles.footer}>
+        {footer}
+        {hasMore && (
+          <Button className={styles.more} appearance="subtle" disabled={loadingMore} onClick={onLoadMore}>
+            Load older messages
+          </Button>
+        )}
+      </div>
     </div>
   )
 }

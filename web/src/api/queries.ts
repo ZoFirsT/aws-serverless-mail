@@ -15,12 +15,12 @@ function folderPath(folder: string): string {
 
 export function useMe() {
   const api = useApi()
-  return useQuery({ queryKey: ['me'], queryFn: async () => (await api.get<Me>('/api/me')).data })
+  return useQuery({ queryKey: ['me'], queryFn: async ({ signal }) => (await api.get<Me>('/api/me', signal)).data })
 }
 
 export function useFolders() {
   const api = useApi()
-  return useQuery({ queryKey: ['folders'], queryFn: async () => (await api.get<Folder[]>('/api/folders')).data })
+  return useQuery({ queryKey: ['folders'], queryFn: async ({ signal }) => (await api.get<Folder[]>('/api/folders', signal)).data })
 }
 
 /** Newest first, one page of 50 at a time; the cursor is the last UID of the page before. */
@@ -29,12 +29,17 @@ export function useMessages(folder: string) {
   return useInfiniteQuery({
     queryKey: ['messages', folder],
     initialPageParam: undefined as string | undefined,
-    queryFn: async ({ pageParam }): Promise<MessagePage> => {
+    // Refetching on focus would reload every page one by one.
+    refetchOnWindowFocus: false,
+    queryFn: async ({ pageParam, signal }): Promise<MessagePage> => {
       const query = new URLSearchParams({ limit: PAGE_SIZE })
       if (pageParam) {
         query.set('cursor', pageParam)
       }
-      const { data, meta } = await api.get<MessageSummary[]>(`/api/folders/${folderPath(folder)}/messages?${query}`)
+      const { data, meta } = await api.get<MessageSummary[]>(
+        `/api/folders/${folderPath(folder)}/messages?${query}`,
+        signal,
+      )
       return { messages: data, nextCursor: typeof meta.nextCursor === 'string' ? meta.nextCursor : undefined }
     },
     getNextPageParam: (page) => page.nextCursor,
@@ -46,9 +51,10 @@ export function useMessage(folder: string, uid: number | undefined) {
   return useQuery({
     queryKey: ['message', folder, uid],
     enabled: uid !== undefined,
-    queryFn: async (): Promise<MessageDetail> => {
+    queryFn: async ({ signal }): Promise<MessageDetail> => {
       const { data, meta } = await api.get<{ message: MessageSummary; body: MessageBody | null }>(
         `/api/messages/${folderPath(folder)}/${uid}`,
+        signal,
       )
       return { ...data, bodyTooLarge: meta.bodyTooLarge === true, bodyMissing: meta.bodyMissing === true }
     },

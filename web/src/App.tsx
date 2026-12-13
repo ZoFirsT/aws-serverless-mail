@@ -1,6 +1,6 @@
 import { FluentProvider, MessageBar, MessageBarBody, Spinner, makeStyles } from '@fluentui/react-components'
 import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiProvider } from './api/ApiContext'
 import { ApiError } from './api/client'
 import { SignInPage } from './auth/SignInPage'
@@ -44,12 +44,39 @@ function sessionClient(onUnauthorized: () => void): QueryClient {
 export default function App({ boot }: { boot: () => Promise<Services> }) {
   const styles = useStyles()
   const [state, setState] = useState<State>({ kind: 'starting' })
+  const session = useRef<QueryClient | undefined>(undefined)
 
   const signedOut = useCallback((services: Services) => setState({ kind: 'signedOut', services }), [])
-  const signedIn = useCallback(
-    (services: Services) =>
-      setState({ kind: 'signedIn', services, queryClient: sessionClient(() => signedOut(services)) }),
+
+  /** Drops the cached mail and the tokens, so a reload does not bring the session back. */
+  const endSession = useCallback(
+    async (services: Services) => {
+      session.current?.clear()
+      session.current = undefined
+      try {
+        await services.auth.signOut()
+      } catch {
+        // Revoking the refresh token failed (offline, say). Amplify has already
+        // dropped the local tokens, and the next sign-in clears anything left.
+      } finally {
+        signedOut(services)
+      }
+    },
     [signedOut],
+  )
+
+  const signedIn = useCallback(
+    (services: Services) => {
+      const client: QueryClient = sessionClient(() => {
+        // A late 401 from a session that has already ended must not end the next one.
+        if (session.current === client) {
+          void endSession(services)
+        }
+      })
+      session.current = client
+      setState({ kind: 'signedIn', services, queryClient: client })
+    },
+    [endSession],
   )
 
   useEffect(() => {
@@ -77,14 +104,6 @@ export default function App({ boot }: { boot: () => Promise<Services> }) {
     }
   }, [boot, signedIn, signedOut])
 
-  async function signOut(services: Services): Promise<void> {
-    try {
-      await services.auth.signOut()
-    } finally {
-      signedOut(services)
-    }
-  }
-
   return <FluentProvider theme={appTheme}>{render()}</FluentProvider>
 
   function render() {
@@ -105,7 +124,7 @@ export default function App({ boot }: { boot: () => Promise<Services> }) {
         return (
           <QueryClientProvider client={state.queryClient}>
             <ApiProvider api={state.services.api}>
-              <SignedInApp onSignOut={() => void signOut(state.services)} />
+              <SignedInApp onSignOut={() => void endSession(state.services)} />
             </ApiProvider>
           </QueryClientProvider>
         )
@@ -118,7 +137,7 @@ function SignedInApp({ onSignOut }: { onSignOut: () => void }) {
   const [navOpen, setNavOpen] = useState(true)
   return (
     <div className={styles.app}>
-      <TopBar onToggleNav={() => setNavOpen((open) => !open)} onSignOut={onSignOut} />
+      <TopBar navOpen={navOpen} onToggleNav={() => setNavOpen((open) => !open)} onSignOut={onSignOut} />
       <MailPage navOpen={navOpen} />
     </div>
   )

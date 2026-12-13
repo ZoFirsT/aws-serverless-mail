@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { ApiError } from './api/client'
@@ -27,9 +28,8 @@ describe('App', () => {
     })
     render(<App boot={vi.fn().mockResolvedValue({ auth, api })} />)
 
-    const account = await screen.findByRole('button', { name: /hello@example\.net/ })
-    account.click()
-    ;(await screen.findByRole('menuitem', { name: 'Sign out' })).click()
+    await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
 
     expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
     expect(auth.signOut).toHaveBeenCalledOnce()
@@ -38,8 +38,11 @@ describe('App', () => {
   it('returns to sign-in when the API no longer accepts the session', async () => {
     const expired = new ApiError(401, 'unauthorized', 'Sign in again.')
     const api = fakeApi({ '/api/me': expired, '/api/folders': expired, '/api/folders/inbox/messages?limit=50': expired })
-    render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
+    const auth = fakeAuth()
+    render(<App boot={vi.fn().mockResolvedValue({ auth, api })} />)
 
     expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+    // Otherwise the stale tokens come back on reload and block the next sign-in.
+    expect(auth.signOut).toHaveBeenCalledOnce()
   })
 })

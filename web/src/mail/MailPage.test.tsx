@@ -71,6 +71,8 @@ describe('MailPage', () => {
     renderAt('/')
 
     const nav = await screen.findByRole('navigation', { name: 'Folders' })
+    expect(within(nav).queryAllByRole('navigation')).toHaveLength(0)
+    expect(nav.parentElement?.closest('nav, [role="navigation"]')).toBeNull()
     const inbox = await within(nav).findByRole('link', { name: /Inbox/ })
     expect(inbox).toHaveTextContent('1')
     expect(within(nav).getByRole('link', { name: /Junk/ })).toBeInTheDocument()
@@ -80,17 +82,19 @@ describe('MailPage', () => {
     renderAt('/mail/inbox')
 
     const list = await screen.findByRole('list', { name: 'Messages in Inbox' })
-    const rows = await within(list).findAllByRole('listitem')
+    const rows = await within(list).findAllByRole('link')
     expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual([
       'Unread. From Alice. Lunch. Has attachments.',
       'From Alice. Welcome.',
     ])
+    expect(rows[0]).toHaveAttribute('href', '/mail/inbox/2')
+    expect(within(list).getAllByRole('listitem')[1]).toHaveAttribute('aria-posinset', '2')
   })
 
   it('opens a message in a sandboxed pane that blocks remote images until asked', async () => {
     renderAt('/mail/inbox')
 
-    await userEvent.click(await screen.findByRole('listitem', { name: /Lunch/ }))
+    await userEvent.click(await screen.findByRole('link', { name: /Lunch/ }))
 
     expect(await screen.findByRole('heading', { name: 'Lunch', level: 2 })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/mail/inbox/2')
@@ -105,7 +109,7 @@ describe('MailPage', () => {
 
   it('opens a message from the keyboard and closes it again', async () => {
     renderAt('/mail/inbox')
-    const row = await screen.findByRole('listitem', { name: /Lunch/ })
+    const row = await screen.findByRole('link', { name: /Lunch/ })
 
     row.focus()
     await userEvent.keyboard('{Enter}')
@@ -152,8 +156,31 @@ describe('MailPage', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Load older messages' }))
 
-    expect(await screen.findByRole('listitem', { name: /Welcome/ })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: /Welcome/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Load older messages' })).toBeNull()
+  })
+
+  it('keeps the loaded messages when older ones fail to load, and retries just that page', async () => {
+    const api = fakeApi(
+      routes({
+        '/api/folders/inbox/messages?limit=50': { data: [message(2, 'Lunch')], meta: { nextCursor: '2' } },
+        '/api/folders/inbox/messages?limit=50&cursor=2': new ApiError(503, 'unavailable', 'try again later'),
+      }),
+    )
+    renderAt('/mail/inbox', api)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Load older messages' }))
+
+    expect(await screen.findByText('try again later')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Lunch/ })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(api.get.mock.calls.filter(([path]) => path === '/api/folders/inbox/messages?limit=50')).toHaveLength(1)
+  })
+
+  it('says so when the folders cannot load', async () => {
+    renderAt('/mail/inbox', fakeApi(routes({ '/api/folders': new ApiError(503, 'unavailable', 'folders are down') })))
+
+    expect(await screen.findByText('folders are down')).toBeInTheDocument()
   })
 
   it('explains when a body is too large to show', async () => {

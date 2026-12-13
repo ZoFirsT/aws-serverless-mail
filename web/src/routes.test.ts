@@ -10,6 +10,11 @@ describe('routes', () => {
     ['/mail/inbox/abc', { folder: 'inbox' }],
     ['/mail/a%20b/3', { folder: 'a b', uid: 3 }],
     ['/elsewhere', { folder: 'inbox' }],
+    ['/mail/%E0%A4%A/3', { folder: 'inbox' }],
+    ['/mail/../3', { folder: 'inbox' }],
+    ['/mail/./3', { folder: 'inbox' }],
+    ['/mail/inbox/1e3', { folder: 'inbox' }],
+    ['/mail/inbox/0x10', { folder: 'inbox' }],
   ])('reads %s', (path, route) => {
     expect(parseRoute(path)).toEqual(route)
   })

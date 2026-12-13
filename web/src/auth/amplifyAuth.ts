@@ -1,9 +1,11 @@
 import { Amplify } from 'aws-amplify'
-import { confirmSignIn, fetchAuthSession, getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
+import { confirmSignIn, fetchAuthSession, getCurrentUser, signIn, signOut, type SignInOutput } from 'aws-amplify/auth'
 import type { AppConfig } from '../config'
 import type { AuthService, SignInStep } from './types'
 
-function toStep(signInStep: string): SignInStep {
+type AmplifyStep = SignInOutput['nextStep']['signInStep']
+
+function toStep(signInStep: AmplifyStep): SignInStep {
   switch (signInStep) {
     case 'DONE':
       return { kind: 'done' }
@@ -16,6 +18,8 @@ function toStep(signInStep: string): SignInStep {
   }
 }
 
+const ALREADY_SIGNED_IN = 'UserAlreadyAuthenticatedException'
+
 /** Cognito through Amplify: SRP only, so the password never leaves the browser. */
 export function createAmplifyAuth(config: AppConfig): AuthService {
   Amplify.configure({
@@ -25,12 +29,17 @@ export function createAmplifyAuth(config: AppConfig): AuthService {
   })
   return {
     async signIn(email, password) {
-      const { nextStep } = await signIn({
-        username: email.trim().toLowerCase(),
-        password,
-        options: { authFlowType: 'USER_SRP_AUTH' },
-      })
-      return toStep(nextStep.signInStep)
+      const input = { username: email.trim().toLowerCase(), password, options: { authFlowType: 'USER_SRP_AUTH' as const } }
+      try {
+        return toStep((await signIn(input)).nextStep.signInStep)
+      } catch (error) {
+        // Tokens left from a session the API no longer accepts block a new sign-in.
+        if (!(error instanceof Error) || error.name !== ALREADY_SIGNED_IN) {
+          throw error
+        }
+        await signOut()
+        return toStep((await signIn(input)).nextStep.signInStep)
+      }
     },
     async confirmNewPassword(password) {
       const { nextStep } = await confirmSignIn({ challengeResponse: password })

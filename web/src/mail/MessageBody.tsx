@@ -1,10 +1,7 @@
 import { Button, MessageBar, MessageBarActions, MessageBarBody, makeStyles } from '@fluentui/react-components'
 import { useMemo, useState } from 'react'
 import type { MessageBody as Body } from '../api/types'
-import { buildSrcdoc } from './srcdoc'
-
-/** Mail HTML that would load something from the internet when shown. */
-const REMOTE_IMAGE = /<img\b[^>]*\bsrc\s*=\s*["']?\s*https?:/i
+import { buildSrcdoc, hasRemoteContent } from './srcdoc'
 
 const useStyles = makeStyles({
   frame: { flexGrow: 1, width: '100%', minHeight: '320px', border: 'none', backgroundColor: '#fff' },
@@ -18,7 +15,7 @@ const useStyles = makeStyles({
 export function MessageBody({ body }: { body: Body }) {
   const styles = useStyles()
   const [showImages, setShowImages] = useState(false)
-  const hasRemoteImages = Boolean(body.html && REMOTE_IMAGE.test(body.html))
+  const hasRemoteImages = useMemo(() => Boolean(body.html && hasRemoteContent(body.html)), [body.html])
   const srcdoc = useMemo(() => buildSrcdoc({ html: body.html, text: body.text }, showImages), [body, showImages])
   return (
     <>

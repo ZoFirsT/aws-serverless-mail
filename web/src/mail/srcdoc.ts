@@ -12,7 +12,8 @@ export interface MessageContent {
  */
 function policy(allowRemoteImages: boolean): string {
   const images = allowRemoteImages ? 'img-src data: cid: https:' : 'img-src data: cid:'
-  return `default-src 'none'; ${images}; style-src 'unsafe-inline'; font-src data:`
+  // form-action, base-uri and frame-src do not fall back to default-src.
+  return `default-src 'none'; ${images}; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'; frame-src 'none'`
 }
 
 /**
@@ -21,7 +22,7 @@ function policy(allowRemoteImages: boolean): string {
  * move the base URL, navigate the frame or post a form.
  */
 const SANITIZE_OPTIONS = {
-  FORBID_TAGS: ['meta', 'base', 'link', 'form', 'input', 'button', 'textarea', 'select'],
+  FORBID_TAGS: ['meta', 'base', 'link', 'form', 'input', 'button', 'textarea', 'select', 'area'],
   FORBID_ATTR: ['action', 'formaction'],
   // Keeps a <style> that opens the message; without it the parser moves it to <head> and it is lost.
   FORCE_BODY: true,
@@ -36,7 +37,7 @@ function sanitize(html: string): string {
   if (!fragment) {
     return ''
   }
-  for (const link of fragment.querySelectorAll('a[href]')) {
+  for (const link of fragment.querySelectorAll('a')) {
     link.setAttribute('target', '_blank')
     link.setAttribute('rel', 'noopener noreferrer')
   }
@@ -52,6 +53,18 @@ function bodyHtml(content: MessageContent): string {
   const pre = document.createElement('pre')
   pre.textContent = content.text ?? ''
   return pre.outerHTML
+}
+
+/**
+ * Whether showing the message would fetch anything from the internet: images,
+ * srcset, CSS url() or legacy background attributes, including protocol-relative
+ * links. The policy blocks them either way; this decides whether to offer
+ * "Show images".
+ */
+const REMOTE_REFERENCE = /(?:\b(?:src|srcset|background)\s*=\s*["']?|url\(\s*["']?)\s*(?:https?:)?\/\//i
+
+export function hasRemoteContent(html: string): boolean {
+  return REMOTE_REFERENCE.test(html)
 }
 
 /** Builds the srcdoc for the sandboxed reading pane, with the policy before any of the message. */
