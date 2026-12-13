@@ -54,12 +54,14 @@ export interface ApiStackProps extends StackProps {
  * The function only reads; mutations come with their own routes and grants.
  */
 export class ApiStack extends Stack {
+  readonly httpApi: apigw.HttpApi;
+
   constructor(scope: Construct, id: string, props: ApiStackProps) {
     super(scope, id, props);
     const fn = this.createFunction(props);
-    const api = this.createHttpApi(fn, props.userPool, props.userPoolClient);
-    this.createAlarm(api, props.alarmTopic);
-    new CfnOutput(this, 'ApiUrl', { value: api.apiEndpoint });
+    this.httpApi = this.createHttpApi(fn, props.userPool, props.userPoolClient);
+    this.createAlarm(this.httpApi, props.alarmTopic);
+    new CfnOutput(this, 'ApiUrl', { value: this.httpApi.apiEndpoint });
   }
 
   private createFunction({ table, bucket, userPool, userPoolClient }: ApiStackProps): lambda.Function {

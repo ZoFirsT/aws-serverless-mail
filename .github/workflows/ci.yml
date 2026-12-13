@@ -59,7 +59,9 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-          cache-dependency-path: infra/package-lock.json
+          cache-dependency-path: |
+            infra/package-lock.json
+            web/package-lock.json
       # cdk synth builds the Go Lambdas (infra/lib/go-code.ts)
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -68,6 +70,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Build the web app (MailWeb uploads web/dist)
+        working-directory: web
+        run: npm ci && npm run build
       - name: cdk synth
         run: npx cdk synth --quiet --no-notices -c alertEmail=ci@example.com -c authMailFrom=no-reply@example.net
 
@@ -112,13 +117,18 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-          cache-dependency-path: infra/package-lock.json
+          cache-dependency-path: |
+            infra/package-lock.json
+            web/package-lock.json
       # cdk synth builds the Go Lambdas (infra/lib/go-code.ts)
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
       - run: npm ci
+      - name: Build the web app (MailWeb uploads web/dist)
+        working-directory: web
+        run: npm ci && npm run build
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.AWS_DIFF_ROLE_ARN }}
@@ -127,6 +137,8 @@ jobs:
         env:
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
           AUTH_MAIL_FROM: ${{ secrets.AUTH_MAIL_FROM }}
+          WEB_DOMAIN: ${{ secrets.WEB_DOMAIN }}
+          WEB_CERTIFICATE_ARN: ${{ secrets.WEB_CERTIFICATE_ARN }}
         # Without --fail, cdk diff exits 0 when stacks differ, so any non-zero
         # status is a real error (broken OIDC trust, missing secret, synth error).
         run: |
@@ -134,18 +146,21 @@ jobs:
           # config.ts lowercases the address, so the diff shows the domain in lower case.
           mail_domain=$(printf '%s' "${AUTH_MAIL_FROM#*@}" | tr '[:upper:]' '[:lower:]')
           if [ -n "$mail_domain" ]; then echo "::add-mask::$mail_domain"; fi
+          web_domain=$(printf '%s' "$WEB_DOMAIN" | tr '[:upper:]' '[:lower:]')
+          if [ -n "$web_domain" ]; then echo "::add-mask::$web_domain"; fi
           set +e
-          npx cdk diff --no-change-set --no-notices -c alertEmail="$ALERT_EMAIL" -c authMailFrom="$AUTH_MAIL_FROM" > cdk-diff.txt 2>&1
+          npx cdk diff --no-change-set --no-notices -c alertEmail="$ALERT_EMAIL" -c authMailFrom="$AUTH_MAIL_FROM" -c webDomain="$WEB_DOMAIN" -c webCertificateArn="$WEB_CERTIFICATE_ARN" > cdk-diff.txt 2>&1
           status=$?
           set -e
           # The summary is public once the repo is: hide the account ID and the
-          # mail domain (ADR-013). An unset AUTH_MAIL_FROM leaves no domain to hide.
+          # web host and mail domain (ADR-013). Unset secrets leave nothing to hide.
           account=$(aws sts get-caller-identity --query Account --output text)
           domain_pattern="${mail_domain//./\\.}"
+          web_pattern="${web_domain//./\\.}"
           {
             echo '### cdk diff'
             echo '```'
-            sed -e "s/${account}/<account>/g" -e "s/${domain_pattern:-<mail-domain>}/<mail-domain>/gI" cdk-diff.txt
+            sed -e "s/${account}/<account>/g" -e "s/${web_pattern:-<web-host>}/<web-host>/gI" -e "s/${domain_pattern:-<mail-domain>}/<mail-domain>/gI" cdk-diff.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
@@ -171,13 +186,18 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-          cache-dependency-path: infra/package-lock.json
+          cache-dependency-path: |
+            infra/package-lock.json
+            web/package-lock.json
       # cdk synth builds the Go Lambdas (infra/lib/go-code.ts)
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
       - run: npm ci
+      - name: Build the web app (MailWeb uploads web/dist)
+        working-directory: web
+        run: npm ci && npm run build
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
@@ -186,11 +206,15 @@ jobs:
         env:
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
           AUTH_MAIL_FROM: ${{ secrets.AUTH_MAIL_FROM }}
+          WEB_DOMAIN: ${{ secrets.WEB_DOMAIN }}
+          WEB_CERTIFICATE_ARN: ${{ secrets.WEB_CERTIFICATE_ARN }}
         # MailAccess (human access) is never in the CI app: it is deployed only with
         # direct admin credentials (ADR-014), so a merge to main cannot change it.
         run: |
-          # Deploy errors can print ARNs: mask the account and the mail domain (ADR-013).
+          # Deploy errors can print ARNs: mask the account, web host and mail domain (ADR-013).
           echo "::add-mask::$(aws sts get-caller-identity --query Account --output text)"
           mail_domain=$(printf '%s' "${AUTH_MAIL_FROM#*@}" | tr '[:upper:]' '[:lower:]')
           if [ -n "$mail_domain" ]; then echo "::add-mask::$mail_domain"; fi
-          npx cdk deploy --all --require-approval never --no-notices -c alertEmail="$ALERT_EMAIL" -c authMailFrom="$AUTH_MAIL_FROM"
+          web_domain=$(printf '%s' "$WEB_DOMAIN" | tr '[:upper:]' '[:lower:]')
+          if [ -n "$web_domain" ]; then echo "::add-mask::$web_domain"; fi
+          npx cdk deploy --all --require-approval never --no-notices -c alertEmail="$ALERT_EMAIL" -c authMailFrom="$AUTH_MAIL_FROM" -c webDomain="$WEB_DOMAIN" -c webCertificateArn="$WEB_CERTIFICATE_ARN"

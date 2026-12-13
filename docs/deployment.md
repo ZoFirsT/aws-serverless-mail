@@ -38,11 +38,15 @@ gh variable set AWS_DEPLOY_ROLE_ARN --body "$(output DeployRoleArn)"
 gh variable set AWS_DIFF_ROLE_ARN   --body "$(output DiffRoleArn)"
 gh secret set ALERT_EMAIL --body "you@example.com"
 gh secret set AUTH_MAIL_FROM --body "no-reply@example.net"   # ผู้ส่งอีเมลเชิญของ Cognito
+gh secret set WEB_DOMAIN --body "<web-host>.example.net"     # ชื่อ host ของ webmail (ADR-013)
+gh secret set WEB_CERTIFICATE_ARN --body "arn:aws:acm:us-east-1:…"  # ดูหัวข้อ "Certificate ของ webmail"
 ```
 
 `ALERT_EMAIL` เป็น secret เพื่อให้ถูก mask ใน log (สำคัญเมื่อเปิด repo เป็น public)
 
 `AUTH_MAIL_FROM` ต้องอยู่บนโดเมนที่ verify ใน SES แล้ว ถ้าไม่ตั้ง Cognito จะส่งจากที่อยู่ของตัวเอง (วันละไม่เกิน 50 ฉบับ) CI จะซ่อนโดเมนนี้ใน job summary ของ `cdk diff`
+
+`WEB_DOMAIN` กับ `WEB_CERTIFICATE_ARN` ต้องตั้งคู่กัน ถ้าไม่ตั้ง webmail จะใช้ได้แค่ชื่อ `*.cloudfront.net` ของ distribution CI จะซ่อนชื่อ host นี้เหมือนโดเมนเมล
 
 ## 3. หลังจากนี้
 
@@ -137,6 +141,23 @@ make test      # Go + CDK + web tests
 make lint      # go vet, golangci-lint, type-check, oxlint
 make build     # cdk synth + vite build
 ```
+
+## Certificate ของ webmail (us-east-1)
+
+CloudFront รับเฉพาะ certificate จาก ACM ใน us-east-1 จึงขอ cert นอก CDK ครั้งเดียวด้วย `mail-admin` และส่ง ARN ผ่าน secret แทนการเพิ่ม stack และ bootstrap ใน us-east-1 ทุกอย่างอื่นยังอยู่ใน ap-southeast-1 ใช้ wildcard ตาม [ADR-013](decisions.md#adr-013) เพื่อให้ CT log เห็นแค่ `*`
+
+```bash
+export AWS_PROFILE=mail-admin AWS_REGION=us-east-1
+ARN=$(aws acm request-certificate --domain-name '*.example.net' --validation-method DNS \
+  --tags Key=Project,Value=aws-serverless-mail --query CertificateArn --output text)
+aws acm describe-certificate --certificate-arn "$ARN" \
+  --query 'Certificate.DomainValidationOptions[0].ResourceRecord'   # CNAME ที่ต้องเพิ่มใน DNS
+# เพิ่ม CNAME นั้นใน Cloudflare แบบ DNS-only แล้วรอสถานะ ISSUED (ไม่กี่นาที)
+gh secret set WEB_CERTIFICATE_ARN --body "$ARN"
+```
+
+- **ห้ามลบ CNAME สำหรับ validate** ACM ใช้ record นี้ต่ออายุ cert เองทุกรอบ (เริ่มต่อได้เมื่อ cert ผูกกับ distribution แล้ว)
+- เมื่อ deploy `MailWeb` แล้ว ให้ชี้ชื่อ host ไปที่ output `DistributionDomainName` ด้วย CNAME แบบ DNS-only
 
 ## Redrive DLQ ของเมลขาเข้า
 

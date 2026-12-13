@@ -16,7 +16,7 @@ Multi-domain, serverless mail platform on AWS (SES, S3, SQS, Lambda in Go, Dynam
 | Path | What |
 |---|---|
 | `backend/` | Go module. `internal/` has `api` (webmail HTTP handlers), `auth`, `dnsrecords`, `mailparse`, `routing`, `store` (DynamoDB), `ingest` and `rulesets`. `cmd/` holds Lambdas (`api`, `ingest`, `ruleset-activator`, `signin-guard`) and `mailctl` (operator CLI) |
-| `infra/` | CDK app. Stacks: `MailGithubOidc`, `MailFoundation`, `MailData`, `MailInbound`, `MailAuth`, `MailApi`, and `MailAccess` (manual deploy only). Physical names live in `lib/names.ts`; Go Lambdas are built by `lib/go-code.ts` |
+| `infra/` | CDK app. Stacks: `MailGithubOidc`, `MailFoundation`, `MailData`, `MailInbound`, `MailAuth`, `MailApi`, `MailWeb` (CloudFront; `cdk synth` needs `web/dist`), and `MailAccess` (manual deploy only). Physical names live in `lib/names.ts`; Go Lambdas are built by `lib/go-code.ts` |
 | `web/` | React + Vite webmail (a placeholder until #17) |
 
 ```bash

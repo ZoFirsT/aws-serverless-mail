@@ -15,7 +15,7 @@ test: backend-test infra-test web-test ## Run every test suite
 
 lint: backend-lint infra-lint web-lint ## Run every linter and type-check
 
-build: infra-synth web-build ## Synthesize CDK and build the web app
+build: infra-synth ## Build the web app, then synthesize CDK
 
 backend-test: ## Go tests with race detector and coverage (store tests need DYNAMODB_ENDPOINT, see ddb-local)
 	cd backend && go test -race -cover ./...
@@ -32,7 +32,7 @@ infra-test: ## CDK assertion tests
 infra-lint: ## TypeScript type-check for infra
 	cd infra && npm run typecheck
 
-infra-synth: ## Synthesize CloudFormation templates (no AWS credentials needed)
+infra-synth: web-build ## Synthesize CloudFormation templates (MailWeb uploads web/dist; no AWS credentials needed)
 	cd infra && npx cdk synth --quiet --no-notices -c alertEmail=$(CI_ALERT_EMAIL)
 
 web-test: ## Vitest + Testing Library

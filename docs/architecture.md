@@ -267,7 +267,20 @@ stateDiagram-v2
   - access log ของ stage อยู่ที่ `/aws/vendedlogs/aws-serverless-mail-api-access` (เก็บ 90 วัน) บันทึกทุก request รวมถึงที่ authorizer ปฏิเสธ โดยเก็บแค่ requestId, IP, route, status, `sub` และ error ไม่เก็บอีเมล header path หรือ query string
   - throttle เป็นระดับ stage request ที่ token ไม่ผ่านก็นับด้วย ถ้าโดนยิงจะต้องใช้ WAF ซึ่งยังไม่คุ้มสำหรับตอนนี้
   - `λ api` อ่านได้อย่างเดียว คือ `dynamodb:GetItem`/`Query` บนตาราง และ `s3:GetObject` บน `parsed/*` กับ `inbound/*` (ลิงก์ดาวน์โหลด raw เซ็นด้วยสิทธิ์นี้) ไม่มี `ListBucket` ดังนั้นไฟล์ที่หายไปจะได้ AccessDenied แทน NoSuchKey
-  - CloudFront `/api/*` และ CORS จะมาพร้อม web hosting (#17) ตอนนี้เรียกผ่าน URL ของ execute-api ใน output `ApiUrl`
+  - เว็บเรียก API ผ่าน CloudFront `/api/*` (stack `MailWeb`) จึงไม่ต้องตั้ง CORS ส่วน URL ของ execute-api (output `ApiUrl`) ยังเรียกตรงได้ และมี authorizer ตัวเดียวกันคุ้มกันอยู่
+- **Stack `MailWeb`**: CloudFront distribution เดียว ทำให้เบราว์เซอร์เห็นแค่ origin เดียว
+  - ค่าเริ่มต้น (`*`) ดึงไฟล์จาก bucket `aws-serverless-mail-web-<account>-<region>` ผ่าน OAC bucket เป็น private, TLS-only และ RETAIN
+    - CloudFront Function `aws-serverless-mail-web-spa` เปลี่ยน path ที่ไม่มีนามสกุลไฟล์ให้เป็น `/index.html` ไม่ใช้ custom error page เพราะจะไปทับ 403/404 ของ API
+  - `/api/*` ส่งต่อไป HTTP API แบบไม่ cache ส่ง header ทุกตัวยกเว้น `Host` (API Gateway ตอบ 403 ถ้าได้ Host ของคนอื่น) และส่ง `Authorization` ต่อไปได้เพราะปิด cache แล้ว
+  - Security headers (`aws-serverless-mail-web-security`) ใช้กับทั้งสอง behavior
+    - HSTS 2 ปี, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer` (กดลิงก์ในเมลแล้วเว็บปลายทางไม่รู้ว่ามาจากไหน), `Permissions-Policy`, COOP
+    - CSP: `script-src 'self'` เท่านั้น ส่วน `style-src` ต้องมี `'unsafe-inline'` เพราะ Fluent UI ใส่ style ตอน runtime และเว็บ static สร้าง nonce ไม่ได้ `connect-src` อนุญาตแค่ตัวเองกับ Cognito `img-src` อนุญาต `https:` เพื่อให้กด "แสดงรูป" ได้ โดย iframe ของเมลจะจำกัดซ้ำด้วย policy ของตัวเอง (#17) และมี `frame-ancestors 'none'`
+  - ไฟล์เว็บ: `cdk synth` อัปโหลด `web/dist` ด้วย BucketDeployment สองชุด
+    - `assets/*` (ชื่อไฟล์มี hash) ได้ `immutable` 1 ปี
+    - ไฟล์อื่นได้ `no-cache` และอัปโหลดทีหลัง แล้ว invalidate `/*`
+    - ไม่ prune ไฟล์เก่า เพื่อให้แท็บที่ยังเปิด build เก่าอยู่โหลด asset ได้
+    - Lambda ที่ทำการ copy ตั้งชื่อเป็น `aws-serverless-mail-web-deploy`
+  - โดเมน: context `webDomain` + `webCertificateArn` (GitHub secrets) ใช้ wildcard cert ใน us-east-1 ที่ขอนอก CDK (ดู [deployment](deployment.md)) และกำหนด TLS 1.2 ขึ้นไป ถ้าไม่ตั้งจะใช้ชื่อ `*.cloudfront.net`
 
 ---
 
@@ -412,7 +425,7 @@ tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจ
 - [ ] IAM role แยกต่อ Lambda แบบ least privilege (CDK grant)
 - [ ] ทุก handler ตรวจ `principal.domain` กับ resource + integration test สำหรับ IDOR ข้าม tenant
 - [ ] S3: Block Public Access, SSE-S3, enforce TLS, SES PutObject มีเงื่อนไข SourceAccount/SourceArn
-- [ ] CloudFront OAC, HSTS, CSP, `X-Content-Type-Options`, `Referrer-Policy`
+- [x] CloudFront OAC, HSTS, CSP, `X-Content-Type-Options`, `Referrer-Policy` (stack `MailWeb`)
 - [ ] HTML sanitize 2 ชั้น + sandboxed iframe + บล็อกรูปภายนอก
 - [ ] Outbound guardrails (สิทธิ์ From, quota, auto-suspend เมื่อ bounce/complaint สูง)
 - [ ] MFA สำหรับ admin, app passwords สำหรับ IMAP/SMTP

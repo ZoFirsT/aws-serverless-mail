@@ -17,12 +17,22 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const GITHUB_SUBJECT_PREFIX_PATTERN = /^repo:[A-Za-z0-9-]+(@\d+)?\/[A-Za-z0-9._-]+(@\d+)?$/;
 const IDENTITY_CENTER_INSTANCE_ARN_PATTERN = /^arn:aws[a-z-]*:sso:::instance\/(sso)?ins-[a-zA-Z0-9-.]{16}$/;
 const IDENTITY_STORE_ID_PATTERN = /^(d-[0-9a-f]{10}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+/** A hostname with at least two labels; no scheme, port, path or wildcard. */
+const HOSTNAME_PATTERN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+/** CloudFront only takes ACM certificates from us-east-1. */
+const CLOUDFRONT_CERTIFICATE_ARN_PATTERN = /^arn:aws:acm:us-east-1:\d{12}:certificate\/[0-9a-f-]{36}$/;
 const GITHUB_OIDC_PROVIDER_ARN_PATTERN =
   /^arn:aws[a-z-]*:iam::\d{12}:oidc-provider\/token\.actions\.githubusercontent\.com$/;
 
 export interface IdentityCenterConfig {
   readonly instanceArn: string;
   readonly identityStoreId: string;
+}
+
+/** The webmail's own hostname (ADR-013: kept out of the repo) and its certificate. */
+export interface WebConfig {
+  readonly domain: string;
+  readonly certificateArn: string;
 }
 
 export interface AppConfig {
@@ -37,6 +47,8 @@ export interface AppConfig {
   readonly identityCenter: IdentityCenterConfig | undefined;
   /** Sender of Cognito invitations, on an SES-verified domain. Unset: the Cognito default sender. */
   readonly authMailFrom: string | undefined;
+  /** Unset: the webmail is served on its CloudFront domain only. */
+  readonly web: WebConfig | undefined;
 }
 
 /** Reads one CDK context value, e.g. `(key) => app.node.tryGetContext(key)`. */
@@ -63,6 +75,7 @@ export function parseConfig(read: ContextReader): AppConfig {
     existingGithubOidcProviderArn: parseProviderArn(read('githubOidcProviderArn')),
     identityCenter: parseIdentityCenter(read('identityCenterInstanceArn'), read('identityStoreId')),
     authMailFrom: parseAuthMailFrom(read('authMailFrom')),
+    web: parseWeb(read('webDomain'), read('webCertificateArn')),
   });
 }
 
@@ -138,4 +151,23 @@ function parseIdentityCenter(instanceArn: unknown, identityStoreId: unknown): Id
     throw new Error(`Context "identityStoreId" is not an Identity Center directory ID: ${String(identityStoreId)}`);
   }
   return Object.freeze({ instanceArn, identityStoreId });
+}
+
+/** Both values or neither; empty strings (unset CI secrets) count as not set. */
+function parseWeb(domain: unknown, certificateArn: unknown): WebConfig | undefined {
+  const isUnset = (value: unknown): boolean => value === undefined || value === '';
+  if (isUnset(domain) && isUnset(certificateArn)) {
+    return undefined;
+  }
+  if (isUnset(domain) || isUnset(certificateArn)) {
+    throw new Error('Context "webDomain" and "webCertificateArn" must be set together.');
+  }
+  const host = typeof domain === 'string' ? domain.toLowerCase() : '';
+  if (!HOSTNAME_PATTERN.test(host)) {
+    throw new Error('Context "webDomain" must be a hostname such as webmail.example.net.');
+  }
+  if (typeof certificateArn !== 'string' || !CLOUDFRONT_CERTIFICATE_ARN_PATTERN.test(certificateArn)) {
+    throw new Error('Context "webCertificateArn" must be an ACM certificate ARN in us-east-1 (CloudFront needs that region).');
+  }
+  return Object.freeze({ domain: host, certificateArn });
 }

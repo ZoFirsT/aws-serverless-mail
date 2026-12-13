@@ -19,6 +19,9 @@ export const USER_POOL_CLIENT_NAME = `${PROJECT_NAME}-web`;
 export const SIGNIN_GUARD_FUNCTION_NAME = `${PROJECT_NAME}-signin-guard`;
 export const API_FUNCTION_NAME = `${PROJECT_NAME}-api`;
 export const HTTP_API_NAME = `${PROJECT_NAME}-api`;
+export const SPA_FUNCTION_NAME = `${PROJECT_NAME}-web-spa`;
+export const SECURITY_HEADERS_POLICY_NAME = `${PROJECT_NAME}-web-security`;
+export const WEB_DEPLOY_FUNCTION_NAME = `${PROJECT_NAME}-web-deploy`;
 
 /** Where the receipt rule writes raw messages; ingest only reads keys under it. */
 export const RAW_MAIL_PREFIX = 'inbound/';
@@ -28,4 +31,9 @@ export const UNROUTED_TAG = { key: 'unrouted', value: 'true' } as const;
 /** S3 names are global, so the bucket name carries the account and region. */
 export function mailStoreBucketName(account: string, region: string): string {
   return `${PROJECT_NAME}-store-${account}-${region}`;
+}
+
+/** The webmail's static files; S3 names are global like the mail store's. */
+export function webBucketName(account: string, region: string): string {
+  return `${PROJECT_NAME}-web-${account}-${region}`;
 }
