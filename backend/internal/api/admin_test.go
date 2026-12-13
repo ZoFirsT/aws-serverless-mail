@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
@@ -16,7 +18,8 @@ import (
 // and records every domain it was asked about.
 type fakeAdmin struct {
 	domains  map[string]store.DomainInfo
-	err      error
+	err      error // every call fails
+	listErr  error // only ListUsers and ListAliases fail
 	askedFor []string
 	cursor   string
 	limit    int
@@ -53,8 +56,11 @@ func (f *fakeAdmin) GetDomainInfo(_ context.Context, name string) (*store.Domain
 func (f *fakeAdmin) ListUsers(_ context.Context, domain, cursor string, limit int) (store.UserPage, error) {
 	f.askedFor = append(f.askedFor, domain)
 	f.cursor, f.limit = cursor, limit
-	if f.err != nil {
-		return store.UserPage{}, f.err
+	if f.err != nil || f.listErr != nil {
+		return store.UserPage{}, errors.Join(f.err, f.listErr)
+	}
+	if domain == "example.org" {
+		return store.UserPage{}, nil
 	}
 	if strings.Contains(cursor, "#") {
 		return store.UserPage{}, store.ErrInvalidPage
@@ -67,8 +73,11 @@ func (f *fakeAdmin) ListUsers(_ context.Context, domain, cursor string, limit in
 
 func (f *fakeAdmin) ListAliases(_ context.Context, domain string) ([]store.Alias, error) {
 	f.askedFor = append(f.askedFor, domain)
-	if f.err != nil {
-		return nil, f.err
+	if f.err != nil || f.listErr != nil {
+		return nil, errors.Join(f.err, f.listErr)
+	}
+	if domain == "example.org" {
+		return nil, nil
 	}
 	return []store.Alias{{Email: "team@" + domain, Targets: []string{"bob@" + domain}}}, nil
 }
@@ -84,7 +93,7 @@ const (
 func TestAdmin_AUserIsForbidden(t *testing.T) {
 	f := newFixture()
 
-	for _, path := range []string{"/api/admin/domains", "/api/admin/domains/example.com", "/api/admin/domains/example.com/users"} {
+	for _, path := range []string{"/api/admin/domains", "/api/admin/domains/example.com", "/api/admin/domains/example.com/users", "/api/admin/domains/example.com/aliases"} {
 		rec := f.get(t, path, userSub)
 
 		if rec.Code != http.StatusForbidden || errorCode(t, rec) != "forbidden" {
@@ -155,11 +164,68 @@ func TestAdmin_DomainWithoutDKIMTokensHasNoRecordsYet(t *testing.T) {
 	}
 }
 
-func TestAdmin_MissingDomainIsNotFound(t *testing.T) {
+func TestAdmin_MissingDomainIsNotFoundOnEveryRoute(t *testing.T) {
 	f := newFixture()
 
-	if rec := f.get(t, "/api/admin/domains/nowhere.com", superAdminSub); rec.Code != http.StatusNotFound {
-		t.Errorf("missing domain = %d, want 404", rec.Code)
+	for _, path := range []string{"/api/admin/domains/nowhere.com", "/api/admin/domains/nowhere.com/users", "/api/admin/domains/nowhere.com/aliases"} {
+		missing := f.get(t, path, superAdminSub)
+		foreign := f.get(t, strings.Replace(path, "nowhere.com", "example.org", 1), domainAdminSub)
+
+		if missing.Code != http.StatusNotFound || missing.Body.String() != foreign.Body.String() {
+			t.Errorf("GET %s = %d %s; another domain's = %s; want the same 404", path, missing.Code, missing.Body, foreign.Body)
+		}
+	}
+}
+
+func TestAdmin_DomainAdminWithoutItsDomainSeesAnEmptyList(t *testing.T) {
+	f := newFixture()
+	delete(f.admin.domains, "example.com")
+
+	rec := f.get(t, "/api/admin/domains", domainAdminSub)
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"data":[]`) {
+		t.Errorf("domains = %d %s, want an empty list", rec.Code, rec.Body)
+	}
+}
+
+func TestAdmin_EmptyListsAreArrays(t *testing.T) {
+	f := newFixture()
+
+	for _, path := range []string{"/api/admin/domains/example.org/users", "/api/admin/domains/example.org/aliases"} {
+		rec := f.get(t, path, superAdminSub)
+
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"data":[]`) {
+			t.Errorf("GET %s = %d %s, want data []", path, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestAdmin_BadDKIMTokensAreAnInternalError(t *testing.T) {
+	f := newFixture()
+	info := f.admin.domains["example.com"]
+	info.DNS.DKIMTokens = []string{"short"}
+	f.admin.domains["example.com"] = info
+
+	rec := f.get(t, "/api/admin/domains/example.com", superAdminSub)
+
+	if rec.Code != http.StatusInternalServerError || errorCode(t, rec) != "internal" {
+		t.Errorf("bad tokens = %d %s, want 500 internal", rec.Code, rec.Body)
+	}
+}
+
+func TestAdmin_UserPageSize(t *testing.T) {
+	cases := []struct {
+		query string
+		want  int
+	}{{"", 50}, {"?limit=1000", store.MaxUserPage}, {"?limit=7", 7}}
+	for _, tc := range cases {
+		f := newFixture()
+
+		f.get(t, "/api/admin/domains/example.com/users"+tc.query, domainAdminSub)
+
+		if f.admin.limit != tc.want {
+			t.Errorf("users%s asked for %d, want %d", tc.query, f.admin.limit, tc.want)
+		}
 	}
 }
 
@@ -181,7 +247,7 @@ func TestAdmin_ListUsersPassesThePage(t *testing.T) {
 func TestAdmin_ListAliases(t *testing.T) {
 	f := newFixture()
 
-	aliases := decode(t, f.get(t, "/api/admin/domains/example.com/aliases", superAdminSub))["data"].([]any)
+	aliases := decode(t, f.get(t, "/api/admin/domains/example.com/aliases", domainAdminSub))["data"].([]any)
 
 	alias := aliases[0].(map[string]any)
 	if alias["email"] != "team@example.com" || len(alias["targets"].([]any)) != 1 {
@@ -193,22 +259,51 @@ func TestAdmin_RejectsBadInput(t *testing.T) {
 	f := newFixture()
 
 	for _, path := range []string{
-		"/api/admin/domains/Example.COM", "/api/admin/domains/not_a_domain/users",
+		"/api/admin/domains/Example.COM", "/api/admin/domains/not_a_domain/users", "/api/admin/domains/example.com.",
+		"/api/admin/domains/a%2Fb.com/aliases",
 		"/api/admin/domains/example.com/users?limit=0", "/api/admin/domains/example.com/users?cursor=a%23b",
 	} {
-		if rec := f.get(t, path, superAdminSub); rec.Code != http.StatusBadRequest {
-			t.Errorf("GET %s = %d, want 400", path, rec.Code)
+		if rec := f.get(t, path, superAdminSub); rec.Code != http.StatusBadRequest || errorCode(t, rec) != "bad_request" {
+			t.Errorf("GET %s = %d %s, want 400 bad_request", path, rec.Code, rec.Body)
 		}
 	}
 }
 
 func TestAdmin_StoreErrorsAreUnavailable(t *testing.T) {
+	cases := []struct {
+		path, sub string
+		listOnly  bool
+	}{
+		{"/api/admin/domains", superAdminSub, false},
+		{"/api/admin/domains", domainAdminSub, false},
+		{"/api/admin/domains/example.com", superAdminSub, false},
+		{"/api/admin/domains/example.com/users", superAdminSub, true},
+		{"/api/admin/domains/example.com/aliases", superAdminSub, true},
+	}
+	for _, tc := range cases {
+		f := newFixture()
+		if tc.listOnly {
+			f.admin.listErr = errors.New("dynamodb down")
+		} else {
+			f.admin.err = errors.New("dynamodb down")
+		}
+
+		rec := f.get(t, tc.path, tc.sub)
+
+		if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "dynamodb") {
+			t.Errorf("GET %s as %s with a store error = %d %s, want a bare 503", tc.path, tc.sub, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestServer_WithoutAnAdminDirectoryHasNoAdminRoutes(t *testing.T) {
 	f := newFixture()
-	f.admin.err = errors.New("dynamodb down")
+	f.handler = Server{
+		Principals: NewPrincipalCache(f.dir, time.Minute), Mailbox: f.mailbox, Blobs: f.blobs,
+		ClientID: testClientID, Issuer: testIssuer, Log: slog.New(slog.NewJSONHandler(f.logs, nil)),
+	}.Handler()
 
-	rec := f.get(t, "/api/admin/domains", superAdminSub)
-
-	if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "dynamodb") {
-		t.Errorf("store error = %d %s, want a bare 503", rec.Code, rec.Body)
+	if rec := f.get(t, "/api/admin/domains", superAdminSub); rec.Code != http.StatusNotFound {
+		t.Errorf("admin route without a directory = %d, want 404", rec.Code)
 	}
 }

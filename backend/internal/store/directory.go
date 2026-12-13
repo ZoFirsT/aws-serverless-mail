@@ -17,6 +17,9 @@ import (
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 )
 
+// Errors from this file name no domain or address (ADR-013): the API logs
+// them, and the request ID ties a log line to its request.
+//
 // The directory index lets the admin API (#15) list domains, mailboxes and
 // aliases with a Query, never a Scan (architecture section 8):
 //
@@ -114,10 +117,10 @@ type aliasEntry struct {
 // so adding a domain twice cannot lift a suspension (#47).
 func (s *Store) CreateDomain(ctx context.Context, d routing.Domain) error {
 	if !dnsrecords.IsHostname(d.Name) {
-		return fmt.Errorf("%w: %q", ErrInvalidDomain, d.Name)
+		return fmt.Errorf("%w: not a lowercase hostname", ErrInvalidDomain)
 	}
 	if d.Status == "" || d.Type == "" {
-		return fmt.Errorf("%w: %s needs a status and a type", ErrInvalidDomain, d.Name)
+		return fmt.Errorf("%w: needs a status and a type", ErrInvalidDomain)
 	}
 	meta, err := attributevalue.MarshalMap(domainItem{
 		PK: "DOM#" + d.Name, SK: domainMetaSK, Status: string(d.Status), Type: string(d.Type),
@@ -131,10 +134,10 @@ func (s *Store) CreateDomain(ctx context.Context, d routing.Domain) error {
 		{Put: &types.Put{TableName: aws.String(s.table), Item: itemKey(domainRegistryPK, d.Name)}},
 	}})
 	if cancellationCode(err, 0) == conditionFailed {
-		return fmt.Errorf("%w: %s", ErrDomainExists, d.Name)
+		return ErrDomainExists
 	}
 	if err != nil {
-		return fmt.Errorf("store: create domain %s: %w", d.Name, err)
+		return fmt.Errorf("store: create domain: %w", err)
 	}
 	return nil
 }
@@ -142,7 +145,7 @@ func (s *Store) CreateDomain(ctx context.Context, d routing.Domain) error {
 // SetDomainDNS records the DKIM tokens and MAIL FROM label SES gave a domain.
 func (s *Store) SetDomainDNS(ctx context.Context, name string, dns DomainDNS) error {
 	if !dnsrecords.IsHostname(name) {
-		return fmt.Errorf("%w: %q", ErrInvalidDomain, name)
+		return fmt.Errorf("%w: not a lowercase hostname", ErrInvalidDomain)
 	}
 	tokens, err := attributevalue.Marshal(dns.DKIMTokens)
 	if err != nil {
@@ -157,10 +160,10 @@ func (s *Store) SetDomainDNS(ctx context.Context, name string, dns DomainDNS) er
 	})
 	var failed *types.ConditionalCheckFailedException
 	if errors.As(err, &failed) {
-		return fmt.Errorf("%w: %s", ErrNoSuchDomain, name)
+		return ErrNoSuchDomain
 	}
 	if err != nil {
-		return fmt.Errorf("store: set DNS of %s: %w", name, err)
+		return fmt.Errorf("store: set domain DNS: %w", err)
 	}
 	return nil
 }
@@ -222,7 +225,7 @@ func (s *Store) ListDomains(ctx context.Context) ([]DomainInfo, error) {
 		}
 		var item domainItem
 		if err := attributevalue.UnmarshalMap(raw, &item); err != nil {
-			return nil, fmt.Errorf("store: decode domain %s: %w", name, err)
+			return nil, fmt.Errorf("store: decode a domain: %w", err)
 		}
 		domains = append(domains, item.info(name))
 	}
@@ -233,7 +236,7 @@ func (s *Store) ListDomains(ctx context.Context) ([]DomainInfo, error) {
 // cursor is the NextCursor of the previous page, or empty for the first.
 func (s *Store) ListUsers(ctx context.Context, domain, cursor string, limit int) (UserPage, error) {
 	if !validKeyPart(domain) || (cursor != "" && !validKeyPart(cursor)) || limit < 1 || limit > MaxUserPage {
-		return UserPage{}, fmt.Errorf("%w: domain %q, limit %d", ErrInvalidPage, domain, limit)
+		return UserPage{}, fmt.Errorf("%w: limit %d", ErrInvalidPage, limit)
 	}
 	in := s.prefixQuery("DOM#"+domain, userEntryPrefix)
 	// One extra item tells whether another page exists, so a full last page
@@ -244,7 +247,7 @@ func (s *Store) ListUsers(ctx context.Context, domain, cursor string, limit int)
 	}
 	out, err := s.db.Query(ctx, in)
 	if err != nil {
-		return UserPage{}, fmt.Errorf("store: list users of %s: %w", domain, err)
+		return UserPage{}, fmt.Errorf("store: list users: %w", err)
 	}
 	items, more := out.Items, out.LastEvaluatedKey != nil
 	if len(items) > limit {
@@ -252,7 +255,7 @@ func (s *Store) ListUsers(ctx context.Context, domain, cursor string, limit int)
 	}
 	var entries []userEntry
 	if err := attributevalue.UnmarshalListOfMaps(items, &entries); err != nil {
-		return UserPage{}, fmt.Errorf("store: decode users of %s: %w", domain, err)
+		return UserPage{}, fmt.Errorf("store: decode users: %w", err)
 	}
 	users, err := s.summarize(ctx, entries)
 	if err != nil {
@@ -339,10 +342,10 @@ func (s *Store) PutAlias(ctx context.Context, email string, targets []string) er
 		return fmt.Errorf("%w: the address is a mailbox", ErrAddressTaken)
 	}
 	if cancellationCode(err, 1) == conditionFailed {
-		return fmt.Errorf("%w: %s", ErrNoSuchDomain, domain)
+		return ErrNoSuchDomain
 	}
 	if err != nil {
-		return fmt.Errorf("store: put alias on %s: %w", domain, err)
+		return fmt.Errorf("store: put alias: %w", err)
 	}
 	return nil
 }
@@ -350,7 +353,7 @@ func (s *Store) PutAlias(ctx context.Context, email string, targets []string) er
 // ListAliases returns a domain's aliases, sorted by local part.
 func (s *Store) ListAliases(ctx context.Context, domain string) ([]Alias, error) {
 	if !validKeyPart(domain) {
-		return nil, fmt.Errorf("%w: %q", ErrInvalidDomain, domain)
+		return nil, fmt.Errorf("%w: not a key-safe name", ErrInvalidDomain)
 	}
 	items, err := s.queryAll(ctx, "DOM#"+domain, aliasEntryPrefix)
 	if err != nil {
@@ -358,7 +361,7 @@ func (s *Store) ListAliases(ctx context.Context, domain string) ([]Alias, error)
 	}
 	var entries []aliasEntry
 	if err := attributevalue.UnmarshalListOfMaps(items, &entries); err != nil {
-		return nil, fmt.Errorf("store: decode aliases of %s: %w", domain, err)
+		return nil, fmt.Errorf("store: decode aliases: %w", err)
 	}
 	aliases := make([]Alias, len(entries))
 	for i, e := range entries {
@@ -422,7 +425,7 @@ func (s *Store) queryAll(ctx context.Context, pk, skPrefix string) ([]map[string
 	for {
 		out, err := s.db.Query(ctx, in)
 		if err != nil {
-			return nil, fmt.Errorf("store: query %s: %w", pk, err)
+			return nil, fmt.Errorf("store: query: %w", err)
 		}
 		items = append(items, out.Items...)
 		if out.LastEvaluatedKey == nil {
