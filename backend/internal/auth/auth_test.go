@@ -177,3 +177,48 @@ func TestLinkValidate(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthorize_ReturnsTheActivePrincipal(t *testing.T) {
+	p, err := Authorize(context.Background(), directoryWith(activePrincipal(), routing.DomainActive), "sub-1")
+
+	if err != nil {
+		t.Fatalf("Authorize() error = %v", err)
+	}
+	if *p != *activePrincipal() {
+		t.Errorf("Authorize() = %+v, want %+v", *p, *activePrincipal())
+	}
+}
+
+func TestAuthorize_AppliesTheSignInRules(t *testing.T) {
+	suspended := activePrincipal()
+	suspended.Status = StatusSuspended
+
+	tests := []struct {
+		name string
+		dir  Directory
+	}{
+		{name: "no principal", dir: fakeDirectory{}},
+		{name: "suspended user", dir: directoryWith(suspended, routing.DomainActive)},
+		{name: "suspended domain", dir: directoryWith(activePrincipal(), routing.DomainSuspended)},
+		{name: "missing domain", dir: fakeDirectory{principals: map[string]*Principal{"sub-1": activePrincipal()}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := Authorize(context.Background(), tt.dir, "sub-1")
+
+			if !errors.Is(err, ErrNotActive) || p != nil {
+				t.Errorf("Authorize() = %v, %v; want nil, ErrNotActive", p, err)
+			}
+		})
+	}
+}
+
+func TestAuthorize_ReturnsDirectoryErrors(t *testing.T) {
+	boom := errors.New("throttled")
+
+	p, err := Authorize(context.Background(), fakeDirectory{err: boom}, "sub-1")
+
+	if !errors.Is(err, boom) || errors.Is(err, ErrNotActive) || p != nil {
+		t.Errorf("Authorize() = %v, %v; want nil and the directory error", p, err)
+	}
+}

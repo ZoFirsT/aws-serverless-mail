@@ -47,6 +47,10 @@ func (f *conflictDB) TransactWriteItems(context.Context, *dynamodb.TransactWrite
 	return nil, &types.TransactionCanceledException{CancellationReasons: f.reasons}
 }
 
+func (f *conflictDB) Query(context.Context, *dynamodb.QueryInput, ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
+	return nil, errors.New("unexpected Query")
+}
+
 func reasons(codes ...string) []types.CancellationReason {
 	out := make([]types.CancellationReason, len(codes))
 	for i, c := range codes {

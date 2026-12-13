@@ -108,35 +108,47 @@ func domainAllowsSignIn(s routing.DomainStatus) bool {
 	}
 }
 
-// CheckSignIn returns ErrNotActive unless the Cognito user sub belongs to an
-// active principal on a domain whose status allows sign-in. domainAttr is the
-// user's custom:domain attribute; it must match the principal. Directory
-// errors are returned as they are, so the caller fails closed.
+// CheckSignIn returns ErrNotActive unless Authorize allows the Cognito user
+// sub and domainAttr, the user's custom:domain attribute, matches the
+// principal. Directory errors are returned as they are, so the caller fails
+// closed.
 func CheckSignIn(ctx context.Context, dir Directory, sub, domainAttr string) error {
-	p, err := dir.GetPrincipal(ctx, sub)
+	p, err := Authorize(ctx, dir, sub)
 	if err != nil {
-		return fmt.Errorf("auth: load principal: %w", err)
-	}
-	if p == nil {
-		return fmt.Errorf("%w: no principal", ErrNotActive)
-	}
-	if p.Status != StatusActive {
-		return fmt.Errorf("%w: user status %q", ErrNotActive, p.Status)
+		return err
 	}
 	if p.Domain != domainAttr {
 		return fmt.Errorf("%w: custom:domain does not match the principal", ErrNotActive)
 	}
+	return nil
+}
+
+// Authorize returns the principal of a Cognito user sub if it is active on a
+// domain whose status allows sign-in, and ErrNotActive otherwise. The sign-in
+// guard and the API share these rules. Directory errors are returned as they
+// are, so the caller fails closed.
+func Authorize(ctx context.Context, dir Directory, sub string) (*Principal, error) {
+	p, err := dir.GetPrincipal(ctx, sub)
+	if err != nil {
+		return nil, fmt.Errorf("auth: load principal: %w", err)
+	}
+	if p == nil {
+		return nil, fmt.Errorf("%w: no principal", ErrNotActive)
+	}
+	if p.Status != StatusActive {
+		return nil, fmt.Errorf("%w: user status %q", ErrNotActive, p.Status)
+	}
 	domain, err := dir.GetDomain(ctx, p.Domain)
 	if err != nil {
-		return fmt.Errorf("auth: load domain: %w", err)
+		return nil, fmt.Errorf("auth: load domain: %w", err)
 	}
 	if domain == nil {
-		return fmt.Errorf("%w: domain not found", ErrNotActive)
+		return nil, fmt.Errorf("%w: domain not found", ErrNotActive)
 	}
 	if !domainAllowsSignIn(domain.Status) {
-		return fmt.Errorf("%w: domain status %q", ErrNotActive, domain.Status)
+		return nil, fmt.Errorf("%w: domain status %q", ErrNotActive, domain.Status)
 	}
-	return nil
+	return p, nil
 }
 
 // isKeyPart reports whether s can be part of a table key.

@@ -322,13 +322,19 @@ tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจ
 |---|---|
 | Session | `GET /me` |
 | Folders | `GET/POST /folders`, `PATCH/DELETE /folders/{id}` |
-| Messages | `GET /folders/{id}/messages?cursor=`, `GET /messages/{id}`, `PATCH /messages/{id}` (flags, move), `POST /messages/bulk`, `DELETE /messages/{id}` |
+| Messages | `GET /folders/{id}/messages?cursor=&limit=`, `GET /messages/{folder}/{uid}`, `GET /messages/{folder}/{uid}/raw` → 302 ไป presigned URL (ดาวน์โหลด `.eml`), `PATCH /messages/{folder}/{uid}` (flags, move), `POST /messages/bulk`, `DELETE /messages/{folder}/{uid}` |
 | Attachments | `GET /messages/{id}/parts/{part}` → 302 ไป presigned URL |
 | Sync | `GET /changes?since={state}` คืน created/updated/destroyed + state ใหม่ (แนวคิดจาก JMAP) |
 | Search | `GET /search?q=&folder=` |
 | Compose | `POST /uploads`, `PUT /drafts/{id}`, `POST /send` |
 | Settings | `GET/PUT /settings/{signature,vacation,forwarding,filters}`, `GET/POST/DELETE /app-passwords` |
 | Admin | `GET/POST /admin/domains`, `GET /admin/domains/{d}/dns`, `POST /admin/domains/{d}/verify`, `CRUD /admin/domains/{d}/users`, `CRUD /admin/domains/{d}/aliases`, `GET /admin/domains/{d}/stats` |
+
+- **รูปแบบ response**: สำเร็จ `{"data": …, "meta": {…}}` ผิดพลาด `{"error": {"code", "message"}}` (`unauthorized` 401, `forbidden` 403, `bad_request` 400, `not_found` 404, `unavailable` 503 โดยไม่บอกสาเหตุ สาเหตุอยู่ใน log) ทุก response มี `Cache-Control: no-store`
+- **Principal**: เชื่อเฉพาะ `sub` ของ access token (`token_use=access`) แล้วอ่าน principal จาก `SUB#` ด้วยกฎเดียวกับ sign-in guard (`auth.Authorize`) cache ที่ผ่านไว้ 60 วินาทีต่อ instance ไม่ cache การปฏิเสธ
+- **IDOR**: request ระบุได้แค่ folder กับ UID ส่วน key ของ DynamoDB สร้างจาก `userId` ของ principal เสมอ mailbox ของคนอื่นจึงอ้างถึงไม่ได้ (ได้ 404)
+- **Pagination**: `cursor` คือ UID ของรายการสุดท้ายในหน้าก่อน (`meta.nextCursor`) `limit` ปริยาย 50 สูงสุด 100
+- เนื้อหาเมล (`parsed/{id}.json`) ส่งกลับใน response ถ้าไม่เกิน 4 MB ถ้าเกินจะได้ `meta.bodyTooLarge` แล้วให้ดาวน์โหลด raw แทน
 
 **Realtime**: Phase 1 ใช้ delta sync ทุก 30 วินาที (request เล็กมากเพราะคืนเฉพาะสิ่งที่เปลี่ยน), Phase 2 เพิ่ม API Gateway WebSocket push
 
