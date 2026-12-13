@@ -1,0 +1,31 @@
+import { vi } from 'vitest'
+import type { ApiClient, ApiResult } from '../api/client'
+import type { AuthService, SignInStep } from '../auth/types'
+
+export function fakeAuth(overrides: Partial<AuthService> = {}): AuthService {
+  const done: SignInStep = { kind: 'done' }
+  return {
+    signIn: vi.fn().mockResolvedValue(done),
+    confirmNewPassword: vi.fn().mockResolvedValue(done),
+    confirmTotp: vi.fn().mockResolvedValue(done),
+    signOut: vi.fn().mockResolvedValue(undefined),
+    getAccessToken: vi.fn().mockResolvedValue('token'),
+    isSignedIn: vi.fn().mockResolvedValue(true),
+    ...overrides,
+  }
+}
+
+/** Answers GET requests from a table of paths; anything else is a 404. */
+export function fakeApi(routes: Record<string, ApiResult<unknown> | Error>): ApiClient & { get: ReturnType<typeof vi.fn> } {
+  const get = vi.fn(async (path: string) => {
+    const answer = routes[path]
+    if (answer instanceof Error) {
+      throw answer
+    }
+    if (!answer) {
+      throw Object.assign(new Error('not found'), { status: 404, code: 'not_found' })
+    }
+    return answer
+  })
+  return { get } as ApiClient & { get: typeof get }
+}

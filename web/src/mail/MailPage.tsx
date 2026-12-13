@@ -1,0 +1,127 @@
+import {
+  Body1,
+  Breadcrumb,
+  BreadcrumbButton,
+  BreadcrumbDivider,
+  BreadcrumbItem,
+  Spinner,
+  Subtitle1,
+  makeStyles,
+  mergeClasses,
+  tokens,
+} from '@fluentui/react-components'
+import { Fragment } from 'react'
+import { useFolders, useMessages } from '../api/queries'
+import { useRoute } from '../useRoute'
+import { ErrorState } from './ErrorState'
+import { FolderNav } from './FolderNav'
+import { MessageList } from './MessageList'
+import { MessageView } from './MessageView'
+
+const useStyles = makeStyles({
+  page: { display: 'flex', flexGrow: 1, minHeight: 0 },
+  content: { display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0, backgroundColor: tokens.colorNeutralBackground2 },
+  breadcrumb: { padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalL}` },
+  blades: { display: 'flex', flexGrow: 1, minHeight: 0, gap: tokens.spacingHorizontalS, padding: `0 ${tokens.spacingHorizontalS} ${tokens.spacingVerticalS}` },
+  blade: {
+    display: 'flex',
+    flexDirection: 'column',
+    minHeight: 0,
+    backgroundColor: tokens.colorNeutralBackground1,
+    boxShadow: tokens.shadow4,
+  },
+  listBlade: { width: '380px', flexShrink: 0, '@media (max-width: 900px)': { width: '100%' } },
+  readBlade: { flexGrow: 1, minWidth: 0 },
+  hiddenOnNarrow: { '@media (max-width: 900px)': { display: 'none' } },
+  bladeTitle: { padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalL}`, borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
+  empty: { padding: tokens.spacingHorizontalL, color: tokens.colorNeutralForeground3 },
+})
+
+/** Portal-style layout: folder navigation, then the list and the reading pane as side-by-side blades. */
+export function MailPage({ navOpen = true }: { navOpen?: boolean }) {
+  const styles = useStyles()
+  const [route, navigate] = useRoute()
+  const folders = useFolders()
+  const folderName = folders.data?.find((f) => f.id === route.folder)?.name ?? route.folder
+  const crumbs = ['Mail', folderName]
+
+  return (
+    <div className={styles.page}>
+      <FolderNav open={navOpen} selected={route.folder} onSelect={(folder) => navigate({ folder })} />
+      <main className={styles.content}>
+        <Breadcrumb className={styles.breadcrumb} aria-label="Location">
+          {crumbs.map((crumb, index) => (
+            <Fragment key={crumb + index}>
+              {index > 0 && <BreadcrumbDivider />}
+              <BreadcrumbItem>
+                <BreadcrumbButton current={index === crumbs.length - 1}>{crumb}</BreadcrumbButton>
+              </BreadcrumbItem>
+            </Fragment>
+          ))}
+        </Breadcrumb>
+        <div className={styles.blades}>
+          <section
+            aria-label={folderName}
+            className={mergeClasses(styles.blade, styles.listBlade, route.uid !== undefined && styles.hiddenOnNarrow)}
+          >
+            <Subtitle1 as="h1" className={styles.bladeTitle}>
+              {folderName}
+            </Subtitle1>
+            <FolderMessages
+              key={route.folder}
+              folder={route.folder}
+              label={`Messages in ${folderName}`}
+              selectedUid={route.uid}
+              onOpen={(uid) => navigate({ folder: route.folder, uid })}
+            />
+          </section>
+          <div className={mergeClasses(styles.blade, styles.readBlade, route.uid === undefined && styles.hiddenOnNarrow)}>
+            {route.uid === undefined ? (
+              <Body1 className={styles.empty}>Select a message to read it.</Body1>
+            ) : (
+              <MessageView
+                key={`${route.folder}/${route.uid}`}
+                folder={route.folder}
+                uid={route.uid}
+                onClose={() => navigate({ folder: route.folder })}
+              />
+            )}
+          </div>
+        </div>
+      </main>
+    </div>
+  )
+}
+
+interface FolderMessagesProps {
+  readonly folder: string
+  readonly label: string
+  readonly selectedUid?: number
+  readonly onOpen: (uid: number) => void
+}
+
+function FolderMessages({ folder, label, selectedUid, onOpen }: FolderMessagesProps) {
+  const styles = useStyles()
+  const messages = useMessages(folder)
+  if (messages.isPending) {
+    return <Spinner className={styles.empty} label="Loading messages" />
+  }
+  if (messages.isError) {
+    return <ErrorState error={messages.error} onRetry={() => void messages.refetch()} />
+  }
+  const all = messages.data.pages.flatMap((page) => page.messages)
+  if (all.length === 0) {
+    return <Body1 className={styles.empty}>No messages in this folder.</Body1>
+  }
+  return (
+    <MessageList
+      label={label}
+      messages={all}
+      selectedUid={selectedUid}
+      hasMore={messages.hasNextPage}
+      loadingMore={messages.isFetchingNextPage}
+      onOpen={onOpen}
+      onLoadMore={() => void messages.fetchNextPage()}
+    />
+  )
+}

@@ -1,0 +1,175 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { FluentProvider, webLightTheme } from '@fluentui/react-components'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ApiProvider } from '../api/ApiContext'
+import { ApiError } from '../api/client'
+import { fakeApi } from '../test/fakes'
+import { MailPage } from './MailPage'
+
+const openDownload = vi.hoisted(() => vi.fn())
+vi.mock('../browser', () => ({ openDownload }))
+
+const FOLDERS = {
+  data: [
+    { id: 'inbox', name: 'Inbox', role: 'inbox', total: 2, unseen: 1, sizeBytes: 10 },
+    { id: 'junk', name: 'Junk', role: 'junk', total: 0, unseen: 0, sizeBytes: 0 },
+  ],
+  meta: {},
+}
+
+function message(uid: number, subject: string, flags: string[] = []) {
+  return {
+    folder: 'inbox',
+    uid,
+    threadId: `t${uid}`,
+    internalDate: '2026-12-13T09:30:00+07:00',
+    size: 1200,
+    subject,
+    from: [{ name: 'Alice', email: 'alice@example.org' }],
+    to: [{ email: 'hello@example.net' }],
+    snippet: `snippet ${uid}`,
+    hasAttachments: uid === 2,
+    flags,
+    modseq: uid,
+  }
+}
+
+const BODY = { subject: 'Lunch', text: 'plain', html: '<p>See you <img src="https://tracker.example/p.gif"></p>', attachments: [] }
+
+function routes(overrides: Record<string, unknown> = {}) {
+  return {
+    '/api/folders': FOLDERS,
+    '/api/folders/inbox/messages?limit=50': { data: [message(2, 'Lunch'), message(1, 'Welcome', ['\\Seen'])], meta: {} },
+    '/api/folders/junk/messages?limit=50': { data: [], meta: {} },
+    '/api/messages/inbox/2': { data: { message: message(2, 'Lunch'), body: BODY }, meta: {} },
+    '/api/messages/inbox/2/raw': { data: { url: 'https://s3.example/raw', expiresIn: 300 }, meta: {} },
+    ...overrides,
+  } as Parameters<typeof fakeApi>[0]
+}
+
+function renderAt(path: string, api = fakeApi(routes())) {
+  window.history.replaceState(null, '', path)
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <FluentProvider theme={webLightTheme}>
+      <QueryClientProvider client={queryClient}>
+        <ApiProvider api={api}>
+          <MailPage />
+        </ApiProvider>
+      </QueryClientProvider>
+    </FluentProvider>,
+  )
+  return api
+}
+
+describe('MailPage', () => {
+  afterEach(() => openDownload.mockReset())
+
+  it('lists the folders with their unread counts, inbox first', async () => {
+    renderAt('/')
+
+    const nav = await screen.findByRole('navigation', { name: 'Folders' })
+    const inbox = await within(nav).findByRole('link', { name: /Inbox/ })
+    expect(inbox).toHaveTextContent('1')
+    expect(within(nav).getByRole('link', { name: /Junk/ })).toBeInTheDocument()
+  })
+
+  it('lists the messages of the open folder, unread ones marked', async () => {
+    renderAt('/mail/inbox')
+
+    const list = await screen.findByRole('list', { name: 'Messages in Inbox' })
+    const rows = await within(list).findAllByRole('listitem')
+    expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual([
+      'Unread. From Alice. Lunch. Has attachments.',
+      'From Alice. Welcome.',
+    ])
+  })
+
+  it('opens a message in a sandboxed pane that blocks remote images until asked', async () => {
+    renderAt('/mail/inbox')
+
+    await userEvent.click(await screen.findByRole('listitem', { name: /Lunch/ }))
+
+    expect(await screen.findByRole('heading', { name: 'Lunch', level: 2 })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/mail/inbox/2')
+    const frame = screen.getByTitle('Message content')
+    expect(frame).toHaveAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox')
+    expect(frame.getAttribute('srcdoc')).toContain("img-src data: cid:;")
+
+    await userEvent.click(screen.getByRole('button', { name: 'Show images' }))
+
+    expect(screen.getByTitle('Message content').getAttribute('srcdoc')).toContain('img-src data: cid: https:')
+  })
+
+  it('opens a message from the keyboard and closes it again', async () => {
+    renderAt('/mail/inbox')
+    const row = await screen.findByRole('listitem', { name: /Lunch/ })
+
+    row.focus()
+    await userEvent.keyboard('{Enter}')
+    await userEvent.click(await screen.findByRole('button', { name: 'Close message' }))
+
+    expect(window.location.pathname).toBe('/mail/inbox')
+    expect(screen.getByText('Select a message to read it.')).toBeInTheDocument()
+  })
+
+  it('says so when the original cannot be downloaded', async () => {
+    renderAt('/mail/inbox/2', fakeApi(routes({ '/api/messages/inbox/2/raw': new ApiError(500, 'internal', 'boom') })))
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Download original' }))
+
+    expect(await screen.findByText('Could not download the original message. Try again.')).toBeInTheDocument()
+    expect(openDownload).not.toHaveBeenCalled()
+  })
+
+  it('downloads the original message through a short-lived link', async () => {
+    renderAt('/mail/inbox/2')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Download original' }))
+
+    expect(openDownload).toHaveBeenCalledWith('https://s3.example/raw')
+  })
+
+  it('switches folders from the navigation', async () => {
+    renderAt('/mail/inbox')
+
+    await userEvent.click(await screen.findByRole('link', { name: /Junk/ }))
+
+    expect(await screen.findByText('No messages in this folder.')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/mail/junk')
+  })
+
+  it('loads older messages on request', async () => {
+    const api = fakeApi(
+      routes({
+        '/api/folders/inbox/messages?limit=50': { data: [message(2, 'Lunch')], meta: { nextCursor: '2' } },
+        '/api/folders/inbox/messages?limit=50&cursor=2': { data: [message(1, 'Welcome')], meta: {} },
+      }),
+    )
+    renderAt('/mail/inbox', api)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Load older messages' }))
+
+    expect(await screen.findByRole('listitem', { name: /Welcome/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Load older messages' })).toBeNull()
+  })
+
+  it('explains when a body is too large to show', async () => {
+    renderAt(
+      '/mail/inbox/2',
+      fakeApi(routes({ '/api/messages/inbox/2': { data: { message: message(2, 'Lunch'), body: null }, meta: { bodyTooLarge: true } } })),
+    )
+
+    expect(await screen.findByText(/too large to show here/)).toBeInTheDocument()
+  })
+
+  it('shows an error with a retry when the list cannot load', async () => {
+    const api = fakeApi(routes({ '/api/folders/inbox/messages?limit=50': new ApiError(503, 'unavailable', 'try again later') }))
+    renderAt('/mail/inbox', api)
+
+    expect(await screen.findByText('try again later')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+})

@@ -1,0 +1,57 @@
+import type { Address } from '../mail/format'
+
+/** Shapes of the read API (backend/internal/api); see docs/architecture.md section 9. */
+export interface Me {
+  readonly userId: string
+  readonly email: string
+  readonly domain: string
+  readonly role: string
+}
+
+export interface Folder {
+  readonly id: string
+  readonly name: string
+  readonly role?: string
+  readonly total: number
+  readonly unseen: number
+  readonly sizeBytes: number
+}
+
+export interface MessageSummary {
+  readonly folder: string
+  readonly uid: number
+  readonly threadId: string
+  readonly internalDate: string
+  readonly size: number
+  readonly subject: string
+  readonly from: readonly Address[]
+  readonly to: readonly Address[]
+  readonly snippet: string
+  readonly hasAttachments: boolean
+  readonly flags: readonly string[]
+  readonly modseq: number
+}
+
+export interface Attachment {
+  readonly part: string
+  readonly filename?: string
+  readonly contentType: string
+  readonly inline?: boolean
+  readonly size: number
+}
+
+/** The parsed message (parsed/{id}.json). */
+export interface MessageBody {
+  readonly subject: string
+  readonly text: string
+  readonly html?: string
+  readonly cc?: readonly Address[]
+  readonly attachments?: readonly Attachment[]
+}
+
+export interface MessageDetail {
+  readonly message: MessageSummary
+  readonly body: MessageBody | null
+  readonly bodyTooLarge: boolean
+  readonly bodyMissing: boolean
+}
