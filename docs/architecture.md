@@ -423,7 +423,7 @@ aws-serverless-mail/
 │   └── internal/
 │       ├── dnsrecords/    # DNS records ต่อโดเมน + BIND export (มีแล้ว)
 │       ├── store/         # repository: DynamoDB + S3
-│       ├── mime/          # parse, sanitize, build, charset (TIS-620)
+│       ├── mailparse/     # parse, sanitize, snippet, charset (TIS-620) (มีแล้ว)
 │       ├── routing/       # address resolution, aliases, filters, auto-reply
 │       ├── auth/          # principal, roles, app passwords
 │       └── dnscheck/      # DoH checker + Cloudflare client

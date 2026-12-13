@@ -25,7 +25,7 @@
 **1a: Data & inbound**
 - [ ] CDK: DynamoDB table + GSIs, S3 mail store + lifecycle + bucket policy
 - [ ] SES receipt rule set → S3 + SNS → SQS (+ DLQ) → λ ingest
-- [ ] `internal/mime`: parse (รวม TIS-620), sanitize, snippet, thread keys + fixture tests
+- [x] `internal/mailparse`: parse (รวม TIS-620), sanitize, snippet, thread keys + fixture tests
 - [ ] `internal/routing`: user / alias / catch-all / alias domain, idempotency, conditional SendBounce
 - [ ] UID/modseq allocation, quota, refcount
 

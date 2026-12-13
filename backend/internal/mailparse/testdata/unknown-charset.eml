@@ -1,0 +1,9 @@
+From: someone@example.com
+To: bob@company-a.com
+Date: Sat, 12 Dec 2026 08:00:00 +0700
+Message-ID: <unknown-1@example.com>
+Subject: Odd charset
+MIME-Version: 1.0
+Content-Type: text/plain; charset=x-made-up
+
+plain ascii body still readable
