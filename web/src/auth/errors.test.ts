@@ -12,6 +12,7 @@ describe('describeAuthError', () => {
     [named('NotAuthorizedException', 'Incorrect username or password.'), 'Incorrect email or password.'],
     [named('UserNotFoundException'), 'Incorrect email or password.'],
     [named('CodeMismatchException'), 'That code is not correct. Try the newest code from your app.'],
+    [named('EnableSoftwareTokenMFAException'), 'That code is not correct. Try the newest code from your app.'],
     [named('LimitExceededException'), 'Too many attempts. Wait a few minutes and try again.'],
     [named('TooManyRequestsException'), 'Too many attempts. Wait a few minutes and try again.'],
     [named('PasswordResetRequiredException'), 'Your password must be reset. Contact your administrator.'],

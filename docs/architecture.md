@@ -371,6 +371,7 @@ tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจ
 - Auth ใช้ Amplify v6 (SRP เท่านั้น) อ่านค่า pool จาก `/config.json` ตอนเปิดแอป ส่ง access token (ไม่ใช่ ID token) ไปที่ `/api/*` cache ของ React Query สร้างใหม่ทุก session และ API ตอบ 401 เมื่อไรจะกลับไปหน้า sign-in
   - token เก็บใน `localStorage` ตามค่าเริ่มต้นของ Amplify (เลือกแล้ว: เปิดแท็บใหม่ไม่ต้อง sign-in ซ้ำ) ความเสี่ยงคือ XSS ขโมย refresh token ได้ จึงคุมด้วย CSP `script-src 'self'`, access token อายุ 15 นาที, refresh token 7 วัน และเปิด token revocation ไว้ `signOut()` จึง revoke refresh token ที่ฝั่ง Cognito ด้วย
   - ลิงก์ดาวน์โหลด `/raw` ต้องเป็น `https://*.amazonaws.com` เท่านั้นก่อนเปลี่ยนหน้า
+  - TOTP: ตั้งได้จากเมนู account → Security (side panel) และจากขั้น `CONTINUE_SIGN_IN_WITH_TOTP_SETUP` ตอน sign-in ใช้ `setUpTOTP` → `verifyTOTPSetup` → `updateMFAPreference({ totp: 'PREFERRED' })` QR code วาดในเบราว์เซอร์เป็น SVG data URL (secret ไม่ถูกส่งไปบริการภายนอก) admin (SUPER_ADMIN, DOMAIN_ADMIN) ที่ยังไม่เปิดจะเห็นแบนเนอร์เตือน การบังคับจริงอยู่ที่ #49
 - Editor: TipTap (rich text) + plain text, signatures, identities (ส่งในนาม alias)
 - **ความปลอดภัยของการแสดง HTML email** (ความเสี่ยงอันดับ 1 ของ webmail):
   - sanitize ฝั่ง server ตอน ingest (bluemonday) และ sanitize ซ้ำฝั่ง client (DOMPurify)
