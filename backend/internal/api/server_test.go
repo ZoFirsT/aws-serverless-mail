@@ -60,6 +60,7 @@ func (f *fakeDirectory) GetDomain(_ context.Context, name string) (*routing.Doma
 type fakeMailbox struct {
 	messages map[string][]store.Message
 	err      error
+	panic    bool
 	askedFor []string
 	before   int64
 	limit    int32
@@ -81,6 +82,9 @@ func newMailbox() *fakeMailbox {
 
 func (f *fakeMailbox) ListFolders(_ context.Context, userID string) ([]store.Folder, error) {
 	f.askedFor = append(f.askedFor, userID)
+	if f.panic {
+		panic("boom")
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -147,6 +151,16 @@ func (f *fakeBlobs) PresignDownload(_ context.Context, key string) (string, erro
 	return "https://bucket.example/" + key + "?sig=x", nil
 }
 
+const (
+	testClientID = "web-client"
+	testIssuer   = "https://cognito-idp.ap-southeast-1.amazonaws.com/pool-1"
+)
+
+// accessClaims are the claims of an access token for the web client.
+func accessClaims(sub string) map[string]string {
+	return map[string]string{"sub": sub, "token_use": "access", "client_id": testClientID, "iss": testIssuer}
+}
+
 type fixture struct {
 	dir     *fakeDirectory
 	mailbox *fakeMailbox
@@ -165,7 +179,7 @@ func newFixture() *fixture {
 	principals := NewPrincipalCache(f.dir, time.Minute)
 	principals.now = func() time.Time { return f.now }
 	f.handler = Server{
-		Principals: principals, Mailbox: f.mailbox, Blobs: f.blobs,
+		Principals: principals, Mailbox: f.mailbox, Blobs: f.blobs, ClientID: testClientID, Issuer: testIssuer,
 		Log: slog.New(slog.NewJSONHandler(f.logs, nil)),
 	}.Handler()
 	return f
@@ -174,7 +188,7 @@ func newFixture() *fixture {
 // get sends a GET as the Cognito user sub, with an access token's claims.
 func (f *fixture) get(t *testing.T, path, sub string) *httptest.ResponseRecorder {
 	t.Helper()
-	return f.doWith(t, httptest.NewRequest(http.MethodGet, path, nil), map[string]string{"sub": sub, "token_use": "access"})
+	return f.doWith(t, httptest.NewRequest(http.MethodGet, path, nil), accessClaims(sub))
 }
 
 func (f *fixture) doWith(t *testing.T, req *http.Request, claims map[string]string) *httptest.ResponseRecorder {
@@ -235,7 +249,12 @@ func TestResponses_AreJSONAndNeverCached(t *testing.T) {
 }
 
 func TestAuthentication(t *testing.T) {
-	access := func(sub string) map[string]string { return map[string]string{"sub": sub, "token_use": "access"} }
+	access := accessClaims
+	with := func(key, value string) map[string]string {
+		claims := accessClaims("sub-alice")
+		claims[key] = value
+		return claims
+	}
 	tests := []struct {
 		name     string
 		claims   map[string]string
@@ -244,8 +263,10 @@ func TestAuthentication(t *testing.T) {
 		wantErr  string
 	}{
 		{name: "no claims", wantCode: http.StatusUnauthorized, wantErr: "unauthorized"},
-		{name: "no sub", claims: map[string]string{"token_use": "access"}, wantCode: http.StatusUnauthorized, wantErr: "unauthorized"},
-		{name: "ID token", claims: map[string]string{"sub": "sub-alice", "token_use": "id"}, wantCode: http.StatusUnauthorized, wantErr: "unauthorized"},
+		{name: "no sub", claims: with("sub", ""), wantCode: http.StatusUnauthorized, wantErr: "unauthorized"},
+		{name: "ID token", claims: with("token_use", "id"), wantCode: http.StatusUnauthorized, wantErr: "unauthorized"},
+		{name: "token of another app client", claims: with("client_id", "other-client"), wantCode: http.StatusUnauthorized, wantErr: "unauthorized"},
+		{name: "token of another pool", claims: with("iss", "https://cognito-idp.ap-southeast-1.amazonaws.com/other"), wantCode: http.StatusUnauthorized, wantErr: "unauthorized"},
 		{name: "unknown sub", claims: access("sub-mallory"), wantCode: http.StatusForbidden, wantErr: "forbidden"},
 		{
 			name: "suspended user", claims: access("sub-alice"),
@@ -287,9 +308,9 @@ func TestAuthentication_IgnoresClaimsAndHeadersOtherThanSub(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/me", nil)
 	req.Header.Set("X-User-Id", "u-bob")
 
-	rec := f.doWith(t, req, map[string]string{
-		"sub": "sub-alice", "token_use": "access", "custom:domain": "other.com", "cognito:groups": "SUPER_ADMIN",
-	})
+	claims := accessClaims("sub-alice")
+	claims["custom:domain"], claims["cognito:groups"] = "other.com", "SUPER_ADMIN"
+	rec := f.doWith(t, req, claims)
 
 	data, _ := decode(t, rec)["data"].(map[string]any)
 	if data["userId"] != "u-alice" || data["role"] != "USER" || data["domain"] != "example.com" {
@@ -316,16 +337,32 @@ func TestPrincipalCache_ReusesALookupForItsTTL(t *testing.T) {
 	}
 }
 
-func TestPrincipalCache_DoesNotCacheDenials(t *testing.T) {
+func TestPrincipalCache_CachesDenialsBriefly(t *testing.T) {
 	f := newFixture()
 	f.dir.principals["sub-alice"].Status = auth.StatusSuspended
 	f.get(t, "/api/me", "sub-alice")
 	f.dir.principals["sub-alice"].Status = auth.StatusActive
 
+	again := f.get(t, "/api/me", "sub-alice")
+	f.now = f.now.Add(denialTTL + time.Second)
+	later := f.get(t, "/api/me", "sub-alice")
+
+	if again.Code != http.StatusForbidden || later.Code != http.StatusOK || f.dir.calls != 2 {
+		t.Errorf("statuses %d then %d after %d lookups; want 403 from the cache, then 200 after one more lookup",
+			again.Code, later.Code, f.dir.calls)
+	}
+}
+
+func TestPrincipalCache_DoesNotCacheDirectoryErrors(t *testing.T) {
+	f := newFixture()
+	f.dir.err = errors.New("throttled")
+	f.get(t, "/api/me", "sub-alice")
+	f.dir.err = nil
+
 	rec := f.get(t, "/api/me", "sub-alice")
 
 	if rec.Code != http.StatusOK {
-		t.Errorf("status after reactivation = %d, want 200", rec.Code)
+		t.Errorf("status after the table recovered = %d, want 200", rec.Code)
 	}
 }
 
@@ -488,16 +525,17 @@ func TestMessages_AnotherUsersMessageIsNotFound(t *testing.T) {
 	}
 }
 
-func TestRaw_RedirectsToAShortLivedDownload(t *testing.T) {
+func TestRaw_ReturnsAShortLivedDownloadLink(t *testing.T) {
 	f := newFixture()
 
 	rec := f.get(t, "/api/messages/inbox/1/raw", "sub-alice")
 
-	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "https://bucket.example/inbound/ses-alice-1?sig=x" {
-		t.Errorf("got %d to %q, want 302 to the presigned raw message", rec.Code, rec.Header().Get("Location"))
+	data, _ := decode(t, rec)["data"].(map[string]any)
+	if rec.Code != http.StatusOK || data["url"] != "https://bucket.example/inbound/ses-alice-1?sig=x" || data["expiresIn"] != float64(300) {
+		t.Errorf("got %d %v, want 200 with the presigned link for 300 s", rec.Code, data)
 	}
-	if rec.Header().Get("Cache-Control") != "no-store" {
-		t.Errorf("Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
+	if rec.Header().Get("Location") != "" {
+		t.Errorf("Location = %q, want no redirect", rec.Header().Get("Location"))
 	}
 }
 
@@ -534,14 +572,42 @@ func TestBlobErrors_AreUnavailable(t *testing.T) {
 	}
 }
 
-func TestGetMessage_MissingParsedBodyIsUnavailable(t *testing.T) {
+func TestGetMessage_MissingParsedBodyStillReturnsTheSummary(t *testing.T) {
 	f := newFixture()
 	f.blobs.parsed = map[string]string{}
 
 	rec := f.get(t, "/api/messages/inbox/1", "sub-alice")
 
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("got %d, want 503", rec.Code)
+	resp := decode(t, rec)
+	data, _ := resp["data"].(map[string]any)
+	meta, _ := resp["meta"].(map[string]any)
+	if rec.Code != http.StatusOK || data["body"] != nil || meta["bodyMissing"] != true || data["message"] == nil {
+		t.Errorf("got %d %v, want 200 with the summary and bodyMissing", rec.Code, resp)
+	}
+}
+
+func TestGetMessage_BrokenParsedBodyIsAnError(t *testing.T) {
+	f := newFixture()
+	f.blobs.parsed["parsed/ses-alice-1.json"] = `{"text":`
+
+	rec := f.get(t, "/api/messages/inbox/1", "sub-alice")
+
+	if rec.Code != http.StatusServiceUnavailable || errorCode(t, rec) != "unavailable" {
+		t.Errorf("got %d %s, want 503 unavailable", rec.Code, rec.Body)
+	}
+}
+
+func TestPanics_BecomeAJSONError(t *testing.T) {
+	f := newFixture()
+	f.mailbox.panic = true
+
+	rec := f.get(t, "/api/folders", "sub-alice")
+
+	if rec.Code != http.StatusInternalServerError || errorCode(t, rec) != "internal" {
+		t.Errorf("got %d %s, want 500 internal", rec.Code, rec.Body)
+	}
+	if !strings.Contains(f.logs.String(), "panic") {
+		t.Errorf("logs do not report the panic: %s", f.logs)
 	}
 }
 

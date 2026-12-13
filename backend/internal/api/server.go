@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -44,7 +45,12 @@ type Server struct {
 	Principals Authorizer
 	Mailbox    Mailbox
 	Blobs      Blobs
-	Log        *slog.Logger
+	// ClientID and Issuer are the web app client and the user pool. The JWT
+	// authorizer checks them too; checking again fails closed if it is ever
+	// misconfigured.
+	ClientID string
+	Issuer   string
+	Log      *slog.Logger
 }
 
 // Handler returns the API. Every route needs an allowed principal, and every
@@ -75,6 +81,7 @@ type requestInfo struct {
 	userID string
 	route  string
 	status int
+	wrote  bool
 }
 
 type requestInfoKey struct{}
@@ -85,7 +92,8 @@ func (s Server) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		claims := ClaimsFrom(r.Context())
 		sub := claims["sub"]
-		if sub == "" || claims["token_use"] != "access" {
+		if sub == "" || claims["token_use"] != "access" || s.ClientID == "" ||
+			claims["client_id"] != s.ClientID || claims["iss"] != s.Issuer {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "an access token is required")
 			return
 		}
@@ -120,11 +128,25 @@ func (s Server) accessLog(next http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		r = r.WithContext(context.WithValue(r.Context(), requestInfoKey{}, info))
-		next.ServeHTTP(&statusWriter{ResponseWriter: w, info: info}, r)
+		sw := &statusWriter{ResponseWriter: w, info: info}
+		s.serveRecovered(sw, r, next)
 		s.Log.InfoContext(r.Context(), "request",
 			"requestId", RequestIDFrom(r.Context()), "route", info.route, "status", info.status,
 			"userId", info.userID, "ms", time.Since(start).Milliseconds())
 	})
+}
+
+// serveRecovered turns a panic into a logged 500, with the request ID.
+func (s Server) serveRecovered(w *statusWriter, r *http.Request, next http.Handler) {
+	defer func() {
+		if v := recover(); v != nil {
+			s.Log.ErrorContext(r.Context(), "panic", "requestId", RequestIDFrom(r.Context()), "value", fmt.Sprint(v))
+			if !w.info.wrote {
+				writeError(w, http.StatusInternalServerError, "internal", "try again later")
+			}
+		}
+	}()
+	next.ServeHTTP(w, r)
 }
 
 type statusWriter struct {
@@ -133,8 +155,15 @@ type statusWriter struct {
 }
 
 func (w *statusWriter) WriteHeader(status int) {
-	w.info.status = status
+	if !w.info.wrote {
+		w.info.status, w.info.wrote = status, true
+	}
 	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	w.WriteHeader(http.StatusOK)
+	return w.ResponseWriter.Write(b)
 }
 
 func (s Server) me(w http.ResponseWriter, r *http.Request) {
@@ -183,8 +212,15 @@ func (s Server) message(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, ErrTooLarge):
 		meta["bodyTooLarge"] = true
+	case errors.Is(err, ErrNotFound):
+		// The summary is still useful; the raw message can be downloaded.
+		s.Log.WarnContext(r.Context(), "parsed body missing", "requestId", RequestIDFrom(r.Context()), "uid", m.UID)
+		meta["bodyMissing"] = true
 	case err != nil:
 		s.fail(w, r, err)
+		return
+	case !json.Valid(body):
+		s.fail(w, r, fmt.Errorf("api: parsed body of UID %d is not valid JSON", m.UID))
 		return
 	}
 	writeJSON(w, http.StatusOK, envelope{
@@ -203,7 +239,9 @@ func (s Server) raw(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	http.Redirect(w, r, url, http.StatusFound)
+	// A link, not a redirect: a fetch with a bearer token cannot follow a
+	// redirect to S3, and the app navigates to the link instead.
+	writeJSON(w, http.StatusOK, envelope{Data: map[string]any{"url": url, "expiresIn": int(downloadTTL.Seconds())}})
 }
 
 // findMessage loads the principal's message named by the path, or writes the
@@ -232,6 +270,10 @@ func (s Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, store.ErrInvalidKey) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid request")
 		return
+	}
+	if errors.Is(err, context.Canceled) {
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "try again later")
+		return // the client left; nothing to investigate
 	}
 	s.Log.ErrorContext(r.Context(), "request failed", "requestId", RequestIDFrom(r.Context()), "error", err)
 	writeError(w, http.StatusServiceUnavailable, "unavailable", "try again later")
@@ -278,10 +320,17 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, envelope{Error: &apiError{Code: code, Message: message}})
 }
 
+// internalErrorBody is sent when a response cannot be encoded.
+const internalErrorBody = `{"error":{"code":"internal","message":"try again later"}}`
+
 func writeJSON(w http.ResponseWriter, status int, v envelope) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		status, body = http.StatusInternalServerError, []byte(internalErrorBody)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	_, _ = w.Write(body)
 }
 
 func nonNil[T any](list []T) []T {

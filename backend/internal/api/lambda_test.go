@@ -84,3 +84,22 @@ func TestLambdaHandler_RejectsABodyThatIsNotBase64(t *testing.T) {
 		t.Errorf("status %d, err %v; want 400", resp.StatusCode, err)
 	}
 }
+
+func TestLambdaHandler_KeepsThePathAsAPathAndSetsTheHost(t *testing.T) {
+	var host, path string
+	h := LambdaHandler(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		host, path = r.Host, r.URL.Path
+	}))
+
+	_, err := h(context.Background(), events.APIGatewayV2HTTPRequest{
+		RawPath: "//evil.example/api/me",
+		RequestContext: events.APIGatewayV2HTTPRequestContext{
+			DomainName: "api.example.net",
+			HTTP:       events.APIGatewayV2HTTPRequestContextHTTPDescription{Method: "GET"},
+		},
+	})
+
+	if err != nil || host != "api.example.net" || path != "//evil.example/api/me" {
+		t.Errorf("host %q path %q err %v; want the API's host and the raw path", host, path, err)
+	}
+}
