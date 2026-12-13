@@ -171,3 +171,9 @@ func checkNameLengths(records []Record) error {
 func sprintf(format, region string) string {
 	return fmt.Sprintf(format, region)
 }
+
+// IsHostname reports whether name is already a normalized domain: lowercase
+// ASCII (punycode), at least two labels, and no trailing dot.
+func IsHostname(name string) bool {
+	return isHostname(name)
+}

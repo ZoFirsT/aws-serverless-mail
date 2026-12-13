@@ -293,8 +293,10 @@ stateDiagram-v2
 
 | Entity | PK | SK | ข้อมูลหลัก |
 |---|---|---|---|
-| Domain | `DOM#{domain}` | `#META` | status, type (`PRIMARY`/`ALIAS`), dkimTokens, limits, catchAll |
-| User | `DOM#{domain}` | `USR#{localpart}` | userId (ULID), role, quotaBytes, usedBytes, status, cognitoSub |
+| Domain | `DOM#{domain}` | `#META` | status, type (`PRIMARY`/`ALIAS`), dkimTokens, mailFrom, limits, catchAll |
+| Domain registry | `DOMAINS` | `{domain}` | ไม่มี (มีไว้ให้ list โดเมนทั้งหมดด้วย Query เดียว เขียนใน transaction เดียวกับ `#META`) |
+| User (directory entry) | `DOM#{domain}` | `USR#{localpart}` | userId, email, cognitoSub (role/status อ่านจาก `SUB#`, quota/used อ่านจาก `#STATE` จึงไม่มีข้อมูลซ้ำที่ต้อง sync) |
+| Alias (directory entry) | `DOM#{domain}` | `ALS#{localpart}` | email, targets (เขียนใน transaction เดียวกับ `ADDR#`) |
 | Address lookup | `ADDR#{email}` | `#` | type (`USER`/`ALIAS`), userId หรือ targets[], sendAs[] (hot path ของ ingest: GetItem ครั้งเดียวต่อผู้รับ) |
 | Principal lookup | `SUB#{cognitoSub}` | `#` | userId, email, domain, role, status (`ACTIVE`/`SUSPENDED`) อ่านครั้งเดียวรู้ครบ ทั้ง sign-in guard และ `λ api` |
 | User state | `USR#{userId}` | `#STATE` | email, modseq, usedBytes, quotaBytes, cognitoSub (เขียนใน transaction เดียวกับ `SUB#` กันไม่ให้ mailbox เดียวมีสอง login) |
@@ -314,6 +316,7 @@ stateDiagram-v2
 - `GSI2` (delta sync): `GSI2PK = USR#{userId}`, `GSI2SK = MOD#{modseq:015d}` (sparse, รวม tombstone ของ message ที่ถูกลบซึ่งมี TTL 30 วัน)
 
 **เทคนิคที่ใช้**
+- **Directory index** (#15): admin API list โดเมน, mailbox และ alias ของโดเมนด้วย Query (ไม่ Scan) ทุก entry เขียนใน transaction เดียวกับ item หลัก (`CreateDomain`, `CreateUser`, `LinkPrincipal`, `PutAlias`) โดย `CreateDomain` ไม่เขียนทับโดเมนที่มีอยู่ (#47) และ `PutAlias` ไม่เขียนทับ `ADDR#` ที่เป็น mailbox ข้อมูลที่เขียนก่อนมี index ใช้ `mailctl directory reindex` เติมให้ (scan ครั้งเดียว สร้างเฉพาะ entry ที่ขาด รันซ้ำได้)
 - **UID/modseq allocation**: อ่าน `#STATE` (modseq, usedBytes, quotaBytes) และ `FLD#` (lastUid) แบบ consistent read แล้วเขียนค่าใหม่ใน `TransactWriteItems` เดียวกับตัว message โดยมีเงื่อนไข `modseq = :old` และ `lastUid = :old` ชนกันเมื่อไรก็อ่านใหม่แล้วลองอีก (optimistic concurrency) UID และ modseq จึงเรียงตามลำดับ commit จริงและไม่มีช่องว่าง เมลที่ SQS ส่งซ้ำถูกกันด้วย `DLV#{sesMessageId}` (TTL 15 วัน ยาวกว่าที่ SQS เก็บได้ 14 วัน)
 - **Delta sync**: GSI2 เป็น eventually consistent ฝั่ง API จึงควร query ย้อนเกินจุดที่ client มีอยู่เล็กน้อย แล้วตัดตัวซ้ำออก
 - **Threading**: ใช้ `MID#{userId}#{sha256(Message-ID)}` หา thread ของ parent ล่าสุดที่รู้จัก ถ้า reply มาถึงก่อน parent จะแยกเป็น thread ใหม่ (ข้อจำกัดที่ยอมรับ)

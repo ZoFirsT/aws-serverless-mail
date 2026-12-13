@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
@@ -41,7 +42,7 @@ func (s *Store) GetPrincipal(ctx context.Context, sub string) (*auth.Principal, 
 }
 
 // LinkPrincipal links a Cognito user to a mailbox: it writes SUB#{sub} and
-// records the sub on the user's #STATE in one transaction. It never changes
+// records the sub on the user's #STATE and directory entry in one transaction. It never changes
 // the status of an existing principal (a new one is ACTIVE), and an empty role
 // keeps the stored one. A mailbox has at most one Cognito user, a Cognito user
 // at most one mailbox, and the email must be the mailbox's own
@@ -62,8 +63,24 @@ func (s *Store) LinkPrincipal(ctx context.Context, l auth.Link) error {
 			},
 			ReturnValuesOnConditionCheckFailure: types.ReturnValuesOnConditionCheckFailureAllOld,
 		}},
+		{Update: s.directoryUpdate(l)},
 	}})
 	return principalError(l, err)
+}
+
+// directoryUpdate records the sub on the mailbox's directory entry, so
+// ListUsers finds the sign-in. It upserts, which also indexes a mailbox
+// created before the directory index existed.
+func (s *Store) directoryUpdate(l auth.Link) *types.Update {
+	local, _, _ := strings.Cut(l.Email, "@")
+	return &types.Update{
+		TableName:        aws.String(s.table),
+		Key:              itemKey("DOM#"+l.Domain, userEntryPrefix+local),
+		UpdateExpression: aws.String("SET userId = :uid, email = :email, cognitoSub = :sub"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":uid": str(l.UserID), ":email": str(l.Email), ":sub": str(l.Sub),
+		},
+	}
 }
 
 // principalUpdate writes SUB#{sub}. It is an update, not a put, so the status
