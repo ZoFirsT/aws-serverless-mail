@@ -1,0 +1,42 @@
+# Run `make help` to list targets. Each target mirrors a CI job.
+GOLANGCI_LINT_VERSION := v2.16.0
+CI_ALERT_EMAIL        := ci@example.com
+
+.PHONY: help install test lint build backend-test backend-lint infra-test infra-lint infra-synth web-test web-lint web-build
+
+help: ## List targets
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
+
+install: ## Install Node dependencies for infra and web
+	cd infra && npm ci
+	cd web && npm ci
+
+test: backend-test infra-test web-test ## Run every test suite
+
+lint: backend-lint infra-lint web-lint ## Run every linter and type-check
+
+build: infra-synth web-build ## Synthesize CDK and build the web app
+
+backend-test: ## Go tests with race detector and coverage
+	cd backend && go test -race -cover ./...
+
+backend-lint: ## go vet + golangci-lint
+	cd backend && go vet ./... && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run ./...
+
+infra-test: ## CDK assertion tests
+	cd infra && npm test
+
+infra-lint: ## TypeScript type-check for infra
+	cd infra && npm run typecheck
+
+infra-synth: ## Synthesize CloudFormation templates (no AWS credentials needed)
+	cd infra && npx cdk synth --quiet --no-notices -c alertEmail=$(CI_ALERT_EMAIL)
+
+web-test: ## Vitest + Testing Library
+	cd web && npm test
+
+web-lint: ## oxlint + type-check for web
+	cd web && npm run lint && npm run typecheck
+
+web-build: ## Production build of the web app
+	cd web && npm run build
