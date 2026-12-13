@@ -70,6 +70,61 @@ gh api -X POST repos/ZoFirsT/aws-serverless-mail/rulesets --input .github/rulese
 Ruleset นี้กันการลบ/force push, บังคับ PR และบังคับให้ job `Backend (Go)`, `Infra (CDK)`, `Web (React)` ผ่าน
 เมื่อเปิด public แล้วให้ตั้ง Settings → Actions → "Require approval for all external contributors" ด้วย
 
+## 5. Login ประจำวันด้วย IAM Identity Center ([ADR-014](decisions.md#adr-014))
+
+ตั้งครั้งเดียว (ต้องใช้ root หรือ admin):
+
+1. Console → **IAM Identity Center** ที่ region `ap-southeast-1` → **Enable** (แบบ with AWS Organizations)
+2. Settings → Authentication → Standard authentication → Configure → ติ๊ก **Send email OTP** (ให้ user ที่สร้างผ่าน CLI ตั้งรหัสผ่านเองได้)
+3. Deploy group และ permission sets แล้วเพิ่มตัวเองเข้า group
+
+```bash
+INSTANCE_ARN=$(aws sso-admin list-instances --query 'Instances[0].InstanceArn' --output text)
+STORE_ID=$(aws sso-admin list-instances --query 'Instances[0].IdentityStoreId' --output text)
+cd infra && npx cdk deploy MailAccess -c identityCenterInstanceArn="$INSTANCE_ARN" -c identityStoreId="$STORE_ID" -c alertEmail=you@example.com
+
+USER_ID=$(aws identitystore create-user --identity-store-id "$STORE_ID" --user-name you \
+  --display-name "Your Name" --name GivenName=Your,FamilyName=Name \
+  --emails Value=you@example.com,Type=work,Primary=true --query UserId --output text)
+GROUP_ID=$(aws identitystore get-group-id --identity-store-id "$STORE_ID" \
+  --alternate-identifier '{"UniqueAttribute":{"AttributePath":"displayName","AttributeValue":"aws-serverless-mail-owners"}}' \
+  --query GroupId --output text)
+aws identitystore create-group-membership --identity-store-id "$STORE_ID" --group-id "$GROUP_ID" --member-id UserId="$USER_ID"
+
+gh variable set IDENTITY_CENTER_INSTANCE_ARN --body "$INSTANCE_ARN"   # ให้ CI ดูแล stack นี้ต่อ
+gh variable set IDENTITY_STORE_ID --body "$STORE_ID"
+```
+
+4. เพิ่ม profile ใน `~/.aws/config` (ค่าจริงดูได้จาก Identity Center → Settings → AWS access portal URL)
+
+```ini
+[sso-session mail]
+sso_start_url = https://d-xxxxxxxxxx.awsapps.com/start
+sso_region = ap-southeast-1
+sso_registration_scopes = sso:account:access
+
+[profile mail]
+sso_session = mail
+sso_account_id = 111122223333
+sso_role_name = aws-serverless-mail-operator
+region = ap-southeast-1
+
+[profile mail-admin]
+sso_session = mail
+sso_account_id = 111122223333
+sso_role_name = aws-serverless-mail-admin
+region = ap-southeast-1
+```
+
+ใช้งานทุกวัน:
+
+```bash
+aws sso login --profile mail          # เปิดเบราว์เซอร์ ใส่รหัสผ่าน + MFA
+export AWS_PROFILE=mail
+cd infra && npx cdk diff -c alertEmail=you@example.com
+AWS_PROFILE=mail-admin npx cdk bootstrap   # งานที่ต้องใช้ admin เท่านั้น
+```
+
 ## ทำงานบนเครื่อง
 
 ```bash

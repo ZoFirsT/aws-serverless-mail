@@ -20,7 +20,7 @@ const BUDGET_ALERTS: readonly BudgetAlert[] = [
   { type: 'ACTUAL', percent: 250 },
 ];
 
-/** Account-wide guardrails. The project uses a dedicated AWS account (ADR-012). */
+/** Account-wide guardrails. The budget covers the whole account, not only this project (ADR-012). */
 export class FoundationStack extends Stack {
   constructor(scope: Construct, id: string, props: FoundationStackProps) {
     super(scope, id, props);
