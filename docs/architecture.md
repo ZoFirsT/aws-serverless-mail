@@ -131,6 +131,7 @@ flowchart LR
 | Auth | Cognito User Pool (Lite) | login, MFA TOTP, reset password | ฟรีถึง 10,000 MAU |
 | Workflows | Step Functions Standard | domain onboarding (รอ DNS + verify) | wait state ไม่คิดตามเวลา, 4,000 transitions/เดือนฟรี |
 | Secrets | SSM Parameter Store (SecureString) | Cloudflare API token (ถ้าเปิด auto-DNS) | ฟรี (Secrets Manager คิด $0.40/secret/เดือน) |
+| Notifications (Phase 2) | SNS + SQS + Lambda (Web Push) | แจ้งเตือนเมลใหม่แม้ปิดเว็บ | ≈ $0, ไม่อยู่บนเส้นทางรับเมล |
 | Protocol gateway (Phase 2) | EC2 t4g.nano Spot + Elastic IP | IMAP4rev1/IDLE + SMTP submission (Go) | stateless จึงใช้ Spot ได้ ประมาณ $6/เดือนรวม IPv4 |
 | Observability | CloudWatch Logs/Metrics/Alarms, Budgets | log JSON, EMF metrics, alarm DLQ/bounce rate | log retention 14 วัน, ไม่เปิด X-Ray ตลอดเวลา |
 
@@ -349,7 +350,26 @@ tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจ
 
 ---
 
-## 12. Search
+## 12. New-mail notifications
+
+แจ้งเตือนเมื่อมีเมลเข้า **โดยไม่อยู่บนเส้นทางรับเมล**: ingest เขียน message สำเร็จแล้วจึง publish event `MessageDelivered` ไปที่ SNS `mailbox-events` (topic เดียวกับที่ gateway ใช้ทำ IMAP IDLE) → SQS + DLQ → `λ notifier` → ช่องทางที่ผู้ใช้เปิดไว้ แจ้งเตือนช้าหรือพังก็ไม่กระทบการรับเมล
+
+| ช่องทาง | เด้งเมื่อ | ค่าใช้จ่าย | Phase |
+|---|---|---|---|
+| **Web Push** (PWA + service worker, VAPID) | ปิดแท็บ/เบราว์เซอร์แล้วก็ยังเด้งบน desktop และ Android, บน iPhone/iPad (iOS 16.4+) เมื่อติดตั้งผ่าน "Add to Home Screen" | ฟรี (ส่งตรงไป push service ของเบราว์เซอร์) | 2 |
+| In-app realtime (WebSocket) | เปิด webmail อยู่ | ≈ $0 | 2 |
+| IMAP IDLE | แอปเมลบน desktop และ Android | รวมใน gateway | 2 |
+| Webhook: Telegram / Slack / Discord / LINE Messaging API | ในแอปนั้น | ฟรี (LINE Official Account มีโควตาข้อความฟรีจำกัด, LINE Notify ปิดบริการแล้ว) | 3 |
+
+- iOS Mail ไม่รองรับ push แบบทันทีกับ IMAP ทั่วไป (ดึงตามรอบ) ผู้ใช้ iPhone จึงควรใช้ Web Push ผ่าน PWA
+- Settings ต่อผู้ใช้: เปิด/ปิดต่อช่องทาง, เฉพาะ Inbox (ไม่แจ้ง Junk), VIP only, quiet hours, ซ่อนหัวข้อ
+- Subscription เก็บที่ `USR#{userId}` / `PUSH#{subscriptionId}` (endpoint, p256dh, auth) ลบอัตโนมัติเมื่อ push service ตอบ 404/410
+- VAPID private key อยู่ใน SSM Parameter Store (SecureString)
+- ใช้ Web Push `tag` รวมเมลหลายฉบับเป็นการแจ้งเตือนเดียว ไม่เด้งรัว
+
+---
+
+## 13. Search
 
 | Phase | วิธี | ข้อดี / ข้อเสีย |
 |---|---|---|
@@ -360,7 +380,7 @@ tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจ
 
 ---
 
-## 13. Security checklist
+## 14. Security checklist
 
 - [ ] IAM role แยกต่อ Lambda แบบ least privilege (CDK grant)
 - [ ] ทุก handler ตรวจ `principal.domain` กับ resource + integration test สำหรับ IDOR ข้าม tenant
@@ -375,7 +395,7 @@ tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจ
 
 ---
 
-## 14. Observability & cost guardrails
+## 15. Observability & cost guardrails
 
 - Log แบบ JSON (structured) พร้อม `requestId`, `domain`, `userId` (ไม่ log เนื้อหาเมล), retention 14 วัน
 - Metrics (EMF): inbound/outbound count, ingest latency, unknown-recipient drops, bounce/complaint rate ต่อโดเมน
@@ -384,7 +404,7 @@ tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจ
 
 ---
 
-## 15. Repository layout
+## 16. Repository layout
 
 ```
 aws-serverless-mail/
@@ -397,8 +417,10 @@ aws-serverless-mail/
 │   │   ├── events/        # λ SES delivery events
 │   │   ├── domains/       # λ ขั้นตอนใน Step Functions
 │   │   ├── janitor/       # λ DynamoDB Streams cleanup
+│   │   ├── notifier/      # λ new-mail notifications (Web Push, webhooks)
 │   │   └── gateway/       # IMAP + SMTP submission (EC2)
 │   └── internal/
+│       ├── dnsrecords/    # DNS records ต่อโดเมน + BIND export (มีแล้ว)
 │       ├── store/         # repository: DynamoDB + S3
 │       ├── mime/          # parse, sanitize, build, charset (TIS-620)
 │       ├── routing/       # address resolution, aliases, filters, auto-reply
@@ -411,7 +433,7 @@ aws-serverless-mail/
 
 ---
 
-## 16. Testing strategy
+## 17. Testing strategy
 
 | ระดับ | เครื่องมือ | ครอบคลุม |
 |---|---|---|
@@ -425,7 +447,7 @@ aws-serverless-mail/
 
 ---
 
-## 17. ข้อจำกัดที่รู้อยู่แล้ว
+## 18. ข้อจำกัดที่รู้อยู่แล้ว
 
 | ข้อจำกัด | ผลกระทบ | วิธีรับมือ |
 |---|---|---|

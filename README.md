@@ -3,7 +3,7 @@
 ระบบอีเมลหลายโดเมนสำหรับองค์กร มี webmail และ admin panel ให้ความรู้สึกแบบ Mailu/Roundcube
 แต่ทำงานบน AWS แบบ serverless ทั้งหมด: **ไม่มี server เปิดทิ้ง, ค่าใช้จ่ายเริ่มต้น ≈ $4.5/เดือน, ทีม 50 คน ≈ $28/เดือน**
 
-> สถานะ: ออกแบบแล้ว (design phase) · ชื่อโปรเจกต์ยังเป็นชื่อชั่วคราว
+> สถานะ: Phase 0 (foundations) · ติดตามงานได้ที่ [Milestones](https://github.com/ZoFirsT/aws-serverless-mail/milestones) · ชื่อโปรเจกต์ยังเป็นชื่อชั่วคราว
 
 ## Features
 
@@ -13,6 +13,7 @@
 - **Mailu-style admin**: aliases, catch-all, alias domains, quotas, forwarding, auto-reply, filters
 - **Deliverability**: SPF + DKIM + DMARC align ทุกโดเมนผ่าน Amazon SES
 - **Security**: MFA, app passwords, HTML sanitize + sandboxed rendering, บล็อก tracking pixel, tenant isolation, outbound abuse guardrails
+- **แจ้งเตือนเมลใหม่**: Web Push (PWA) เด้งได้แม้ปิดเว็บ ทั้งคอม, Android และ iPhone + webhook ไป Telegram/Slack/LINE
 - **Phase 2**: IMAP + SMTP submission gateway (Go) สำหรับ Thunderbird / iOS Mail / Outlook
 
 ## Architecture
@@ -58,3 +59,24 @@ flowchart LR
 | [Cost estimate](docs/cost-estimate.md) | ค่าใช้จ่าย 2 scenario, จุดคุ้มทุน, สิ่งที่ตัดออกเพื่อประหยัด |
 | [Decisions](docs/decisions.md) | ADR 12 ข้อ พร้อมเหตุผล |
 | [Roadmap](docs/roadmap.md) | Phase 0–3 พร้อม checklist |
+| [Deployment](docs/deployment.md) | bootstrap AWS ครั้งแรก, ตั้งค่า GitHub OIDC, CI/CD |
+
+## Development
+
+```bash
+make install   # npm ci (infra, web)
+make test      # Go + CDK assertions + web tests
+make lint      # go vet, golangci-lint, tsc, oxlint
+make build     # cdk synth + vite build
+```
+
+| Folder | เนื้อหา |
+|---|---|
+| `backend/` | Go module ใช้ร่วมกันระหว่าง Lambda และ gateway |
+| `infra/` | AWS CDK (TypeScript) |
+| `web/` | React + Vite webmail และ admin |
+| `docs/` | design, ADR, runbooks |
+
+## License
+
+[MIT](LICENSE)

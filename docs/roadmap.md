@@ -2,6 +2,8 @@
 
 แต่ละ phase จบแล้ว deploy ได้จริง และเขียนลง README ได้ว่าทำอะไรเสร็จแล้ว
 
+> สถานะล่าสุดของแต่ละงานอยู่ใน [GitHub Milestones และ Issues](https://github.com/ZoFirsT/aws-serverless-mail/milestones) ไฟล์นี้เป็นภาพรวมของแผน
+
 ## Phase 0: Foundations (≈ 1 สัปดาห์)
 
 - [ ] สร้าง AWS account แยกสำหรับโปรเจกต์ (AWS Organizations), เปิด MFA ของ root, ตั้ง IAM Identity Center
@@ -50,6 +52,7 @@
 - [ ] EC2 Spot ASG (1 instance) + Elastic IP + certmagic (Cloudflare DNS-01) + SSM Session Manager
 - [ ] `.mobileconfig` สำหรับ iOS/macOS + SRV records
 - [ ] WebSocket push สำหรับ webmail, SNS → SQS แจ้ง IDLE
+- [ ] แจ้งเตือนเมลใหม่ด้วย Web Push (PWA) รวมถึง iPhone ผ่าน Add to Home Screen
 - [ ] Conversation/thread view, vacation auto-reply, forwarding, filters UI
 - [ ] ทดสอบกับ Thunderbird, iOS Mail, Outlook + imaptest
 
@@ -59,6 +62,7 @@
 
 - [ ] Full-text search: SQLite FTS5 trigram ต่อผู้ใช้บน S3
 - [ ] Cloudflare auto-DNS (API token)
+- [ ] แจ้งเตือนผ่าน webhook: Telegram / Slack / Discord / LINE Messaging API
 - [ ] DMARC aggregate report viewer (parse `rua` → กราฟว่าใครส่งในนามโดเมน)
 - [ ] MTA-STS + TLS-RPT
 - [ ] Branded webmail ต่อโดเมน (`mail.company-a.com`) ด้วย CloudFront alternate domains หรือ multi-tenant distribution (ตรวจราคาก่อน)
