@@ -19,7 +19,10 @@ export interface GithubOidcStackProps extends StackProps {
 /**
  * Lets GitHub Actions reach AWS without long-lived access keys.
  * - deploy role: workflows on main only; may only assume the CDK bootstrap roles.
- * - diff role: pull requests only; read-only, for `cdk diff`.
+ * - diff role: pull requests only; reads deployed templates for `cdk diff`.
+ *
+ * Trust conditions compare `sub` case-sensitively, so `repository` must match
+ * the GitHub owner/name exactly.
  */
 export class GithubOidcStack extends Stack {
   public readonly deployRole: iam.Role;
@@ -66,14 +69,12 @@ export class GithubOidcStack extends Stack {
     });
   }
 
+  /**
+   * Pull-request code runs with this role, so it gets only what `cdk diff`
+   * needs. It cannot assume the CDK lookup role (ReadOnlyAccess on the whole
+   * account); add that only when the app starts using context lookups.
+   */
   private grantDiff(role: iam.Role): void {
-    role.addToPolicy(
-      new iam.PolicyStatement({
-        sid: 'AssumeCdkLookupRole',
-        actions: ['sts:AssumeRole'],
-        resources: [this.cdkRoleArn('lookup')],
-      }),
-    );
     role.addToPolicy(
       new iam.PolicyStatement({
         sid: 'ReadDeployedTemplates',
