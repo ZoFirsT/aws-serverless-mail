@@ -264,6 +264,8 @@ stateDiagram-v2
 - **Stack `MailApi`**: HTTP API `aws-serverless-mail-api` ที่มี route เดียวคือ `GET /api/{proxy+}` ส่งเข้า `λ api` (payload 2.0)
   - ทุก route ผ่าน Cognito JWT authorizer (issuer = user pool, audience = web client) และ `λ api` ตรวจ `client_id`/`iss` ซ้ำอีกชั้น
   - stage `$default` ตั้ง throttle 10 rps, burst 20 (Lambda concurrency ของบัญชียังเป็น 10, #3) และมี alarm เมื่อมี 5xx ตั้งแต่ 5 ครั้งใน 5 นาที
+  - access log ของ stage อยู่ที่ `/aws/vendedlogs/aws-serverless-mail-api-access` (เก็บ 90 วัน) บันทึกทุก request รวมถึงที่ authorizer ปฏิเสธ โดยเก็บแค่ requestId, IP, route, status, `sub` และ error ไม่เก็บอีเมล header path หรือ query string
+  - throttle เป็นระดับ stage request ที่ token ไม่ผ่านก็นับด้วย ถ้าโดนยิงจะต้องใช้ WAF ซึ่งยังไม่คุ้มสำหรับตอนนี้
   - `λ api` อ่านได้อย่างเดียว คือ `dynamodb:GetItem`/`Query` บนตาราง และ `s3:GetObject` บน `parsed/*` กับ `inbound/*` (ลิงก์ดาวน์โหลด raw เซ็นด้วยสิทธิ์นี้) ไม่มี `ListBucket` ดังนั้นไฟล์ที่หายไปจะได้ AccessDenied แทน NoSuchKey
   - CloudFront `/api/*` และ CORS จะมาพร้อม web hosting (#17) ตอนนี้เรียกผ่าน URL ของ execute-api ใน output `ApiUrl`
 

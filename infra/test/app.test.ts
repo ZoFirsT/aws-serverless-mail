@@ -67,6 +67,7 @@ const NAMED_RESOURCE_TYPES: Readonly<Record<string, string>> = {
   'AWS::S3::Bucket': 'BucketName',
   'AWS::StepFunctions::StateMachine': 'StateMachineName',
   'AWS::Cognito::UserPool': 'UserPoolName',
+  'AWS::ApiGatewayV2::Api': 'Name',
 };
 
 type CfnResource = { Type: string; Properties?: Record<string, unknown> };
