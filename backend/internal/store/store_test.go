@@ -154,6 +154,7 @@ func TestDirectory_RoundTripAndMissing(t *testing.T) {
 
 func TestCreateUser_CreatesAddressStateAndSystemFolders(t *testing.T) {
 	s, client := newTestStore(t)
+	host(t, s, "company-a.com")
 	ctx := context.Background()
 
 	user, err := s.CreateUser(ctx, NewUser{Email: "Alice@Company-A.com", QuotaBytes: 5000})
@@ -180,6 +181,7 @@ func TestCreateUser_CreatesAddressStateAndSystemFolders(t *testing.T) {
 
 func TestDeliver_AllocatesUIDsAndModseqAndUpdatesCounters(t *testing.T) {
 	s, client := newTestStore(t)
+	host(t, s, "company-a.com")
 	ctx := context.Background()
 	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com", QuotaBytes: 1 << 20})
 
@@ -221,6 +223,7 @@ func TestDeliver_AllocatesUIDsAndModseqAndUpdatesCounters(t *testing.T) {
 
 func TestDeliver_SameSESMessageTwiceIsADuplicate(t *testing.T) {
 	s, client := newTestStore(t)
+	host(t, s, "company-a.com")
 	ctx := context.Background()
 	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com"})
 
@@ -239,6 +242,7 @@ func TestDeliver_SameSESMessageTwiceIsADuplicate(t *testing.T) {
 
 func TestDeliver_RejectsMessagesOverQuota(t *testing.T) {
 	s, client := newTestStore(t)
+	host(t, s, "company-a.com")
 	ctx := context.Background()
 	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com", QuotaBytes: 1500})
 
@@ -257,6 +261,7 @@ func TestDeliver_RejectsMessagesOverQuota(t *testing.T) {
 
 func TestDeliver_ThreadsRepliesByReferences(t *testing.T) {
 	s, _ := newTestStore(t)
+	host(t, s, "company-a.com")
 	ctx := context.Background()
 	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com"})
 
@@ -274,6 +279,7 @@ func TestDeliver_ThreadsRepliesByReferences(t *testing.T) {
 
 func TestDeliver_CountsBlobReferencesAcrossMailboxes(t *testing.T) {
 	s, client := newTestStore(t)
+	host(t, s, "company-a.com")
 	ctx := context.Background()
 	alice, _ := s.CreateUser(ctx, NewUser{Email: "alice@company-a.com"})
 	bob, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com"})
@@ -291,6 +297,7 @@ func TestDeliver_CountsBlobReferencesAcrossMailboxes(t *testing.T) {
 
 func TestDeliver_RecreatesAMissingSystemFolder(t *testing.T) {
 	s, client := newTestStore(t)
+	host(t, s, "company-a.com")
 	ctx := context.Background()
 	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com"})
 	if _, err := client.DeleteItem(ctx, &dynamodb.DeleteItemInput{
@@ -330,6 +337,7 @@ func TestDeliver_UnknownUserCreatesNothing(t *testing.T) {
 
 func TestDeliver_DuplicateNearQuotaIsADuplicateNotQuotaError(t *testing.T) {
 	s, _ := newTestStore(t)
+	host(t, s, "company-a.com")
 	ctx := context.Background()
 	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com", QuotaBytes: 1500})
 	if _, err := s.Deliver(ctx, delivery(user.ID, "ses-1", "m1@example.com")); err != nil {
@@ -345,6 +353,7 @@ func TestDeliver_DuplicateNearQuotaIsADuplicateNotQuotaError(t *testing.T) {
 
 func TestDeliver_ConcurrentDeliveriesGetGapFreeOrderedIDs(t *testing.T) {
 	s, client := newTestStore(t)
+	host(t, s, "company-a.com")
 	ctx := context.Background()
 	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com"})
 	const n = 8
@@ -381,6 +390,7 @@ func TestDeliver_ConcurrentDeliveriesGetGapFreeOrderedIDs(t *testing.T) {
 
 func TestDeliver_RejectsInvalidKeys(t *testing.T) {
 	s, _ := newTestStore(t)
+	host(t, s, "company-a.com")
 	ctx := context.Background()
 	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com"})
 	tests := map[string]func(*Delivery){
@@ -405,6 +415,7 @@ func TestDeliver_RejectsInvalidKeys(t *testing.T) {
 
 func TestDeliver_CapsLargeAddressLists(t *testing.T) {
 	s, client := newTestStore(t)
+	host(t, s, "company-a.com")
 	ctx := context.Background()
 	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com"})
 	d := delivery(user.ID, "ses-1", "m@example.com")

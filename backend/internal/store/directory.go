@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
@@ -34,6 +35,8 @@ const (
 	MaxAliasTargets = 50
 	maxBatchKeys    = 100
 	maxBatchPasses  = 5
+	// batchRetryDelay doubles on each pass over unprocessed keys (throttling).
+	batchRetryDelay = 50 * time.Millisecond
 )
 
 var (
@@ -138,6 +141,9 @@ func (s *Store) CreateDomain(ctx context.Context, d routing.Domain) error {
 
 // SetDomainDNS records the DKIM tokens and MAIL FROM label SES gave a domain.
 func (s *Store) SetDomainDNS(ctx context.Context, name string, dns DomainDNS) error {
+	if !dnsrecords.IsHostname(name) {
+		return fmt.Errorf("%w: %q", ErrInvalidDomain, name)
+	}
 	tokens, err := attributevalue.Marshal(dns.DKIMTokens)
 	if err != nil {
 		return fmt.Errorf("store: encode DKIM tokens: %w", err)
@@ -230,7 +236,9 @@ func (s *Store) ListUsers(ctx context.Context, domain, cursor string, limit int)
 		return UserPage{}, fmt.Errorf("%w: domain %q, limit %d", ErrInvalidPage, domain, limit)
 	}
 	in := s.prefixQuery("DOM#"+domain, userEntryPrefix)
-	in.Limit = aws.Int32(int32(limit))
+	// One extra item tells whether another page exists, so a full last page
+	// is not followed by an empty one.
+	in.Limit = aws.Int32(int32(limit + 1))
 	if cursor != "" {
 		in.ExclusiveStartKey = itemKey("DOM#"+domain, userEntryPrefix+cursor)
 	}
@@ -238,8 +246,12 @@ func (s *Store) ListUsers(ctx context.Context, domain, cursor string, limit int)
 	if err != nil {
 		return UserPage{}, fmt.Errorf("store: list users of %s: %w", domain, err)
 	}
+	items, more := out.Items, out.LastEvaluatedKey != nil
+	if len(items) > limit {
+		items, more = items[:limit], true
+	}
 	var entries []userEntry
-	if err := attributevalue.UnmarshalListOfMaps(out.Items, &entries); err != nil {
+	if err := attributevalue.UnmarshalListOfMaps(items, &entries); err != nil {
 		return UserPage{}, fmt.Errorf("store: decode users of %s: %w", domain, err)
 	}
 	users, err := s.summarize(ctx, entries)
@@ -247,8 +259,8 @@ func (s *Store) ListUsers(ctx context.Context, domain, cursor string, limit int)
 		return UserPage{}, err
 	}
 	page := UserPage{Users: users}
-	if out.LastEvaluatedKey != nil {
-		page.NextCursor = strings.TrimPrefix(attrString(out.LastEvaluatedKey, "SK"), userEntryPrefix)
+	if more && len(items) > 0 {
+		page.NextCursor = strings.TrimPrefix(attrString(items[len(items)-1], "SK"), userEntryPrefix)
 	}
 	return page, nil
 }
@@ -279,7 +291,8 @@ func (s *Store) summarize(ctx context.Context, entries []userEntry) ([]UserSumma
 			}
 			u.QuotaBytes, u.UsedBytes = state.QuotaBytes, state.UsedBytes
 		}
-		if p, ok := found[keyID("SUB#"+e.CognitoSub, "#")]; ok && e.CognitoSub != "" {
+		// A sign-in counts only if it still points back at this mailbox.
+		if p, ok := found[keyID("SUB#"+e.CognitoSub, "#")]; ok && e.CognitoSub != "" && attrString(p, "userId") == e.UserID {
 			u.Role, u.Status, u.SignIn = auth.Role(attrString(p, "role")), auth.Status(attrString(p, "status")), true
 		}
 		users = append(users, u)
@@ -287,16 +300,23 @@ func (s *Store) summarize(ctx context.Context, entries []userEntry) ([]UserSumma
 	return users, nil
 }
 
-// PutAlias creates an alias or replaces its targets. It never takes over a
-// mailbox's address (ErrAddressTaken).
+// PutAlias creates an alias or replaces its targets. The domain must be
+// hosted (ErrNoSuchDomain), and an alias never takes over a mailbox's
+// address (ErrAddressTaken). Duplicate targets are dropped. Whether a target
+// may be on another domain is the caller's decision (it depends on the role).
+// Errors name no address (ADR-013).
 func (s *Store) PutAlias(ctx context.Context, email string, targets []string) error {
 	local, domain, err := splitAddress(email)
-	if err != nil || len(targets) == 0 || len(targets) > MaxAliasTargets {
-		return fmt.Errorf("%w: %q needs 1 to %d targets", ErrInvalidAlias, email, MaxAliasTargets)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidAlias, err)
 	}
-	for _, target := range targets {
+	targets = uniqueStrings(targets)
+	if len(targets) == 0 || len(targets) > MaxAliasTargets {
+		return fmt.Errorf("%w: needs 1 to %d targets, got %d", ErrInvalidAlias, MaxAliasTargets, len(targets))
+	}
+	for i, target := range targets {
 		if _, _, err := splitAddress(target); err != nil {
-			return fmt.Errorf("%w: target %q", ErrInvalidAlias, target)
+			return fmt.Errorf("%w: target %d is not a valid address", ErrInvalidAlias, i+1)
 		}
 	}
 	list, err := attributevalue.Marshal(targets)
@@ -312,10 +332,14 @@ func (s *Store) PutAlias(ctx context.Context, email string, targets []string) er
 			ExpressionAttributeNames:  map[string]string{"#type": "type"},
 			ExpressionAttributeValues: map[string]types.AttributeValue{":alias": str(string(routing.AddressAlias))},
 		}},
+		{ConditionCheck: s.domainHosted(domain)},
 		{Put: &types.Put{TableName: aws.String(s.table), Item: entry}},
 	}})
 	if cancellationCode(err, 0) == conditionFailed {
-		return fmt.Errorf("%w: %s is a mailbox", ErrAddressTaken, email)
+		return fmt.Errorf("%w: the address is a mailbox", ErrAddressTaken)
+	}
+	if cancellationCode(err, 1) == conditionFailed {
+		return fmt.Errorf("%w: %s", ErrNoSuchDomain, domain)
 	}
 	if err != nil {
 		return fmt.Errorf("store: put alias on %s: %w", domain, err)
@@ -343,14 +367,38 @@ func (s *Store) ListAliases(ctx context.Context, domain string) ([]Alias, error)
 	return aliases, nil
 }
 
-// splitAddress checks that email is lowercase, trimmed and safe in a key.
+// domainHosted is a transaction check that the domain exists, so no address
+// is created on a domain nobody hosts (and later inherits).
+func (s *Store) domainHosted(domain string) *types.ConditionCheck {
+	return &types.ConditionCheck{
+		TableName: aws.String(s.table), Key: itemKey("DOM#"+domain, domainMetaSK),
+		ConditionExpression: aws.String("attribute_exists(PK)"),
+	}
+}
+
+// splitAddress checks that email is lowercase, on a hostname, and safe in a
+// key and in a mail header: no '#', no space and no control character. The
+// error names no address (ADR-013).
 func splitAddress(email string) (local, domain string, err error) {
 	local, domain, ok := strings.Cut(email, "@")
-	if !ok || local == "" || domain == "" || strings.ContainsAny(email, "# ") ||
-		strings.Contains(domain, "@") || email != strings.ToLower(email) {
-		return "", "", fmt.Errorf("%w: %q", ErrInvalidEmail, email)
+	unsafe := strings.ContainsFunc(local, func(r rune) bool { return r <= ' ' || r == 0x7f || r == '#' || r == '@' })
+	if !ok || local == "" || unsafe || !dnsrecords.IsHostname(domain) || email != strings.ToLower(email) {
+		return "", "", ErrInvalidEmail
 	}
 	return local, domain, nil
+}
+
+// uniqueStrings returns list without repeats, in first-seen order.
+func uniqueStrings(list []string) []string {
+	seen := make(map[string]bool, len(list))
+	out := make([]string, 0, len(list))
+	for _, v := range list {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func (s *Store) prefixQuery(pk, skPrefix string) *dynamodb.QueryInput {
@@ -385,9 +433,11 @@ func (s *Store) queryAll(ctx context.Context, pk, skPrefix string) ([]map[string
 }
 
 // batchGet reads items by key, at most maxBatchKeys a call, and returns them
-// by keyID. Keys DynamoDB still leaves unprocessed after maxBatchPasses are
-// an error, never a silent gap.
+// by keyID. Repeated keys are read once (DynamoDB rejects a request that
+// repeats one). Unprocessed keys are retried with backoff; any still left
+// after maxBatchPasses are an error, never a silent gap.
 func (s *Store) batchGet(ctx context.Context, keys []map[string]types.AttributeValue) (map[string]map[string]types.AttributeValue, error) {
+	keys = uniqueKeys(keys)
 	found := map[string]map[string]types.AttributeValue{}
 	for start := 0; start < len(keys); start += maxBatchKeys {
 		chunk := keys[start:min(start+maxBatchKeys, len(keys))]
@@ -395,6 +445,9 @@ func (s *Store) batchGet(ctx context.Context, keys []map[string]types.AttributeV
 		for pass := 0; len(request) > 0; pass++ {
 			if pass == maxBatchPasses {
 				return nil, fmt.Errorf("store: batch get: %d keys still unprocessed", len(request[s.table].Keys))
+			}
+			if err := s.waitBeforePass(ctx, pass); err != nil {
+				return nil, err
 			}
 			out, err := s.db.BatchGetItem(ctx, &dynamodb.BatchGetItemInput{RequestItems: request})
 			if err != nil {
@@ -407,6 +460,34 @@ func (s *Store) batchGet(ctx context.Context, keys []map[string]types.AttributeV
 		}
 	}
 	return found, nil
+}
+
+// waitBeforePass sleeps before every retry pass, doubling each time.
+func (s *Store) waitBeforePass(ctx context.Context, pass int) error {
+	if pass == 0 {
+		return nil
+	}
+	timer := time.NewTimer(s.retryDelay << (pass - 1))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("store: batch get: %w", ctx.Err())
+	case <-timer.C:
+		return nil
+	}
+}
+
+func uniqueKeys(keys []map[string]types.AttributeValue) []map[string]types.AttributeValue {
+	seen := make(map[string]bool, len(keys))
+	out := make([]map[string]types.AttributeValue, 0, len(keys))
+	for _, k := range keys {
+		id := keyID(attrString(k, "PK"), attrString(k, "SK"))
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 func keyID(pk, sk string) string { return pk + "\x00" + sk }

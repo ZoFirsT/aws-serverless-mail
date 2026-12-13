@@ -62,15 +62,16 @@ type DB interface {
 
 // Store reads and writes the mail table.
 type Store struct {
-	db    DB
-	table string
-	now   func() time.Time
-	newID func() string
+	db         DB
+	table      string
+	now        func() time.Time
+	newID      func() string
+	retryDelay time.Duration
 }
 
 // New returns a Store for the given table.
 func New(db DB, table string) *Store {
-	return &Store{db: db, table: table, now: time.Now, newID: func() string { return ulid.Make().String() }}
+	return &Store{db: db, table: table, now: time.Now, newID: func() string { return ulid.Make().String() }, retryDelay: batchRetryDelay}
 }
 
 type addressItem struct {
@@ -109,7 +110,7 @@ func (s *Store) CreateUser(ctx context.Context, in NewUser) (User, error) {
 	email := strings.ToLower(strings.TrimSpace(in.Email))
 	local, domain, err := splitAddress(email)
 	if err != nil {
-		return User{}, err
+		return User{}, fmt.Errorf("store: create user: %w", err)
 	}
 	if in.QuotaBytes < 0 {
 		return User{}, fmt.Errorf("store: quota must not be negative: %d", in.QuotaBytes)
@@ -129,6 +130,7 @@ func (s *Store) CreateUser(ctx context.Context, in NewUser) (User, error) {
 				"modseq": num(0), "usedBytes": num(0), "quotaBytes": num(in.QuotaBytes),
 			},
 		}},
+		{ConditionCheck: s.domainHosted(domain)},
 		{Put: &types.Put{
 			TableName: aws.String(s.table),
 			Item:      map[string]types.AttributeValue{"PK": str("DOM#" + domain), "SK": str(userEntryPrefix + local), "userId": str(user.ID), "email": str(email)},
@@ -141,10 +143,13 @@ func (s *Store) CreateUser(ctx context.Context, in NewUser) (User, error) {
 	}
 	_, err = s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
 	if cancellationCode(err, 0) == conditionFailed {
-		return User{}, fmt.Errorf("%w: %s", ErrAddressTaken, email)
+		return User{}, ErrAddressTaken
+	}
+	if cancellationCode(err, 2) == conditionFailed {
+		return User{}, fmt.Errorf("%w: %s", ErrNoSuchDomain, domain)
 	}
 	if err != nil {
-		return User{}, fmt.Errorf("store: create user %s: %w", email, err)
+		return User{}, fmt.Errorf("store: create user %s: %w", user.ID, err)
 	}
 	return user, nil
 }

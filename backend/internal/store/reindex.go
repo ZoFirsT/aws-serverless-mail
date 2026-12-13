@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
@@ -20,7 +21,8 @@ type Scanner interface {
 }
 
 // ReindexResult counts the directory entries Reindex created, and the
-// addresses it could not index (a malformed address or an unknown type).
+// addresses it could not index (a malformed address, an unknown type or a
+// mailbox without a user ID).
 type ReindexResult struct {
 	Domains int
 	Users   int
@@ -51,7 +53,8 @@ func (s *Store) Reindex(ctx context.Context, scanner Scanner) (ReindexResult, er
 	subs := map[string]string{} // userId -> cognitoSub, from #STATE
 	for _, it := range items {
 		if it.SK == "#STATE" && it.CognitoSub != "" {
-			subs[it.PK[len("USR#"):]] = it.CognitoSub
+			userID, _ := strings.CutPrefix(it.PK, "USR#")
+			subs[userID] = it.CognitoSub
 		}
 	}
 	var result ReindexResult
@@ -75,12 +78,13 @@ func (s *Store) Reindex(ctx context.Context, scanner Scanner) (ReindexResult, er
 // or nil when the item needs none.
 func (s *Store) directoryEntry(it scannedItem, subs map[string]string, result *ReindexResult) (map[string]types.AttributeValue, *int) {
 	if it.SK == domainMetaSK {
-		return itemKey(domainRegistryPK, it.PK[len("DOM#"):]), &result.Domains
+		name, _ := strings.CutPrefix(it.PK, "DOM#")
+		return itemKey(domainRegistryPK, name), &result.Domains
 	}
 	if it.SK != "#" {
 		return nil, nil
 	}
-	email := it.PK[len("ADDR#"):]
+	email, _ := strings.CutPrefix(it.PK, "ADDR#")
 	local, domain, err := splitAddress(email)
 	if err != nil {
 		result.Skipped++
@@ -88,6 +92,10 @@ func (s *Store) directoryEntry(it scannedItem, subs map[string]string, result *R
 	}
 	switch routing.AddressType(it.Type) {
 	case routing.AddressUser:
+		if it.UserID == "" {
+			result.Skipped++
+			return nil, nil
+		}
 		entry := map[string]types.AttributeValue{"PK": str("DOM#" + domain), "SK": str(userEntryPrefix + local), "userId": str(it.UserID), "email": str(email)}
 		if sub := subs[it.UserID]; sub != "" {
 			entry["cognitoSub"] = str(sub)
@@ -108,6 +116,7 @@ func (s *Store) directoryEntry(it scannedItem, subs map[string]string, result *R
 func (s *Store) scanDirectory(ctx context.Context, scanner Scanner) ([]scannedItem, error) {
 	in := &dynamodb.ScanInput{
 		TableName:                aws.String(s.table),
+		ConsistentRead:           aws.Bool(true),
 		FilterExpression:         aws.String("begins_with(PK, :addr) OR (begins_with(PK, :dom) AND SK = :meta) OR (begins_with(PK, :usr) AND SK = :state)"),
 		ProjectionExpression:     aws.String("PK, SK, #type, userId, targets, cognitoSub"),
 		ExpressionAttributeNames: map[string]string{"#type": "type"},
