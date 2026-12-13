@@ -160,7 +160,7 @@ jobs:
           {
             echo '### cdk diff'
             echo '```'
-            sed -e "s/${account}/<account>/g" -e "s/${web_pattern:-<web-host>}/<web-host>/gI" -e "s/${domain_pattern:-<mail-domain>}/<mail-domain>/gI" cdk-diff.txt
+            sed -e "s#${WEB_CERTIFICATE_ARN:-<web-certificate>}#<web-certificate>#g" -e "s/${account}/<account>/g" -e "s/${web_pattern:-<web-host>}/<web-host>/gI" -e "s/${domain_pattern:-<mail-domain>}/<mail-domain>/gI" cdk-diff.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"

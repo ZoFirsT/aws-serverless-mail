@@ -157,6 +157,8 @@ describe('parseConfig', () => {
     ['a bare domain', { webDomain: 'example', webCertificateArn: CERT }, /webDomain/],
     ['a URL', { webDomain: 'https://portal.example.net', webCertificateArn: CERT }, /webDomain/],
     ['a wildcard', { webDomain: '*.example.net', webCertificateArn: CERT }, /webDomain/],
+    ['a port', { webDomain: 'portal.example.net:443', webCertificateArn: CERT }, /webDomain/],
+    ['a path', { webDomain: 'portal.example.net/app', webCertificateArn: CERT }, /webDomain/],
     ['a certificate outside us-east-1', { webDomain: 'portal.example.net', webCertificateArn: CERT.replace('us-east-1', 'ap-southeast-1') }, /us-east-1/],
     ['not a certificate', { webDomain: 'portal.example.net', webCertificateArn: 'arn:aws:s3:::bucket' }, /us-east-1/],
   ])('rejects %s', (_name, web, error) => {

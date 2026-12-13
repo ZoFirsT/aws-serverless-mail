@@ -158,6 +158,8 @@ gh secret set WEB_CERTIFICATE_ARN --body "$ARN"
 
 - **ห้ามลบ CNAME สำหรับ validate** ACM ใช้ record นี้ต่ออายุ cert เองทุกรอบ (เริ่มต่อได้เมื่อ cert ผูกกับ distribution แล้ว)
 - เมื่อ deploy `MailWeb` แล้ว ให้ชี้ชื่อ host ไปที่ output `DistributionDomainName` ด้วย CNAME แบบ DNS-only
+- ถ้าลบ `MailWeb` หรือการสร้างครั้งแรกล้มแล้ว bucket `aws-serverless-mail-web-*` ลบไม่ได้เพราะยังมีไฟล์อยู่ ให้ล้าง bucket ก่อน (`aws s3 rm s3://<bucket> --recursive`) แล้วลองใหม่
+- Lambda ที่ copy ไฟล์ชื่อ `aws-serverless-mail-web-deploy` (ตั้งไว้ตายตัว) ถ้า CDK รุ่นใหม่ต้องสร้าง function นี้ใหม่ (เช่น เปลี่ยน runtime) แล้ว deploy ล้มเพราะชื่อซ้ำ ให้เปลี่ยน `WEB_DEPLOY_FUNCTION_NAME` ใน `infra/lib/names.ts` ก่อน
 
 ## Redrive DLQ ของเมลขาเข้า
 

@@ -270,17 +270,19 @@ stateDiagram-v2
   - เว็บเรียก API ผ่าน CloudFront `/api/*` (stack `MailWeb`) จึงไม่ต้องตั้ง CORS ส่วน URL ของ execute-api (output `ApiUrl`) ยังเรียกตรงได้ และมี authorizer ตัวเดียวกันคุ้มกันอยู่
 - **Stack `MailWeb`**: CloudFront distribution เดียว ทำให้เบราว์เซอร์เห็นแค่ origin เดียว
   - ค่าเริ่มต้น (`*`) ดึงไฟล์จาก bucket `aws-serverless-mail-web-<account>-<region>` ผ่าน OAC bucket เป็น private, TLS-only และ RETAIN
-    - CloudFront Function `aws-serverless-mail-web-spa` เปลี่ยน path ที่ไม่มีนามสกุลไฟล์ให้เป็น `/index.html` ไม่ใช้ custom error page เพราะจะไปทับ 403/404 ของ API
-  - `/api/*` ส่งต่อไป HTTP API แบบไม่ cache ส่ง header ทุกตัวยกเว้น `Host` (API Gateway ตอบ 403 ถ้าได้ Host ของคนอื่น) และส่ง `Authorization` ต่อไปได้เพราะปิด cache แล้ว
-  - Security headers (`aws-serverless-mail-web-security`) ใช้กับทั้งสอง behavior
+    - CloudFront Function `aws-serverless-mail-web-spa` เปลี่ยนทุก path ให้เป็น `/index.html` ยกเว้นไฟล์จริง คือทุกอย่างใต้ `/assets/` (asset ที่ไม่มีอยู่จะได้ error ไม่ใช่หน้าเว็บ) และไฟล์ที่รู้จักบน root เช่น `/favicon.svg` route ที่มีจุดอย่าง `/domains/example.net` จึงใช้ได้ ไม่ใช้ custom error page เพราะจะไปทับ 403/404 ของ API
+    - bucket ลบไปพร้อม stack เพราะ build ใหม่จาก git ได้ (ถ้า RETAIN ชื่อที่ fix ไว้จะทำให้สร้างใหม่ไม่ได้)
+  - `/api/*` ส่งต่อไป HTTP API แบบไม่ cache ส่ง header ทุกตัวยกเว้น `Host` (API Gateway ตอบ 403 ถ้าได้ Host ของคนอื่น) และส่ง `Authorization` ต่อไปได้เพราะปิด cache แล้ว ตอนนี้รับแค่ GET/HEAD/OPTIONS แล้ว #21 จะเปิด method สำหรับเขียน
+    - policy `aws-serverless-mail-api-security` ใส่ `Cache-Control: no-store` ให้ error ที่ API Gateway สร้างเอง (401 จาก authorizer, 429) โดยไม่ทับ header ของ handler
+  - Security headers ชุดเดียวกันใช้กับทั้งสอง behavior (`aws-serverless-mail-web-security` และ `-api-security`)
     - HSTS 2 ปี, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer` (กดลิงก์ในเมลแล้วเว็บปลายทางไม่รู้ว่ามาจากไหน), `Permissions-Policy`, COOP
-    - CSP: `script-src 'self'` เท่านั้น ส่วน `style-src` ต้องมี `'unsafe-inline'` เพราะ Fluent UI ใส่ style ตอน runtime และเว็บ static สร้าง nonce ไม่ได้ `connect-src` อนุญาตแค่ตัวเองกับ Cognito `img-src` อนุญาต `https:` เพื่อให้กด "แสดงรูป" ได้ โดย iframe ของเมลจะจำกัดซ้ำด้วย policy ของตัวเอง (#17) และมี `frame-ancestors 'none'`
+    - CSP: `script-src 'self'` เท่านั้น ส่วน `style-src` ต้องมี `'unsafe-inline'` เพราะ Fluent UI ใส่ style ตอน runtime และเว็บ static สร้าง nonce ไม่ได้ `connect-src` อนุญาตแค่ตัวเองกับ Cognito `img-src` อนุญาต `https:` เพื่อให้กด "แสดงรูป" ได้ ส่วน iframe ของเมล (srcdoc) จะรับ CSP นี้ไปด้วยและแคบลงได้อย่างเดียว **#17 จึงต้องใส่ meta CSP `img-src data: cid:` ใน srcdoc เอง** ไม่งั้น tracking pixel จะโหลดทันที และมี `frame-src 'self'`, `frame-ancestors 'none'`
   - ไฟล์เว็บ: `cdk synth` อัปโหลด `web/dist` ด้วย BucketDeployment สองชุด
     - `assets/*` (ชื่อไฟล์มี hash) ได้ `immutable` 1 ปี
     - ไฟล์อื่นได้ `no-cache` และอัปโหลดทีหลัง แล้ว invalidate `/*`
     - ไม่ prune ไฟล์เก่า เพื่อให้แท็บที่ยังเปิด build เก่าอยู่โหลด asset ได้
     - Lambda ที่ทำการ copy ตั้งชื่อเป็น `aws-serverless-mail-web-deploy`
-  - โดเมน: context `webDomain` + `webCertificateArn` (GitHub secrets) ใช้ wildcard cert ใน us-east-1 ที่ขอนอก CDK (ดู [deployment](deployment.md)) และกำหนด TLS 1.2 ขึ้นไป ถ้าไม่ตั้งจะใช้ชื่อ `*.cloudfront.net`
+  - โดเมน: context `webDomain` + `webCertificateArn` (GitHub secrets) ใช้ wildcard cert ใน us-east-1 ที่ขอนอก CDK (ดู [deployment](deployment.md)) และกำหนด policy `TLSv1.2_2025` ขึ้นไป ถ้าไม่ตั้งจะใช้ชื่อ `*.cloudfront.net`
 
 ---
 
