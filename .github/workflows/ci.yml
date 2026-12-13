@@ -25,8 +25,8 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
@@ -34,7 +34,7 @@ jobs:
       - run: go test -race -coverprofile=coverage.out ./...
       - name: Coverage summary
         run: go tool cover -func=coverage.out | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.16.0
           working-directory: backend
@@ -46,8 +46,8 @@ jobs:
       run:
         working-directory: infra
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -65,8 +65,8 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -79,7 +79,12 @@ jobs:
   diff:
     name: cdk diff
     # Runs once the OIDC stack is deployed and AWS_DIFF_ROLE_ARN is set (docs/deployment.md).
-    if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' && vars.AWS_DIFF_ROLE_ARN != ''
+    # Same-repo PRs only: fork and Dependabot PRs get no OIDC token.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]' &&
+      vars.AWS_DIFF_ROLE_ARN != ''
     needs: [infra]
     runs-on: ubuntu-latest
     permissions:
@@ -89,27 +94,34 @@ jobs:
       run:
         working-directory: infra
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: infra/package-lock.json
       - run: npm ci
-      - uses: aws-actions/configure-aws-credentials@v6
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.AWS_DIFF_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
       - name: cdk diff
         env:
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+        # Without --fail, cdk diff exits 0 when stacks differ, so any non-zero
+        # status is a real error (broken OIDC trust, missing secret, synth error).
         run: |
+          set +e
+          npx cdk diff --no-change-set --no-notices -c alertEmail="$ALERT_EMAIL" > cdk-diff.txt 2>&1
+          status=$?
+          set -e
           {
             echo '### cdk diff'
             echo '```'
-            npx cdk diff --no-change-set --no-notices -c alertEmail="$ALERT_EMAIL" 2>&1 || true
+            cat cdk-diff.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
   deploy:
     name: Deploy
@@ -127,14 +139,14 @@ jobs:
       run:
         working-directory: infra
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: infra/package-lock.json
       - run: npm ci
-      - uses: aws-actions/configure-aws-credentials@v6
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}

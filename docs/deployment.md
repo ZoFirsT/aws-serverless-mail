@@ -47,7 +47,21 @@ gh secret set ALERT_EMAIL --body "you@example.com"
 | เปิด/อัปเดต pull request | test + lint + synth ทุกส่วน และ `cdk diff` (read-only role) ลง job summary |
 | merge เข้า `main` | test ทั้งหมดผ่านแล้วจึง `cdk deploy --all` ด้วย deploy role |
 
-Deploy role assume ได้เฉพาะ workflow บน `main` และทำได้แค่ assume CDK bootstrap roles. Diff role assume ได้เฉพาะ pull request และอ่านได้อย่างเดียว
+Deploy role assume ได้เฉพาะ workflow บน `main` และทำได้แค่ assume CDK bootstrap roles. Diff role assume ได้เฉพาะ pull request จาก branch ใน repo นี้ (ไม่รวม fork และ Dependabot) และอ่าน CloudFormation template ได้อย่างเดียว
+
+> ชื่อ repo ใน trust condition เทียบแบบ case-sensitive ถ้าส่ง `-c githubRepository=...` ต้องสะกดตรงกับ GitHub ทุกตัวอักษร
+
+## 4. ป้องกัน branch `main` (ทำเมื่อ repo เป็น public หรือมี GitHub Pro)
+
+ใครก็ตามที่ push เข้า `main` ได้ จะ deploy ได้ด้วย จึงควรบังคับให้ทุกการเปลี่ยนแปลงผ่าน PR และ CI ก่อน
+GitHub Free ใช้ rulesets กับ private repo ไม่ได้ ไฟล์ ruleset จึงเตรียมไว้ใน repo แล้ว:
+
+```bash
+gh api -X POST repos/ZoFirsT/aws-serverless-mail/rulesets --input .github/rulesets/protect-main.json
+```
+
+Ruleset นี้กันการลบ/force push, บังคับ PR และบังคับให้ job `Backend (Go)`, `Infra (CDK)`, `Web (React)` ผ่าน
+เมื่อเปิด public แล้วให้ตั้ง Settings → Actions → "Require approval for all external contributors" ด้วย
 
 ## ทำงานบนเครื่อง
 
