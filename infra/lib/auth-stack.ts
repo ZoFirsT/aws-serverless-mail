@@ -12,8 +12,10 @@ import { PROJECT_NAME, REGION } from './config';
 import { goFunction } from './go-code';
 import { SIGNIN_GUARD_FUNCTION_NAME, USER_POOL_CLIENT_NAME, USER_POOL_NAME } from './names';
 
-/** Cognito waits at most 5 seconds for a trigger. */
-const GUARD_TIMEOUT = Duration.seconds(5);
+/** Under Cognito's 5-second limit, so a slow call ends as a Lambda error we can count. */
+const GUARD_TIMEOUT = Duration.seconds(4);
+/** Denials are the audit trail of blocked sign-ins. */
+const GUARD_LOG_RETENTION = logs.RetentionDays.THREE_MONTHS;
 const GUARD_MEMORY_MB = 256;
 const MIN_PASSWORD_LENGTH = 12;
 const TEMP_PASSWORD_VALIDITY = Duration.days(3);
@@ -24,8 +26,8 @@ const ACCESS_TOKEN_VALIDITY = Duration.hours(1);
 const REFRESH_TOKEN_VALIDITY = Duration.days(7);
 const ALARM_PERIOD = Duration.minutes(5);
 const SENDER_NAME = 'Webmail';
-/** The log message of auth.SignInGuard when it cannot read the table. */
-const CHECK_FAILED_MESSAGE = 'sign-in check failed';
+/** The log message of auth.SignInGuard for every token it refuses. */
+const DENIED_MESSAGE = 'sign-in denied';
 
 export interface AuthStackProps extends StackProps {
   readonly table: dynamodb.ITable;
@@ -127,6 +129,7 @@ export class AuthStack extends Stack {
       memorySize: GUARD_MEMORY_MB,
       timeout: GUARD_TIMEOUT,
       environment: { TABLE_NAME: table.tableName },
+      logRetention: GUARD_LOG_RETENTION,
     });
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem'], resources: [table.tableArn] }));
     this.createGuardAlarms(fn, alarmTopic);
@@ -134,16 +137,27 @@ export class AuthStack extends Stack {
   }
 
   /**
-   * A denied sign-in is a function error by design, so an Errors alarm would
-   * fire for every suspended user. These fire only when the guard itself fails.
+   * A denied sign-in is a function error by design, so Errors alone would fire
+   * for every suspended user. Errors minus logged denials counts the real
+   * failures: table reads, timeouts, crashes and init errors. Throttles are
+   * not errors, so they get their own alarm. Each one locks everyone out.
    */
   private createGuardAlarms(fn: lambda.Function, alarmTopic: sns.ITopic): void {
-    const failures = new logs.MetricFilter(this, 'GuardCheckFailures', {
+    const denials = new logs.MetricFilter(this, 'GuardDenials', {
       logGroup: fn.logGroup,
       metricNamespace: PROJECT_NAME,
-      metricName: 'SignInCheckFailures',
-      filterPattern: logs.FilterPattern.stringValue('$.msg', '=', CHECK_FAILED_MESSAGE),
+      metricName: 'SignInDenials',
+      filterPattern: logs.FilterPattern.stringValue('$.msg', '=', DENIED_MESSAGE),
       metricValue: '1',
+    });
+    const failures = new cloudwatch.MathExpression({
+      expression: 'FILL(errors, 0) - FILL(denials, 0)',
+      label: 'Sign-in guard failures',
+      period: ALARM_PERIOD,
+      usingMetrics: {
+        errors: fn.metricErrors({ statistic: 'Sum' }),
+        denials: denials.metric({ statistic: 'Sum' }),
+      },
     });
     const alarmOptions = {
       threshold: 1,
@@ -152,10 +166,10 @@ export class AuthStack extends Stack {
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     };
     const alarms = [
-      failures.metric({ period: ALARM_PERIOD, statistic: 'Sum' }).createAlarm(this, 'GuardCheckFailedAlarm', {
+      failures.createAlarm(this, 'GuardFailedAlarm', {
         ...alarmOptions,
-        alarmName: `${SIGNIN_GUARD_FUNCTION_NAME}-check-failed`,
-        alarmDescription: 'The sign-in guard could not read the table, so sign-ins fail. Check its logs.',
+        alarmName: `${SIGNIN_GUARD_FUNCTION_NAME}-failed`,
+        alarmDescription: 'The sign-in guard failed (table read, timeout or crash), so sign-ins fail. Check its logs.',
       }),
       fn.metricThrottles({ period: ALARM_PERIOD, statistic: 'Sum' }).createAlarm(this, 'GuardThrottledAlarm', {
         ...alarmOptions,

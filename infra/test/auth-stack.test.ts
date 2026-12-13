@@ -146,14 +146,14 @@ describe('AuthStack sign-in guard', () => {
     expect(pool?.Properties.LambdaConfig.PreTokenGenerationConfig).toBeUndefined();
   });
 
-  it('is a small arm64 Go function inside the Cognito time limit', () => {
+  it('is a small arm64 Go function that times out before Cognito does', () => {
     const template = synth();
 
     template.hasResourceProperties('AWS::Lambda::Function', {
       FunctionName: 'aws-serverless-mail-signin-guard',
       Runtime: 'provided.al2023',
       Architectures: ['arm64'],
-      Timeout: 5,
+      Timeout: 4,
       Environment: { Variables: { TABLE_NAME: Match.anyValue() } },
     });
   });
@@ -164,27 +164,52 @@ describe('AuthStack sign-in guard', () => {
     template.hasResourceProperties('AWS::Lambda::Permission', {
       Action: 'lambda:InvokeFunction',
       Principal: 'cognito-idp.amazonaws.com',
-      SourceArn: Match.anyValue(),
+      SourceArn: { 'Fn::GetAtt': [Match.stringLikeRegexp('^UserPool'), 'Arn'] },
     });
   });
 
-  it('may only read single items from the table', () => {
+  it('may only read single items from the table itself, not its indexes', () => {
     const template = synth();
 
-    const statements = Object.values(template.findResources('AWS::IAM::Policy')).flatMap(
-      (p) => p.Properties.PolicyDocument.Statement as Statement[],
-    );
-    const actions = statements.flatMap((s) => (Array.isArray(s.Action) ? s.Action : [s.Action]));
-    expect(actions).toEqual(['dynamodb:GetItem']);
+    const statements = Object.values(template.findResources('AWS::IAM::Policy'))
+      .filter((p) => JSON.stringify(p.Properties.Roles).includes('SignInGuard'))
+      .flatMap((p) => p.Properties.PolicyDocument.Statement as Statement[]);
+    expect(statements).toHaveLength(1);
+    expect(statements[0]?.Action).toBe('dynamodb:GetItem');
+    expect(JSON.stringify(statements[0]?.Resource)).not.toContain('index');
   });
 
-  it('alarms when the check fails or the function is throttled, since that locks everyone out', () => {
+  it('keeps its logs, the record of denied sign-ins, for three months', () => {
+    const template = synth();
+
+    template.hasResourceProperties('AWS::Logs::LogGroup', {
+      LogGroupName: '/aws/lambda/aws-serverless-mail-signin-guard',
+      RetentionInDays: 90,
+    });
+  });
+
+  it('alarms on errors that are not denials, and on throttles, since either locks everyone out', () => {
     const template = synth();
 
     template.hasResourceProperties('AWS::Logs::MetricFilter', {
-      FilterPattern: Match.stringLikeRegexp('sign-in check failed'),
+      FilterPattern: '{ $.msg = "sign-in denied" }',
+      MetricTransformations: [Match.objectLike({ MetricName: 'SignInDenials', MetricNamespace: 'aws-serverless-mail' })],
     });
     template.resourceCountIs('AWS::CloudWatch::Alarm', 2);
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'aws-serverless-mail-signin-guard-failed',
+      Metrics: Match.arrayWith([
+        Match.objectLike({ Expression: 'FILL(errors, 0) - FILL(denials, 0)' }),
+        Match.objectLike({ Id: 'errors', MetricStat: Match.objectLike({ Metric: Match.objectLike({ MetricName: 'Errors' }) }) }),
+        Match.objectLike({
+          Id: 'denials',
+          MetricStat: Match.objectLike({
+            Metric: Match.objectLike({ MetricName: 'SignInDenials', Namespace: 'aws-serverless-mail' }),
+          }),
+        }),
+      ]),
+      AlarmActions: Match.anyValue(),
+    });
     template.hasResourceProperties('AWS::CloudWatch::Alarm', {
       MetricName: 'Throttles',
       AlarmActions: Match.anyValue(),
