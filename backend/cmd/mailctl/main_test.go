@@ -189,6 +189,20 @@ func TestRun_DomainDNSSyncStoresWhatSESHas(t *testing.T) {
 	}
 }
 
+func TestRun_DomainDNSSyncStoresNothingTheTableCannotShow(t *testing.T) {
+	s := withDomains("example.com")
+	var out bytes.Buffer
+
+	err := run(context.Background(), []string{"domain", "dns-sync", "example.com"}, &out, func(context.Context) (services, error) {
+		bad := fakeIdentities{dns: store.DomainDNS{DKIMTokens: []string{"x", "y", "z"}, MailFromLabel: "bounce"}}
+		return services{store: s, logins: newLogins(), identities: bad}, nil
+	})
+
+	if err == nil || len(s.dns) != 0 {
+		t.Errorf("dns-sync with bad tokens: err = %v, stored %+v", err, s.dns)
+	}
+}
+
 func TestRun_DomainDNSSyncNeedsAHostedDomain(t *testing.T) {
 	_, err := runWith(t, &fakeStore{}, newLogins(), "domain", "dns-sync", "example.com")
 

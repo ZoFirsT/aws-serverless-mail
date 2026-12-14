@@ -24,18 +24,24 @@ type sesAPI interface {
 // sesIdentities reads what SES set up for a domain identity.
 type sesIdentities struct {
 	client sesAPI
+	region string // for messages only; the client is already in it
 }
 
-// DomainDNS returns the Easy DKIM tokens and the custom MAIL FROM label
-// (empty when none is set) of the domain's SES identity.
+// DomainDNS returns the Easy DKIM tokens and the custom MAIL FROM label of
+// the domain's SES identity. Both are required: the DNS table lists records
+// for them, and records SES does not use would mislead.
 func (s sesIdentities) DomainDNS(ctx context.Context, domain string) (store.DomainDNS, error) {
+	domain = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
 	out, err := s.client.GetEmailIdentity(ctx, &sesv2.GetEmailIdentityInput{EmailIdentity: aws.String(domain)})
 	var notFound *types.NotFoundException
 	if errors.As(err, &notFound) {
-		return store.DomainDNS{}, fmt.Errorf("there is no SES identity for %s in this region: %w", domain, err)
+		return store.DomainDNS{}, fmt.Errorf("there is no SES identity for %s in %s: %w", domain, s.region, err)
 	}
 	if err != nil {
 		return store.DomainDNS{}, fmt.Errorf("read the SES identity of %s: %w", domain, err)
+	}
+	if out == nil {
+		return store.DomainDNS{}, fmt.Errorf("SES returned nothing for %s", domain)
 	}
 	dkim := out.DkimAttributes
 	switch {
@@ -57,9 +63,9 @@ func (s sesIdentities) DomainDNS(ctx context.Context, domain string) (store.Doma
 // knows a MAIL FROM one label below the domain.
 func mailFromLabel(attrs *types.MailFromAttributes, domain string) (string, error) {
 	if attrs == nil || aws.ToString(attrs.MailFromDomain) == "" {
-		return "", nil
+		return "", fmt.Errorf("the SES identity of %s has no custom MAIL FROM domain; set one (for example bounce.%s) first", domain, domain)
 	}
-	mailFrom := strings.ToLower(aws.ToString(attrs.MailFromDomain))
+	mailFrom := strings.TrimSuffix(strings.ToLower(aws.ToString(attrs.MailFromDomain)), ".")
 	label, ok := strings.CutSuffix(mailFrom, "."+domain)
 	if !ok || label == "" || strings.Contains(label, ".") {
 		return "", fmt.Errorf("the MAIL FROM domain %s is not one label below %s", mailFrom, domain)

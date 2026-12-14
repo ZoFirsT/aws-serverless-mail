@@ -108,7 +108,7 @@ func openServices(ctx context.Context) (services, error) {
 		store:      store.New(db, envOr("TABLE_NAME", defaultTable)),
 		logins:     &cognitoLogins{client: cip.NewFromConfig(cfg), poolName: defaultUserPool, poolID: os.Getenv("USER_POOL_ID")},
 		scanner:    db,
-		identities: sesIdentities{client: sesv2.NewFromConfig(cfg)},
+		identities: sesIdentities{client: sesv2.NewFromConfig(cfg), region: defaultRegion},
 	}, nil
 }
 
@@ -185,7 +185,7 @@ func syncDomainDNS(ctx context.Context, svc services, args []string, out io.Writ
 		return fmt.Errorf("SES returned DNS details the table cannot use: %w", err)
 	}
 	if err := svc.store.SetDomainDNS(ctx, name, dns); err != nil {
-		return err
+		return fmt.Errorf("store the DNS details of %s: %w", name, err)
 	}
 	_, err = fmt.Fprintf(out, "domain %s: stored %d DKIM tokens and MAIL FROM label %q\n", name, len(dns.DKIMTokens), dns.MailFromLabel)
 	return err
