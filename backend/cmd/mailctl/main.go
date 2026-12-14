@@ -9,9 +9,13 @@
 //	mailctl user invite [--role USER] alice@example.com
 //	mailctl alias add postmaster@example.com alice@example.com[,bob@example.com]
 //	mailctl dns --dkim t1,t2,t3 [--mail-from bounce] [--dmarc-rua dmarc@example.com] example.com
+//	mailctl domain dns-sync example.com
 //	mailctl directory reindex
 //
 // "domain add" never replaces a domain, so it cannot lift a suspension (#47).
+// "domain dns-sync" copies the domain's Easy DKIM tokens and MAIL FROM label
+// from its SES identity into the table, so the admin API can show its DNS
+// records. It only reads SES.
 // "directory reindex" adds the directory entries the admin API lists (domain
 // registry, mailbox and alias entries) to data written before they existed.
 // It scans the table once and only creates missing entries, so it is safe to
@@ -37,6 +41,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	cip "github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/dnsrecords"
@@ -51,7 +56,7 @@ const (
 	bytesPerMB      = 1 << 20
 )
 
-var errUsage = errors.New("usage: mailctl domain add | user add | user invite | alias add | directory reindex | dns (see the package comment)")
+var errUsage = errors.New("usage: mailctl domain add | domain dns-sync | user add | user invite | alias add | directory reindex | dns (see the package comment)")
 
 // adminStore is the part of the store mailctl reads and writes.
 type adminStore interface {
@@ -59,6 +64,7 @@ type adminStore interface {
 	CreateUser(ctx context.Context, u store.NewUser) (store.User, error)
 	PutAlias(ctx context.Context, email string, targets []string) error
 	Reindex(ctx context.Context, scanner store.Scanner) (store.ReindexResult, error)
+	SetDomainDNS(ctx context.Context, name string, dns store.DomainDNS) error
 	GetAddress(ctx context.Context, email string) (*routing.AddressEntry, error)
 	GetDomain(ctx context.Context, name string) (*routing.Domain, error)
 	GetPrincipal(ctx context.Context, sub string) (*auth.Principal, error)
@@ -70,10 +76,16 @@ type loginProvider interface {
 	CreateLogin(ctx context.Context, email, domain string) (login, error)
 }
 
+// identityReader reads what SES set up for a domain.
+type identityReader interface {
+	DomainDNS(ctx context.Context, domain string) (store.DomainDNS, error)
+}
+
 type services struct {
-	store   adminStore
-	logins  loginProvider
-	scanner store.Scanner
+	store      adminStore
+	logins     loginProvider
+	scanner    store.Scanner
+	identities identityReader
 }
 
 type command func(ctx context.Context, svc services, args []string, out io.Writer) error
@@ -93,9 +105,10 @@ func openServices(ctx context.Context) (services, error) {
 	}
 	db := dynamodb.NewFromConfig(cfg)
 	return services{
-		store:   store.New(db, envOr("TABLE_NAME", defaultTable)),
-		logins:  &cognitoLogins{client: cip.NewFromConfig(cfg), poolName: defaultUserPool, poolID: os.Getenv("USER_POOL_ID")},
-		scanner: db,
+		store:      store.New(db, envOr("TABLE_NAME", defaultTable)),
+		logins:     &cognitoLogins{client: cip.NewFromConfig(cfg), poolName: defaultUserPool, poolID: os.Getenv("USER_POOL_ID")},
+		scanner:    db,
+		identities: sesIdentities{client: sesv2.NewFromConfig(cfg)},
 	}, nil
 }
 
@@ -121,6 +134,8 @@ func lookup(name string) command {
 	switch name {
 	case "domain add":
 		return addDomain
+	case "domain dns-sync":
+		return syncDomainDNS
 	case "user add":
 		return addUser
 	case "user invite":
@@ -149,6 +164,30 @@ func addDomain(ctx context.Context, svc services, args []string, out io.Writer) 
 		return err
 	}
 	_, err := fmt.Fprintf(out, "domain %s is ACTIVE\n", name)
+	return err
+}
+
+func syncDomainDNS(ctx context.Context, svc services, args []string, out io.Writer) error {
+	if len(args) != 1 {
+		return errUsage
+	}
+	name := normalize(args[0])
+	if err := requireHosted(ctx, svc, name); err != nil {
+		return err
+	}
+	dns, err := svc.identities.DomainDNS(ctx, name)
+	if err != nil {
+		return err
+	}
+	// Store only what the DNS table can show.
+	_, err = dnsrecords.Required(dnsrecords.Params{Domain: name, Region: defaultRegion, DKIMTokens: dns.DKIMTokens, MailFromLabel: dns.MailFromLabel})
+	if err != nil {
+		return fmt.Errorf("SES returned DNS details the table cannot use: %w", err)
+	}
+	if err := svc.store.SetDomainDNS(ctx, name, dns); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "domain %s: stored %d DKIM tokens and MAIL FROM label %q\n", name, len(dns.DKIMTokens), dns.MailFromLabel)
 	return err
 }
 
@@ -199,12 +238,17 @@ func requireDomain(ctx context.Context, svc services, email string) error {
 	if name == "" {
 		return fmt.Errorf("%w: %q", store.ErrInvalidEmail, email)
 	}
+	return requireHosted(ctx, svc, name)
+}
+
+// requireHosted fails with store.ErrNoSuchDomain unless the table has the domain.
+func requireHosted(ctx context.Context, svc services, name string) error {
 	domain, err := svc.store.GetDomain(ctx, name)
 	if err != nil {
 		return err
 	}
 	if domain == nil {
-		return fmt.Errorf("domain %s does not exist; add it with `mailctl domain add %s`", name, name)
+		return fmt.Errorf("%w: %s; add it with `mailctl domain add %s`", store.ErrNoSuchDomain, name, name)
 	}
 	return nil
 }

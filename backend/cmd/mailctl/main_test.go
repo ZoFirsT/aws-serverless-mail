@@ -23,6 +23,28 @@ type fakeStore struct {
 	linkErr   error
 	reindexed store.ReindexResult
 	scanner   store.Scanner
+	dns       map[string]store.DomainDNS
+}
+
+func (f *fakeStore) SetDomainDNS(_ context.Context, name string, dns store.DomainDNS) error {
+	if d, _ := f.GetDomain(context.Background(), name); d == nil {
+		return store.ErrNoSuchDomain
+	}
+	if f.dns == nil {
+		f.dns = map[string]store.DomainDNS{}
+	}
+	f.dns[name] = dns
+	return nil
+}
+
+// fakeIdentities stands in for SES.
+type fakeIdentities struct {
+	dns store.DomainDNS
+	err error
+}
+
+func (f fakeIdentities) DomainDNS(context.Context, string) (store.DomainDNS, error) {
+	return f.dns, f.err
 }
 
 func (f *fakeStore) GetDomain(_ context.Context, name string) (*routing.Domain, error) {
@@ -120,7 +142,7 @@ func runWith(t *testing.T, s *fakeStore, l *fakeLogins, args ...string) (string,
 	t.Helper()
 	var out bytes.Buffer
 	err := run(context.Background(), args, &out, func(context.Context) (services, error) {
-		return services{store: s, logins: l, scanner: fakeScanner{}}, nil
+		return services{store: s, logins: l, scanner: fakeScanner{}, identities: fakeIdentities{dns: store.DomainDNS{DKIMTokens: testTokens, MailFromLabel: "bounce"}}}, nil
 	})
 	return out.String(), err
 }
@@ -153,6 +175,25 @@ func TestRun_DomainAddNeverReplacesADomain(t *testing.T) {
 	}
 	if len(s.domains) != 1 || s.domains[0].Status != routing.DomainSuspended {
 		t.Errorf("domains = %+v, want the suspension kept", s.domains)
+	}
+}
+
+func TestRun_DomainDNSSyncStoresWhatSESHas(t *testing.T) {
+	s := withDomains("example.com")
+
+	out, err := runWith(t, s, newLogins(), "domain", "dns-sync", "Example.com")
+
+	want := store.DomainDNS{DKIMTokens: testTokens, MailFromLabel: "bounce"}
+	if err != nil || !reflect.DeepEqual(s.dns["example.com"], want) || out != "domain example.com: stored 3 DKIM tokens and MAIL FROM label \"bounce\"\n" {
+		t.Errorf("dns-sync: err = %v, dns = %+v, out = %q", err, s.dns, out)
+	}
+}
+
+func TestRun_DomainDNSSyncNeedsAHostedDomain(t *testing.T) {
+	_, err := runWith(t, &fakeStore{}, newLogins(), "domain", "dns-sync", "example.com")
+
+	if !errors.Is(err, store.ErrNoSuchDomain) {
+		t.Errorf("dns-sync on a missing domain: err = %v, want ErrNoSuchDomain", err)
 	}
 }
 
@@ -341,7 +382,7 @@ func TestRun_RejectsBadUsage(t *testing.T) {
 	for _, args := range [][]string{
 		{}, {"domain"}, {"domain", "remove", "x.com"}, {"domain", "add"}, {"user", "add", "--quota-mb", "-1", "a@b.c"},
 		{"user", "add", "--role", "root", "a@b.c"}, {"user", "invite"}, {"user", "invite", "--role", "root", "a@b.c"},
-		{"alias", "add", "only-one-arg"}, {"directory", "reindex", "extra"}, {"alias", "add", "a@b.c", " , "}, {"widget", "add", "x"}, {"dns"},
+		{"alias", "add", "only-one-arg"}, {"directory", "reindex", "extra"}, {"domain", "dns-sync"}, {"domain", "dns-sync", "a.com", "b.com"}, {"alias", "add", "a@b.c", " , "}, {"widget", "add", "x"}, {"dns"},
 	} {
 		if _, err := runWith(t, &fakeStore{}, newLogins(), args...); !errors.Is(err, errUsage) {
 			t.Errorf("run(%q) error = %v, want errUsage", args, err)

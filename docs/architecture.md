@@ -240,6 +240,7 @@ stateDiagram-v2
 3. **ตัวเลือก auto-setup**: วาง Cloudflare API token (สิทธิ์ `Zone.DNS:Edit` เฉพาะ zone นั้น) ระบบสร้าง record ให้ทั้งหมด (`proxied=false`) แล้วลบ token ทิ้งได้
 4. Step Functions วนตรวจทุก 5 นาที: `GetEmailIdentity` (DKIM/MAIL FROM status) + ตรวจ MX/SPF/DMARC ผ่าน DNS-over-HTTPS ผ่านครบ → `ACTIVE` และส่งอีเมลแจ้ง admin
 5. รายละเอียด record ทั้งหมด: [dns-setup.md](dns-setup.md)
+6. โดเมนที่เพิ่มก่อนมี admin API (ด้วย `mailctl domain add`) ไม่มี DKIM token ในตาราง ใช้ `mailctl domain dns-sync <domain>` คัดลอก token ของ Easy DKIM และ label ของ MAIL FROM จาก SES (`GetEmailIdentity`, อ่านอย่างเดียว) มาเก็บใน `#META` เพื่อให้ admin API แสดงตาราง DNS ได้
 
 ---
 
