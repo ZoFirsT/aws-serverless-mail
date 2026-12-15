@@ -1,0 +1,258 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/aws/smithy-go"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/dnsrecords"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/sesidentity"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
+)
+
+// AdminDomains is the part of the store the domain write routes use (#15).
+type AdminDomains interface {
+	CreateDomain(ctx context.Context, by store.Actor, d routing.Domain) error
+	SetDomainDNS(ctx context.Context, by store.Actor, name string, dns store.DomainDNS) error
+	UpdateDomain(ctx context.Context, by store.Actor, name string, c store.DomainChange) error
+}
+
+// Identities sets up and checks the SES identities of hosted domains.
+type Identities interface {
+	Provision(ctx context.Context, domain string) (store.DomainDNS, error)
+	Verified(ctx context.Context, domain string) (bool, error)
+}
+
+var (
+	errSetDomainStatus  = errForbiddenChange{"only a super admin changes a domain's status"}
+	errDomainSuspended  = errForbiddenChange{"the domain is suspended; only a super admin changes it"}
+	errSuperAdminsOnly  = errForbiddenChange{"only a super admin adds domains or sets up their SES identities"}
+	errSuspendNotActive = errors.New("api: only an active domain can be suspended")
+	errNotVerified      = errors.New("api: SES has not verified the domain")
+	// errSESUnavailable wraps an SES failure while checking a domain.
+	errSESUnavailable = errors.New("api: SES cannot be reached")
+)
+
+type newDomainRequest struct {
+	Name string `json:"name"`
+}
+
+type domainChangeRequest struct {
+	Status   string  `json:"status"`
+	CatchAll *string `json:"catchAll"`
+}
+
+// registerDomains serves the domain write routes, the only ones the
+// domain-management function has (its role may write domains and SES
+// identities).
+func (s Server) registerDomains(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/admin/domains", s.superOnly(s.createDomain))
+	mux.HandleFunc("POST /api/admin/domains/{domain}/identity", s.superOnly(s.forDomain(s.provisionDomain)))
+	mux.HandleFunc("PATCH /api/admin/domains/{domain}", s.adminOnly(s.forDomain(s.updateDomain)))
+}
+
+// superOnly lets only super admins through.
+func (s Server) superOnly(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if principalFrom(r.Context()).Role != auth.RoleSuperAdmin {
+			writeError(w, http.StatusForbidden, "forbidden", errSuperAdminsOnly.reason)
+			return
+		}
+		next(w, r)
+	}
+}
+
+// createDomain adds a domain as PENDING_DNS, then sets up its SES identity.
+// If SES fails, the domain stays and POST …/identity finishes the job.
+func (s Server) createDomain(w http.ResponseWriter, r *http.Request) {
+	var req newDomainRequest
+	if !readBody(w, r, &req) {
+		return
+	}
+	name := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(req.Name)), ".")
+	if !dnsrecords.IsHostname(name) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid domain")
+		return
+	}
+	err := s.Domains.CreateDomain(r.Context(), actorOf(principalFrom(r.Context())), routing.Domain{
+		Name: name, Status: routing.DomainPendingDNS, Type: routing.DomainPrimary,
+	})
+	if errors.Is(err, store.ErrDomainExists) {
+		writeError(w, http.StatusConflict, "conflict", "the domain is already hosted")
+		return
+	}
+	if err != nil {
+		s.failDomain(w, r, err)
+		return
+	}
+	s.provision(w, r, name, http.StatusCreated)
+}
+
+// provisionDomain sets up the SES identity of a hosted domain again, such as
+// one whose creation could not reach SES. It changes nothing that is done.
+func (s Server) provisionDomain(w http.ResponseWriter, r *http.Request, info store.DomainInfo) {
+	s.provision(w, r, info.Domain.Name, http.StatusOK)
+}
+
+func (s Server) provision(w http.ResponseWriter, r *http.Request, name string, status int) {
+	ctx := r.Context()
+	dns, err := s.Identities.Provision(ctx, name)
+	if err == nil {
+		// Store only what the DNS table can show.
+		_, err = s.dnsFor(store.DomainInfo{Domain: routing.Domain{Name: name}, DNS: dns})
+	}
+	if errors.Is(err, sesidentity.ErrNotManaged) {
+		s.failDomain(w, r, err)
+		return
+	}
+	if err != nil {
+		s.logSES(r, err)
+		writeError(w, http.StatusBadGateway, "identity_failed",
+			"the domain is added, but its SES identity is not set up; retry with POST …/identity")
+		return
+	}
+	if err := s.Domains.SetDomainDNS(ctx, actorOf(principalFrom(ctx)), name, dns); err != nil {
+		s.failDomain(w, r, err)
+		return
+	}
+	s.writeDomain(w, r, name, status)
+}
+
+// updateDomain changes a domain's status (super admins) or catch-all.
+func (s Server) updateDomain(w http.ResponseWriter, r *http.Request, info store.DomainInfo) {
+	var req domainChangeRequest
+	if !readBody(w, r, &req) {
+		return
+	}
+	change, err := req.change(info.Domain.Name)
+	if err == nil {
+		change, err = s.checkDomainChange(r.Context(), principalFrom(r.Context()), info, change)
+	}
+	if err != nil {
+		s.failDomain(w, r, err)
+		return
+	}
+	if change.Status == nil && change.CatchAll == nil {
+		s.writeDomain(w, r, info.Domain.Name, http.StatusOK) // already as asked
+		return
+	}
+	change.ExpectStatus = info.Domain.Status
+	if err := s.Domains.UpdateDomain(r.Context(), actorOf(principalFrom(r.Context())), info.Domain.Name, change); err != nil {
+		s.failDomain(w, r, err)
+		return
+	}
+	s.writeDomain(w, r, info.Domain.Name, http.StatusOK)
+}
+
+// change reads the request: a status an admin sets (ACTIVE or SUSPENDED),
+// and a catch-all on the domain, "" to remove it. The store checks again.
+func (req domainChangeRequest) change(domain string) (store.DomainChange, error) {
+	var c store.DomainChange
+	switch status := routing.DomainStatus(req.Status); status {
+	case "":
+	case routing.DomainActive, routing.DomainSuspended:
+		c.Status = &status
+	default:
+		return c, store.ErrInvalidChange
+	}
+	if req.CatchAll != nil {
+		catchAll := strings.ToLower(strings.TrimSpace(*req.CatchAll))
+		local, ok := strings.CutSuffix(catchAll, "@"+domain)
+		if catchAll != "" && (!ok || !store.ValidLocalPart(local)) {
+			return c, store.ErrInvalidChange
+		}
+		c.CatchAll = &catchAll
+	}
+	if c.Status == nil && c.CatchAll == nil {
+		return c, store.ErrInvalidChange
+	}
+	return c, nil
+}
+
+// checkDomainChange applies the status rules of the onboarding state
+// machine (architecture section 6). Only an active domain is suspended; a
+// suspension is lifted to ACTIVE; any other domain becomes ACTIVE once SES
+// has verified it. Asking for the status a domain has changes nothing.
+func (s Server) checkDomainChange(ctx context.Context, viewer auth.Principal, info store.DomainInfo, c store.DomainChange) (store.DomainChange, error) {
+	current := info.Domain.Status
+	isSuper := viewer.Role == auth.RoleSuperAdmin
+	switch {
+	case c.Status != nil && !isSuper:
+		return c, errSetDomainStatus
+	case current == routing.DomainSuspended && !isSuper:
+		return c, errDomainSuspended
+	case c.Status == nil || *c.Status == current:
+		c.Status = nil
+		return c, nil
+	case *c.Status == routing.DomainSuspended && current != routing.DomainActive:
+		return c, errSuspendNotActive
+	case *c.Status == routing.DomainSuspended, current == routing.DomainSuspended:
+		return c, nil // suspend an active domain, or lift a suspension
+	}
+	verified, err := s.Identities.Verified(ctx, info.Domain.Name)
+	switch {
+	case errors.Is(err, sesidentity.ErrNotManaged):
+		return c, err
+	case err != nil:
+		return c, fmt.Errorf("%w: %w", errSESUnavailable, err)
+	case !verified:
+		return c, errNotVerified
+	}
+	return c, nil
+}
+
+// logSES logs an SES failure by its error code, never the domain.
+func (s Server) logSES(r *http.Request, err error) {
+	code := "none"
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) {
+		code = apiErr.ErrorCode()
+	}
+	s.Log.ErrorContext(r.Context(), "SES identity call failed", "requestId", RequestIDFrom(r.Context()), "sesError", code)
+}
+
+func (s Server) writeDomain(w http.ResponseWriter, r *http.Request, name string, status int) {
+	info, err := s.Admin.GetDomainInfo(r.Context(), name)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if info == nil {
+		writeError(w, http.StatusNotFound, "not_found", "no such domain")
+		return
+	}
+	s.writeDomainInfo(w, r, *info, status)
+}
+
+func (s Server) failDomain(w http.ResponseWriter, r *http.Request, err error) {
+	var forbidden errForbiddenChange
+	switch {
+	case errors.As(err, &forbidden):
+		writeError(w, http.StatusForbidden, "forbidden", forbidden.reason)
+	case errors.Is(err, errSuspendNotActive):
+		writeError(w, http.StatusConflict, "conflict", "only an active domain can be suspended")
+	case errors.Is(err, errNotVerified):
+		writeError(w, http.StatusConflict, "not_verified",
+			"SES has not verified the domain's DKIM records yet; publish the DNS records and try again")
+	case errors.Is(err, sesidentity.ErrNotManaged):
+		writeError(w, http.StatusConflict, "identity_exists",
+			"SES has an identity for this domain that this platform did not create; an operator must resolve it")
+	case errors.Is(err, errSESUnavailable):
+		s.logSES(r, err)
+		writeError(w, http.StatusBadGateway, "ses_unavailable", "SES cannot be reached to check the domain; try again later")
+	case errors.Is(err, store.ErrInvalidChange):
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid status or catch-all")
+	case errors.Is(err, store.ErrNoSuchAddress):
+		writeError(w, http.StatusBadRequest, "bad_request", "the catch-all must be an existing mailbox or alias on the domain")
+	case errors.Is(err, store.ErrDomainChanged):
+		writeError(w, http.StatusConflict, "conflict", "the domain changed since it was read; reload and try again")
+	default:
+		s.failWrite(w, r, err)
+	}
+}

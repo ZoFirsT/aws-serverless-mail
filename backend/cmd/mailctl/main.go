@@ -64,11 +64,11 @@ var errUsage = errors.New("usage: mailctl domain add | domain dns-sync | user ad
 
 // adminStore is the part of the store mailctl reads and writes.
 type adminStore interface {
-	CreateDomain(ctx context.Context, d routing.Domain) error
+	CreateDomain(ctx context.Context, by store.Actor, d routing.Domain) error
 	CreateUser(ctx context.Context, by store.Actor, u store.NewUser) (store.User, error)
 	PutAlias(ctx context.Context, by store.Actor, email string, targets []string) error
 	Reindex(ctx context.Context, scanner store.Scanner) (store.ReindexResult, error)
-	SetDomainDNS(ctx context.Context, name string, dns store.DomainDNS) error
+	SetDomainDNS(ctx context.Context, by store.Actor, name string, dns store.DomainDNS) error
 	GetAddress(ctx context.Context, email string) (*routing.AddressEntry, error)
 	GetDomain(ctx context.Context, name string) (*routing.Domain, error)
 	GetPrincipal(ctx context.Context, sub string) (*auth.Principal, error)
@@ -161,7 +161,7 @@ func addDomain(ctx context.Context, svc services, args []string, out io.Writer) 
 	}
 	name := normalize(fs.Arg(0))
 	d := routing.Domain{Name: name, Status: routing.DomainActive, Type: routing.DomainPrimary, CatchAll: normalize(*catchAll)}
-	if err := svc.store.CreateDomain(ctx, d); err != nil {
+	if err := svc.store.CreateDomain(ctx, operator, d); err != nil {
 		if errors.Is(err, store.ErrDomainExists) {
 			return fmt.Errorf("%w; its status is unchanged (if `mailctl directory reindex` never ran, run it to list the domain)", err)
 		}
@@ -188,7 +188,7 @@ func syncDomainDNS(ctx context.Context, svc services, args []string, out io.Writ
 	if err != nil {
 		return fmt.Errorf("SES returned DNS details the table cannot use: %w", err)
 	}
-	if err := svc.store.SetDomainDNS(ctx, name, dns); err != nil {
+	if err := svc.store.SetDomainDNS(ctx, operator, name, dns); err != nil {
 		return fmt.Errorf("store the DNS details of %s: %w", name, err)
 	}
 	_, err = fmt.Fprintf(out, "domain %s: stored %d DKIM tokens and MAIL FROM label %q\n", name, len(dns.DKIMTokens), dns.MailFromLabel)

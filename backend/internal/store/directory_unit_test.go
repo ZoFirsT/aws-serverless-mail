@@ -82,7 +82,7 @@ func TestDirectory_RejectsBadInput(t *testing.T) {
 		err  error
 		want error
 	}{
-		{"domain without status", s.CreateDomain(ctx, routing.Domain{Name: "a.com", Type: routing.DomainPrimary}), ErrInvalidDomain},
+		{"domain without status", s.CreateDomain(ctx, testActor, routing.Domain{Name: "a.com", Type: routing.DomainPrimary}), ErrInvalidDomain},
 		{"zero page size", pageErr(s.ListUsers(ctx, "a.com", "", 0)), ErrInvalidPage},
 		{"page too big", pageErr(s.ListUsers(ctx, "a.com", "", MaxUserPage+1)), ErrInvalidPage},
 		{"cursor with #", pageErr(s.ListUsers(ctx, "a.com", "x#y", 10)), ErrInvalidPage},

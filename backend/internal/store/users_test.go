@@ -50,6 +50,7 @@ func TestCreateUserAndLink_AreAudited(t *testing.T) {
 	want := []string{
 		"user.link alice@company-a.com role=DOMAIN_ADMIN",
 		"user.create alice@company-a.com quotaBytes=500",
+		"domain.create company-a.com status=ACTIVE",
 	}
 	if got := auditActions(t, s); !reflect.DeepEqual(got, want) {
 		t.Errorf("audit = %q, want %q", got, want)

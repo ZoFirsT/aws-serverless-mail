@@ -27,7 +27,7 @@ function synth(): Template {
 }
 
 type Statement = { Effect: string; Action: string | string[]; Resource: unknown; Condition?: unknown };
-type FunctionId = 'ApiFunction' | 'AdminUsersFunction';
+type FunctionId = 'ApiFunction' | 'AdminUsersFunction' | 'AdminDomainsFunction';
 
 function statementsOf(template: Template, fn: FunctionId): Statement[] {
   return Object.values(template.findResources('AWS::IAM::Policy'))
@@ -46,7 +46,7 @@ function tableArn(statements: Statement[]): unknown {
 /** Writes limited by partition, sorted so the order of statements does not matter. */
 function scopedWrites(statements: Statement[]): { actions: string[]; keys: unknown; resource: unknown; effect: string }[] {
   return statements
-    .filter((s) => s.Condition !== undefined)
+    .filter((s) => s.Condition !== undefined && actionsOf(s).every((a) => a.startsWith('dynamodb:')))
     .map((s) => {
       const condition = s.Condition as Record<string, Record<string, unknown>>;
       expect(condition.Null).toEqual({ 'dynamodb:LeadingKeys': 'false' });
@@ -162,6 +162,62 @@ describe('ApiStack user-management function', () => {
   });
 });
 
+describe('ApiStack domain-management function', () => {
+  it('is its own arm64 Go function, without the mail bucket', () => {
+    const template = synth();
+
+    const fn = Object.values(template.findResources('AWS::Lambda::Function')).find(
+      (f) => f.Properties.FunctionName === 'aws-serverless-mail-admin-domains',
+    );
+    expect(fn?.Properties.Architectures).toEqual(['arm64']);
+    expect(fn?.Properties.Runtime).toBe('provided.al2023');
+    expect(Object.keys(fn?.Properties.Environment.Variables ?? {}).sort()).toEqual(['CLIENT_ID', 'TABLE_NAME', 'USER_POOL_ID']);
+  });
+
+  it('reads the table, and has no Cognito, mail or unconditioned SES access', () => {
+    expect(unscopedActions('AdminDomainsFunction')).toEqual(TABLE_READS);
+  });
+
+  it('writes domains, the registry and the audit log, each limited by partition, and deletes nothing', () => {
+    expectScopedWrites('AdminDomainsFunction', [
+      { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], keys: ['DOM#*'] },
+      { actions: ['dynamodb:PutItem'], keys: ['DOMAINS'] },
+      { actions: ['dynamodb:PutItem'], keys: ['AUD#*'] },
+      { actions: ['dynamodb:ConditionCheckItem'], keys: ['ADDR#*', 'SUB#*'] },
+    ]);
+  });
+
+  it("creates only identities tagged as the project's, and changes no other identity", () => {
+    const ses = statementsOf(synth(), 'AdminDomainsFunction').filter((s) => actionsOf(s).some((a) => a.startsWith('ses:')));
+    const byFirstAction = Object.fromEntries(ses.map((s) => [actionsOf(s).sort()[0], s]));
+
+    expect(ses).toHaveLength(2);
+    for (const s of ses) {
+      expect(s.Effect).toBe('Allow');
+      expect(JSON.stringify(s.Resource)).toMatch(/:ses:.*:identity\/\*"/);
+    }
+    expect(actionsOf(byFirstAction['ses:CreateEmailIdentity']!).sort()).toEqual(['ses:CreateEmailIdentity', 'ses:TagResource']);
+    expect(byFirstAction['ses:CreateEmailIdentity']?.Condition).toEqual({
+      StringEquals: { 'aws:RequestTag/managed-by': 'aws-serverless-mail' },
+      'ForAllValues:StringEquals': { 'aws:TagKeys': ['managed-by'] },
+    });
+    expect(actionsOf(byFirstAction['ses:GetEmailIdentity']!).sort()).toEqual([
+      'ses:GetEmailIdentity',
+      'ses:PutEmailIdentityMailFromAttributes',
+    ]);
+    expect(byFirstAction['ses:GetEmailIdentity']?.Condition).toEqual({
+      StringEquals: { 'aws:ResourceTag/managed-by': 'aws-serverless-mail' },
+    });
+  });
+
+  it('keeps 14 days of logs', () => {
+    synth().hasResourceProperties('AWS::Logs::LogGroup', {
+      LogGroupName: '/aws/lambda/aws-serverless-mail-admin-domains',
+      RetentionInDays: 14,
+    });
+  });
+});
+
 describe('ApiStack HTTP API', () => {
   it('routes /api/* to the function behind the Cognito JWT authorizer', () => {
     const template = synth();
@@ -208,6 +264,24 @@ describe('ApiStack HTTP API', () => {
       id.includes('UsersIntegration'),
     );
     expect(JSON.stringify(usersIntegration?.[1].Properties.IntegrationUri)).toContain('AdminUsersFunction');
+  });
+
+  it('sends only the domain write routes to the domain-management function', () => {
+    const template = synth();
+
+    const toDomains = Object.values(template.findResources('AWS::ApiGatewayV2::Route'))
+      .filter((r) => JSON.stringify(r.Properties.Target).includes('DomainsIntegration'))
+      .map((r) => r.Properties.RouteKey as string)
+      .sort();
+    expect(toDomains).toEqual([
+      'PATCH /api/admin/domains/{domain}',
+      'POST /api/admin/domains',
+      'POST /api/admin/domains/{domain}/identity',
+    ]);
+    const integration = Object.entries(template.findResources('AWS::ApiGatewayV2::Integration')).find(([id]) =>
+      id.includes('DomainsIntegration'),
+    );
+    expect(JSON.stringify(integration?.[1].Properties.IntegrationUri)).toContain('AdminDomainsFunction');
   });
 
   it('has no route without the authorizer', () => {

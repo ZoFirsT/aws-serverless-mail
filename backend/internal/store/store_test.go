@@ -130,7 +130,7 @@ func TestDirectory_RoundTripAndMissing(t *testing.T) {
 	domain := routing.Domain{Name: "company-a.com", Status: routing.DomainActive, Type: routing.DomainPrimary, CatchAll: "info@company-a.com"}
 	alias := routing.AddressEntry{Email: "team@company-a.com", Type: routing.AddressAlias, Targets: []string{"alice@company-a.com"}}
 
-	if err := s.CreateDomain(ctx, domain); err != nil {
+	if err := s.CreateDomain(ctx, testActor, domain); err != nil {
 		t.Fatalf("CreateDomain: %v", err)
 	}
 	if err := s.PutAlias(ctx, testActor, alias.Email, alias.Targets); err != nil {

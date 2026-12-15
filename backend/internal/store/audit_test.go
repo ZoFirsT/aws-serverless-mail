@@ -20,7 +20,8 @@ func TestPutAlias_RecordsWhoChangedIt(t *testing.T) {
 	if err := s.PutAlias(ctx, testActor, "team@company-a.com", []string{"x@company-a.com"}); err != nil {
 		t.Fatalf("PutAlias: %v", err)
 	}
-	page, err := s.ListAudit(ctx, "company-a.com", "", 10)
+	// The newest entry; the oldest is the domain's creation.
+	page, err := s.ListAudit(ctx, "company-a.com", "", 1)
 
 	want := []AuditEntry{{
 		At: time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC), ActorID: "u-admin", ActorEmail: "admin@company-a.com",
@@ -56,8 +57,9 @@ func TestDeleteAlias_RemovesTheAliasAndItsEntry(t *testing.T) {
 		}
 	}
 	page, _ := s.ListAudit(ctx, "company-a.com", "", 10)
-	if len(page.Entries) != 3 || page.Entries[0].Action != AuditAliasDelete || page.Entries[1].Action != AuditAliasPut {
-		t.Errorf("audit = %+v, want the delete, the put, then the mailbox's creation", page.Entries)
+	if len(page.Entries) != 4 || page.Entries[0].Action != AuditAliasDelete || page.Entries[1].Action != AuditAliasPut ||
+		page.Entries[2].Action != AuditUserCreate || page.Entries[3].Action != AuditDomainCreate {
+		t.Errorf("audit = %+v, want the delete, the put, the mailbox's creation, then the domain's", page.Entries)
 	}
 }
 
@@ -85,7 +87,8 @@ func TestListAudit_PagesNewestFirst(t *testing.T) {
 	if len(first.Entries) != 2 || !first.Entries[0].At.Equal(start.Add(2*time.Minute)) || first.NextCursor == "" {
 		t.Errorf("page 1 = %+v next %q", first.Entries, first.NextCursor)
 	}
-	if len(second.Entries) != 1 || !second.Entries[0].At.Equal(start) || second.NextCursor != "" {
+	// The last page ends with the domain's creation.
+	if len(second.Entries) != 2 || !second.Entries[0].At.Equal(start) || second.Entries[1].Action != AuditDomainCreate || second.NextCursor != "" {
 		t.Errorf("page 2 = %+v next %q", second.Entries, second.NextCursor)
 	}
 }
@@ -98,15 +101,15 @@ func TestPutAlias_FailedWriteLeavesNoAuditEntry(t *testing.T) {
 	err := s.PutAlias(ctx, testActor, "alice@company-a.com", []string{"x@company-a.com"})
 
 	page, _ := s.ListAudit(ctx, "company-a.com", "", 10)
-	if !errors.Is(err, ErrAddressTaken) || len(page.Entries) != 1 || page.Entries[0].Action != AuditUserCreate {
-		t.Errorf("PutAlias over a mailbox: err %v, audit %+v; want ErrAddressTaken and only the mailbox's creation", err, page.Entries)
+	if !errors.Is(err, ErrAddressTaken) || len(page.Entries) != 2 || page.Entries[0].Action != AuditUserCreate {
+		t.Errorf("PutAlias over a mailbox: err %v, audit %+v; want ErrAddressTaken and only the mailbox's and the domain's creation", err, page.Entries)
 	}
 }
 
 func TestPutAlias_RefusesASuspendedDomain(t *testing.T) {
 	s, _ := newTestStore(t)
 	ctx := context.Background()
-	if err := s.CreateDomain(ctx, routing.Domain{Name: "company-a.com", Status: routing.DomainSuspended, Type: routing.DomainPrimary}); err != nil {
+	if err := s.CreateDomain(ctx, testActor, routing.Domain{Name: "company-a.com", Status: routing.DomainSuspended, Type: routing.DomainPrimary}); err != nil {
 		t.Fatalf("CreateDomain: %v", err)
 	}
 

@@ -52,6 +52,11 @@ type Server struct {
 	// (to read the domain). Without them it is the webmail API.
 	Users  AdminUsers
 	Logins Logins
+	// Domains and Identities make this the domain-management API: only the
+	// domain write routes, from its own function and role, which may write
+	// domains and the project's SES identities. It needs Admin too.
+	Domains    AdminDomains
+	Identities Identities
 	// Region is the SES region, for the DNS records a domain must publish.
 	Region string
 	// ClientID and Issuer are the web app client and the user pool. The JWT
@@ -71,6 +76,8 @@ func (s Server) Handler() http.Handler {
 	switch {
 	case s.Users != nil && s.Logins != nil && s.Admin != nil:
 		s.registerUsers(mux)
+	case s.Domains != nil && s.Identities != nil && s.Admin != nil:
+		s.registerDomains(mux)
 	default:
 		mux.HandleFunc("GET /api/me", s.me)
 		mux.HandleFunc("GET /api/folders", s.folders)

@@ -58,8 +58,18 @@ type Actor struct {
 // transact writes items, plus a check that the actor may still change the
 // domain. The check goes last, so the callers' indexes stay valid.
 func (s *Store) transact(ctx context.Context, by Actor, domain string, items []types.TransactWriteItem) error {
+	return s.transactChecked(ctx, by, s.actorCheck(by, domain), items)
+}
+
+// transactSuper is transact for changes only a super admin may make, such as
+// adding a domain or changing its status.
+func (s *Store) transactSuper(ctx context.Context, by Actor, items []types.TransactWriteItem) error {
+	return s.transactChecked(ctx, by, s.superCheck(by), items)
+}
+
+func (s *Store) transactChecked(ctx context.Context, by Actor, check *types.ConditionCheck, items []types.TransactWriteItem) error {
 	if by.Sub != "" {
-		items = append(items, types.TransactWriteItem{ConditionCheck: s.actorCheck(by, domain)})
+		items = append(items, types.TransactWriteItem{ConditionCheck: check})
 	}
 	_, err := s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
 	if by.Sub != "" && cancellationCode(err, len(items)-1) == conditionFailed {
@@ -78,6 +88,18 @@ func (s *Store) actorCheck(by Actor, domain string) *types.ConditionCheck {
 		ExpressionAttributeValues: map[string]types.AttributeValue{
 			":uid": str(by.UserID), ":active": str(string(auth.StatusActive)), ":domain": str(domain),
 			":super": str(string(auth.RoleSuperAdmin)), ":admin": str(string(auth.RoleDomainAdmin)),
+		},
+	}
+}
+
+// superCheck requires the actor's principal to be an active super admin.
+func (s *Store) superCheck(by Actor) *types.ConditionCheck {
+	return &types.ConditionCheck{
+		TableName: aws.String(s.table), Key: itemKey("SUB#"+by.Sub, "#"),
+		ConditionExpression:      aws.String("userId = :uid AND #status = :active AND #role = :super"),
+		ExpressionAttributeNames: map[string]string{"#status": "status", "#role": "role"},
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":uid": str(by.UserID), ":active": str(string(auth.StatusActive)), ":super": str(string(auth.RoleSuperAdmin)),
 		},
 	}
 }

@@ -14,7 +14,14 @@ import type * as s3 from 'aws-cdk-lib/aws-s3';
 import type * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
 import { goFunction } from './go-code';
-import { ADMIN_USERS_FUNCTION_NAME, API_FUNCTION_NAME, HTTP_API_NAME, RAW_MAIL_PREFIX } from './names';
+import {
+  ADMIN_DOMAINS_FUNCTION_NAME,
+  ADMIN_USERS_FUNCTION_NAME,
+  API_FUNCTION_NAME,
+  HTTP_API_NAME,
+  RAW_MAIL_PREFIX,
+  SES_IDENTITY_TAG,
+} from './names';
 
 const API_TIMEOUT = Duration.seconds(10);
 const API_MEMORY_MB = 256;
@@ -85,6 +92,19 @@ const USER_ADMIN_WRITES: readonly ScopedWrite[] = [
   { keys: ['SUB#*'], actions: ['dynamodb:UpdateItem', 'dynamodb:ConditionCheckItem'] },
 ];
 
+/**
+ * The domain-management function adds domains and changes their status and
+ * catch-all. DOM# now holds only domain metadata (#62, #63 moved the directory
+ * entries out), and DOMAINS is the registry of hosted domains.
+ */
+const DOMAIN_ADMIN_WRITES: readonly ScopedWrite[] = [
+  { keys: ['DOM#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'] },
+  { keys: ['DOMAINS'], actions: ['dynamodb:PutItem'] },
+  { keys: ['AUD#*'], actions: ['dynamodb:PutItem'] },
+  // The catch-all exists; the acting admin may still act.
+  { keys: ['ADDR#*', 'SUB#*'], actions: ['dynamodb:ConditionCheckItem'] },
+];
+
 const TABLE_READS = ['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Query'];
 const COGNITO_USER_ACTIONS = [
   'cognito-idp:AdminCreateUser',
@@ -92,19 +112,32 @@ const COGNITO_USER_ACTIONS = [
   'cognito-idp:AdminUserGlobalSignOut',
 ];
 
+interface Route {
+  readonly path: string;
+  readonly method: apigw.HttpMethod;
+}
+
 /** The routes the user-management function serves; everything else is webmail. */
-const USER_ROUTES: readonly { path: string; method: apigw.HttpMethod }[] = [
+const USER_ROUTES: readonly Route[] = [
   { path: '/api/admin/domains/{domain}/users', method: apigw.HttpMethod.POST },
   { path: '/api/admin/domains/{domain}/users/{local}/invite', method: apigw.HttpMethod.POST },
   { path: '/api/admin/domains/{domain}/users/{local}', method: apigw.HttpMethod.PATCH },
 ];
 
+/** The routes the domain-management function serves. */
+const DOMAIN_ROUTES: readonly Route[] = [
+  { path: '/api/admin/domains', method: apigw.HttpMethod.POST },
+  { path: '/api/admin/domains/{domain}/identity', method: apigw.HttpMethod.POST },
+  { path: '/api/admin/domains/{domain}', method: apigw.HttpMethod.PATCH },
+];
+
 /**
  * The webmail API (architecture section 9): an HTTP API whose routes all need
- * a Cognito access token for the web client, in front of two Go Lambdas. The
- * webmail function serves mail and the admin reads and alias writes; the
- * user-management function (#15) serves only the user write routes, with the
- * grants those need (see WEBMAIL_WRITES and USER_ADMIN_WRITES).
+ * a Cognito access token for the web client, in front of three Go Lambdas.
+ * The webmail function serves mail and the admin reads and alias writes; the
+ * user-management and domain-management functions (#15) serve only their
+ * write routes, each with the grants those need (WEBMAIL_WRITES,
+ * USER_ADMIN_WRITES, DOMAIN_ADMIN_WRITES).
  */
 export class ApiStack extends Stack {
   readonly httpApi: apigw.HttpApi;
@@ -113,7 +146,10 @@ export class ApiStack extends Stack {
     super(scope, id, props);
     const webmail = this.createWebmailFunction(props);
     const users = this.createUserAdminFunction(props);
-    this.httpApi = this.createHttpApi(webmail, users, props.userPool, props.userPoolClient);
+    const domains = this.createDomainAdminFunction(props);
+    this.httpApi = this.createHttpApi(webmail, props.userPool, props.userPoolClient);
+    addRoutes(this.httpApi, 'UsersIntegration', users, USER_ROUTES);
+    addRoutes(this.httpApi, 'DomainsIntegration', domains, DOMAIN_ROUTES);
     this.createAlarm(this.httpApi, props.alarmTopic);
     new CfnOutput(this, 'ApiUrl', { value: this.httpApi.apiEndpoint });
   }
@@ -162,9 +198,44 @@ export class ApiStack extends Stack {
     return fn;
   }
 
+  private createDomainAdminFunction({ table, userPool, userPoolClient }: ApiStackProps): lambda.Function {
+    const fn = goFunction(this, 'AdminDomainsFunction', ADMIN_DOMAINS_FUNCTION_NAME, 'admin-domains', {
+      description: 'Admin API: add domains with their SES identities, change status and catch-all',
+      memorySize: API_MEMORY_MB,
+      timeout: API_TIMEOUT,
+      environment: {
+        TABLE_NAME: table.tableName,
+        USER_POOL_ID: userPool.userPoolId,
+        CLIENT_ID: userPoolClient.userPoolClientId,
+      },
+    });
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: TABLE_READS, resources: [table.tableArn] }));
+    grantScopedWrites(fn, table, DOMAIN_ADMIN_WRITES);
+    const identities = this.formatArn({ service: 'ses', resource: 'identity', resourceName: '*' });
+    // A new identity must carry the project's tag, and only that tag.
+    fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['ses:CreateEmailIdentity', 'ses:TagResource'],
+        resources: [identities],
+        conditions: {
+          StringEquals: { [`aws:RequestTag/${SES_IDENTITY_TAG.key}`]: SES_IDENTITY_TAG.value },
+          'ForAllValues:StringEquals': { 'aws:TagKeys': [SES_IDENTITY_TAG.key] },
+        },
+      }),
+    );
+    // Only the project's identities are read or changed, never another workload's.
+    fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['ses:GetEmailIdentity', 'ses:PutEmailIdentityMailFromAttributes'],
+        resources: [identities],
+        conditions: { StringEquals: { [`aws:ResourceTag/${SES_IDENTITY_TAG.key}`]: SES_IDENTITY_TAG.value } },
+      }),
+    );
+    return fn;
+  }
+
   private createHttpApi(
     webmail: lambda.IFunction,
-    users: lambda.IFunction,
     userPool: cognito.IUserPool,
     userPoolClient: cognito.IUserPoolClient,
   ): apigw.HttpApi {
@@ -203,11 +274,6 @@ export class ApiStack extends Stack {
       ],
       integration: new HttpLambdaIntegration('ApiIntegration', webmail),
     });
-    // More specific than /api/{proxy+}, so API Gateway sends these to the user-management function.
-    const usersIntegration = new HttpLambdaIntegration('UsersIntegration', users);
-    for (const { path, method } of USER_ROUTES) {
-      api.addRoutes({ path, methods: [method], integration: usersIntegration });
-    }
     return api;
   }
 
@@ -223,6 +289,14 @@ export class ApiStack extends Stack {
         treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
       });
     alarm.addAlarmAction(new cloudwatchActions.SnsAction(alarmTopic));
+  }
+}
+
+/** Routes more specific than /api/{proxy+} send these requests to fn, with the default JWT authorizer. */
+function addRoutes(api: apigw.HttpApi, id: string, fn: lambda.IFunction, routes: readonly Route[]): void {
+  const integration = new HttpLambdaIntegration(id, fn);
+  for (const { path, method } of routes) {
+    api.addRoutes({ path, methods: [method], integration });
   }
 }
 
