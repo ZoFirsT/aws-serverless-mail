@@ -19,12 +19,14 @@ import {
   ADMIN_DOMAINS_FUNCTION_NAME,
   ADMIN_USERS_FUNCTION_NAME,
   API_FUNCTION_NAME,
+  ENVELOPE_PREFIX,
   HTTP_API_NAME,
   OUTBOUND_PREFIX,
   RAW_MAIL_PREFIX,
   SES_IDENTITY_TAG,
   SUBMIT_FUNCTION_NAME,
 } from './names';
+import { grantScopedWrites, type ScopedWrite, TABLE_READS } from './table-grants';
 
 const API_TIMEOUT = Duration.seconds(10);
 const API_MEMORY_MB = 256;
@@ -58,12 +60,6 @@ export interface ApiStackProps extends StackProps {
   readonly alarmTopic: sns.ITopic;
   /** The send function queues message IDs here (#19). */
   readonly outboundQueue: sqs.IQueue;
-}
-
-/** A DynamoDB write limited by partition key (`dynamodb:LeadingKeys`). */
-interface ScopedWrite {
-  readonly keys: readonly string[];
-  readonly actions: readonly string[];
 }
 
 /**
@@ -118,7 +114,6 @@ const SEND_WRITES: readonly ScopedWrite[] = [{ keys: ['SNDC#*'], actions: ['dyna
  */
 const SEND_LIMITS = { perUser: 200, perDomain: 1000 };
 
-const TABLE_READS = ['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Query'];
 const COGNITO_USER_ACTIONS = [
   'cognito-idp:AdminCreateUser',
   'cognito-idp:AdminGetUser',
@@ -137,10 +132,10 @@ const USER_ROUTES: readonly Route[] = [
   { path: '/api/admin/domains/{domain}/users/{local}', method: apigw.HttpMethod.PATCH },
 ];
 
-/** The routes the domain-management function serves. */
 /** The route the send function serves. */
 const SEND_ROUTES: readonly Route[] = [{ path: '/api/send', method: apigw.HttpMethod.POST }];
 
+/** The routes the domain-management function serves. */
 const DOMAIN_ROUTES: readonly Route[] = [
   { path: '/api/admin/domains', method: apigw.HttpMethod.POST },
   { path: '/api/admin/domains/{domain}/identity', method: apigw.HttpMethod.POST },
@@ -277,9 +272,14 @@ export class ApiStack extends Stack {
     });
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: TABLE_READS, resources: [table.tableArn] }));
     grantScopedWrites(fn, table, SEND_WRITES);
-    // Only this role writes the outbox, so the sender may trust the envelopes in it.
-    bucket.grantPut(fn, `${OUTBOUND_PREFIX}*`);
-    outboundQueue.grantSendMessages(fn);
+    // Only this role writes the outbox and the envelopes, so the sender may trust them.
+    fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['s3:PutObject'],
+        resources: [bucket.arnForObjects(`${OUTBOUND_PREFIX}*`), bucket.arnForObjects(`${ENVELOPE_PREFIX}*`)],
+      }),
+    );
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['sqs:SendMessage'], resources: [outboundQueue.queueArn] }));
     return fn;
   }
 
@@ -350,17 +350,3 @@ function addRoutes(api: apigw.HttpApi, id: string, fn: lambda.IFunction, routes:
 }
 
 /** Grants each write on the table, limited by partition key. ForAllValues passes when the key is absent, so Null requires it. */
-function grantScopedWrites(fn: lambda.Function, table: dynamodb.ITable, writes: readonly ScopedWrite[]): void {
-  for (const { keys, actions } of writes) {
-    fn.addToRolePolicy(
-      new iam.PolicyStatement({
-        actions: [...actions],
-        resources: [table.tableArn],
-        conditions: {
-          'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': [...keys] },
-          Null: { 'dynamodb:LeadingKeys': 'false' },
-        },
-      }),
-    );
-  }
-}

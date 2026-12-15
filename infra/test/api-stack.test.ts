@@ -250,23 +250,16 @@ describe('ApiStack send function', () => {
     });
   });
 
-  it('reads the table, writes only the outbox and queues only to the outbound queue', () => {
-    expect(unscopedActions('SubmitFunction')).toEqual([
-      ...TABLE_READS,
-      's3:Abort*',
-      's3:PutObject',
-      's3:PutObjectLegalHold',
-      's3:PutObjectRetention',
-      's3:PutObjectTagging',
-      's3:PutObjectVersionTagging',
-      'sqs:GetQueueAttributes',
-      'sqs:GetQueueUrl',
-      'sqs:SendMessage',
-    ]);
+  it('reads the table, puts only the outbox and envelopes, and queues only to the outbound queue', () => {
+    expect(unscopedActions('SubmitFunction')).toEqual([...TABLE_READS, 's3:PutObject', 'sqs:SendMessage']);
     const statements = statementsOf(synth(), 'SubmitFunction');
     const put = statements.find((s) => actionsOf(s).includes('s3:PutObject'));
-    expect(JSON.stringify(put?.Resource)).toContain('/outbound/*');
-    expect(JSON.stringify(put?.Resource)).not.toMatch(/inbound|parsed/);
+    const putResources = JSON.stringify(put?.Resource);
+    expect([putResources.includes('/outbound/*'), putResources.includes('/envelopes/*')]).toEqual([true, true]);
+    expect(putResources).not.toMatch(/inbound|parsed|"\/\*"/);
+    const queue = statements.find((s) => actionsOf(s).includes('sqs:SendMessage'));
+    // The queue comes from the outbound stack, as a cross-stack import of its ARN.
+    expect(JSON.stringify(queue?.Resource)).toMatch(/Fn::ImportValue.*Outbound.*Arn/);
   });
 
   it('counts sends, and writes nothing else in the table', () => {
