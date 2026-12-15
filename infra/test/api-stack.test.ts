@@ -26,12 +26,56 @@ function synth(): Template {
   );
 }
 
-type Statement = { Action: string | string[]; Resource: unknown; Condition?: unknown };
+type Statement = { Effect: string; Action: string | string[]; Resource: unknown; Condition?: unknown };
+type FunctionId = 'ApiFunction' | 'AdminUsersFunction';
 
-function apiStatements(template: Template): Statement[] {
+function statementsOf(template: Template, fn: FunctionId): Statement[] {
   return Object.values(template.findResources('AWS::IAM::Policy'))
-    .filter((p) => JSON.stringify(p.Properties.Roles).includes('ApiFunction'))
+    .filter((p) => JSON.stringify(p.Properties.Roles).includes(`${fn}ServiceRole`))
     .flatMap((p) => p.Properties.PolicyDocument.Statement as Statement[]);
+}
+
+const actionsOf = (s: Statement): string[] => [s.Action].flat();
+const TABLE_READS = ['dynamodb:BatchGetItem', 'dynamodb:GetItem', 'dynamodb:Query'];
+
+/** The table's ARN, as the function's read statement names it. */
+function tableArn(statements: Statement[]): unknown {
+  return statements.find((s) => actionsOf(s).includes('dynamodb:GetItem'))?.Resource;
+}
+
+/** Writes limited by partition, sorted so the order of statements does not matter. */
+function scopedWrites(statements: Statement[]): { actions: string[]; keys: unknown; resource: unknown; effect: string }[] {
+  return statements
+    .filter((s) => s.Condition !== undefined)
+    .map((s) => {
+      const condition = s.Condition as Record<string, Record<string, unknown>>;
+      expect(condition.Null).toEqual({ 'dynamodb:LeadingKeys': 'false' });
+      expect(Object.keys(condition).sort()).toEqual(['ForAllValues:StringLike', 'Null']);
+      return {
+        actions: actionsOf(s).sort(),
+        keys: condition['ForAllValues:StringLike']?.['dynamodb:LeadingKeys'],
+        resource: s.Resource,
+        effect: s.Effect,
+      };
+    })
+    .sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
+}
+
+function expectScopedWrites(fn: FunctionId, want: { actions: string[]; keys: string[] }[]): void {
+  const statements = statementsOf(synth(), fn);
+  const table = tableArn(statements);
+  const expected = want
+    .map((w) => ({ actions: [...w.actions].sort(), keys: w.keys, resource: table, effect: 'Allow' }))
+    .sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
+  expect(scopedWrites(statements)).toEqual(expected);
+}
+
+/** Actions granted without a partition condition. */
+function unscopedActions(fn: FunctionId): string[] {
+  return statementsOf(synth(), fn)
+    .filter((s) => s.Condition === undefined)
+    .flatMap(actionsOf)
+    .sort();
 }
 
 describe('ApiStack function', () => {
@@ -53,54 +97,68 @@ describe('ApiStack function', () => {
     });
   });
 
-  it('reads the table and mail, and writes only the admin items, each limited by partition', () => {
-    const template = synth();
-
-    const statements = apiStatements(template);
-    const actions = [...new Set(statements.flatMap((s) => (Array.isArray(s.Action) ? s.Action : [s.Action])))].sort();
-    expect(actions).toEqual([
-      'cognito-idp:AdminCreateUser',
-      'cognito-idp:AdminGetUser',
-      'cognito-idp:AdminUserGlobalSignOut',
-      'dynamodb:BatchGetItem',
-      'dynamodb:ConditionCheckItem',
-      'dynamodb:DeleteItem',
-      'dynamodb:GetItem',
-      'dynamodb:PutItem',
-      'dynamodb:Query',
-      'dynamodb:UpdateItem',
-      's3:GetObject',
-    ]);
-    // Each write is limited by partition key: DOM# (domain status) is only checked,
-    // and the audit log is append-only.
-    const writes = statements
-      .filter((s) => s.Condition !== undefined)
-      .map((s) => ({ actions: [s.Action].flat().sort(), condition: s.Condition }));
-    const scoped = (keys: string[]) => ({
-      'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': keys },
-      Null: { 'dynamodb:LeadingKeys': 'false' },
-    });
-    expect(writes).toEqual([
-      { actions: ['dynamodb:DeleteItem', 'dynamodb:PutItem'], condition: scoped(['ADDR#*', 'ALS#*']) },
-      { actions: ['dynamodb:PutItem'], condition: scoped(['AUD#*']) },
-      { actions: ['dynamodb:ConditionCheckItem'], condition: scoped(['DOM#*']) },
-      // Mailboxes: the directory entry, #STATE (quota, sign-in) and folders.
-      { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], condition: scoped(['MBX#*', 'USR#*']) },
-      // Principals: role and status only change, never appear or vanish.
-      { actions: ['dynamodb:UpdateItem'], condition: scoped(['SUB#*']) },
-    ]);
-    const unscoped = statements.filter((s) => s.Condition === undefined).flatMap((s) => [s.Action].flat());
-    const reads = ['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Query', 's3:GetObject'];
-    expect(unscoped.filter((a) => !reads.includes(a) && !a.startsWith('cognito-idp:'))).toEqual([]);
-    // Cognito: only the project's user pool.
-    const idp = statements.find((s) => [s.Action].flat().some((a) => a.startsWith('cognito-idp:')));
-    expect(JSON.stringify(idp?.Resource)).toMatch(/Pool[0-9A-F]+Arn/);
-    expect(idp?.Resource).not.toBe('*');
-    const s3 = statements.find((s) => s.Action === 's3:GetObject');
+  it('reads the table and the parsed and raw mail, and nothing else without a partition limit', () => {
+    expect(unscopedActions('ApiFunction')).toEqual([...TABLE_READS, 's3:GetObject']);
+    const s3 = statementsOf(synth(), 'ApiFunction').find((s) => s.Action === 's3:GetObject');
     const resources = JSON.stringify(s3?.Resource);
     expect(resources).toContain('/parsed/*');
     expect(resources).toContain('/inbound/*');
     expect(resources).not.toMatch(/"\/\*"|sent\/|tmp\//);
+  });
+
+  it('writes only aliases and the append-only audit log, and only checks domains and the acting admin', () => {
+    expectScopedWrites('ApiFunction', [
+      { actions: ['dynamodb:PutItem', 'dynamodb:DeleteItem'], keys: ['ADDR#*', 'ALS#*'] },
+      { actions: ['dynamodb:PutItem'], keys: ['AUD#*'] },
+      { actions: ['dynamodb:ConditionCheckItem'], keys: ['DOM#*', 'SUB#*'] },
+    ]);
+  });
+});
+
+describe('ApiStack user-management function', () => {
+  it('is its own arm64 Go function, without the mail bucket', () => {
+    const template = synth();
+
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: 'aws-serverless-mail-admin-users',
+      Runtime: 'provided.al2023',
+      Architectures: ['arm64'],
+      Environment: { Variables: { TABLE_NAME: Match.anyValue(), USER_POOL_ID: Match.anyValue(), CLIENT_ID: Match.anyValue() } },
+    });
+    const fn = Object.values(template.findResources('AWS::Lambda::Function')).find(
+      (f) => f.Properties.FunctionName === 'aws-serverless-mail-admin-users',
+    );
+    expect(Object.keys(fn?.Properties.Environment.Variables ?? {}).sort()).toEqual(['CLIENT_ID', 'TABLE_NAME', 'USER_POOL_ID']);
+  });
+
+  it('reads the table and manages users of the project pool only, and never reads mail', () => {
+    expect(unscopedActions('AdminUsersFunction')).toEqual([
+      'cognito-idp:AdminCreateUser',
+      'cognito-idp:AdminGetUser',
+      'cognito-idp:AdminUserGlobalSignOut',
+      ...TABLE_READS,
+    ]);
+    const idp = statementsOf(synth(), 'AdminUsersFunction').filter((s) => actionsOf(s).some((a) => a.startsWith('cognito-idp:')));
+    expect(idp).toHaveLength(1);
+    expect(idp[0]?.Effect).toBe('Allow');
+    expect(idp[0]?.Resource).toEqual({ 'Fn::ImportValue': expect.stringMatching(/^Support:ExportsOutputFnGetAttPool[0-9A-F]+Arn/) });
+  });
+
+  it('writes mailboxes, principals and the audit log, each limited by partition, and deletes nothing', () => {
+    expectScopedWrites('AdminUsersFunction', [
+      { actions: ['dynamodb:PutItem'], keys: ['ADDR#*'] },
+      { actions: ['dynamodb:PutItem'], keys: ['AUD#*'] },
+      { actions: ['dynamodb:ConditionCheckItem'], keys: ['DOM#*'] },
+      { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], keys: ['MBX#*', 'USR#*'] },
+      { actions: ['dynamodb:ConditionCheckItem', 'dynamodb:UpdateItem'], keys: ['SUB#*'] },
+    ]);
+  });
+
+  it('keeps 14 days of logs', () => {
+    synth().hasResourceProperties('AWS::Logs::LogGroup', {
+      LogGroupName: '/aws/lambda/aws-serverless-mail-admin-users',
+      RetentionInDays: 14,
+    });
   });
 });
 
@@ -131,6 +189,25 @@ describe('ApiStack HTTP API', () => {
       IntegrationType: 'AWS_PROXY',
       PayloadFormatVersion: '2.0',
     });
+  });
+
+  it('sends only the user write routes to the user-management function', () => {
+    const template = synth();
+
+    const routes = Object.values(template.findResources('AWS::ApiGatewayV2::Route'));
+    const toUsers = routes
+      .filter((r) => JSON.stringify(r.Properties.Target).includes('UsersIntegration'))
+      .map((r) => r.Properties.RouteKey as string)
+      .sort();
+    expect(toUsers).toEqual([
+      'PATCH /api/admin/domains/{domain}/users/{local}',
+      'POST /api/admin/domains/{domain}/users',
+      'POST /api/admin/domains/{domain}/users/{local}/invite',
+    ]);
+    const usersIntegration = Object.entries(template.findResources('AWS::ApiGatewayV2::Integration')).find(([id]) =>
+      id.includes('UsersIntegration'),
+    );
+    expect(JSON.stringify(usersIntegration?.[1].Properties.IntegrationUri)).toContain('AdminUsersFunction');
   });
 
   it('has no route without the authorizer', () => {

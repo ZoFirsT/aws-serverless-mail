@@ -1,0 +1,61 @@
+// Command admin-users is the user-management API (#15): the admin routes
+// that create mailboxes and sign-ins and change roles, status and quotas. It
+// is its own Lambda function, behind the same HTTP API and JWT authorizer as
+// the webmail API, so that only this small function's role may write
+// mailbox state and principals and manage Cognito users; the webmail
+// function, which reads and renders mail, may not. Configuration comes from
+// the environment, which the CDK API stack sets.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/aws/aws-lambda-go/lambda"
+	"github.com/aws/aws-sdk-go-v2/config"
+	cip "github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/api"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/cognito"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
+)
+
+// principalTTL caches principals for reads; every write here reads afresh.
+const principalTTL = time.Minute
+
+func main() {
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	server, err := newServer(context.Background(), log)
+	if err != nil {
+		log.Error("admin-users cannot start", "error", err)
+		os.Exit(1)
+	}
+	lambda.Start(api.LambdaHandler(server.Handler()))
+}
+
+func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
+	table, poolID, clientID := os.Getenv("TABLE_NAME"), os.Getenv("USER_POOL_ID"), os.Getenv("CLIENT_ID")
+	if table == "" || poolID == "" || clientID == "" {
+		return api.Server{}, errors.New("TABLE_NAME, USER_POOL_ID and CLIENT_ID must be set")
+	}
+	cfg, err := config.LoadDefaultConfig(ctx)
+	if err != nil {
+		return api.Server{}, fmt.Errorf("load AWS config: %w", err)
+	}
+	db := store.New(dynamodb.NewFromConfig(cfg), table)
+	return api.Server{
+		Principals: api.NewPrincipalCache(db, principalTTL),
+		Admin:      db,
+		Users:      db,
+		Logins:     &cognito.Logins{Client: cip.NewFromConfig(cfg), PoolID: poolID},
+		Region:     cfg.Region,
+		ClientID:   clientID,
+		Issuer:     fmt.Sprintf("https://cognito-idp.%s.amazonaws.com/%s", cfg.Region, poolID),
+		Log:        log,
+	}, nil
+}

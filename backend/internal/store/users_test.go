@@ -7,6 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
 )
 
@@ -134,6 +138,8 @@ func TestUpdateUser_Refuses(t *testing.T) {
 		{"an unknown status", true, "alice@company-a.com", UserChange{Status: "GONE", ExpectRole: auth.RoleUser}, ErrInvalidChange},
 		{"a role change without the role it expects", true, "alice@company-a.com", UserChange{Role: auth.RoleDomainAdmin}, ErrInvalidChange},
 		{"a negative quota", true, "alice@company-a.com", UserChange{QuotaBytes: int64p(-1)}, ErrInvalidChange},
+		{"granting super admin", true, "alice@company-a.com", UserChange{Role: auth.RoleSuperAdmin, ExpectRole: auth.RoleUser}, ErrInvalidChange},
+		{"suspending a super admin", true, "alice@company-a.com", UserChange{Status: auth.StatusSuspended, ExpectRole: auth.RoleSuperAdmin}, ErrInvalidChange},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -158,5 +164,132 @@ func TestUpdateUser_NeedsAnActor(t *testing.T) {
 	s, _ := newTestStore(t)
 	if err := s.UpdateUser(context.Background(), Actor{}, "alice@company-a.com", UserChange{QuotaBytes: int64p(1)}); !errors.Is(err, ErrInvalidActor) {
 		t.Errorf("UpdateUser without an actor = %v, want ErrInvalidActor", err)
+	}
+}
+
+// adminOf links bob@company-a.com (sub-bob) as an admin with role and status,
+// and returns the actor it acts as.
+func adminOf(t *testing.T, s *Store, role auth.Role, status auth.Status) Actor {
+	t.Helper()
+	bob := createTestUser(t, s, "bob@company-a.com")
+	mustLink(t, s, auth.Link{Sub: "sub-bob", UserID: bob.ID, Email: bob.Email, Domain: "company-a.com", Role: role})
+	if status != auth.StatusActive {
+		setStatus(t, s, "sub-bob", status)
+	}
+	return Actor{UserID: bob.ID, Email: bob.Email, Sub: "sub-bob"}
+}
+
+func setStatus(t *testing.T, s *Store, sub string, status auth.Status) {
+	t.Helper()
+	_, err := s.db.UpdateItem(context.Background(), &dynamodb.UpdateItemInput{
+		TableName: aws.String(s.table), Key: itemKey("SUB#"+sub, "#"),
+		UpdateExpression:          aws.String("SET #status = :s"),
+		ExpressionAttributeNames:  map[string]string{"#status": "status"},
+		ExpressionAttributeValues: map[string]types.AttributeValue{":s": str(string(status))},
+	})
+	if err != nil {
+		t.Fatalf("set status: %v", err)
+	}
+}
+
+func TestWrites_CheckTheActorInTheSameTransaction(t *testing.T) {
+	cases := []struct {
+		name   string
+		role   auth.Role
+		status auth.Status
+		want   error
+	}{
+		{"an active domain admin", auth.RoleDomainAdmin, auth.StatusActive, nil},
+		{"a suspended domain admin", auth.RoleDomainAdmin, auth.StatusSuspended, ErrActorNotAllowed},
+		{"a demoted admin", auth.RoleUser, auth.StatusActive, ErrActorNotAllowed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := newTestStore(t)
+			ctx := context.Background()
+			by := adminOf(t, s, tc.role, tc.status)
+			linkedUser(t, s, auth.RoleUser)
+
+			errs := []error{
+				s.PutAlias(ctx, by, "team@company-a.com", []string{"x@company-a.com"}),
+				s.UpdateUser(ctx, by, "alice@company-a.com", UserChange{Status: auth.StatusSuspended, ExpectRole: auth.RoleUser}),
+			}
+			_, createErr := s.CreateUser(ctx, by, NewUser{Email: "dave@company-a.com"})
+			errs = append(errs, createErr)
+
+			for i, err := range errs {
+				if !errors.Is(err, tc.want) {
+					t.Errorf("write %d error = %v, want %v", i, err, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestWrites_RefuseAnAdminOfAnotherDomain(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	host(t, s, "company-b.com")
+	by := adminOf(t, s, auth.RoleDomainAdmin, auth.StatusActive)
+
+	err := s.PutAlias(ctx, by, "team@company-b.com", []string{"x@company-b.com"})
+
+	if !errors.Is(err, ErrActorNotAllowed) {
+		t.Errorf("PutAlias on another domain = %v, want ErrActorNotAllowed", err)
+	}
+}
+
+func TestUpdateUser_TwoAdminsCannotDemoteEachOther(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	bob := adminOf(t, s, auth.RoleDomainAdmin, auth.StatusActive)
+	alice := linkedUser(t, s, auth.RoleDomainAdmin)
+	aliceActor := Actor{UserID: alice.ID, Email: alice.Email, Sub: "sub-a"}
+	demote := UserChange{Role: auth.RoleUser, ExpectRole: auth.RoleDomainAdmin}
+
+	first := s.UpdateUser(ctx, bob, "alice@company-a.com", demote)
+	second := s.UpdateUser(ctx, aliceActor, "bob@company-a.com", demote)
+
+	if first != nil || !errors.Is(second, ErrActorNotAllowed) {
+		t.Errorf("demotions = %v then %v; want the second refused", first, second)
+	}
+}
+
+func TestUpdateUser_RefusesTheActorsOwnPrincipal(t *testing.T) {
+	s, _ := newTestStore(t)
+	bob := adminOf(t, s, auth.RoleDomainAdmin, auth.StatusActive)
+
+	err := s.UpdateUser(context.Background(), bob, "bob@company-a.com", UserChange{Role: auth.RoleUser, ExpectRole: auth.RoleDomainAdmin})
+
+	if !errors.Is(err, ErrInvalidChange) {
+		t.Errorf("UpdateUser(self) = %v, want ErrInvalidChange", err)
+	}
+}
+
+func TestUpdateUser_AFailedRoleCheckWritesNoQuota(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	linkedUser(t, s, auth.RoleUser)
+
+	err := s.UpdateUser(ctx, testActor, "alice@company-a.com", UserChange{
+		Status: auth.StatusSuspended, QuotaBytes: int64p(1), ExpectRole: auth.RoleDomainAdmin,
+	})
+
+	got, _ := s.GetUser(ctx, "alice@company-a.com")
+	if !errors.Is(err, ErrUserChanged) || got.QuotaBytes != 0 || got.Status != auth.StatusActive {
+		t.Errorf("UpdateUser = %v; user %+v; want ErrUserChanged and nothing written", err, got)
+	}
+}
+
+func TestUpdateUser_QuotaAloneLeavesThePrincipal(t *testing.T) {
+	s, _ := newTestStore(t)
+	linkedUser(t, s, auth.RoleDomainAdmin)
+
+	if err := s.UpdateUser(context.Background(), testActor, "alice@company-a.com", UserChange{QuotaBytes: int64p(7)}); err != nil {
+		t.Fatalf("UpdateUser: %v", err)
+	}
+
+	if p := mustPrincipal(t, s); p.Role != auth.RoleDomainAdmin || p.Status != auth.StatusActive {
+		t.Errorf("principal = %+v, want it unchanged", p)
 	}
 }

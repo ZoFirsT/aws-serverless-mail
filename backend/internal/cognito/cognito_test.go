@@ -207,6 +207,14 @@ func TestSignOut_EndsTheUsersSessions(t *testing.T) {
 	}
 }
 
+func TestSignOut_ADeletedUserHasNoSessionToEnd(t *testing.T) {
+	fake := &fakeCognito{signOutErr: &types.UserNotFoundException{Message: aws.String("gone")}}
+
+	if err := (&Logins{Client: fake, PoolID: "p1"}).SignOut(context.Background(), "alice@example.com"); err != nil {
+		t.Errorf("SignOut of a deleted user = %v, want nil", err)
+	}
+}
+
 func TestSignOut_Errors(t *testing.T) {
 	tests := map[string]*fakeCognito{
 		"pool lookup fails": {listErr: errors.New("throttled")},

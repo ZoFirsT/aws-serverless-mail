@@ -64,11 +64,14 @@ func (s Server) registerAdmin(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/domains/{domain}/audit", s.adminOnly(s.forDomain(s.audit)))
 	mux.HandleFunc("PUT /api/admin/domains/{domain}/aliases/{local}", s.adminOnly(s.forDomain(s.putAlias)))
 	mux.HandleFunc("DELETE /api/admin/domains/{domain}/aliases/{local}", s.adminOnly(s.forDomain(s.deleteAlias)))
-	if s.Users != nil && s.Logins != nil {
-		mux.HandleFunc("POST /api/admin/domains/{domain}/users", s.adminOnly(s.forDomain(s.createUser)))
-		mux.HandleFunc("POST /api/admin/domains/{domain}/users/{local}/invite", s.adminOnly(s.forDomain(s.inviteUser)))
-		mux.HandleFunc("PATCH /api/admin/domains/{domain}/users/{local}", s.adminOnly(s.forDomain(s.updateUser)))
-	}
+}
+
+// registerUsers serves the user write routes, the only ones the
+// user-management function has (its role may write mailboxes and principals).
+func (s Server) registerUsers(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/admin/domains/{domain}/users", s.adminOnly(s.forDomain(s.createUser)))
+	mux.HandleFunc("POST /api/admin/domains/{domain}/users/{local}/invite", s.adminOnly(s.forDomain(s.inviteUser)))
+	mux.HandleFunc("PATCH /api/admin/domains/{domain}/users/{local}", s.adminOnly(s.forDomain(s.updateUser)))
 }
 
 // adminOnly lets super and domain admins through; a user gets 403 before

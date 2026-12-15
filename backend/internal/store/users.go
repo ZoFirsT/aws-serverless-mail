@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
@@ -42,6 +42,9 @@ func (c UserChange) validate() error {
 		return fmt.Errorf("%w: nothing to change", ErrInvalidChange)
 	case c.Role != "" && !c.Role.Valid():
 		return fmt.Errorf("%w: role %q", ErrInvalidChange, c.Role)
+	case c.Role == auth.RoleSuperAdmin || (c.touchesPrincipal() && c.ExpectRole == auth.RoleSuperAdmin):
+		// The super admin role is the operator's (mailctl), never an admin's change.
+		return fmt.Errorf("%w: the super admin role is not changed here", ErrInvalidChange)
 	case c.Status != "" && c.Status != auth.StatusActive && c.Status != auth.StatusSuspended:
 		return fmt.Errorf("%w: status %q", ErrInvalidChange, c.Status)
 	case c.touchesPrincipal() && !c.ExpectRole.Valid():
@@ -97,6 +100,9 @@ func (s *Store) UpdateUser(ctx context.Context, by Actor, email string, c UserCh
 	if c.touchesPrincipal() && entry.CognitoSub == "" {
 		return ErrNoSignIn
 	}
+	if c.touchesPrincipal() && by.Sub != "" && by.Sub == entry.CognitoSub {
+		return fmt.Errorf("%w: an admin cannot change its own role or status", ErrInvalidChange)
+	}
 	_, domain, _ := splitAddress(email)
 	var items []types.TransactWriteItem
 	if c.touchesPrincipal() {
@@ -111,7 +117,7 @@ func (s *Store) UpdateUser(ctx context.Context, by Actor, email string, c UserCh
 		}})
 	}
 	items = append(items, types.TransactWriteItem{Put: s.auditPut(domain, by, AuditUserUpdate, email, c.detail())})
-	_, err = s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
+	err = s.transact(ctx, by, domain, items)
 	for i := range len(items) - 1 {
 		if cancellationCode(err, i) == conditionFailed {
 			return ErrUserChanged
@@ -126,23 +132,24 @@ func (s *Store) UpdateUser(ctx context.Context, by Actor, email string, c UserCh
 // principalChange sets the role and status on SUB#, only while the principal
 // still belongs to this mailbox and domain and has the role the caller saw.
 func (s *Store) principalChange(entry userEntry, domain string, c UserChange) *types.Update {
-	set, values := "", map[string]types.AttributeValue{
+	var set []string
+	names := map[string]string{"#domain": "domain", "#role": "role"}
+	values := map[string]types.AttributeValue{
 		":uid": str(entry.UserID), ":domain": str(domain), ":expect": str(string(c.ExpectRole)),
 	}
 	if c.Role != "" {
-		set, values[":role"] = "#role = :role", str(string(c.Role))
+		set, values[":role"] = append(set, "#role = :role"), str(string(c.Role))
 	}
 	if c.Status != "" {
-		if set != "" {
-			set += ", "
-		}
-		set, values[":status"] = set+"#status = :status", str(string(c.Status))
+		set, values[":status"], names["#status"] = append(set, "#status = :status"), str(string(c.Status)), "status"
 	}
 	return &types.Update{
 		TableName: aws.String(s.table), Key: itemKey("SUB#"+entry.CognitoSub, "#"),
-		UpdateExpression:          aws.String("SET " + set),
+		// DynamoDB refuses a name the expressions do not use, so #status is
+		// declared only when the status changes.
+		UpdateExpression:          aws.String("SET " + strings.Join(set, ", ")),
 		ConditionExpression:       aws.String("userId = :uid AND #domain = :domain AND #role = :expect"),
-		ExpressionAttributeNames:  map[string]string{"#domain": "domain", "#role": "role", "#status": "status"},
+		ExpressionAttributeNames:  names,
 		ExpressionAttributeValues: values,
 	}
 }

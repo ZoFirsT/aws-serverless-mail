@@ -6,7 +6,6 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
-	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
@@ -41,7 +40,7 @@ func (s *Store) PutAlias(ctx context.Context, by Actor, email string, targets []
 	}
 	address := map[string]types.AttributeValue{"PK": str("ADDR#" + email), "SK": str("#"), "type": str(string(routing.AddressAlias)), "targets": list}
 	entry := map[string]types.AttributeValue{"PK": str(aliasPKPrefix + domain), "SK": str(local), "email": str(email), "targets": list}
-	_, err = s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
+	err = s.transact(ctx, by, domain, []types.TransactWriteItem{
 		{Put: &types.Put{
 			TableName: aws.String(s.table), Item: address,
 			ConditionExpression:       aws.String("attribute_not_exists(PK) OR #type = :alias"),
@@ -51,7 +50,7 @@ func (s *Store) PutAlias(ctx context.Context, by Actor, email string, targets []
 		{ConditionCheck: s.domainHosted(domain)},
 		{Put: &types.Put{TableName: aws.String(s.table), Item: entry}},
 		{Put: s.auditPut(domain, by, AuditAliasPut, email, targets)},
-	}})
+	})
 	if cancellationCode(err, 0) == conditionFailed {
 		return fmt.Errorf("%w: the address is a mailbox", ErrAddressTaken)
 	}
@@ -95,7 +94,7 @@ func (s *Store) DeleteAlias(ctx context.Context, by Actor, email string) error {
 	if err := by.validate(); err != nil {
 		return err
 	}
-	_, err = s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
+	err = s.transact(ctx, by, domain, []types.TransactWriteItem{
 		{Delete: &types.Delete{
 			TableName: aws.String(s.table), Key: itemKey("ADDR#"+email, "#"),
 			ConditionExpression:       aws.String("#type = :alias"),
@@ -104,7 +103,7 @@ func (s *Store) DeleteAlias(ctx context.Context, by Actor, email string) error {
 		}},
 		{Delete: &types.Delete{TableName: aws.String(s.table), Key: itemKey(aliasPKPrefix+domain, local)}},
 		{Put: s.auditPut(domain, by, AuditAliasDelete, email, nil)},
-	}})
+	})
 	if cancellationCode(err, 0) == conditionFailed {
 		return ErrNoSuchAlias
 	}

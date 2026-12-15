@@ -9,7 +9,10 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
 )
 
 // Audit actions. Each change an admin makes is one entry in the domain's
@@ -36,13 +39,47 @@ var (
 	ErrInvalidActor = errors.New("store: a change needs an actor")
 	// ErrNoSuchAlias means the address is not an alias.
 	ErrNoSuchAlias = errors.New("store: no such alias")
+	// ErrActorNotAllowed means the actor's principal no longer allows the
+	// change when it is written: suspended, demoted or moved since the request
+	// was authorized.
+	ErrActorNotAllowed = errors.New("store: the actor may no longer make this change")
 )
 
 // Actor is who makes a change: the signed-in admin, or "mailctl" for the
-// operator CLI. Email is kept as it was at the time of the change.
+// operator CLI. Email is kept as it was at the time of the change. Sub is
+// the admin's Cognito sub: each write checks, in its transaction, that this
+// principal is still an active admin of the domain. mailctl has no sub.
 type Actor struct {
 	UserID string
 	Email  string
+	Sub    string
+}
+
+// transact writes items, plus a check that the actor may still change the
+// domain. The check goes last, so the callers' indexes stay valid.
+func (s *Store) transact(ctx context.Context, by Actor, domain string, items []types.TransactWriteItem) error {
+	if by.Sub != "" {
+		items = append(items, types.TransactWriteItem{ConditionCheck: s.actorCheck(by, domain)})
+	}
+	_, err := s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
+	if by.Sub != "" && cancellationCode(err, len(items)-1) == conditionFailed {
+		return ErrActorNotAllowed
+	}
+	return err
+}
+
+// actorCheck requires the actor's principal to be active and a super admin,
+// or the domain's admin.
+func (s *Store) actorCheck(by Actor, domain string) *types.ConditionCheck {
+	return &types.ConditionCheck{
+		TableName: aws.String(s.table), Key: itemKey("SUB#"+by.Sub, "#"),
+		ConditionExpression:      aws.String("userId = :uid AND #status = :active AND (#role = :super OR (#role = :admin AND #domain = :domain))"),
+		ExpressionAttributeNames: map[string]string{"#status": "status", "#role": "role", "#domain": "domain"},
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":uid": str(by.UserID), ":active": str(string(auth.StatusActive)), ":domain": str(domain),
+			":super": str(string(auth.RoleSuperAdmin)), ":admin": str(string(auth.RoleDomainAdmin)),
+		},
+	}
 }
 
 func (a Actor) validate() error {
