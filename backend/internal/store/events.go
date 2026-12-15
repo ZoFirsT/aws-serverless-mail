@@ -41,34 +41,48 @@ const (
 	eventCounterTTL = 32 * 24 * time.Hour
 	// maxEventWindowDays bounds DomainEventTotals to what the counters keep.
 	maxEventWindowDays = 30
-	sentCopyName       = "sent"
+	// maxSentRecipients matches the most recipients a message may have.
+	maxSentRecipients = 50
 )
+
+// SentCopyName names the sender's Sent copy of an outbound message among
+// the copies in its mailbox (Delivery.Copy); its marker finds the copy.
+const SentCopyName = "sent"
 
 // ErrNoSentCopy means the sender kept no Sent copy of an outbound message,
 // or has not kept it yet.
 var ErrNoSentCopy = errors.New("store: no Sent copy of the message")
 
 // SentRecord is what the sender records once SES takes an outbound message:
-// the events of that message find who sent it here.
+// the events of that message find who sent it, to whom and when here, and
+// trust nothing else they say about it. SentAt is set by the store.
 type SentRecord struct {
 	ID           string
 	SESMessageID string
 	UserID       string
 	Domain       string
+	Recipients   []string
+	SentAt       time.Time
 }
 
 type sentItem struct {
-	SESMessageID string `dynamodbav:"sesMessageId"`
-	UserID       string `dynamodbav:"userId"`
-	Domain       string `dynamodbav:"domain"`
+	SESMessageID string    `dynamodbav:"sesMessageId"`
+	UserID       string    `dynamodbav:"userId"`
+	Domain       string    `dynamodbav:"domain"`
+	Recipients   []string  `dynamodbav:"recipients,omitempty"`
+	SentAt       time.Time `dynamodbav:"sentAt,omitempty"`
 }
 
-// MarkSent records that SES took an outbound message, and for whom.
+// MarkSent records that SES took an outbound message: for whom, to which
+// recipients (those SES got), and now.
 func (s *Store) MarkSent(ctx context.Context, r SentRecord) error {
-	if !validKeyPart(r.ID) || !validKeyPart(r.UserID) || !validKeyPart(r.Domain) || r.SESMessageID == "" {
+	if !validKeyPart(r.ID) || !validKeyPart(r.UserID) || !validKeyPart(r.Domain) || r.SESMessageID == "" ||
+		len(r.Recipients) == 0 || len(r.Recipients) > maxSentRecipients {
 		return fmt.Errorf("%w: sent record of %q", ErrInvalidKey, r.ID)
 	}
-	item, err := attributevalue.MarshalMap(sentItem{SESMessageID: r.SESMessageID, UserID: r.UserID, Domain: r.Domain})
+	item, err := attributevalue.MarshalMap(sentItem{
+		SESMessageID: r.SESMessageID, UserID: r.UserID, Domain: r.Domain, Recipients: r.Recipients, SentAt: s.now().UTC(),
+	})
 	if err != nil {
 		return fmt.Errorf("store: encode sent record %s: %w", r.ID, err)
 	}
@@ -89,7 +103,10 @@ func (s *Store) GetSent(ctx context.Context, id string) (SentRecord, bool, error
 	if err != nil || !found {
 		return SentRecord{}, false, err
 	}
-	return SentRecord{ID: id, SESMessageID: item.SESMessageID, UserID: item.UserID, Domain: item.Domain}, true, nil
+	return SentRecord{
+		ID: id, SESMessageID: item.SESMessageID, UserID: item.UserID, Domain: item.Domain,
+		Recipients: item.Recipients, SentAt: item.SentAt,
+	}, true, nil
 }
 
 // RecipientState is how far one recipient's copy got.
@@ -153,7 +170,7 @@ func (s *Store) sentCopy(ctx context.Context, userID, outboundID string) (string
 		Folder string `dynamodbav:"folderId"`
 		UID    int64  `dynamodbav:"uid"`
 	}
-	found, err := s.get(ctx, "USR#"+userID, "DLV#"+outboundID+":"+sentCopyName, &marker)
+	found, err := s.get(ctx, "USR#"+userID, "DLV#"+outboundID+":"+SentCopyName, &marker)
 	if err != nil {
 		return "", 0, err
 	}

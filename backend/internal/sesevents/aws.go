@@ -3,6 +3,7 @@ package sesevents
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sns"
@@ -25,7 +26,7 @@ type SNSNotifier struct {
 // Notify implements Notifier.
 func (n SNSNotifier) Notify(ctx context.Context, subject, body string) error {
 	if len(subject) > maxSubjectBytes {
-		subject = subject[:maxSubjectBytes]
+		subject = strings.ToValidUTF8(subject[:maxSubjectBytes], "")
 	}
 	_, err := n.Client.Publish(ctx, &sns.PublishInput{
 		TopicArn: aws.String(n.TopicARN), Subject: aws.String(subject), Message: aws.String(body),

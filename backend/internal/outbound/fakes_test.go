@@ -92,6 +92,7 @@ type fakeMailboxes struct {
 	deliverErr error
 	// markFails makes MarkSent fail this many times first.
 	markFails int
+	markErr   error
 }
 
 func (m *fakeMailboxes) Deliver(_ context.Context, d store.Delivery) (store.Delivered, error) {
@@ -113,6 +114,9 @@ func (m *fakeMailboxes) SentAs(_ context.Context, id string) (string, error) {
 }
 
 func (m *fakeMailboxes) MarkSent(_ context.Context, r store.SentRecord) error {
+	if m.markErr != nil {
+		return m.markErr
+	}
 	if m.markFails > 0 {
 		m.markFails--
 		return errors.New("table busy")

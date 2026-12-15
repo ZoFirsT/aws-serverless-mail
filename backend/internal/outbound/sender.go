@@ -27,10 +27,9 @@ const OutboxPrefix = "outbound/"
 const EnvelopePrefix = "envelopes/"
 
 const (
-	// sentFolder holds the sender's copy; sentCopy keeps it apart from a
-	// copy of the same message delivered to the sender's own inbox.
+	// sentFolder holds the sender's copy; store.SentCopyName keeps it apart
+	// from a copy of the same message delivered to the sender's own inbox.
 	sentFolder routing.Folder = "sent"
-	sentCopy   string         = "sent"
 	// maxRawBytes matches the largest message the reader parses.
 	maxRawBytes      = 40 << 20
 	maxEnvelopeBytes = 64 << 10
@@ -305,7 +304,16 @@ func (s *Sender) sendExternal(ctx context.Context, job Job, recipients []string,
 		return fmt.Errorf("outbound: send %s through SES: %w", job.ID, err)
 	}
 	_, domain, _ := strings.Cut(job.From, "@")
-	return s.markSent(ctx, store.SentRecord{ID: job.ID, SESMessageID: sesID, UserID: job.UserID, Domain: domain})
+	err = s.markSent(ctx, store.SentRecord{
+		ID: job.ID, SESMessageID: sesID, UserID: job.UserID, Domain: domain, Recipients: recipients,
+	})
+	if errors.Is(err, store.ErrInvalidKey) {
+		// SES has the message: a retry would send it again. Its events
+		// will find no record and be dropped.
+		s.logger().Error("SES message not recorded", "outboundId", job.ID, "error", err)
+		return nil
+	}
+	return err
 }
 
 // markSent retries the marker, since a failure here makes the next attempt
@@ -313,8 +321,8 @@ func (s *Sender) sendExternal(ctx context.Context, job Job, recipients []string,
 func (s *Sender) markSent(ctx context.Context, r store.SentRecord) error {
 	var err error
 	for attempt := range markSentAttempts {
-		if err = s.Mailboxes.MarkSent(ctx, r); err == nil {
-			return nil
+		if err = s.Mailboxes.MarkSent(ctx, r); err == nil || errors.Is(err, store.ErrInvalidKey) {
+			return err
 		}
 		select {
 		case <-ctx.Done():
@@ -328,7 +336,7 @@ func (s *Sender) markSent(ctx context.Context, r store.SentRecord) error {
 // keepSentCopy stores the sender's copy, read. A full mailbox does not undo
 // a message already sent.
 func (s *Sender) keepSentCopy(ctx context.Context, job Job, d store.Delivery, log *slog.Logger) error {
-	d.UserID, d.Folder, d.Seen, d.Copy = job.UserID, sentFolder, true, sentCopy
+	d.UserID, d.Folder, d.Seen, d.Copy = job.UserID, sentFolder, true, store.SentCopyName
 	_, err := s.Mailboxes.Deliver(ctx, d)
 	if errors.Is(err, store.ErrQuotaExceeded) {
 		log.Warn("sender's mailbox is full; no Sent copy kept")

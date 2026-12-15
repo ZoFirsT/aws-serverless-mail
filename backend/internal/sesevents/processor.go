@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/mail"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,8 @@ const (
 	// message (SNT#) and keep the Sent copy; SES can report a delivery
 	// before the sender has done both.
 	settleTime = 15 * time.Minute
+	// maxClockSkew is how far in the future an event's send time may be.
+	maxClockSkew = 5 * time.Minute
 	// A domain is judged on its last rateWindowDays of SES sending, once it
 	// sent to at least minRateVolume recipients. SES reviews the account at
 	// a 5% bounce rate and a 0.1% complaint rate over all its tenants; one
@@ -50,9 +53,12 @@ var (
 	ErrNotYet = errors.New("sesevents: the sender has not caught up yet")
 
 	outboundIDPattern = regexp.MustCompile(`^[0-9A-Za-z]{1,64}$`)
-	// platformActor is the author of an automatic suspension in the audit log.
-	platformActor = store.Actor{UserID: "platform", Email: "auto-suspend"}
 )
+
+// platformActor is the author of an automatic suspension in the audit log.
+func platformActor() store.Actor {
+	return store.Actor{UserID: "platform", Email: "auto-suspend"}
+}
 
 // Store is what the events need from the table.
 type Store interface {
@@ -70,9 +76,11 @@ type Notifier interface {
 	Notify(ctx context.Context, subject, body string) error
 }
 
-// Processor handles SES events. Every step can run again for the same
-// event: counts are kept once per event, states merge, and a report has an
-// ID derived from the event, which the store delivers once.
+// Processor handles SES events. It trusts only what the sender recorded
+// about a message (SNT#): who sent it, to whom and when. An event's
+// recipients outside that list are ignored, and each recipient is counted
+// and reported once per kind of event, whatever IDs the event carries. Every
+// step can run again for the same event.
 type Processor struct {
 	Store    Store
 	Objects  outbound.ReportObjects
@@ -83,12 +91,20 @@ type Processor struct {
 
 // effect is what one event changes.
 type effect struct {
-	at        time.Time
-	countKey  string
-	counts    store.DomainEvents
-	states    map[string]store.RecipientState
-	failures  []outbound.Failure
-	reportKey string
+	at time.Time
+	// kind is the event type counted for the domain, or "" for none;
+	// counted are the recipients a bounce or complaint counts.
+	kind     string
+	counted  []string
+	states   map[string]store.RecipientState
+	failures []outbound.Failure
+}
+
+// sent is a message as the sender recorded it.
+type sent struct {
+	store.SentRecord
+	at    time.Time
+	known map[string]bool
 }
 
 // Process handles one event: it counts it for the sender's domain (and
@@ -96,19 +112,19 @@ type effect struct {
 // states on the Sent copy, and puts a report in the sender's Inbox when the
 // message did not reach someone.
 func (p *Processor) Process(ctx context.Context, e Envelope) error {
-	rec, err := p.sentRecord(ctx, e)
+	msg, err := p.sentMessage(ctx, e)
 	if err != nil {
 		return err
 	}
-	log := p.logger().With("outboundId", rec.ID, "userId", rec.UserID, "eventType", e.Detail.EventType)
-	fx := effectOf(e, p.now())
-	if err := p.count(ctx, rec, e.Detail.Mail.Timestamp, fx, log); err != nil {
+	log := p.logger().With("outboundId", msg.ID, "userId", msg.UserID, "eventType", e.Detail.EventType)
+	fx := effectOf(e.Detail, msg, p.now())
+	if err := p.count(ctx, msg, fx, log); err != nil {
 		return err
 	}
-	if err := p.mark(ctx, rec, e.Detail.Mail.Timestamp, fx, log); err != nil {
+	if err := p.mark(ctx, msg, fx, log); err != nil {
 		return err
 	}
-	return p.report(ctx, rec, e.Detail.Mail, fx, log)
+	return p.report(ctx, msg, e.Detail.Mail, fx, log)
 }
 
 func (p *Processor) logger() *slog.Logger {
@@ -131,110 +147,131 @@ func (p *Processor) settling(sentAt time.Time) bool {
 	return p.now().Sub(sentAt) < settleTime
 }
 
-// sentRecord finds who sent the message, by the outbound ID the sender
-// tagged it with, and checks that SES sent it as that message.
-func (p *Processor) sentRecord(ctx context.Context, e Envelope) (store.SentRecord, error) {
+// sentMessage finds the message by the outbound ID the sender tagged it
+// with, and checks that SES sent it as that message.
+func (p *Processor) sentMessage(ctx context.Context, e Envelope) (sent, error) {
 	if e.Source != SESSource {
-		return store.SentRecord{}, fmt.Errorf("%w: source %q", ErrInvalidEvent, e.Source)
+		return sent{}, fmt.Errorf("%w: not from SES", ErrInvalidEvent)
 	}
 	m := e.Detail.Mail
 	tag := m.Tags[outbound.OutboundIDTag]
 	if len(tag) != 1 || !outboundIDPattern.MatchString(tag[0]) {
-		return store.SentRecord{}, fmt.Errorf("%w: no outbound ID", ErrInvalidEvent)
+		return sent{}, fmt.Errorf("%w: no outbound ID", ErrInvalidEvent)
 	}
 	rec, found, err := p.Store.GetSent(ctx, tag[0])
 	if err != nil {
-		return store.SentRecord{}, fmt.Errorf("sesevents: read sent record %s: %w", tag[0], err)
+		return sent{}, fmt.Errorf("sesevents: read sent record %s: %w", tag[0], err)
 	}
 	if !found {
-		if p.settling(m.Timestamp) {
-			return store.SentRecord{}, fmt.Errorf("%w: no sent record of %s", ErrNotYet, tag[0])
+		if m.Timestamp.After(p.now().Add(maxClockSkew)) || !p.settling(m.Timestamp) {
+			return sent{}, fmt.Errorf("%w: unknown outbound ID %s", ErrInvalidEvent, tag[0])
 		}
-		return store.SentRecord{}, fmt.Errorf("%w: unknown outbound ID %s", ErrInvalidEvent, tag[0])
+		return sent{}, fmt.Errorf("%w: no sent record of %s", ErrNotYet, tag[0])
 	}
 	if m.MessageID == "" || m.MessageID != rec.SESMessageID {
-		return store.SentRecord{}, fmt.Errorf("%w: %s was not sent as this SES message", ErrInvalidEvent, tag[0])
+		return sent{}, fmt.Errorf("%w: %s was not sent as this SES message", ErrInvalidEvent, tag[0])
 	}
-	return rec, nil
+	if rec.UserID == "" || rec.Domain == "" || len(rec.Recipients) == 0 {
+		return sent{}, fmt.Errorf("%w: %s was recorded before delivery events", ErrInvalidEvent, tag[0])
+	}
+	msg := sent{SentRecord: rec, at: rec.SentAt, known: map[string]bool{}}
+	if msg.at.IsZero() {
+		msg.at = p.now()
+	}
+	for _, r := range rec.Recipients {
+		msg.known[strings.ToLower(r)] = true
+	}
+	return msg, nil
 }
 
-func effectOf(e Envelope, now time.Time) effect {
-	d := e.Detail
+// effectOf reads an event, keeping only the recipients the message was sent to.
+func effectOf(d Detail, msg sent, now time.Time) effect {
 	switch {
 	case d.EventType == eventSend:
-		return effect{
-			at: d.Mail.Timestamp, countKey: eventKey("send", d.Mail.MessageID, e.ID),
-			counts: store.DomainEvents{Sent: int64(min(len(d.Mail.Destination), outbound.MaxRecipients))},
-		}
+		return effect{at: msg.at, kind: eventSend}
 	case d.EventType == eventDelivery && d.Delivery != nil:
 		at := orNow(d.Delivery.Timestamp, now)
 		states := map[string]store.RecipientState{}
-		for _, r := range capped(d.Delivery.Recipients) {
+		for _, r := range msg.filter(d.Delivery.Recipients) {
 			states[r] = store.RecipientState{Status: store.DeliveryDelivered, At: at, Detail: d.Delivery.SMTPResponse}
 		}
 		return effect{at: at, states: states}
 	case d.EventType == eventDelay && d.DeliveryDelay != nil:
 		at := orNow(d.DeliveryDelay.Timestamp, now)
-		return effect{at: at, states: recipientStates(d.DeliveryDelay.DelayedRecipients, store.DeliveryDelayed, at)}
+		return effect{at: at, states: msg.states(d.DeliveryDelay.DelayedRecipients, store.DeliveryDelayed, at)}
 	case d.EventType == eventBounce && d.Bounce != nil:
-		return bounceEffect(e, now)
+		return bounceEffect(d.Bounce, msg, now)
 	case d.EventType == eventComplaint && d.Complaint != nil:
 		at := orNow(d.Complaint.Timestamp, now)
-		recipients := capped(d.Complaint.ComplainedRecipients)
-		return effect{
-			at: at, states: recipientStates(recipients, store.DeliveryComplained, at),
-			countKey: eventKey("complaint", d.Complaint.FeedbackID, e.ID),
-			counts:   store.DomainEvents{Complained: int64(len(recipients))},
-		}
+		states := msg.states(d.Complaint.ComplainedRecipients, store.DeliveryComplained, at)
+		return effect{at: at, states: states, kind: eventComplaint, counted: sortedKeys(states)}
 	case d.EventType == eventReject && d.Reject != nil:
-		return rejectEffect(e, now)
+		return rejectEffect(d.Reject, msg)
 	}
 	return effect{}
 }
 
-func bounceEffect(e Envelope, now time.Time) effect {
-	b := e.Detail.Bounce
+func bounceEffect(b *Bounce, msg sent, now time.Time) effect {
 	at := orNow(b.Timestamp, now)
-	recipients := capped(b.BouncedRecipients)
-	fx := effect{
-		at: at, states: recipientStates(recipients, store.DeliveryBounced, at),
-		reportKey: "bounce " + b.FeedbackID + " " + e.ID,
-	}
-	if b.FeedbackID != "" {
-		fx.reportKey = "bounce " + b.FeedbackID
-	}
-	for _, r := range recipients {
-		fx.failures = append(fx.failures, outbound.Failure{Recipient: r.EmailAddress, Status: r.Status, Diagnostic: r.DiagnosticCode})
+	fx := effect{at: at, states: map[string]store.RecipientState{}}
+	for _, r := range b.BouncedRecipients {
+		addr, ok := msg.recipient(r.EmailAddress)
+		if !ok || fx.states[addr].Status != "" {
+			continue
+		}
+		fx.states[addr] = store.RecipientState{Status: store.DeliveryBounced, At: at, Detail: joinNonEmpty(r.Status, r.DiagnosticCode)}
+		fx.failures = append(fx.failures, outbound.Failure{Recipient: addr, Status: r.Status, Diagnostic: r.DiagnosticCode})
 	}
 	if b.BounceType == permanentBounce && b.BounceSubType != suppressedBounce {
-		fx.countKey = eventKey("bounce", b.FeedbackID, e.ID)
-		fx.counts = store.DomainEvents{Bounced: int64(len(recipients))}
+		fx.kind, fx.counted = eventBounce, sortedKeys(fx.states)
 	}
 	return fx
 }
 
-func rejectEffect(e Envelope, now time.Time) effect {
-	d := e.Detail
-	at := orNow(d.Mail.Timestamp, now)
-	fx := effect{at: at, states: map[string]store.RecipientState{}, reportKey: "reject"}
-	for _, r := range capped(d.Mail.Destination) {
-		fx.states[r] = store.RecipientState{Status: store.DeliveryRejected, At: at, Detail: d.Reject.Reason}
-		fx.failures = append(fx.failures, outbound.Failure{Recipient: r, Status: rejectStatus, Diagnostic: d.Reject.Reason})
+// rejectEffect covers every recipient: SES sent the message to none.
+func rejectEffect(r *Reject, msg sent) effect {
+	fx := effect{at: msg.at, states: map[string]store.RecipientState{}}
+	for _, addr := range msg.Recipients {
+		addr = strings.ToLower(addr)
+		fx.states[addr] = store.RecipientState{Status: store.DeliveryRejected, At: msg.at, Detail: r.Reason}
+		fx.failures = append(fx.failures, outbound.Failure{Recipient: addr, Status: rejectStatus, Diagnostic: r.Reason})
 	}
 	return fx
 }
 
-func recipientStates(recipients []Recipient, status string, at time.Time) map[string]store.RecipientState {
-	states := make(map[string]store.RecipientState, len(recipients))
-	for _, r := range capped(recipients) {
-		states[r.EmailAddress] = store.RecipientState{Status: status, At: at, Detail: joinNonEmpty(r.Status, r.DiagnosticCode)}
+// recipient returns an event's address as the message was sent to it.
+func (m sent) recipient(addr string) (string, bool) {
+	addr = strings.ToLower(strings.TrimSpace(addr))
+	return addr, m.known[addr]
+}
+
+func (m sent) filter(addrs []string) []string {
+	var out []string
+	for _, a := range addrs {
+		if addr, ok := m.recipient(a); ok && !slices.Contains(out, addr) {
+			out = append(out, addr)
+		}
+	}
+	return out
+}
+
+func (m sent) states(recipients []Recipient, status string, at time.Time) map[string]store.RecipientState {
+	states := map[string]store.RecipientState{}
+	for _, r := range recipients {
+		if addr, ok := m.recipient(r.EmailAddress); ok {
+			states[addr] = store.RecipientState{Status: status, At: at, Detail: joinNonEmpty(r.Status, r.DiagnosticCode)}
+		}
 	}
 	return states
 }
 
-// capped keeps no more recipients than a message may have.
-func capped[T any](list []T) []T {
-	return list[:min(len(list), outbound.MaxRecipients)]
+func sortedKeys(states map[string]store.RecipientState) []string {
+	keys := make([]string, 0, len(states))
+	for k := range states {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 func joinNonEmpty(parts ...string) string {
@@ -248,38 +285,47 @@ func joinNonEmpty(parts ...string) string {
 }
 
 func orNow(t, now time.Time) time.Time {
-	if t.IsZero() {
+	if t.IsZero() || t.After(now.Add(maxClockSkew)) {
 		return now
 	}
 	return t
 }
 
-// eventKey names an event for counting it once. SES's own ID of the event
-// is preferred, since EventBridge may deliver one event twice under two IDs.
-func eventKey(kind, sesID, fallback string) string {
-	if sesID == "" {
-		sesID = "eventbridge " + fallback
-	}
-	sum := sha256.Sum256([]byte(sesID))
-	return kind + "-" + hex.EncodeToString(sum[:])[:eventKeyHexLen]
+// hashOf names something by a hash of its parts, so keys stay short and
+// free of the characters the store reserves.
+func hashOf(n int, parts ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:])[:n]
 }
 
-func reportID(outboundID, key string) string {
-	sum := sha256.Sum256([]byte(key))
-	return "dsn-" + outboundID + "-" + hex.EncodeToString(sum[:])[:reportKeyHexLen]
-}
-
-func (p *Processor) count(ctx context.Context, rec store.SentRecord, sentAt time.Time, fx effect, log *slog.Logger) error {
-	if fx.countKey == "" {
+// count adds the event to the domain's counts on the day the message was
+// sent: a send once per message, a bounce or complaint once per recipient.
+func (p *Processor) count(ctx context.Context, msg sent, fx effect, log *slog.Logger) error {
+	switch fx.kind {
+	case "":
+		return nil
+	case eventSend:
+		key := "send-" + hashOf(eventKeyHexLen, msg.SESMessageID)
+		_, err := p.Store.CountEvent(ctx, key, msg.Domain, msg.at, store.DomainEvents{Sent: int64(len(msg.Recipients))})
+		if err != nil {
+			return fmt.Errorf("sesevents: count send of %s: %w", msg.ID, err)
+		}
 		return nil
 	}
-	if _, err := p.Store.CountEvent(ctx, fx.countKey, rec.Domain, orNow(sentAt, p.now()), fx.counts); err != nil {
-		return fmt.Errorf("sesevents: count event of %s: %w", rec.ID, err)
+	for _, rcpt := range fx.counted {
+		c := store.DomainEvents{Bounced: 1}
+		if fx.kind == eventComplaint {
+			c = store.DomainEvents{Complained: 1}
+		}
+		key := strings.ToLower(fx.kind) + "-" + hashOf(eventKeyHexLen, msg.SESMessageID, rcpt)
+		if _, err := p.Store.CountEvent(ctx, key, msg.Domain, msg.at, c); err != nil {
+			return fmt.Errorf("sesevents: count %s of %s: %w", fx.kind, msg.ID, err)
+		}
 	}
-	if fx.counts.Bounced == 0 && fx.counts.Complained == 0 {
+	if len(fx.counted) == 0 {
 		return nil
 	}
-	return p.judge(ctx, rec.Domain, log)
+	return p.judge(ctx, msg.Domain, log)
 }
 
 // judge suspends the domain if its rates are over the limits, and tells the
@@ -300,7 +346,7 @@ func (p *Processor) judge(ctx context.Context, domain string, log *slog.Logger) 
 		return nil
 	}
 	suspended := routing.DomainSuspended
-	err = p.Store.UpdateDomain(ctx, platformActor, domain, store.DomainChange{Status: &suspended, ExpectStatus: routing.DomainActive})
+	err = p.Store.UpdateDomain(ctx, platformActor(), domain, store.DomainChange{Status: &suspended, ExpectStatus: routing.DomainActive})
 	if errors.Is(err, store.ErrDomainChanged) {
 		return nil
 	}
@@ -337,35 +383,41 @@ func suspensionNotice(domain string, t store.DomainEvents) (string, string) {
 // mark records the recipients' states on the Sent copy. A copy the sender
 // has not kept yet is waited for; one that was never kept (a full mailbox)
 // or that the user moved or deleted is left alone.
-func (p *Processor) mark(ctx context.Context, rec store.SentRecord, sentAt time.Time, fx effect, log *slog.Logger) error {
+func (p *Processor) mark(ctx context.Context, msg sent, fx effect, log *slog.Logger) error {
 	if len(fx.states) == 0 {
 		return nil
 	}
-	_, err := p.Store.RecordDelivery(ctx, rec.UserID, rec.ID, fx.states)
+	_, err := p.Store.RecordDelivery(ctx, msg.UserID, msg.ID, fx.states)
 	switch {
-	case errors.Is(err, store.ErrNoSentCopy) && p.settling(sentAt):
+	case errors.Is(err, store.ErrNoSentCopy) && p.settling(msg.at):
 		return fmt.Errorf("%w: %w", ErrNotYet, err)
 	case errors.Is(err, store.ErrNoSentCopy), errors.Is(err, store.ErrNoSuchMessage):
 		log.Info("no Sent copy to mark", "reason", reasonOf(err))
 	case errors.Is(err, store.ErrInvalidChange):
 		log.Warn("recipient states not recorded", "reason", reasonOf(err))
 	case err != nil:
-		return fmt.Errorf("sesevents: mark Sent copy of %s: %w", rec.ID, err)
+		return fmt.Errorf("sesevents: mark Sent copy of %s: %w", msg.ID, err)
 	}
 	return nil
 }
 
-// report puts a delivery report in the sender's Inbox. A mailbox that is
-// full or gone gets none.
-func (p *Processor) report(ctx context.Context, rec store.SentRecord, m Mail, fx effect, log *slog.Logger) error {
+// report puts a delivery report in the sender's Inbox, one per set of
+// failed recipients. A mailbox that is full or gone gets none.
+func (p *Processor) report(ctx context.Context, msg sent, m Mail, fx effect, log *slog.Logger) error {
 	if len(fx.failures) == 0 {
 		return nil
 	}
+	recipients := make([]string, len(fx.failures))
+	for i, f := range fx.failures {
+		recipients[i] = f.Recipient
+	}
+	slices.Sort(recipients)
 	r := outbound.Report{
-		ID: reportID(rec.ID, fx.reportKey), Domain: rec.Domain, To: senderAddress(m.Source),
+		ID:     "dsn-" + msg.ID + "-" + hashOf(reportKeyHexLen, recipients...),
+		Domain: msg.Domain, To: senderAddress(m.Source),
 		Subject: m.CommonHeaders.Subject, InReplyTo: m.CommonHeaders.MessageID, Date: fx.at, Failures: fx.failures,
 	}
-	err := outbound.DeliverReport(ctx, p.Objects, p.Store, rec.UserID, r)
+	err := outbound.DeliverReport(ctx, p.Objects, p.Store, msg.UserID, r)
 	switch {
 	case errors.Is(err, store.ErrQuotaExceeded), errors.Is(err, store.ErrNoSuchUser), errors.Is(err, outbound.ErrInvalidMessage):
 		log.Warn("no delivery report", "reason", reasonOf(err))

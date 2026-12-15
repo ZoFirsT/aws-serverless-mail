@@ -30,9 +30,13 @@ func (h Handler) Handle(ctx context.Context, event events.SQSEvent) (events.SQSE
 	fail := func(id string) {
 		response.BatchItemFailures = append(response.BatchItemFailures, events.SQSBatchItemFailure{ItemIdentifier: id})
 	}
+	log := h.Log
+	if log == nil {
+		log = slog.Default()
+	}
 	for i, record := range event.Records {
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < deadlineMargin {
-			h.Log.Warn("near the Lambda deadline; returning the rest of the batch", "remaining", len(event.Records)-i)
+			log.Warn("near the Lambda deadline; returning the rest of the batch", "remaining", len(event.Records)-i)
 			for _, rest := range event.Records[i:] {
 				fail(rest.MessageId)
 			}
@@ -41,12 +45,12 @@ func (h Handler) Handle(ctx context.Context, event events.SQSEvent) (events.SQSE
 		err := h.handleRecord(ctx, record)
 		switch {
 		case errors.Is(err, ErrInvalidEvent):
-			h.Log.Warn("dropping event", "sqsMessageId", record.MessageId, "error", err)
+			log.Warn("dropping event", "sqsMessageId", record.MessageId, "error", err)
 		case errors.Is(err, ErrNotYet):
-			h.Log.Info("event waits for the sender", "sqsMessageId", record.MessageId)
+			log.Info("event waits for the sender", "sqsMessageId", record.MessageId)
 			fail(record.MessageId)
 		case err != nil:
-			h.Log.Error("event failed", "sqsMessageId", record.MessageId, "error", err)
+			log.Error("event failed", "sqsMessageId", record.MessageId, "error", err)
 			fail(record.MessageId)
 		}
 	}
@@ -62,7 +66,8 @@ func (h Handler) handleRecord(ctx context.Context, record events.SQSMessage) (er
 	}()
 	var e Envelope
 	if err := json.Unmarshal([]byte(record.Body), &e); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidEvent, err)
+		// The decoder's message can quote the body, which is not ours.
+		return fmt.Errorf("%w: unreadable body", ErrInvalidEvent)
 	}
 	return h.Processor.Process(ctx, e)
 }

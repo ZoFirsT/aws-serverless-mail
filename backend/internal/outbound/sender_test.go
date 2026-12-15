@@ -92,7 +92,10 @@ func TestSend_DeliversLocallySendsTheRestThroughSESAndKeepsASentCopy(t *testing.
 	if _, ok := f.objects.json["parsed/01OUT.json"]; !ok {
 		t.Error("the parsed message was not saved for the readers")
 	}
-	want := []store.SentRecord{{ID: "01OUT", SESMessageID: "ses-x", UserID: "u-hello", Domain: "company-a.com"}}
+	want := []store.SentRecord{{
+		ID: "01OUT", SESMessageID: "ses-x", UserID: "u-hello", Domain: "company-a.com",
+		Recipients: []string{"alice@example.org", "secret@example.org"},
+	}}
 	if !reflect.DeepEqual(f.mailboxes.records, want) {
 		t.Errorf("SES message recorded as %+v, want %+v", f.mailboxes.records, want)
 	}
@@ -245,6 +248,18 @@ func TestSend_KeepsTheSentCopyWhenSESRefusesForGood(t *testing.T) {
 	}
 	if !strings.Contains(f.logs.String(), `"sesError":"MessageRejected"`) {
 		t.Errorf("logs = %s", f.logs)
+	}
+}
+
+func TestSend_ARecordTheStoreRefusesDoesNotSendTwice(t *testing.T) {
+	f := newSender(t, "alice@example.org")
+	f.mailboxes.markErr = store.ErrInvalidKey
+
+	if err := f.send(); err != nil {
+		t.Fatalf("Send = %v, want nil: SES has the message, a retry would send it again", err)
+	}
+	if !strings.Contains(f.logs.String(), "SES message not recorded") {
+		t.Errorf("logs = %s, want the lost record logged", f.logs)
 	}
 }
 

@@ -104,6 +104,17 @@ func TestBuildDSN_RejectsBadReports(t *testing.T) {
 	}
 }
 
+func TestBuildDSN_CutsALongOriginalSubject(t *testing.T) {
+	r := sampleReport()
+	r.Subject = strings.Repeat("ก", 10000)
+
+	raw, err := BuildDSN(r)
+
+	if err != nil || len(raw) > 8000 {
+		t.Errorf("BuildDSN = %d bytes, %v; want the subject cut in the body too", len(raw), err)
+	}
+}
+
 func TestBuildDSN_KeepsABadStatusOut(t *testing.T) {
 	r := sampleReport()
 	r.Failures[0].Status = "5.1.1\r\nX: y"
