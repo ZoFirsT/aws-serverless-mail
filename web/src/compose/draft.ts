@@ -167,17 +167,21 @@ function threadOf(messageId: string | undefined, references: readonly string[] |
   return { inReplyTo: parent, references: refs }
 }
 
-/** A reply to the sender (Reply-To if set), or to everyone but me; it quotes the text and joins the thread. */
-export function replyDraft(detail: MessageDetail, me: string, all: boolean): Draft {
+/**
+ * A reply to the sender (Reply-To if set), or to everyone but me; it quotes the
+ * text and joins the thread. `mine` is every address I may send as: my mailbox
+ * and the aliases that forward to it.
+ */
+export function replyDraft(detail: MessageDetail, mine: readonly string[], all: boolean): Draft {
   const { message, body } = detail
-  const self = me.toLowerCase()
-  const fromMe = message.from.every((a) => a.email.toLowerCase() === self)
+  const self = new Set(mine.map((a) => a.toLowerCase()))
+  const fromMe = message.from.every((a) => self.has(a.email.toLowerCase()))
   // A reply to one's own message goes to its recipients again.
   const recipients = body?.replyTo?.length ? body.replyTo : fromMe ? message.to : message.from
   const to = recipients.map(formatAddress).join(', ')
   let cc = ''
   if (all) {
-    const skip = new Set([self, ...recipients.map((a) => a.email.toLowerCase())])
+    const skip = new Set([...self, ...recipients.map((a) => a.email.toLowerCase())])
     const others: Address[] = []
     for (const a of [...message.to, ...(body?.cc ?? [])]) {
       const email = a.email.toLowerCase()
