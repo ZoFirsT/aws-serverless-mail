@@ -91,7 +91,7 @@ describe('Message actions', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Flag' }))
     await waitFor(() => expect(api.send).toHaveBeenCalledWith('PATCH', '/api/messages/inbox/2', { flagged: true }))
-    expect(await screen.findByRole('button', { name: 'Unflag' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Flag' })).toHaveAttribute('aria-pressed', 'true'))
     expect(await screen.findByRole('link', { name: /Flagged\./ })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Mark unread' }))
@@ -134,6 +134,39 @@ describe('Message actions', () => {
     await user.click(screen.getByRole('button', { name: 'Delete forever' }))
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete forever' }))
     expect(api.send).toHaveBeenCalledWith('DELETE', '/api/messages/trash/5')
+  })
+
+  it('keeps a failed mark-read on open quiet, and still marks read on request', async () => {
+    const user = userEvent.setup()
+    const busy = new ApiError(503, 'unavailable', 'The mail service is not available. Try again later.')
+    const api = renderAt('/mail/inbox/2', fakeApi(routes({ 'PATCH /api/messages/inbox/2': busy })))
+
+    await waitFor(() => expect(api.send).toHaveBeenCalledWith('PATCH', '/api/messages/inbox/2', { seen: true }))
+    expect(await screen.findByRole('button', { name: 'Mark read' })).toBeInTheDocument()
+    expect(screen.queryByText(/not available/)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Mark read' }))
+    expect(await screen.findByText(/not available/)).toBeInTheDocument()
+  })
+
+  it('shows only the last action\'s failure', async () => {
+    const user = userEvent.setup()
+    const flagFailed = new ApiError(409, 'conflict', 'flag failed')
+    const api = fakeApi(
+      routes({
+        '/api/messages/inbox/2': { data: { message: message('inbox', 2, ['\\Seen']), body: { subject: 'Lunch', text: 'hi' } }, meta: {} },
+        'PATCH /api/messages/inbox/2': flagFailed,
+        'DELETE /api/messages/inbox/2': new ApiError(404, 'not_found', 'no such message'),
+      }),
+    )
+    renderAt('/mail/inbox/2', api)
+
+    await user.click(await screen.findByRole('button', { name: 'Flag' }))
+    expect(await screen.findByText('flag failed')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+
+    expect(await screen.findByText('no such message')).toBeInTheDocument()
+    expect(screen.queryByText('flag failed')).not.toBeInTheDocument()
   })
 
   it('says when a change failed', async () => {

@@ -5,7 +5,7 @@ import { type ReactNode, useRef } from 'react'
 import type { MessageSummary } from '../api/types'
 import { handleInAppClick } from '../links'
 import { formatRoute } from '../routes'
-import { formatAddresses, formatListDate, isUnread } from './format'
+import { formatAddresses, formatListDate, isFlagged, isUnread } from './format'
 
 const ROW_HEIGHT = 76
 
@@ -38,15 +38,13 @@ const useStyles = makeStyles({
   footer: { display: 'flex', flexDirection: 'column', alignItems: 'center', padding: tokens.spacingVerticalS },
 })
 
-const FLAGGED = '\\Flagged'
-
 function describe(message: MessageSummary): string {
   const parts = [
     isUnread(message.flags) ? 'Unread.' : '',
     `From ${formatAddresses(message.from)}.`,
     `${message.subject || '(no subject)'}.`,
     message.hasAttachments ? 'Has attachments.' : '',
-    message.flags.includes(FLAGGED) ? 'Flagged.' : '',
+    isFlagged(message.flags) ? 'Flagged.' : '',
   ]
   return parts.filter(Boolean).join(' ')
 }
@@ -109,7 +107,7 @@ export function MessageList(props: MessageListProps) {
               >
                 <Sender className={styles.ellipsis}>{formatAddresses(message.from)}</Sender>
                 <Caption1 className={styles.meta}>
-                  {message.flags.includes(FLAGGED) && <Flag16Filled aria-hidden className={styles.flag} />}
+                  {isFlagged(message.flags) && <Flag16Filled aria-hidden className={styles.flag} />}
                   {message.hasAttachments && <Attach16Regular aria-hidden />}
                   {formatListDate(message.internalDate)}
                 </Caption1>

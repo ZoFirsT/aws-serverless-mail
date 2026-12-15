@@ -39,7 +39,7 @@ import { forwardDraft, replyDraft } from '../compose/draft'
 import type { MessageDetail } from '../api/types'
 import { openDownload } from '../browser'
 import { ErrorState } from './ErrorState'
-import { formatAddresses, formatFullDate, formatSize, isUnread } from './format'
+import { formatAddresses, formatFullDate, formatSize, isFlagged, isUnread } from './format'
 import { MessageBody } from './MessageBody'
 
 const useStyles = makeStyles({
@@ -55,8 +55,6 @@ const useStyles = makeStyles({
   attachments: { display: 'flex', flexWrap: 'wrap', gap: tokens.spacingHorizontalS },
   center: { padding: tokens.spacingVerticalXXL },
 })
-
-const FLAGGED = '\\Flagged'
 
 interface MessageViewProps {
   readonly folder: string
@@ -77,21 +75,39 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const opened = useRef<number | undefined>(undefined)
   const unread = detail ? isUnread(detail.message.flags) : false
-  const flagged = detail?.message.flags.includes(FLAGGED) ?? false
+  const flagged = detail ? isFlagged(detail.message.flags) : false
   const inTrash = folder === 'trash'
   const failure = actions.setFlags.error ?? actions.move.error ?? actions.remove.error
 
-  // Opening a message reads it, once per message.
-  const { mutate: setFlags } = actions.setFlags
+  const busy = actions.setFlags.isPending || actions.markReadOnOpen.isPending || actions.move.isPending || actions.remove.isPending
+
+  // Opening a message reads it, once per message; if that fails it stays unread, quietly.
+  const { mutate: markRead } = actions.markReadOnOpen
   useEffect(() => {
     if (detail && isUnread(detail.message.flags) && opened.current !== uid) {
       opened.current = uid
-      setFlags({ uid, change: { seen: true } })
+      markRead({ uid, change: { seen: true } })
     }
-  }, [detail, uid, setFlags])
+  }, [detail, uid, markRead])
 
-  const moveTo = (to: string) => actions.move.mutate({ uid, to }, { onSuccess: onClose })
-  const remove = () => actions.remove.mutate(uid, { onSuccess: onClose })
+  /** Only the last action's failure is shown. */
+  const fresh = () => {
+    actions.setFlags.reset()
+    actions.move.reset()
+    actions.remove.reset()
+  }
+  const setFlagsTo = (change: { seen?: boolean; flagged?: boolean }) => {
+    fresh()
+    actions.setFlags.mutate({ uid, change })
+  }
+  const moveTo = (to: string) => {
+    fresh()
+    actions.move.mutate({ uid, to }, { onSuccess: onClose })
+  }
+  const remove = () => {
+    fresh()
+    actions.remove.mutate(uid, { onSuccess: onClose })
+  }
 
   return (
     <section className={styles.view} aria-label="Reading pane">
@@ -118,22 +134,25 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
         <Button
           appearance="subtle"
           icon={unread ? <MailRead20Regular /> : <MailUnread20Regular />}
-          disabled={!detail || actions.setFlags.isPending}
-          onClick={() => actions.setFlags.mutate({ uid, change: { seen: unread } })}
+          disabled={!detail}
+          disabledFocusable={busy}
+          onClick={() => setFlagsTo({ seen: unread })}
         >
           {unread ? 'Mark read' : 'Mark unread'}
         </Button>
         <Button
           appearance="subtle"
           icon={flagged ? <FlagOff20Regular /> : <Flag20Regular />}
-          disabled={!detail || actions.setFlags.isPending}
-          onClick={() => actions.setFlags.mutate({ uid, change: { flagged: !flagged } })}
+          aria-pressed={flagged}
+          disabled={!detail}
+          disabledFocusable={busy}
+          onClick={() => setFlagsTo({ flagged: !flagged })}
         >
-          {flagged ? 'Unflag' : 'Flag'}
+          Flag
         </Button>
         <Menu>
           <MenuTrigger disableButtonEnhancement>
-            <Button appearance="subtle" icon={<FolderArrowRight20Regular />} disabled={!detail || actions.move.isPending}>
+            <Button appearance="subtle" icon={<FolderArrowRight20Regular />} disabled={!detail || !folders.data} disabledFocusable={busy}>
               Move to
             </Button>
           </MenuTrigger>
@@ -152,7 +171,8 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
         <Button
           appearance="subtle"
           icon={<Delete20Regular />}
-          disabled={!detail || actions.remove.isPending}
+          disabled={!detail}
+          disabledFocusable={busy}
           onClick={() => (inTrash ? setConfirmingDelete(true) : remove())}
         >
           {inTrash ? 'Delete forever' : 'Delete'}

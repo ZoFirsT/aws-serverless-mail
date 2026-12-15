@@ -1,4 +1,4 @@
-import { type InfiniteData, type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query'
+import { type InfiniteData, type QueryClient, type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useApi } from '../api/ApiContext'
 import type { MessagePage } from '../api/queries'
 import type { MessageDetail, MessageSummary } from '../api/types'
@@ -40,23 +40,42 @@ function dropFromList(client: QueryClient, folder: string, uid: number): void {
   client.removeQueries({ queryKey: ['message', folder, uid] })
 }
 
+interface FlagRequest {
+  readonly uid: number
+  readonly change: FlagChange
+}
+
+interface MoveRequest {
+  readonly uid: number
+  readonly to: string
+}
+
+export interface MessageActions {
+  readonly setFlags: UseMutationResult<MessageSummary, Error, FlagRequest>
+  /** The same change, for marking a message read when it opens: its failure is not the user's to see. */
+  readonly markReadOnOpen: UseMutationResult<MessageSummary, Error, FlagRequest>
+  readonly move: UseMutationResult<MessageSummary, Error, MoveRequest>
+  readonly remove: UseMutationResult<void, Error, number>
+}
+
 /** Marks, moves and deletes the user's messages in one folder (#21). */
-export function useMessageActions(folder: string) {
+export function useMessageActions(folder: string): MessageActions {
   const api = useApi()
   const client = useQueryClient()
   const refreshFolders = () => void client.invalidateQueries({ queryKey: ['folders'] })
-
-  const setFlags = useMutation({
-    mutationFn: async ({ uid, change }: { uid: number; change: FlagChange }) =>
+  const flagsOptions = {
+    mutationFn: async ({ uid, change }: FlagRequest) =>
       (await api.send<MessageSummary>('PATCH', messagePath(folder, uid), change)).data,
-    onSuccess: (message, { uid }) => {
+    onSuccess: (message: MessageSummary, { uid }: FlagRequest) => {
       showFlags(client, folder, uid, message.flags)
       refreshFolders()
     },
-  })
+  }
+  const setFlags = useMutation(flagsOptions)
+  const markReadOnOpen = useMutation(flagsOptions)
 
   const move = useMutation({
-    mutationFn: async ({ uid, to }: { uid: number; to: string }) =>
+    mutationFn: async ({ uid, to }: MoveRequest) =>
       (await api.send<MessageSummary>('POST', `${messagePath(folder, uid)}/move`, { folder: to })).data,
     onSuccess: (_, { uid, to }) => {
       dropFromList(client, folder, uid)
@@ -77,5 +96,5 @@ export function useMessageActions(folder: string) {
     },
   })
 
-  return { setFlags, move, remove }
+  return { setFlags, markReadOnOpen, move, remove }
 }
