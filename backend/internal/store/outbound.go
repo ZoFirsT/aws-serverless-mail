@@ -80,20 +80,6 @@ func (s *Store) SentAs(ctx context.Context, id string) (string, error) {
 	return item.SESMessageID, nil
 }
 
-// MarkSent records that SES took an outbound message.
-func (s *Store) MarkSent(ctx context.Context, id, sesMessageID string) error {
-	_, err := s.db.PutItem(ctx, &dynamodb.PutItemInput{
-		TableName: aws.String(s.table),
-		Item: map[string]types.AttributeValue{
-			"PK": str("SNT#" + id), "SK": str("#"), "sesMessageId": str(sesMessageID), "expiresAt": num(s.expiresAt()),
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("store: mark sent %s: %w", id, err)
-	}
-	return nil
-}
-
 // RefundSend gives back n recipients counted for a message that could not be
 // queued. It is best effort: a lost refund only makes the limit stricter.
 func (s *Store) RefundSend(ctx context.Context, userID, domain string, n int) error {

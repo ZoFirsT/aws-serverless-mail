@@ -47,8 +47,10 @@ type Message struct {
 	HasAttachments bool                `dynamodbav:"hasAttachments" json:"hasAttachments"`
 	Flags          []string            `dynamodbav:"flags,stringset" json:"flags"`
 	ModSeq         int64               `dynamodbav:"modseq" json:"modseq"`
-	SESMessageID   string              `dynamodbav:"sesMessageId" json:"-"`
-	BlobKey        string              `dynamodbav:"blobKey" json:"-"`
+	// Delivery is, on a Sent copy, how far each recipient's copy got (#20).
+	Delivery     map[string]RecipientState `dynamodbav:"delivery,omitempty" json:"delivery,omitempty"`
+	SESMessageID string                    `dynamodbav:"sesMessageId" json:"-"`
+	BlobKey      string                    `dynamodbav:"blobKey" json:"-"`
 }
 
 // MessagePage is one page of a folder, newest first. NextUID is the cursor of
@@ -61,7 +63,7 @@ type MessagePage struct {
 // messageAttributes are the attributes Message reads; searchText stays out.
 var messageAttributes = []string{
 	"folderId", "uid", "threadId", "internalDate", "size", "subject", "from", "to",
-	"snippet", "hasAttachments", "flags", "modseq", "sesMessageId", "blobKey",
+	"snippet", "hasAttachments", "flags", "modseq", "delivery", "sesMessageId", "blobKey",
 }
 
 // ListFolders returns a user's folders: the system folders in their usual

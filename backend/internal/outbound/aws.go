@@ -71,6 +71,10 @@ func (o QueueOutbox) put(ctx context.Context, key string, body []byte, contentTy
 	return nil
 }
 
+// OutboundIDTag is the SES message tag that carries the outbound ID: SES's
+// events of a message name it, so the events function finds who sent it.
+const OutboundIDTag = "outbound-id"
+
 // SESRawAPI is the part of the SES client the mailer uses.
 type SESRawAPI interface {
 	SendRawEmail(ctx context.Context, in *ses.SendRawEmailInput, opts ...func(*ses.Options)) (*ses.SendRawEmailOutput, error)
@@ -84,11 +88,12 @@ type SESMailer struct {
 }
 
 // SendRaw implements Mailer.
-func (m SESMailer) SendRaw(ctx context.Context, from string, to []string, raw []byte) (string, error) {
+func (m SESMailer) SendRaw(ctx context.Context, id, from string, to []string, raw []byte) (string, error) {
 	in := &ses.SendRawEmailInput{
 		Source:       aws.String(from),
 		Destinations: to,
 		RawMessage:   &sestypes.RawMessage{Data: raw},
+		Tags:         []sestypes.MessageTag{{Name: aws.String(OutboundIDTag), Value: aws.String(id)}},
 	}
 	if m.ConfigurationSet != "" {
 		in.ConfigurationSetName = aws.String(m.ConfigurationSet)

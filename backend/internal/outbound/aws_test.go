@@ -101,7 +101,7 @@ func TestSESMailer_SendsTheRawMessageToTheEnvelopeWithTheConfigurationSet(t *tes
 	client := &fakeSES{}
 	mailer := SESMailer{Client: client, ConfigurationSet: "aws-serverless-mail"}
 
-	id, err := mailer.SendRaw(context.Background(), "a@b.co", []string{"c@d.co", "bcc@e.co"}, []byte("raw"))
+	id, err := mailer.SendRaw(context.Background(), "01OUT", "a@b.co", []string{"c@d.co", "bcc@e.co"}, []byte("raw"))
 
 	if err != nil || id != "ses-1" {
 		t.Fatalf("SendRaw = %q, %v", id, err)
@@ -110,6 +110,9 @@ func TestSESMailer_SendsTheRawMessageToTheEnvelopeWithTheConfigurationSet(t *tes
 	if aws.ToString(in.Source) != "a@b.co" || strings.Join(in.Destinations, ",") != "c@d.co,bcc@e.co" ||
 		string(in.RawMessage.Data) != "raw" || aws.ToString(in.ConfigurationSetName) != "aws-serverless-mail" {
 		t.Errorf("SendRawEmail input = %+v", in)
+	}
+	if len(in.Tags) != 1 || aws.ToString(in.Tags[0].Name) != OutboundIDTag || aws.ToString(in.Tags[0].Value) != "01OUT" {
+		t.Errorf("tags = %+v, want the outbound ID, which the events find the message by", in.Tags)
 	}
 }
 
@@ -125,7 +128,7 @@ func TestSESMailer_KeepsOnlyTheErrorCodeAndMarksRefusals(t *testing.T) {
 		{errors.New("dial tcp: x@y.z"), "request failed", false},
 	}
 	for _, tc := range cases {
-		_, err := (SESMailer{Client: &fakeSES{err: tc.err}}).SendRaw(context.Background(), "a@b.co", nil, nil)
+		_, err := (SESMailer{Client: &fakeSES{err: tc.err}}).SendRaw(context.Background(), "01OUT", "a@b.co", nil, nil)
 		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "@") {
 			t.Errorf("SendRaw error = %v, want %q and no address", err, tc.want)
 		}

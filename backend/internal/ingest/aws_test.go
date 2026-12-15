@@ -72,6 +72,12 @@ func TestS3Objects_ReadWriteDelete(t *testing.T) {
 	if aws.ToString(client.put.Key) != "parsed/x.json" || aws.ToString(client.put.ContentType) != "application/json" {
 		t.Errorf("put = %+v", client.put)
 	}
+	if err := objects.Put(ctx, "dsn/x", []byte("raw"), "message/rfc822"); err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+	if aws.ToString(client.put.Key) != "dsn/x" || aws.ToString(client.put.ContentType) != "message/rfc822" {
+		t.Errorf("put = %+v", client.put)
+	}
 	if err := objects.Delete(ctx, "inbound/x"); err != nil || aws.ToString(client.deleted.Key) != "inbound/x" {
 		t.Errorf("Delete = %v, %+v", err, client.deleted)
 	}
@@ -93,12 +99,13 @@ func TestS3Objects_WrapErrors(t *testing.T) {
 
 	_, _, getErr := objects.Get(ctx, "k")
 	putErr := objects.PutJSON(ctx, "k", 1)
+	rawErr := objects.Put(ctx, "k", nil, "text/plain")
 	deleteErr := objects.Delete(ctx, "k")
 	tagErr := objects.MarkUnrouted(ctx, "k")
 	untagErr := objects.ClearUnrouted(ctx, "k")
 	encodeErr := S3Objects{Client: &fakeS3{}}.PutJSON(ctx, "k", make(chan int))
 
-	for name, err := range map[string]error{"get": getErr, "put": putErr, "delete": deleteErr, "tag": tagErr, "untag": untagErr} {
+	for name, err := range map[string]error{"get": getErr, "put": putErr, "raw put": rawErr, "delete": deleteErr, "tag": tagErr, "untag": untagErr} {
 		if !errors.Is(err, cause) {
 			t.Errorf("%s error = %v, want it to wrap the S3 error", name, err)
 		}

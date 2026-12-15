@@ -86,6 +86,7 @@ type fakeMailboxes struct {
 	*fakeDirectory
 	delivered  []store.Delivery
 	sent       map[string]string
+	records    []store.SentRecord
 	full       map[string]bool
 	gone       map[string]bool
 	deliverErr error
@@ -111,7 +112,7 @@ func (m *fakeMailboxes) SentAs(_ context.Context, id string) (string, error) {
 	return m.sent[id], nil
 }
 
-func (m *fakeMailboxes) MarkSent(_ context.Context, id, sesID string) error {
+func (m *fakeMailboxes) MarkSent(_ context.Context, r store.SentRecord) error {
 	if m.markFails > 0 {
 		m.markFails--
 		return errors.New("table busy")
@@ -119,7 +120,8 @@ func (m *fakeMailboxes) MarkSent(_ context.Context, id, sesID string) error {
 	if m.sent == nil {
 		m.sent = map[string]string{}
 	}
-	m.sent[id] = sesID
+	m.sent[r.ID] = r.SESMessageID
+	m.records = append(m.records, r)
 	return nil
 }
 
@@ -149,6 +151,7 @@ func (o *fakeObjects) PutJSON(_ context.Context, key string, v any) error {
 }
 
 type sendCall struct {
+	id   string
 	from string
 	to   []string
 	raw  []byte
@@ -159,10 +162,10 @@ type fakeMailer struct {
 	err   error
 }
 
-func (m *fakeMailer) SendRaw(_ context.Context, from string, to []string, raw []byte) (string, error) {
+func (m *fakeMailer) SendRaw(_ context.Context, id, from string, to []string, raw []byte) (string, error) {
 	if m.err != nil {
 		return "", m.err
 	}
-	m.calls = append(m.calls, sendCall{from, to, raw})
+	m.calls = append(m.calls, sendCall{id, from, to, raw})
 	return "ses-" + strings.Repeat("x", len(m.calls)), nil
 }

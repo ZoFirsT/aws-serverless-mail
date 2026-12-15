@@ -92,8 +92,12 @@ func TestSend_DeliversLocallySendsTheRestThroughSESAndKeepsASentCopy(t *testing.
 	if _, ok := f.objects.json["parsed/01OUT.json"]; !ok {
 		t.Error("the parsed message was not saved for the readers")
 	}
-	if f.mailboxes.sent["01OUT"] != "ses-x" {
-		t.Errorf("SES message not recorded: %v", f.mailboxes.sent)
+	want := []store.SentRecord{{ID: "01OUT", SESMessageID: "ses-x", UserID: "u-hello", Domain: "company-a.com"}}
+	if !reflect.DeepEqual(f.mailboxes.records, want) {
+		t.Errorf("SES message recorded as %+v, want %+v", f.mailboxes.records, want)
+	}
+	if call.id != "01OUT" {
+		t.Errorf("SES call for %q, want the outbound ID", call.id)
 	}
 }
 
