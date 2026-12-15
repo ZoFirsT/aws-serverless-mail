@@ -19,8 +19,8 @@ export type SaveState =
 
 export interface DraftSaver {
   readonly state: SaveState
-  /** Saves what is unsaved now; false if it could not be saved. */
-  readonly flush: () => Promise<boolean>
+  /** Saves what is unsaved now; resolves to why it could not be saved, or undefined once it is. */
+  readonly flush: () => Promise<string | undefined>
   /** Stops saving, and deletes the saved draft, as once it is sent or thrown away. */
   readonly discard: () => Promise<void>
 }
@@ -48,10 +48,11 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
   const [state, setState] = useState<SaveState>({ kind: 'idle' })
   const uid = useRef(savedUid)
   const savedKey = useRef<string | undefined>(undefined)
-  const chain = useRef<Promise<boolean>>(Promise.resolve(true))
+  const chain = useRef<Promise<string | undefined>>(Promise.resolve(undefined))
   const closed = useRef(false)
   const key = pending && 'request' in pending ? JSON.stringify(pending.request) : undefined
   const problem = pending && 'error' in pending ? pending.error : undefined
+  const latestKey = useRef(key)
 
   const refresh = useCallback(() => {
     void client.invalidateQueries({ queryKey: ['folders'] })
@@ -75,10 +76,10 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
   )
 
   const save = useCallback(
-    (requestKey: string): Promise<boolean> => {
-      const run = async (): Promise<boolean> => {
+    (requestKey: string): Promise<string | undefined> => {
+      const run = async (): Promise<string | undefined> => {
         if (closed.current || requestKey === savedKey.current) {
-          return true
+          return undefined
         }
         setState({ kind: 'saving' })
         try {
@@ -86,10 +87,11 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
           savedKey.current = requestKey
           setState({ kind: 'saved' })
           refresh()
-          return true
+          return undefined
         } catch (error) {
-          setState({ kind: 'failed', reason: failure(error) })
-          return false
+          const reason = failure(error)
+          setState({ kind: 'failed', reason })
+          return reason
         }
       }
       chain.current = chain.current.then(run)
@@ -99,6 +101,7 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
   )
 
   useEffect(() => {
+    latestKey.current = key
     if (key === undefined) {
       return undefined
     }
@@ -106,9 +109,19 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
     return () => clearTimeout(timer)
   }, [key, save])
 
-  const flush = useCallback(async (): Promise<boolean> => {
+  // Changes still waiting for their timer are saved when the form goes away.
+  useEffect(
+    () => () => {
+      if (latestKey.current !== undefined) {
+        void save(latestKey.current)
+      }
+    },
+    [save],
+  )
+
+  const flush = useCallback(async (): Promise<string | undefined> => {
     if (problem !== undefined) {
-      return false
+      return problem
     }
     return key === undefined ? chain.current : save(key)
   }, [key, problem, save])
@@ -117,7 +130,6 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
     closed.current = true
     await chain.current
     const saved = uid.current
-    uid.current = undefined
     if (saved === undefined) {
       return
     }
@@ -125,9 +137,12 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
       await api.send('DELETE', `/api/drafts/${saved}`)
     } catch (error) {
       if (!(error instanceof ApiError && error.status === NOT_FOUND)) {
+        // The draft is still there: keep saving it.
+        closed.current = false
         throw error
       }
     }
+    uid.current = undefined
     refresh()
   }, [api, refresh])
 

@@ -143,3 +143,29 @@ func TestDrafts_AreServedOnlyWhereTheyAreSet(t *testing.T) {
 		t.Errorf("status = %d, want the route missing", rec.Code)
 	}
 }
+
+func TestDeleteMessage_DiscardsADraftInDraftsForGood(t *testing.T) {
+	drafts, h := draftsFixture()
+
+	rec := change(t, h, http.MethodDelete, "/api/messages/drafts/5", "")
+
+	if rec.Code != http.StatusNoContent || drafts.uid != 5 {
+		t.Errorf("status = %d, discarded %d; want draft 5 gone for good", rec.Code, drafts.uid)
+	}
+}
+
+func TestDeleteMessage_MovesMailThatIsNotADraftToTheTrash(t *testing.T) {
+	f := newFixture()
+	drafts := &fakeDrafts{err: store.ErrNoSuchMessage}
+	changes := &fakeChanges{}
+	h := Server{
+		Principals: NewPrincipalCache(f.dir, time.Minute), Changes: changes, Drafts: drafts,
+		ClientID: testClientID, Issuer: testIssuer, Log: slog.New(slog.NewJSONHandler(f.logs, nil)),
+	}.Handler()
+
+	rec := change(t, h, http.MethodDelete, "/api/messages/drafts/5", "")
+
+	if rec.Code != http.StatusOK || len(changes.calls) != 1 || changes.calls[0].op != "move" || changes.calls[0].to != "trash" {
+		t.Errorf("status = %d, calls = %+v; want a move to the trash", rec.Code, changes.calls)
+	}
+}

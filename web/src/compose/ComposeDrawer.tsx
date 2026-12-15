@@ -16,7 +16,7 @@ import {
 } from '@fluentui/react-components'
 import { Dismiss24Regular, Send20Regular } from '@fluentui/react-icons'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useApi } from '../api/ApiContext'
 import { errorMessage } from '../api/client'
 import { useIdentities } from '../api/queries'
@@ -32,6 +32,15 @@ const useStyles = makeStyles({
   body: { display: 'grid', gap: tokens.spacingVerticalM, alignContent: 'start' },
   footer: { justifyContent: 'flex-start', alignItems: 'center' },
   status: { color: tokens.colorNeutralForeground3, marginInlineStart: tokens.spacingHorizontalS },
+  // Read by screen readers only: a failed save is announced, routine saves are not.
+  announce: {
+    position: 'absolute',
+    width: '1px',
+    height: '1px',
+    overflow: 'hidden',
+    clipPath: 'inset(50%)',
+    whiteSpace: 'nowrap',
+  },
 })
 
 /** A quiet line under the form; the reason a draft is not saved shows when the user closes it. */
@@ -85,8 +94,6 @@ type DraftField = 'to' | 'cc' | 'bcc' | 'subject'
 
 const TITLES: Readonly<Record<Draft['kind'], string>> = { new: 'New message', reply: 'Reply', forward: 'Forward', draft: 'Draft' }
 
-const FIELDS: readonly DraftField[] = ['to', 'cc', 'bcc', 'subject']
-
 /**
  * Writes and sends one message, as HTML and plain text, from my mailbox or an
  * alias that forwards to it. What is written is kept in Drafts as it changes
@@ -104,34 +111,47 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   const [draft, setDraft] = useState(initial)
   const [problem, setProblem] = useState<string | undefined>()
   const [asking, setAsking] = useState<'discard' | 'close' | undefined>()
+  const [notSaved, setNotSaved] = useState('')
   const [closing, setClosing] = useState(false)
+  // Escape and a click can both close; only the first one saves.
+  const closingNow = useRef(false)
+  // Any change, even one undone later, is saved: an earlier save may hold what was undone.
   // The editor tidies the opening text, so only a change made in it counts.
-  const [bodyEdited, setBodyEdited] = useState(false)
-  const dirty = bodyEdited || chosenSender !== undefined || FIELDS.some((f) => draft[f] !== initial[f])
-  const saver = useDraftSaver(dirty ? toDraftRequest(draft, sender) : undefined, initial.savedUid)
-  const notSaved = saver.state.kind === 'waiting' || saver.state.kind === 'failed' ? saver.state.reason : ''
+  const [touched, setTouched] = useState(false)
+  const saver = useDraftSaver(touched ? toDraftRequest(draft, sender) : undefined, initial.savedUid)
+  const failed = saver.state.kind === 'failed' ? saver.state.reason : undefined
 
-  const set = (field: DraftField) => (_: unknown, data: { value: string }) => setDraft((d) => ({ ...d, [field]: data.value }))
+  const set = (field: DraftField) => (_: unknown, data: { value: string }) => {
+    setTouched(true)
+    setDraft((d) => ({ ...d, [field]: data.value }))
+  }
   const setBody = (body: MessageBody) => {
-    setBodyEdited(true)
+    setTouched(true)
     setDraft((d) => ({ ...d, text: body.text, html: body.html }))
+  }
+  const chooseSender = (address: string) => {
+    setTouched(true)
+    setChosenSender(address)
   }
 
   /** Closing keeps what was written in Drafts, or asks when it cannot be saved. */
   async function requestClose(): Promise<void> {
-    if (send.isPending || closing) {
+    if (send.isPending || closingNow.current) {
       return
     }
-    if (!dirty) {
+    if (!touched) {
       onClose()
       return
     }
+    closingNow.current = true
     setClosing(true)
-    const saved = await saver.flush()
+    const reason = await saver.flush()
+    closingNow.current = false
     setClosing(false)
-    if (saved) {
+    if (reason === undefined) {
       onClose(true)
     } else {
+      setNotSaved(reason)
       setAsking('close')
     }
   }
@@ -140,7 +160,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
     if (send.isPending) {
       return
     }
-    if (dirty || initial.savedUid !== undefined) {
+    if (touched || initial.savedUid !== undefined) {
       setAsking('discard')
     } else {
       onClose()
@@ -179,7 +199,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
       <DrawerHeader>
         <DrawerHeaderTitle
           action={
-            <Button appearance="subtle" aria-label="Close" icon={<Dismiss24Regular />} disabled={closing} onClick={() => void requestClose()} />
+            <Button appearance="subtle" aria-label="Close" icon={<Dismiss24Regular />} disabledFocusable={closing} onClick={() => void requestClose()} />
           }
         >
           {TITLES[initial.kind]}
@@ -191,7 +211,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
           hint={identities.isError ? 'Your aliases could not be loaded, so only your own address is offered.' : undefined}
         >
           {/* Waits for the list, so a reply's sender does not change under the user. */}
-          <Select value={sender} disabled={identities.isPending} onChange={(_, data) => setChosenSender(data.value)}>
+          <Select value={sender} disabled={identities.isPending} onChange={(_, data) => chooseSender(data.value)}>
             {senders.map((address) => (
               <option key={address} value={address}>
                 {address}
@@ -225,15 +245,16 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
         )}
       </DrawerBody>
       <DrawerFooter className={styles.footer}>
-        <Button appearance="primary" icon={<Send20Regular />} disabled={send.isPending || identities.isPending} onClick={submit}>
+        <Button appearance="primary" icon={<Send20Regular />} disabled={send.isPending || identities.isPending || closing} onClick={submit}>
           {send.isPending ? 'Sending' : 'Send'}
         </Button>
-        <Button disabled={send.isPending || closing} onClick={requestDiscard}>
+        <Button disabled={send.isPending} disabledFocusable={closing} onClick={requestDiscard}>
           Discard
         </Button>
-        <Caption1 aria-live="polite" className={styles.status}>
-          {saveStatus(saver.state)}
-        </Caption1>
+        <Caption1 className={styles.status}>{saveStatus(saver.state)}</Caption1>
+        <span role="status" className={styles.announce}>
+          {failed && `Draft not saved: ${failed}`}
+        </span>
       </DrawerFooter>
       <ConfirmDialog
         open={asking === 'discard'}

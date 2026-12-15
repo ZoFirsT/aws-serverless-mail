@@ -75,7 +75,8 @@ type Message struct {
 	From       []Address `json:"from,omitempty"`
 	To         []Address `json:"to,omitempty"`
 	Cc         []Address `json:"cc,omitempty"`
-	// Bcc is in a message only where it was kept: a draft (#18).
+	// Bcc is read only from a draft (ParseDraft): received mail that kept
+	// the header does not show who else got it.
 	Bcc         []Address    `json:"bcc,omitempty"`
 	ReplyTo     []Address    `json:"replyTo,omitempty"`
 	Date        time.Time    `json:"date"`
@@ -92,6 +93,16 @@ type Message struct {
 // header cannot be read, or with ErrTooComplex; the caller keeps the raw
 // message either way.
 func Parse(r io.Reader) (*Message, error) {
+	return parse(r, false)
+}
+
+// ParseDraft reads a draft of the user's own (#18), as Parse does, keeping
+// its Bcc.
+func ParseDraft(r io.Reader) (*Message, error) {
+	return parse(r, true)
+}
+
+func parse(r io.Reader, withBcc bool) (*Message, error) {
 	guard := &inputGuard{r: io.LimitReader(r, maxMessageBytes)}
 	input := bufio.NewReaderSize(guard, maxHeaderBytes)
 	if err := checkHeaderSize(input); err != nil {
@@ -106,6 +117,9 @@ func Parse(r io.Reader) (*Message, error) {
 	}
 
 	msg := parseHeaders(mail.Header{Header: entity.Header})
+	if withBcc {
+		msg.Bcc = addresses(mail.Header{Header: entity.Header}, "Bcc")
+	}
 	body, err := parseBody(entity)
 	if guard.err != nil {
 		return nil, guard.err

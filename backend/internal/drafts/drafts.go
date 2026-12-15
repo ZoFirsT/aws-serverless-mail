@@ -71,7 +71,7 @@ func (s Service) Save(ctx context.Context, userID string, m outbound.Message, re
 	if err != nil {
 		return store.SavedDraft{}, err
 	}
-	msg, err := mailparse.Parse(bytes.NewReader(raw))
+	msg, err := mailparse.ParseDraft(bytes.NewReader(raw))
 	if err != nil {
 		return store.SavedDraft{}, fmt.Errorf("drafts: parse draft: %w", err)
 	}
@@ -82,13 +82,30 @@ func (s Service) Save(ctx context.Context, userID string, m outbound.Message, re
 		UserID: userID, SESMessageID: id, BlobKey: blobKey(id), Size: int64(len(raw)), InternalDate: now, Message: msg,
 	}, replaces)
 	if err != nil {
-		s.deleteObjects(ctx, id)
+		if notSaved(err) {
+			s.deleteObjects(ctx, id)
+		}
 		return store.SavedDraft{}, err
 	}
 	if saved.Replaced != nil {
 		s.deleteDraftObjects(ctx, *saved.Replaced)
 	}
 	return saved, nil
+}
+
+// notSaved tells the errors after which the draft is surely not stored, so
+// its objects can go. After any other error (a timeout, a lost answer) the
+// change may have gone in, and the objects stay.
+func notSaved(err error) bool {
+	for _, refused := range []error{
+		store.ErrQuotaExceeded, store.ErrNoSuchMessage, store.ErrNoSuchUser, store.ErrInvalidDelivery,
+		store.ErrInvalidKey, store.ErrContention,
+	} {
+		if errors.Is(err, refused) {
+			return true
+		}
+	}
+	return false
 }
 
 // Discard deletes a draft of the user's for good, with its objects.

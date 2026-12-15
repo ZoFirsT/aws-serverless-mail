@@ -81,23 +81,23 @@ describe('useDraftSaver', () => {
 
     expect(api.send).not.toHaveBeenCalled()
     expect(hook.result.current.state.kind).toBe('waiting')
-    let saved = true
+    let notSaved: string | undefined
     await act(async () => {
-      saved = await hook.result.current.flush()
+      notSaved = await hook.result.current.flush()
     })
-    expect(saved).toBe(false)
+    expect(notSaved).toBe('Not an address: carol@exa')
   })
 
   it('saves at once when flushed, as when the drawer closes', async () => {
     const { api, hook } = setup()
     hook.rerender({ pending: request('A') })
 
-    let saved = false
+    let notSaved: string | undefined = 'unset'
     await act(async () => {
-      saved = await hook.result.current.flush()
+      notSaved = await hook.result.current.flush()
     })
 
-    expect(saved).toBe(true)
+    expect(notSaved).toBeUndefined()
     expect(api.send).toHaveBeenCalledWith('POST', '/api/drafts', { ...request('A').request, replaces: 0 })
   })
 
@@ -120,12 +120,12 @@ describe('useDraftSaver', () => {
     const { hook } = setup(api)
     hook.rerender({ pending: request('A') })
 
-    let saved = true
+    let notSaved: string | undefined
     await act(async () => {
-      saved = await hook.result.current.flush()
+      notSaved = await hook.result.current.flush()
     })
 
-    expect(saved).toBe(false)
+    expect(notSaved).toBe('Your mailbox is full.')
     expect(hook.result.current.state).toEqual({ kind: 'failed', reason: 'Your mailbox is full.' })
   })
 
@@ -154,5 +154,32 @@ describe('useDraftSaver', () => {
     })
 
     expect(api.send).toHaveBeenCalledExactlyOnceWith('DELETE', '/api/drafts/5')
+  })
+
+  it('keeps saving after a discard that failed', async () => {
+    const api = fakeApi({ 'POST /api/drafts': SAVED(5), 'DELETE /api/drafts/5': new ApiError(503, 'unavailable', 'try again later') })
+    const { hook } = setup(api)
+    hook.rerender({ pending: request('A') })
+    await act(async () => {
+      await hook.result.current.flush()
+    })
+
+    await act(async () => {
+      await expect(hook.result.current.discard()).rejects.toThrow()
+    })
+    hook.rerender({ pending: request('AB') })
+    await wait(AUTOSAVE_MS)
+
+    expect(api.send).toHaveBeenLastCalledWith('POST', '/api/drafts', { ...request('AB').request, replaces: 5 })
+  })
+
+  it('saves what is unsaved when it goes away', async () => {
+    const { api, hook } = setup()
+    hook.rerender({ pending: request('A') })
+
+    hook.unmount()
+    await wait(0)
+
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/drafts', { ...request('A').request, replaces: 0 })
   })
 })

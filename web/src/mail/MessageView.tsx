@@ -84,6 +84,8 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
   const inTrash = folder === 'trash'
   // A draft I saved opens again in the editor; there is nothing to reply to.
   const isDraft = detail !== undefined && isSavedDraft(detail.message)
+  // A draft deleted from Drafts goes for good, with its Bcc; mail in the trash too.
+  const deletesForGood = inTrash || (isDraft && folder === 'drafts')
   const failure = actions.setFlags.error ?? actions.move.error ?? actions.remove.error
 
   const busy = actions.setFlags.isPending || actions.markReadOnOpen.isPending || actions.move.isPending || actions.remove.isPending
@@ -120,7 +122,16 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
     <section className={styles.view} aria-label="Reading pane">
       <Toolbar aria-label="Message actions">
         {isDraft ? (
-          <Button appearance="subtle" icon={<Edit20Regular />} disabled={!canWrite} onClick={() => compose(savedDraft(detail))}>
+          <Button
+            appearance="subtle"
+            icon={<Edit20Regular />}
+            disabled={!canWrite}
+            onClick={() => {
+              compose(savedDraft(detail))
+              // Each save replaces the draft, so this copy is soon gone.
+              onClose()
+            }}
+          >
             Edit draft
           </Button>
         ) : (
@@ -193,9 +204,9 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
           icon={<Delete20Regular />}
           disabled={!detail}
           disabledFocusable={busy}
-          onClick={() => (inTrash ? setConfirmingDelete(true) : remove())}
+          onClick={() => (deletesForGood ? setConfirmingDelete(true) : remove())}
         >
-          {inTrash ? 'Delete forever' : 'Delete'}
+          {deletesForGood ? 'Delete forever' : 'Delete'}
         </Button>
         <Button appearance="subtle" icon={<ArrowDownload20Regular />} disabled={download.busy} onClick={download.start}>
           Download original

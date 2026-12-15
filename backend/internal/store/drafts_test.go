@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -169,5 +171,79 @@ func TestDiscardDraft_LeavesAReceivedMessageAlone(t *testing.T) {
 
 	if _, err := s.DiscardDraft(ctx, uid, 1); !errors.Is(err, ErrNoSuchMessage) {
 		t.Errorf("DiscardDraft of a received message = %v, want ErrNoSuchMessage", err)
+	}
+}
+
+func TestSaveDraft_AStaleReplaceReplacesTheNewestDraft(t *testing.T) {
+	s, client, uid := mailbox(t)
+	ctx := context.Background()
+	if _, err := s.SaveDraft(ctx, draft(uid, "d1", 300), 0); err != nil {
+		t.Fatalf("first save: %v", err)
+	}
+	// Two saves that both replace draft 1: a retry whose first try went in, or two tabs.
+	if _, err := s.SaveDraft(ctx, draft(uid, "d2", 300), 1); err != nil {
+		t.Fatalf("second save: %v", err)
+	}
+
+	saved, err := s.SaveDraft(ctx, draft(uid, "d3", 300), 1)
+
+	if err != nil {
+		t.Fatalf("stale save: %v", err)
+	}
+	if saved.UID != 3 || saved.Replaced == nil || saved.Replaced.UID != 2 {
+		t.Errorf("saved = %+v, want UID 3 in place of draft 2", saved)
+	}
+	if got := counter(t, client, s.table, "USR#"+uid, "FLD#drafts", "total"); got != "1" {
+		t.Errorf("drafts total = %s, want 1", got)
+	}
+	// Discarding by the first UID finds the newest draft too.
+	if gone, err := s.DiscardDraft(ctx, uid, 1); err != nil || gone.UID != 3 {
+		t.Errorf("DiscardDraft(1) = %+v, %v; want draft 3 gone", gone, err)
+	}
+}
+
+func TestSaveDraft_ConcurrentSavesOfOneDraftLeaveOneDraft(t *testing.T) {
+	s, client, uid := mailbox(t)
+	ctx := context.Background()
+	if _, err := s.SaveDraft(ctx, draft(uid, "d0", 300), 0); err != nil {
+		t.Fatalf("first save: %v", err)
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, 4)
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = s.SaveDraft(ctx, draft(uid, "c"+strconv.Itoa(i), 300), 1)
+		}()
+	}
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Errorf("save %d: %v", i, err)
+		}
+	}
+	if got := counter(t, client, s.table, "USR#"+uid, "FLD#drafts", "total"); got != "1" {
+		t.Errorf("drafts total = %s, want 1", got)
+	}
+}
+
+func TestSaveDraft_ReplacingAnUnreadDraftKeepsTheUnreadCount(t *testing.T) {
+	s, client, uid := mailbox(t)
+	ctx := context.Background()
+	if _, err := s.SaveDraft(ctx, draft(uid, "d1", 300), 0); err != nil {
+		t.Fatalf("first save: %v", err)
+	}
+	if _, err := s.SetFlags(ctx, uid, "drafts", 1, FlagChange{Seen: boolP(false)}); err != nil {
+		t.Fatalf("SetFlags: %v", err)
+	}
+
+	if _, err := s.SaveDraft(ctx, draft(uid, "d2", 300), 1); err != nil {
+		t.Fatalf("SaveDraft: %v", err)
+	}
+
+	if got := counter(t, client, s.table, "USR#"+uid, "FLD#drafts", "unseen"); got != "0" {
+		t.Errorf("drafts unseen = %s, want 0", got)
 	}
 }
