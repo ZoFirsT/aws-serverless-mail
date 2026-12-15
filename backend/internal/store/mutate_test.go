@@ -220,3 +220,91 @@ func TestSetFlags_ConcurrentChangesAllLandWithIncreasingModSeqs(t *testing.T) {
 		t.Errorf("flags %v, state modseq %d; want both flags and %d", m.Flags, stateModSeq(t, client, s.table, uid), before+2)
 	}
 }
+
+func TestMoveMessage_KeepsTheFlagsAndCountsASeenMessage(t *testing.T) {
+	s, client, uid := mailbox(t)
+	ctx := context.Background()
+	if _, err := s.SetFlags(ctx, uid, "inbox", 1, FlagChange{Seen: boolP(true), Flagged: boolP(true)}); err != nil {
+		t.Fatal(err)
+	}
+
+	moved, err := s.MoveMessage(ctx, uid, "inbox", 1, "archive")
+
+	if err != nil || !slices.Equal(moved.Flags, []string{`\Flagged`, `\Seen`}) {
+		t.Fatalf("moved = %v, %v; want both flags kept", moved.Flags, err)
+	}
+	if got := counter(t, client, s.table, "USR#"+uid, "FLD#inbox", "unseen"); got != "1" {
+		t.Errorf("inbox unseen = %s, want 1 (the moved message was read)", got)
+	}
+	if got := counter(t, client, s.table, "USR#"+uid, "FLD#archive", "unseen"); got != "0" {
+		t.Errorf("archive unseen = %s, want 0", got)
+	}
+}
+
+func TestMutations_OneOfTwoConcurrentMovesWins(t *testing.T) {
+	s, client, uid := mailbox(t)
+	ctx := context.Background()
+
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, to := range []string{"archive", "trash"} {
+		wg.Go(func() { _, errs[i] = s.MoveMessage(ctx, uid, "inbox", 1, to) })
+	}
+	wg.Wait()
+
+	won, lost := 0, 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			won++
+		case errors.Is(err, ErrNoSuchMessage):
+			lost++
+		default:
+			t.Fatalf("concurrent move: %v", err)
+		}
+	}
+	archive := counter(t, client, s.table, "USR#"+uid, "FLD#archive", "total")
+	trash := counter(t, client, s.table, "USR#"+uid, "FLD#trash", "total")
+	if won != 1 || lost != 1 || archive+trash != "10" && archive+trash != "01" {
+		t.Errorf("won %d, lost %d, archive %s, trash %s; want exactly one copy", won, lost, archive, trash)
+	}
+}
+
+func TestExpungeMessage_WorksWithoutABlobItemAndLeavesAnExpiringTombstone(t *testing.T) {
+	s, client, uid := mailbox(t)
+	ctx := context.Background()
+	if _, err := client.DeleteItem(ctx, &dynamodb.DeleteItemInput{TableName: &s.table, Key: itemKey("BLOB#inbound/ses-1", "#")}); err != nil {
+		t.Fatal(err)
+	}
+	before := stateModSeq(t, client, s.table, uid)
+
+	if err := s.ExpungeMessage(ctx, uid, "inbox", 1); err != nil {
+		t.Fatalf("ExpungeMessage without a blob item: %v", err)
+	}
+
+	if getItem(t, client, s.table, "BLOB#inbound/ses-1", "#") != nil {
+		t.Error("a blob item was created with negative references")
+	}
+	tomb := getItem(t, client, s.table, "USR#"+uid, "TMB#"+pad(before+1))
+	if _, ok := tomb["expiresAt"].(*types.AttributeValueMemberN); !ok {
+		t.Errorf("tombstone = %v, want an expiresAt", tomb)
+	}
+	if got := counter(t, client, s.table, "USR#"+uid, "FLD#inbox", "unseen"); got != "1" {
+		t.Errorf("inbox unseen = %s, want 1 (an unread message was expunged)", got)
+	}
+}
+
+func TestMutations_AMissingFolderIsAnErrorNotARetry(t *testing.T) {
+	s, client, uid := mailbox(t)
+	ctx := context.Background()
+	if _, err := client.DeleteItem(ctx, &dynamodb.DeleteItemInput{TableName: &s.table, Key: itemKey("USR#"+uid, "FLD#inbox")}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.SetFlags(ctx, uid, "inbox", 1, FlagChange{Seen: boolP(true)}); !errors.Is(err, ErrNoSuchFolder) {
+		t.Errorf("SetFlags = %v, want ErrNoSuchFolder", err)
+	}
+	if err := s.ExpungeMessage(ctx, uid, "inbox", 1); !errors.Is(err, ErrNoSuchFolder) {
+		t.Errorf("ExpungeMessage = %v, want ErrNoSuchFolder", err)
+	}
+}

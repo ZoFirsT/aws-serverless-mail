@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
@@ -318,8 +317,7 @@ func (s Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 
 func folderParam(r *http.Request) (string, bool) {
 	folder := r.PathValue("folder")
-	ok := folder != "" && len(folder) <= maxFolderIDLength && !strings.ContainsAny(folder, "#/")
-	return folder, ok
+	return folder, validFolderID(folder)
 }
 
 // cursorParam reads the UID to continue below; empty starts at the newest.

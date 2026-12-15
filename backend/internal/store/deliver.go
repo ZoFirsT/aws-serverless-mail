@@ -370,7 +370,7 @@ func sleepWithJitter(ctx context.Context, attempt int) error {
 	delay += rand.N(delay) //nolint:gosec // retry jitter, not a security use
 	select {
 	case <-ctx.Done():
-		return fmt.Errorf("store: deliver cancelled: %w", ctx.Err())
+		return fmt.Errorf("store: retry cancelled: %w", ctx.Err())
 	case <-time.After(delay):
 		return nil
 	}

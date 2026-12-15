@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -120,7 +121,7 @@ func TestChanges_AnswerEachRefusal(t *testing.T) {
 	}{
 		{store.ErrNoSuchMessage, http.StatusNotFound, "not_found"},
 		{store.ErrNoSuchFolder, http.StatusBadRequest, "bad_request"},
-		{store.ErrContention, http.StatusServiceUnavailable, "unavailable"},
+		{fmt.Errorf("%w: mailbox of u-alice", store.ErrContention), http.StatusServiceUnavailable, "busy"},
 		{errors.New("table down"), http.StatusServiceUnavailable, "unavailable"},
 	}
 	for _, tc := range cases {
