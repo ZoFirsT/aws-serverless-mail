@@ -16,20 +16,24 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/ses"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	"github.com/aws/smithy-go"
 )
 
 type fakeS3 struct {
-	puts []*s3.PutObjectInput
-	body []byte
-	err  error
+	puts   []*s3.PutObjectInput
+	bodies map[string][]byte
+	err    error
 }
 
 func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
+	if f.bodies == nil {
+		f.bodies = map[string][]byte{}
+	}
 	f.puts = append(f.puts, in)
-	f.body, _ = io.ReadAll(in.Body)
+	f.bodies[aws.ToString(in.Key)], _ = io.ReadAll(in.Body)
 	return &s3.PutObjectOutput{}, nil
 }
 
@@ -46,7 +50,7 @@ func (f *fakeSQS) SendMessage(_ context.Context, in *sqs.SendMessageInput, _ ...
 	return &sqs.SendMessageOutput{}, nil
 }
 
-func TestQueueOutbox_StoresTheMessageThenQueuesItsJob(t *testing.T) {
+func TestQueueOutbox_StoresTheMessageAndEnvelopeThenQueuesOnlyTheID(t *testing.T) {
 	bucket, queue := &fakeS3{}, &fakeSQS{}
 	outbox := QueueOutbox{S3: bucket, Bucket: "mail", SQS: queue, QueueURL: "https://sqs/outbound"}
 	job := Job{ID: "01OUT", UserID: "u1", From: "a@b.co", Recipients: []string{"c@d.co"}, SubmittedAt: time.Unix(0, 0).UTC()}
@@ -56,12 +60,15 @@ func TestQueueOutbox_StoresTheMessageThenQueuesItsJob(t *testing.T) {
 	}
 
 	put := bucket.puts[0]
-	if aws.ToString(put.Bucket) != "mail" || aws.ToString(put.Key) != "outbound/01OUT" || string(bucket.body) != "raw" || aws.ToString(put.ContentType) != "message/rfc822" {
-		t.Errorf("put = %+v, body %q", put, bucket.body)
+	if aws.ToString(put.Bucket) != "mail" || string(bucket.bodies["outbound/01OUT"]) != "raw" || aws.ToString(put.ContentType) != "message/rfc822" {
+		t.Errorf("put = %+v, bodies %q", put, bucket.bodies)
 	}
-	var queued Job
-	if err := json.Unmarshal([]byte(aws.ToString(queue.sent[0].MessageBody)), &queued); err != nil || queued.ID != "01OUT" || aws.ToString(queue.sent[0].QueueUrl) != "https://sqs/outbound" {
-		t.Errorf("queued = %+v, %v", queued, err)
+	var envelope Job
+	if err := json.Unmarshal(bucket.bodies["outbound/01OUT.json"], &envelope); err != nil || envelope.UserID != "u1" || envelope.Recipients[0] != "c@d.co" {
+		t.Errorf("envelope = %+v, %v", envelope, err)
+	}
+	if body := aws.ToString(queue.sent[0].MessageBody); body != `{"id":"01OUT"}` || aws.ToString(queue.sent[0].QueueUrl) != "https://sqs/outbound" {
+		t.Errorf("queued body = %s; want only the ID", body)
 	}
 }
 
@@ -104,17 +111,37 @@ func TestSESMailer_SendsTheRawMessageToTheEnvelopeWithTheConfigurationSet(t *tes
 		string(in.RawMessage.Data) != "raw" || aws.ToString(in.ConfigurationSetName) != "aws-serverless-mail" {
 		t.Errorf("SendRawEmail input = %+v", in)
 	}
-	if _, err := (SESMailer{Client: &fakeSES{err: errors.New("throttled")}}).SendRaw(context.Background(), "a@b.co", nil, nil); err == nil {
-		t.Error("an SES failure was not reported")
+}
+
+func TestSESMailer_KeepsOnlyTheErrorCodeAndMarksRefusals(t *testing.T) {
+	cases := []struct {
+		err       error
+		want      string
+		permanent bool
+	}{
+		{&smithy.GenericAPIError{Code: "MessageRejected", Message: "Email address is not verified: x@y.z"}, "MessageRejected", true},
+		{&smithy.GenericAPIError{Code: "MailFromDomainNotVerified", Message: "x@y.z"}, "MailFromDomainNotVerified", true},
+		{&smithy.GenericAPIError{Code: "Throttling", Message: "slow down for x@y.z"}, "Throttling", false},
+		{errors.New("dial tcp: x@y.z"), "request failed", false},
+	}
+	for _, tc := range cases {
+		_, err := (SESMailer{Client: &fakeSES{err: tc.err}}).SendRaw(context.Background(), "a@b.co", nil, nil)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "@") {
+			t.Errorf("SendRaw error = %v, want %q and no address", err, tc.want)
+		}
+		if errors.Is(err, ErrRejected) != tc.permanent {
+			t.Errorf("SendRaw(%s) permanent = %v, want %v", tc.want, errors.Is(err, ErrRejected), tc.permanent)
+		}
 	}
 }
 
 func TestHandler_RetriesFailuresAndDropsInvalidJobs(t *testing.T) {
 	f := newSender(t, "alice@example.org")
-	good, _ := json.Marshal(f.job)
-	bad, _ := json.Marshal(Job{ID: "01OUT"})
-	failing := Job{ID: "02OUT", UserID: "u-hello", From: "hello@company-a.com", Recipients: []string{"x@example.org"}}
-	failingBody, _ := json.Marshal(failing)
+	envelope, _ := json.Marshal(f.job)
+	f.objects.blobs[envelopeKey("01OUT")] = envelope
+	good, _ := json.Marshal(queued{ID: "01OUT"})
+	bad, _ := json.Marshal(queued{ID: "../01OUT"})
+	failingBody, _ := json.Marshal(queued{ID: "02OUT"})
 	logs := &bytes.Buffer{}
 	h := Handler{Sender: f.sender, Log: slog.New(slog.NewJSONHandler(logs, nil))}
 
@@ -151,7 +178,7 @@ func TestHandler_ReturnsTheRestNearTheDeadline(t *testing.T) {
 
 func TestHandler_APanicFailsOnlyItsJob(t *testing.T) {
 	h := Handler{Sender: &Sender{}, Log: slog.New(slog.NewJSONHandler(io.Discard, nil))}
-	body, _ := json.Marshal(Job{ID: "01OUT", UserID: "u1", Recipients: []string{"a@b.co"}})
+	body, _ := json.Marshal(queued{ID: "01OUT"})
 
 	res, err := h.Handle(context.Background(), events.SQSEvent{Records: []events.SQSMessage{{MessageId: "m1", Body: string(body)}}})
 

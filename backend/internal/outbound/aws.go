@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -11,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ses"
 	sestypes "github.com/aws/aws-sdk-go-v2/service/ses/types"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	"github.com/aws/smithy-go"
 )
 
 // S3PutAPI is the part of the S3 client the outbox uses.
@@ -23,9 +25,11 @@ type SQSAPI interface {
 	SendMessage(ctx context.Context, in *sqs.SendMessageInput, opts ...func(*sqs.Options)) (*sqs.SendMessageOutput, error)
 }
 
-// QueueOutbox stores the raw message in the mail bucket, then queues its job.
-// A job without its message cannot happen; a message without its job (the
-// queue was down) is an orphan the submitter was told about.
+// QueueOutbox stores the raw message and its envelope in the mail bucket,
+// then queues only the message's ID. The sender reads the envelope from the
+// bucket, which only the submitter may write, so a forged queue message can
+// at most resend a message that was submitted. A message whose ID could not
+// be queued (the queue was down) is an orphan the submitter was told about.
 type QueueOutbox struct {
 	S3       S3PutAPI
 	Bucket   string
@@ -35,21 +39,34 @@ type QueueOutbox struct {
 
 // Put implements Outbox.
 func (o QueueOutbox) Put(ctx context.Context, job Job, raw []byte) error {
-	_, err := o.S3.PutObject(ctx, &s3.PutObjectInput{
-		Bucket: aws.String(o.Bucket), Key: aws.String(OutboxPrefix + job.ID),
-		Body: bytes.NewReader(raw), ContentType: aws.String("message/rfc822"),
-	})
+	envelope, err := json.Marshal(job)
 	if err != nil {
-		return fmt.Errorf("s3 put %s%s: %w", OutboxPrefix, job.ID, err)
+		return fmt.Errorf("encode envelope %s: %w", job.ID, err)
 	}
-	body, err := json.Marshal(job)
+	if err := o.put(ctx, OutboxPrefix+job.ID, raw, "message/rfc822"); err != nil {
+		return err
+	}
+	if err := o.put(ctx, envelopeKey(job.ID), envelope, "application/json"); err != nil {
+		return err
+	}
+	body, err := json.Marshal(queued{ID: job.ID})
 	if err != nil {
-		return fmt.Errorf("encode job %s: %w", job.ID, err)
+		return fmt.Errorf("encode queued id %s: %w", job.ID, err)
 	}
 	if _, err := o.SQS.SendMessage(ctx, &sqs.SendMessageInput{
 		QueueUrl: aws.String(o.QueueURL), MessageBody: aws.String(string(body)),
 	}); err != nil {
 		return fmt.Errorf("sqs send job %s: %w", job.ID, err)
+	}
+	return nil
+}
+
+func (o QueueOutbox) put(ctx context.Context, key string, body []byte, contentType string) error {
+	_, err := o.S3.PutObject(ctx, &s3.PutObjectInput{
+		Bucket: aws.String(o.Bucket), Key: aws.String(key), Body: bytes.NewReader(body), ContentType: aws.String(contentType),
+	})
+	if err != nil {
+		return fmt.Errorf("s3 put %s: %w", key, err)
 	}
 	return nil
 }
@@ -78,7 +95,23 @@ func (m SESMailer) SendRaw(ctx context.Context, from string, to []string, raw []
 	}
 	out, err := m.Client.SendRawEmail(ctx, in)
 	if err != nil {
-		return "", fmt.Errorf("ses send raw email: %w", err)
+		return "", sesError(err)
 	}
 	return aws.ToString(out.MessageId), nil
+}
+
+// permanentSESCodes are refusals a retry cannot fix.
+var permanentSESCodes = map[string]bool{"MessageRejected": true, "MailFromDomainNotVerified": true}
+
+// sesError keeps only SES's error code: its messages name addresses, which
+// must not reach the logs. A permanent refusal wraps ErrRejected.
+func sesError(err error) error {
+	var apiErr smithy.APIError
+	if !errors.As(err, &apiErr) {
+		return errors.New("ses send raw email: request failed")
+	}
+	if permanentSESCodes[apiErr.ErrorCode()] {
+		return fmt.Errorf("%w: %s", ErrRejected, apiErr.ErrorCode())
+	}
+	return fmt.Errorf("ses send raw email: %s", apiErr.ErrorCode())
 }

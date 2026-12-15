@@ -84,6 +84,30 @@ func TestBuild_KeepsLinesShortAndSendsOnlyThePartsGiven(t *testing.T) {
 	}
 }
 
+func TestBuild_FoldsALongNonASCIISubjectIntoShortLines(t *testing.T) {
+	m := sample()
+	m.Subject = strings.Repeat("สวัสดีครับ", MaxSubjectRunes/10)
+	m.From.Name = strings.Repeat("ทีม", 21)
+	if err := m.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+
+	raw, err := Build(m, "01ABC@company-a.com", time.Now())
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	for i, line := range strings.Split(string(raw), "\r\n") {
+		if len(line) > 78 && !strings.HasPrefix(line, "=") && i < 20 {
+			t.Errorf("header line %d is %d bytes: %.60s…", i, len(line), line)
+		}
+	}
+	msg, err := mailparse.Parse(bytes.NewReader(raw))
+	if err != nil || msg.Subject != m.Subject || msg.From[0].Name != m.From.Name {
+		t.Errorf("parsed subject %q, name %q, %v", msg.Subject, msg.From[0].Name, err)
+	}
+}
+
 func TestValidate_AcceptsAGoodMessage(t *testing.T) {
 	if err := sample().Validate(); err != nil {
 		t.Errorf("Validate = %v", err)
@@ -102,6 +126,16 @@ func TestValidate_RefusesWhatCouldHarmTheAccountOrTheHeaders(t *testing.T) {
 		{"no recipients", func(m *Message) { m.To, m.Cc, m.Bcc = nil, nil, nil }},
 		{"too many recipients", func(m *Message) { m.To = many }},
 		{"a bad recipient", func(m *Message) { m.To = []mail.Address{addr("not-an-address")} }},
+		{"an IDN recipient", func(m *Message) { m.To = []mail.Address{addr("a@exämple.com")} }},
+		{"a non-ASCII local part", func(m *Message) { m.To = []mail.Address{addr("é@example.com")} }},
+		{"an IP literal", func(m *Message) { m.To = []mail.Address{addr("a@[1.2.3.4]")} }},
+		{"a domain label starting with a hyphen", func(m *Message) { m.To = []mail.Address{addr("a@-x.com")} }},
+		{"a hash in the local part", func(m *Message) { m.To = []mail.Address{addr("a#b@example.com")} }},
+		{"a local part too long", func(m *Message) { m.To = []mail.Address{addr(strings.Repeat("a", 65) + "@example.com")} }},
+		{"an encoded-looking name", func(m *Message) { m.From.Name = "=?utf-8?b?QWRtaW4=?=" }},
+		{"a bidi override in a name", func(m *Message) { m.From.Name = "Bob\u202Emoc.evil" }},
+		{"a control character in the subject", func(m *Message) { m.Subject = "hi\x07" }},
+		{"a subject over the character limit", func(m *Message) { m.Subject = strings.Repeat("ก", MaxSubjectRunes+1) }},
 		{"a recipient with a newline", func(m *Message) { m.To = []mail.Address{addr("a@example.org\r\nBcc: x@y.z")} }},
 		{"a bad sender", func(m *Message) { m.From = addr("nobody") }},
 		{"a sender name with a newline", func(m *Message) { m.From.Name = "Eve\r\nBcc: x@y.z" }},

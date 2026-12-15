@@ -3,12 +3,14 @@ package outbound
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
@@ -25,13 +27,31 @@ const (
 	sentFolder routing.Folder = "sent"
 	sentCopy   string         = "sent"
 	// maxRawBytes matches the largest message the reader parses.
-	maxRawBytes = 40 << 20
+	maxRawBytes      = 40 << 20
+	maxEnvelopeBytes = 64 << 10
+	markSentAttempts = 4
+	markSentBackoff  = 100 * time.Millisecond
 )
 
-// ErrInvalidJob means a queued job cannot be trusted; it is not retried.
-var ErrInvalidJob = errors.New("outbound: invalid job")
+// Errors that end a job without a retry.
+var (
+	// ErrInvalidJob means a queued job cannot be trusted or no longer may be
+	// sent; it is logged and dropped.
+	ErrInvalidJob = errors.New("outbound: invalid job")
+	// ErrRejected means SES refused the message for good.
+	ErrRejected = errors.New("outbound: SES rejected the message")
+)
 
 var jobIDPattern = regexp.MustCompile(`^[0-9A-Za-z]{1,64}$`)
+
+// queued is the queue message: only an ID. The envelope is in the bucket.
+type queued struct {
+	ID string `json:"id"`
+}
+
+func envelopeKey(id string) string {
+	return OutboxPrefix + id + ".json"
+}
 
 // Mailboxes is what the sender needs from the store.
 type Mailboxes interface {
@@ -53,7 +73,9 @@ type Mailer interface {
 }
 
 // Sender delivers queued messages. It is safe to run again for the same job:
-// deliveries are once per mailbox, and SES gets a message once.
+// deliveries are once per mailbox, and SES gets a message once, except in
+// the moment between SES taking it and the SNT# marker being written, which
+// a crash can make SES take twice (at-least-once).
 type Sender struct {
 	Mailboxes Mailboxes
 	Objects   Objects
@@ -67,51 +89,127 @@ var clean = routing.Verdicts{
 	Spam: routing.VerdictPass, Virus: routing.VerdictPass,
 }
 
-// Send delivers one job: local recipients straight to their mailboxes,
-// everyone else through SES, then the sender's Sent copy. Errors that may be
-// transient are returned so the queue retries.
-func (s *Sender) Send(ctx context.Context, job Job) error {
-	if err := job.check(); err != nil {
-		return err
+type outcome struct {
+	local, undeliverable, full int
+	rejected                   string
+}
+
+// Send delivers one queued message: local recipients straight to their
+// mailboxes, everyone else through SES, then the sender's Sent copy. It
+// checks the job again, since a domain may have been suspended since it was
+// queued. Errors that may be transient are returned so the queue retries.
+func (s *Sender) Send(ctx context.Context, id string) error {
+	if !jobIDPattern.MatchString(id) {
+		return fmt.Errorf("%w: bad id", ErrInvalidJob)
 	}
-	log := s.Log.With("outboundId", job.ID, "userId", job.UserID)
-	raw, msg, err := s.read(ctx, job.ID)
+	log := s.logger().With("outboundId", id)
+	job, err := s.envelope(ctx, id)
 	if err != nil {
 		return err
 	}
+	log = log.With("userId", job.UserID)
+	raw, msg, err := s.read(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := s.trust(ctx, job, msg); err != nil {
+		return err
+	}
+	res, err := s.deliver(ctx, job, raw, msg, log)
+	if err != nil {
+		return err
+	}
+	if res.rejected != "" {
+		log.Warn("SES refused the message", "sesError", res.rejected)
+	}
+	log.Info("message sent", "localCopies", res.local, "undeliverable", res.undeliverable, "full", res.full)
+	return nil
+}
+
+func (s *Sender) logger() *slog.Logger {
+	if s.Log == nil {
+		return slog.Default()
+	}
+	return s.Log
+}
+
+func (s *Sender) deliver(ctx context.Context, job Job, raw []byte, msg *mailparse.Message, log *slog.Logger) (outcome, error) {
 	local, external, err := s.split(ctx, job.Recipients)
 	if err != nil {
-		return err
+		return outcome{}, err
 	}
 	delivery := store.Delivery{
 		SESMessageID: job.ID, BlobKey: OutboxPrefix + job.ID, Size: int64(len(raw)),
 		InternalDate: job.SubmittedAt, Message: msg,
 	}
-	undeliverable, full, err := s.deliverLocal(ctx, local, delivery)
+	res, err := s.deliverLocal(ctx, local, delivery)
 	if err != nil {
+		return outcome{}, err
+	}
+	err = s.sendExternal(ctx, job, external, raw)
+	switch {
+	case errors.Is(err, ErrRejected):
+		// A retry cannot help; the sender still keeps the copy (DSN: #20).
+		msg := err.Error()
+		res.rejected = msg[strings.LastIndex(msg, ": ")+2:]
+	case err != nil:
+		return outcome{}, err
+	}
+	return res, s.keepSentCopy(ctx, job, delivery, log)
+}
+
+// envelope reads the job the submitter stored next to the message.
+func (s *Sender) envelope(ctx context.Context, id string) (Job, error) {
+	body, _, err := s.Objects.Get(ctx, envelopeKey(id))
+	if err != nil {
+		return Job{}, fmt.Errorf("outbound: read envelope %s: %w", id, err)
+	}
+	defer func() { _ = body.Close() }()
+	var job Job
+	if err := json.NewDecoder(io.LimitReader(body, maxEnvelopeBytes)).Decode(&job); err != nil {
+		return Job{}, fmt.Errorf("%w: envelope: %w", ErrInvalidJob, err)
+	}
+	if job.ID != id {
+		return Job{}, fmt.Errorf("%w: envelope is for another message", ErrInvalidJob)
+	}
+	return job, nil
+}
+
+// trust checks the job as the submitter did: well formed, From in the
+// message, and the user still allowed to send as it on an active domain.
+func (s *Sender) trust(ctx context.Context, job Job, msg *mailparse.Message) error {
+	if err := job.check(); err != nil {
 		return err
 	}
-	if err := s.sendExternal(ctx, job, external, raw); err != nil {
-		return err
+	if len(msg.From) != 1 || !strings.EqualFold(msg.From[0].Email, job.From) {
+		return fmt.Errorf("%w: the message's From is not the envelope's", ErrInvalidJob)
 	}
-	if err := s.keepSentCopy(ctx, job, delivery, log); err != nil {
-		return err
+	err := MaySendAs(ctx, s.Mailboxes, job.UserID, job.From)
+	if errors.Is(err, ErrFromNotAllowed) || errors.Is(err, ErrDomainNotActive) {
+		return fmt.Errorf("%w: %w", ErrInvalidJob, err)
 	}
-	log.Info("message sent", "local", len(local)-undeliverable-full, "external", len(external),
-		"undeliverable", undeliverable, "full", full)
-	return nil
+	return err
 }
 
 func (j Job) check() error {
 	switch {
-	case !jobIDPattern.MatchString(j.ID):
-		return fmt.Errorf("%w: bad id", ErrInvalidJob)
 	case j.UserID == "" || strings.Contains(j.UserID, "#"):
 		return fmt.Errorf("%w: bad user", ErrInvalidJob)
+	case !lowerEmail(j.From):
+		return fmt.Errorf("%w: bad sender", ErrInvalidJob)
 	case len(j.Recipients) == 0 || len(j.Recipients) > MaxRecipients:
 		return fmt.Errorf("%w: %d recipients", ErrInvalidJob, len(j.Recipients))
 	}
+	for i, r := range j.Recipients {
+		if !lowerEmail(r) {
+			return fmt.Errorf("%w: bad recipient %d", ErrInvalidJob, i+1)
+		}
+	}
 	return nil
+}
+
+func lowerEmail(s string) bool {
+	return s == strings.ToLower(s) && checkEmail(s) == nil
 }
 
 // read loads the queued message and saves its parsed form, which the readers
@@ -122,13 +220,16 @@ func (s *Sender) read(ctx context.Context, id string) ([]byte, *mailparse.Messag
 		return nil, nil, fmt.Errorf("outbound: read message %s: %w", id, err)
 	}
 	defer func() { _ = body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(body, maxRawBytes))
-	if err != nil {
+	raw, err := io.ReadAll(io.LimitReader(body, maxRawBytes+1))
+	switch {
+	case err != nil:
 		return nil, nil, fmt.Errorf("outbound: read message %s: %w", id, err)
+	case len(raw) > maxRawBytes:
+		return nil, nil, fmt.Errorf("%w: message is over %d bytes", ErrInvalidJob, maxRawBytes)
 	}
 	msg, err := mailparse.Parse(bytes.NewReader(raw))
 	if err != nil {
-		return nil, nil, fmt.Errorf("outbound: parse message %s: %w", id, err)
+		return nil, nil, fmt.Errorf("%w: message cannot be parsed: %w", ErrInvalidJob, err)
 	}
 	if err := s.Objects.PutJSON(ctx, "parsed/"+id+".json", msg); err != nil {
 		return nil, nil, fmt.Errorf("outbound: save parsed message %s: %w", id, err)
@@ -137,7 +238,7 @@ func (s *Sender) read(ctx context.Context, id string) ([]byte, *mailparse.Messag
 }
 
 // split separates recipients on domains hosted here, which never go through
-// SES, from everyone else.
+// SES (whatever the domain's status), from everyone else.
 func (s *Sender) split(ctx context.Context, recipients []string) (local, external []string, err error) {
 	for _, rcpt := range recipients {
 		_, domain, _ := strings.Cut(rcpt, "@")
@@ -155,28 +256,34 @@ func (s *Sender) split(ctx context.Context, recipients []string) (local, externa
 }
 
 // deliverLocal stores a copy per local mailbox, through the same routing as
-// inbound mail. It returns how many recipients have no mailbox here and how
-// many mailboxes are full; telling the sender is #20's (DSN).
-func (s *Sender) deliverLocal(ctx context.Context, recipients []string, d store.Delivery) (undeliverable, full int, err error) {
+// inbound mail. Recipients with no mailbox here (or on an inactive domain),
+// mailboxes that are full and mailboxes deleted meanwhile are counted;
+// telling the sender is #20's (DSN).
+func (s *Sender) deliverLocal(ctx context.Context, recipients []string, d store.Delivery) (outcome, error) {
 	if len(recipients) == 0 {
-		return 0, 0, nil
+		return outcome{}, nil
 	}
 	decision, err := routing.Resolve(ctx, s.Mailboxes, recipients, clean)
 	if err != nil {
-		return 0, 0, fmt.Errorf("outbound: route local recipients: %w", err)
+		return outcome{}, fmt.Errorf("outbound: route local recipients: %w", err)
 	}
+	res := outcome{undeliverable: len(decision.Bounce)}
 	for _, t := range decision.Deliver {
 		target := d
 		target.UserID, target.Folder = t.UserID, t.Folder
 		_, err := s.Mailboxes.Deliver(ctx, target)
 		switch {
 		case errors.Is(err, store.ErrQuotaExceeded):
-			full++
+			res.full++
+		case errors.Is(err, store.ErrNoSuchUser):
+			res.undeliverable++
 		case err != nil:
-			return 0, 0, fmt.Errorf("outbound: deliver to user %s: %w", t.UserID, err)
+			return outcome{}, fmt.Errorf("outbound: deliver to user %s: %w", t.UserID, err)
+		default:
+			res.local++
 		}
 	}
-	return len(decision.Bounce), full, nil
+	return res, nil
 }
 
 func (s *Sender) sendExternal(ctx context.Context, job Job, recipients []string, raw []byte) error {
@@ -191,7 +298,24 @@ func (s *Sender) sendExternal(ctx context.Context, job Job, recipients []string,
 	if err != nil {
 		return fmt.Errorf("outbound: send %s through SES: %w", job.ID, err)
 	}
-	return s.Mailboxes.MarkSent(ctx, job.ID, sesID)
+	return s.markSent(ctx, job.ID, sesID)
+}
+
+// markSent retries the marker, since a failure here makes the next attempt
+// send the message again.
+func (s *Sender) markSent(ctx context.Context, id, sesID string) error {
+	var err error
+	for attempt := range markSentAttempts {
+		if err = s.Mailboxes.MarkSent(ctx, id, sesID); err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(markSentBackoff << attempt):
+		}
+	}
+	return err
 }
 
 // keepSentCopy stores the sender's copy, read. A full mailbox does not undo
