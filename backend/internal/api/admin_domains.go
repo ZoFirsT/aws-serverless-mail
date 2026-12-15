@@ -27,7 +27,6 @@ type AdminDomains interface {
 type Identities interface {
 	Provision(ctx context.Context, domain string) (store.DomainDNS, error)
 	Verified(ctx context.Context, domain string) (bool, error)
-	Available(ctx context.Context, domain string) error
 }
 
 var (
@@ -70,87 +69,100 @@ func (s Server) superOnly(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// createDomain adds a domain as PENDING_DNS, then sets up its SES identity.
-// If SES fails, the domain stays and POST …/identity finishes the job.
+// createDomain sets up the domain's SES identity, then adds the domain as
+// PENDING_DNS with its DKIM tokens. SES goes first: IAM refuses to read an
+// identity without the project's tag, even one that does not exist, so
+// creating it is the only way to learn whether the name is free. A name SES
+// refuses (another workload's identity) leaves nothing behind; the
+// project's own identity from an earlier attempt is taken up again.
 func (s Server) createDomain(w http.ResponseWriter, r *http.Request) {
 	var req newDomainRequest
 	if !readBody(w, r, &req) {
 		return
 	}
+	ctx := r.Context()
 	name := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(req.Name)), ".")
 	if !dnsrecords.IsHostname(name) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid domain")
 		return
 	}
-	// Check before the domain is stored, so a name that cannot be set up
-	// leaves nothing behind.
-	if err := s.checkNewDomain(r.Context(), name); err != nil {
+	if err := s.checkNewDomain(ctx, name); err != nil {
 		s.failDomain(w, r, err)
 		return
 	}
-	err := s.Domains.CreateDomain(r.Context(), actorOf(principalFrom(r.Context())), routing.Domain{
-		Name: name, Status: routing.DomainPendingDNS, Type: routing.DomainPrimary,
-	})
-	if errors.Is(err, store.ErrDomainExists) {
-		writeError(w, http.StatusConflict, "conflict", "the domain is already hosted")
+	dns, ok := s.setUpIdentity(w, r, name, "the SES identity could not be set up and nothing was added; try again")
+	if !ok {
 		return
+	}
+	by := actorOf(principalFrom(ctx))
+	err := s.Domains.CreateDomain(ctx, by, routing.Domain{Name: name, Status: routing.DomainPendingDNS, Type: routing.DomainPrimary})
+	if err == nil {
+		err = s.Domains.SetDomainDNS(ctx, by, name, dns) // if this fails, POST …/identity finishes the job
 	}
 	if err != nil {
 		s.failDomain(w, r, err)
 		return
 	}
-	s.provision(w, r, name, http.StatusCreated)
+	s.writeDomain(w, r, name, http.StatusCreated)
 }
 
-// checkNewDomain refuses bounce.<hosted domain>, which is that domain's MAIL
-// FROM, and a name whose SES identity this project did not create.
+// checkNewDomain refuses a hosted domain, and bounce.<hosted domain>, which
+// is that domain's MAIL FROM.
 func (s Server) checkNewDomain(ctx context.Context, name string) error {
-	if parent, ok := strings.CutPrefix(name, sesidentity.MailFromLabel+"."); ok {
-		info, err := s.Admin.GetDomainInfo(ctx, parent)
-		if err != nil {
-			return err
-		}
-		if info != nil {
-			return errReservedName
-		}
+	info, err := s.Admin.GetDomainInfo(ctx, name)
+	if err != nil {
+		return err
 	}
-	err := s.Identities.Available(ctx, name)
-	if err != nil && !errors.Is(err, sesidentity.ErrNotManaged) {
-		return fmt.Errorf("%w: %w", errSESUnavailable, err)
+	if info != nil {
+		return store.ErrDomainExists
 	}
-	return err
+	parent, ok := strings.CutPrefix(name, sesidentity.MailFromLabel+".")
+	if !ok {
+		return nil
+	}
+	if info, err = s.Admin.GetDomainInfo(ctx, parent); err != nil {
+		return err
+	}
+	if info != nil {
+		return errReservedName
+	}
+	return nil
 }
 
 // provisionDomain sets up the SES identity of a hosted domain again, such as
-// one whose creation could not reach SES. It changes nothing that is done.
+// one whose DKIM tokens could not be stored. It changes nothing that is done.
 func (s Server) provisionDomain(w http.ResponseWriter, r *http.Request, info store.DomainInfo) {
-	s.provision(w, r, info.Domain.Name, http.StatusOK)
+	dns, ok := s.setUpIdentity(w, r, info.Domain.Name, "the SES identity could not be set up; try again")
+	if !ok {
+		return
+	}
+	if err := s.Domains.SetDomainDNS(r.Context(), actorOf(principalFrom(r.Context())), info.Domain.Name, dns); err != nil {
+		s.failDomain(w, r, err)
+		return
+	}
+	s.writeDomain(w, r, info.Domain.Name, http.StatusOK)
 }
 
-func (s Server) provision(w http.ResponseWriter, r *http.Request, name string, status int) {
-	ctx := r.Context()
-	dns, err := s.Identities.Provision(ctx, name)
+// setUpIdentity creates or takes up the project's SES identity of the domain
+// and returns its DNS details, or answers the error and returns false.
+func (s Server) setUpIdentity(w http.ResponseWriter, r *http.Request, name, retryMessage string) (store.DomainDNS, bool) {
+	dns, err := s.Identities.Provision(r.Context(), name)
 	if err == nil {
 		// Store only what the DNS table can show. The error names the domain: not logged.
 		if _, dnsErr := s.dnsFor(store.DomainInfo{Domain: routing.Domain{Name: name}, DNS: dns}); dnsErr != nil {
 			err = sesidentity.ErrUnsupported
 		}
 	}
-	if errors.Is(err, sesidentity.ErrNotManaged) || errors.Is(err, sesidentity.ErrUnsupported) {
+	switch {
+	case err == nil:
+		return dns, true
+	case errors.Is(err, sesidentity.ErrNotManaged), errors.Is(err, sesidentity.ErrUnsupported):
 		s.failDomain(w, r, err)
-		return
-	}
-	if err != nil {
+	default:
 		s.logSES(r, err)
-		writeError(w, http.StatusBadGateway, "identity_failed",
-			"the domain is added, but its SES identity is not set up; retry with POST …/identity")
-		return
+		writeError(w, http.StatusBadGateway, "identity_failed", retryMessage)
 	}
-	if err := s.Domains.SetDomainDNS(ctx, actorOf(principalFrom(ctx)), name, dns); err != nil {
-		s.failDomain(w, r, err)
-		return
-	}
-	s.writeDomain(w, r, name, status)
+	return store.DomainDNS{}, false
 }
 
 // updateDomain changes a domain's status (super admins) or catch-all.
@@ -253,6 +265,7 @@ var identityConflicts = []struct {
 	err           error
 	code, message string
 }{
+	{store.ErrDomainExists, "conflict", "the domain is already hosted"},
 	{errNotVerified, "not_verified", "SES has not verified the domain's DKIM records yet; publish the DNS records and try again"},
 	{sesidentity.ErrNoIdentity, "no_identity", "the domain has no SES identity yet; set it up with POST …/identity"},
 	{sesidentity.ErrNotManaged, "identity_exists", "SES has an identity for this domain that this platform did not create; an operator must resolve it"},
@@ -276,7 +289,9 @@ func (s Server) writeDomain(w http.ResponseWriter, r *http.Request, name string,
 func (s Server) failDomain(w http.ResponseWriter, r *http.Request, err error) {
 	for _, c := range identityConflicts {
 		if errors.Is(err, c.err) {
-			s.logSES(r, err) // for a role refused by IAM, the log shows AccessDeniedException
+			if errors.Is(err, sesidentity.ErrNotManaged) || errors.Is(err, sesidentity.ErrUnsupported) {
+				s.logSES(r, err) // for a role refused by IAM, the log shows AccessDeniedException
+			}
 			writeError(w, http.StatusConflict, c.code, c.message)
 			return
 		}

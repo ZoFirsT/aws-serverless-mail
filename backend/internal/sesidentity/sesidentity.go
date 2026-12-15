@@ -107,17 +107,6 @@ func (i Identities) Verified(ctx context.Context, domain string) (bool, error) {
 	return out.DkimAttributes != nil && out.DkimAttributes.Status == types.DkimStatusSuccess, nil
 }
 
-// Available tells whether the project may set up the domain's identity: it
-// has none, or the project's own. ErrNotManaged means another identity
-// exists.
-func (i Identities) Available(ctx context.Context, domain string) error {
-	_, err := i.managed(ctx, domain)
-	if errors.Is(err, ErrNoIdentity) {
-		return nil
-	}
-	return err
-}
-
 // managed reads the identity if it carries the project's tag. The role may
 // read no other identity, so IAM's refusal means the same as a missing tag;
 // the cause stays wrapped, to tell a misconfigured role apart in the logs.

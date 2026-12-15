@@ -189,7 +189,7 @@ func newFixture() *fixture {
 		now:   time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC),
 	}
 	f.domains = &fakeDomains{admin: f.admin, dns: map[string]store.DomainDNS{}}
-	f.identities = &fakeIdentities{}
+	f.identities = &fakeIdentities{admin: f.admin}
 	principals := NewPrincipalCache(f.dir, time.Minute)
 	principals.now = func() time.Time { return f.now }
 	log := slog.New(slog.NewJSONHandler(f.logs, nil))

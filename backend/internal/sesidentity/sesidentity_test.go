@@ -188,24 +188,6 @@ func TestVerified_ReadsOnlyOurIdentity(t *testing.T) {
 	}
 }
 
-func TestAvailable_AllowsNoIdentityOrOurOwn(t *testing.T) {
-	ses := newFake()
-	ses.identities["ours.com"] = &sesv2.GetEmailIdentityOutput{Tags: ours()}
-	ses.identities["theirs.com"] = &sesv2.GetEmailIdentityOutput{}
-	ids := Identities{Client: ses}
-
-	for domain, want := range map[string]error{"new.com": nil, "ours.com": nil, "theirs.com": ErrNotManaged} {
-		if err := ids.Available(context.Background(), domain); !errors.Is(err, want) {
-			t.Errorf("Available(%s) = %v, want %v", domain, err, want)
-		}
-	}
-	denied := &smithy.GenericAPIError{Code: "AccessDeniedException"}
-	ses.getErr = denied
-	if err := ids.Available(context.Background(), "theirs.com"); !errors.Is(err, ErrNotManaged) || !errors.Is(err, denied) {
-		t.Errorf("Available when IAM refuses = %v, want ErrNotManaged wrapping the cause", err)
-	}
-}
-
 func TestProvision_ANewIdentityNotYetReadableIsRetryable(t *testing.T) {
 	ses := newFake()
 	ses.getErr = &types.NotFoundException{Message: aws.String("missing")}
