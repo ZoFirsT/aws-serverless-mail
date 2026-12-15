@@ -39,7 +39,7 @@ var (
 	ErrNoSuchUser = errors.New("store: no such user")
 	// ErrInvalidDelivery rejects key parts that are empty or contain '#'.
 	ErrInvalidDelivery = errors.New("store: invalid delivery")
-	// ErrContention means concurrent deliveries kept winning the race.
+	// ErrContention means concurrent deliveries or changes kept winning the race.
 	ErrContention = errors.New("store: too much contention on the mailbox counters")
 )
 

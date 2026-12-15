@@ -53,7 +53,7 @@ func pad(n int64) string {
 // transaction; a change to nothing writes nothing.
 func (s *Store) SetFlags(ctx context.Context, userID, folder string, uid int64, c FlagChange) (Message, error) {
 	var result Message
-	err := s.retryChange(ctx, func() (bool, error) {
+	err := s.retryChange(ctx, userID, func() (bool, error) {
 		snap, err := s.snapshot(ctx, userID, folder, uid)
 		if err != nil {
 			return false, err
@@ -71,7 +71,7 @@ func (s *Store) SetFlags(ctx context.Context, userID, folder string, uid int64, 
 		if delta := unseen(flags) - unseen(snap.msg.Flags); delta != 0 {
 			items = append(items, s.folderCounts(userID, folder, 0, delta, 0))
 		}
-		if done, err := s.commit(ctx, items); !done || err != nil {
+		if done, err := s.commit(ctx, items, map[int]error{2: errMissingFolder(folder)}); !done || err != nil {
 			return done, err
 		}
 		result = snap.msg
@@ -92,7 +92,7 @@ func (s *Store) MoveMessage(ctx context.Context, userID, from string, uid int64,
 		return Message{}, fmt.Errorf("%w: a message cannot move to its own folder", ErrInvalidKey)
 	}
 	var result Message
-	err := s.retryChange(ctx, func() (bool, error) {
+	err := s.retryChange(ctx, userID, func() (bool, error) {
 		snap, err := s.snapshot(ctx, userID, from, uid)
 		if err != nil {
 			return false, err
@@ -124,7 +124,7 @@ func (s *Store) MoveMessage(ctx context.Context, userID, from string, uid int64,
 			destUpdate,
 			s.tombstone(userID, from, uid, next),
 		}
-		if done, err := s.commit(ctx, items); !done || err != nil {
+		if done, err := s.commit(ctx, items, map[int]error{3: errMissingFolder(from)}); !done || err != nil {
 			return done, err
 		}
 		if err := attributevalue.UnmarshalMap(moved, &result); err != nil {
@@ -141,22 +141,32 @@ func (s *Store) MoveMessage(ctx context.Context, userID, from string, uid int64,
 // janitor deletes unreferenced objects, never this), and a tombstone records
 // it, in one transaction.
 func (s *Store) ExpungeMessage(ctx context.Context, userID, folder string, uid int64) error {
-	return s.retryChange(ctx, func() (bool, error) {
+	return s.retryChange(ctx, userID, func() (bool, error) {
 		snap, err := s.snapshot(ctx, userID, folder, uid)
 		if err != nil {
 			return false, err
 		}
 		next, size := snap.stateModSeq+1, snap.msg.Size
-		blob := s.update(itemKey("BLOB#"+snap.msg.BlobKey, "#"), "ADD refs :minus", nil,
-			map[string]types.AttributeValue{":minus": num(-1)})
-		blob.Update.ConditionExpression = aws.String("attribute_exists(PK)")
-		return s.commit(ctx, []types.TransactWriteItem{
+		items := []types.TransactWriteItem{
 			s.stateBump(userID, snap.stateModSeq, next, -size),
 			s.messageDelete(userID, folder, uid, snap.msg.ModSeq),
 			s.folderCounts(userID, folder, -1, -unseen(snap.msg.Flags), -size),
-			blob,
 			s.tombstone(userID, folder, uid, next),
-		})
+		}
+		// A message from before blobs were counted has no BLOB# item; an ADD
+		// would create one with -1 references.
+		var blob struct{}
+		hasBlob, err := s.get(ctx, "BLOB#"+snap.msg.BlobKey, "#", &blob)
+		if err != nil {
+			return false, err
+		}
+		if hasBlob {
+			update := s.update(itemKey("BLOB#"+snap.msg.BlobKey, "#"), "ADD refs :minus", nil,
+				map[string]types.AttributeValue{":minus": num(-1)})
+			update.Update.ConditionExpression = aws.String("attribute_exists(PK)")
+			items = append(items, update)
+		}
+		return s.commit(ctx, items, map[int]error{2: errMissingFolder(folder)})
 	})
 }
 
@@ -191,7 +201,7 @@ func (s *Store) snapshot(ctx context.Context, userID, folder string, uid int64) 
 }
 
 // retryChange runs attempt until it is done, re-reading after every lost race.
-func (s *Store) retryChange(ctx context.Context, attempt func() (bool, error)) error {
+func (s *Store) retryChange(ctx context.Context, userID string, attempt func() (bool, error)) error {
 	for i := range maxMutateAttempts {
 		done, err := attempt()
 		if done || err != nil {
@@ -201,22 +211,40 @@ func (s *Store) retryChange(ctx context.Context, attempt func() (bool, error)) e
 			return err
 		}
 	}
-	return ErrContention
+	return fmt.Errorf("%w: mailbox of %s", ErrContention, userID)
 }
 
-// commit writes a change; false means a condition or a concurrent
-// transaction got in the way, and the caller reads again.
-func (s *Store) commit(ctx context.Context, items []types.TransactWriteItem) (bool, error) {
+// errMissingFolder is a message's folder that is gone while the message is
+// not: the counters cannot be kept, so the change is refused.
+func errMissingFolder(folder string) error {
+	return fmt.Errorf("%w: %s", ErrNoSuchFolder, folder)
+}
+
+// commit writes a change. False means another change got there first (a
+// concurrent transaction, or a modseq or UID condition), and the caller
+// reads again; a failed condition listed in final is not a race, and its
+// error is returned at once, as is any other reason.
+func (s *Store) commit(ctx context.Context, items []types.TransactWriteItem, final map[int]error) (bool, error) {
 	_, err := s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
 	var cancelled *types.TransactionCanceledException
-	switch {
-	case err == nil:
+	if err == nil {
 		return true, nil
-	case errors.As(err, &cancelled):
-		return false, nil
-	default:
+	}
+	if !errors.As(err, &cancelled) {
 		return false, fmt.Errorf("store: change mailbox: %w", err)
 	}
+	for i, reason := range cancelled.CancellationReasons {
+		switch code := aws.ToString(reason.Code); code {
+		case "", "None", transactionConflict, "ThrottlingError":
+		case conditionFailed:
+			if e, ok := final[i]; ok {
+				return false, e
+			}
+		default:
+			return false, fmt.Errorf("store: change mailbox: item %d: %s: %w", i, code, err)
+		}
+	}
+	return false, nil
 }
 
 func (s *Store) stateBump(userID string, old, next, usedDelta int64) types.TransactWriteItem {

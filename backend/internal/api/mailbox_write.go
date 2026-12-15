@@ -107,6 +107,8 @@ func (s Server) failChange(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusNotFound, "not_found", "no such message")
 	case errors.Is(err, store.ErrNoSuchFolder):
 		writeError(w, http.StatusBadRequest, "bad_request", "no such folder")
+	case errors.Is(err, store.ErrContention):
+		writeError(w, http.StatusServiceUnavailable, "busy", "the mailbox is busy; try again")
 	default:
 		s.fail(w, r, err)
 	}
