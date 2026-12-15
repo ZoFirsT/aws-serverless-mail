@@ -163,36 +163,49 @@ var (
 
 // fakeSendKeys keeps claims as the store does, without the timing.
 type fakeSendKeys struct {
-	claims    map[string]store.SendClaim
-	released  []string
-	claimErr  error
-	finishErr error
+	claims       map[string]store.SendClaim
+	fingerprints map[string]string
+	released     []string
+	claimErr     error
+	finishErr    error
+	// endedLive tells whether each finish or release ran on a live context.
+	endedLive []bool
 }
 
-func (k *fakeSendKeys) ClaimSend(_ context.Context, userID, key, newID string) (store.SendClaim, error) {
+func (k *fakeSendKeys) ClaimSend(_ context.Context, userID, key, newID, fp string) (store.SendClaim, error) {
 	if k.claimErr != nil {
 		return store.SendClaim{}, k.claimErr
 	}
 	if k.claims == nil {
-		k.claims = map[string]store.SendClaim{}
+		k.claims, k.fingerprints = map[string]store.SendClaim{}, map[string]string{}
 	}
-	if held, ok := k.claims[userID+"/"+key]; ok {
+	name := userID + "/" + key
+	if held, ok := k.claims[name]; ok {
+		if k.fingerprints[name] != fp {
+			return store.SendClaim{}, store.ErrKeyReused
+		}
 		return held, nil
 	}
-	k.claims[userID+"/"+key] = store.SendClaim{ID: newID}
-	return store.SendClaim{ID: newID}, nil
+	k.claims[name], k.fingerprints[name] = store.SendClaim{ID: newID, Token: 7}, fp
+	return k.claims[name], nil
 }
 
-func (k *fakeSendKeys) FinishSend(_ context.Context, userID, key, messageID string) error {
+func (k *fakeSendKeys) FinishSend(ctx context.Context, userID, key string, token int64, messageID string) error {
+	k.endedLive = append(k.endedLive, ctx.Err() == nil)
 	if k.finishErr != nil {
 		return k.finishErr
 	}
-	held := k.claims[userID+"/"+key]
-	k.claims[userID+"/"+key] = store.SendClaim{ID: held.ID, MessageID: messageID, Done: true}
+	name := userID + "/" + key
+	held := k.claims[name]
+	if held.Token != token {
+		return errors.New("not the holder")
+	}
+	k.claims[name] = store.SendClaim{ID: held.ID, MessageID: messageID, Done: true}
 	return nil
 }
 
-func (k *fakeSendKeys) ReleaseSend(_ context.Context, userID, key string) error {
+func (k *fakeSendKeys) ReleaseSend(ctx context.Context, userID, key string, _ int64) error {
+	k.endedLive = append(k.endedLive, ctx.Err() == nil)
 	k.released = append(k.released, userID+"/"+key)
 	return nil
 }
@@ -292,5 +305,48 @@ func TestSubmit_ChecksTheMessageBeforeClaimingTheKey(t *testing.T) {
 	}
 	if len(keys.claims) != 0 {
 		t.Errorf("claims = %v, want none for a message that cannot be sent", keys.claims)
+	}
+}
+
+func TestSubmit_RefusesAKeyUsedForAnotherMessage(t *testing.T) {
+	s, _, _, outbox := withKeys()
+	author := Author{UserID: "u-hello", IdempotencyKey: testKey}
+	if _, err := s.Submit(context.Background(), author, sample()); err != nil {
+		t.Fatalf("first Submit: %v", err)
+	}
+	edited := sample()
+	edited.Subject = "edited"
+
+	_, err := s.Submit(context.Background(), author, edited)
+
+	if !errors.Is(err, store.ErrKeyReused) || len(outbox.jobs) != 1 {
+		t.Errorf("Submit = %v, queued %d; want ErrKeyReused and only the first message", err, len(outbox.jobs))
+	}
+}
+
+func TestSubmit_ClaimsNoKeyForASenderItMayNotUse(t *testing.T) {
+	s, keys, _, _ := withKeys()
+	m := sample()
+	m.From = mail.Address{Address: "someone@company-a.com"}
+
+	if _, err := s.Submit(context.Background(), Author{UserID: "u-hello", IdempotencyKey: testKey}, m); !errors.Is(err, ErrFromNotAllowed) {
+		t.Fatalf("Submit = %v, want ErrFromNotAllowed", err)
+	}
+	if len(keys.claims) != 0 {
+		t.Errorf("claims = %v, want none", keys.claims)
+	}
+}
+
+func TestSubmit_EndsTheClaimEvenWhenTheRequestIsCancelled(t *testing.T) {
+	s, keys, _, outbox := withKeys()
+	ctx, cancel := context.WithCancel(context.Background())
+	outbox.err = errors.New("queue down")
+	outbox.onPut = cancel
+
+	if _, err := s.Submit(ctx, Author{UserID: "u-hello", IdempotencyKey: testKey}, sample()); err == nil {
+		t.Fatal("Submit succeeded, want the queue error")
+	}
+	if !reflect.DeepEqual(keys.endedLive, []bool{true}) {
+		t.Errorf("endedLive = %v, want the release on a live context", keys.endedLive)
 	}
 }

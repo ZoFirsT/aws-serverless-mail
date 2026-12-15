@@ -180,7 +180,18 @@ func TestSend_ASendStillInProgressIsAConflict(t *testing.T) {
 
 	rec := postSend(t, h, goodSend)
 
-	if rec.Code != http.StatusConflict || errorCode(t, rec) != "in_progress" {
-		t.Errorf("status = %d, body = %s; want 409 in_progress", rec.Code, rec.Body)
+	if rec.Code != http.StatusConflict || errorCode(t, rec) != "in_progress" || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("status = %d, headers = %v, body = %s; want 409 in_progress with Retry-After", rec.Code, rec.Header(), rec.Body)
+	}
+}
+
+func TestSend_AKeyUsedForAnotherMessageIsRefused(t *testing.T) {
+	_, sends, h := sendFixture()
+	sends.err = store.ErrKeyReused
+
+	rec := postSend(t, h, goodSend)
+
+	if rec.Code != http.StatusUnprocessableEntity || errorCode(t, rec) != "key_reused" {
+		t.Errorf("status = %d, body = %s; want 422 key_reused", rec.Code, rec.Body)
 	}
 }
