@@ -20,6 +20,12 @@ export const SIGNIN_GUARD_FUNCTION_NAME = `${PROJECT_NAME}-signin-guard`;
 export const API_FUNCTION_NAME = `${PROJECT_NAME}-api`;
 export const ADMIN_USERS_FUNCTION_NAME = `${PROJECT_NAME}-admin-users`;
 export const ADMIN_DOMAINS_FUNCTION_NAME = `${PROJECT_NAME}-admin-domains`;
+export const SUBMIT_FUNCTION_NAME = `${PROJECT_NAME}-submit`;
+export const SENDER_FUNCTION_NAME = `${PROJECT_NAME}-sender`;
+export const OUTBOUND_QUEUE_NAME = `${PROJECT_NAME}-outbound`;
+export const OUTBOUND_DLQ_NAME = `${PROJECT_NAME}-outbound-dlq`;
+/** Every message the platform sends through SES uses it (#19; events in #20). */
+export const SES_CONFIGURATION_SET_NAME = PROJECT_NAME;
 /**
  * The tag on every SES identity the project creates (backend/internal/sesidentity).
  * The account's SES is shared (ADR-012): the admin-domains role touches only these.
@@ -33,6 +39,8 @@ export const WEB_DEPLOY_FUNCTION_NAME = `${PROJECT_NAME}-web-deploy`;
 
 /** Where the receipt rule writes raw messages; ingest only reads keys under it. */
 export const RAW_MAIL_PREFIX = 'inbound/';
+/** Queued outbound messages and their envelopes; kept, since copies point at them. */
+export const OUTBOUND_PREFIX = 'outbound/';
 /** Tag on raw mail that no mailbox received; the bucket lifecycle expires it. */
 export const UNROUTED_TAG = { key: 'unrouted', value: 'true' } as const;
 

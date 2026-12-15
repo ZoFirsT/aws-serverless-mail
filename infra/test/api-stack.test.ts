@@ -4,6 +4,7 @@ import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sns from 'aws-cdk-lib/aws-sns';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { describe, expect, it } from 'vitest';
 import { ApiStack } from '../lib/api-stack';
 
@@ -21,13 +22,14 @@ function synth(): Template {
   const userPool = new cognito.UserPool(support, 'Pool');
   const userPoolClient = userPool.addClient('Client');
   const alarmTopic = new sns.Topic(support, 'Alarms');
+  const outboundQueue = new sqs.Queue(support, 'Outbound', { queueName: 'aws-serverless-mail-outbound' });
   return Template.fromStack(
-    new ApiStack(app, 'TestApi', { env: ENV, table, bucket, userPool, userPoolClient, alarmTopic }),
+    new ApiStack(app, 'TestApi', { env: ENV, table, bucket, userPool, userPoolClient, alarmTopic, outboundQueue }),
   );
 }
 
 type Statement = { Effect: string; Action: string | string[]; Resource: unknown; Condition?: unknown };
-type FunctionId = 'ApiFunction' | 'AdminUsersFunction' | 'AdminDomainsFunction';
+type FunctionId = 'ApiFunction' | 'AdminUsersFunction' | 'AdminDomainsFunction' | 'SubmitFunction';
 
 function statementsOf(template: Template, fn: FunctionId): Statement[] {
   return Object.values(template.findResources('AWS::IAM::Policy'))
@@ -109,6 +111,8 @@ describe('ApiStack function', () => {
     const resources = JSON.stringify(s3?.Resource);
     expect(resources).toContain('/parsed/*');
     expect(resources).toContain('/inbound/*');
+    // Sent copies and local copies of outbound mail point at the outbox.
+    expect(resources).toContain('/outbound/*');
     expect(resources).not.toMatch(/"\/\*"|sent\/|tmp\//);
   });
 
@@ -224,6 +228,62 @@ describe('ApiStack domain-management function', () => {
       LogGroupName: '/aws/lambda/aws-serverless-mail-admin-domains',
       RetentionInDays: 14,
     });
+  });
+});
+
+describe('ApiStack send function', () => {
+  it('is its own arm64 Go function that knows the outbox, the queue and the daily limits', () => {
+    synth().hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: 'aws-serverless-mail-submit',
+      Architectures: ['arm64'],
+      Environment: {
+        Variables: {
+          TABLE_NAME: Match.anyValue(),
+          USER_POOL_ID: Match.anyValue(),
+          CLIENT_ID: Match.anyValue(),
+          BUCKET_NAME: Match.anyValue(),
+          OUTBOUND_QUEUE_URL: Match.anyValue(),
+          SEND_LIMIT_PER_USER: '200',
+          SEND_LIMIT_PER_DOMAIN: '1000',
+        },
+      },
+    });
+  });
+
+  it('reads the table, writes only the outbox and queues only to the outbound queue', () => {
+    expect(unscopedActions('SubmitFunction')).toEqual([
+      ...TABLE_READS,
+      's3:Abort*',
+      's3:PutObject',
+      's3:PutObjectLegalHold',
+      's3:PutObjectRetention',
+      's3:PutObjectTagging',
+      's3:PutObjectVersionTagging',
+      'sqs:GetQueueAttributes',
+      'sqs:GetQueueUrl',
+      'sqs:SendMessage',
+    ]);
+    const statements = statementsOf(synth(), 'SubmitFunction');
+    const put = statements.find((s) => actionsOf(s).includes('s3:PutObject'));
+    expect(JSON.stringify(put?.Resource)).toContain('/outbound/*');
+    expect(JSON.stringify(put?.Resource)).not.toMatch(/inbound|parsed/);
+  });
+
+  it('counts sends, and writes nothing else in the table', () => {
+    expectScopedWrites('SubmitFunction', [{ actions: ['dynamodb:UpdateItem'], keys: ['SNDC#*'] }]);
+  });
+
+  it('serves only POST /api/send', () => {
+    const template = synth();
+
+    const routes = Object.values(template.findResources('AWS::ApiGatewayV2::Route'))
+      .filter((r) => JSON.stringify(r.Properties.Target).includes('SendIntegration'))
+      .map((r) => r.Properties.RouteKey as string);
+    expect(routes).toEqual(['POST /api/send']);
+    const permissions = Object.values(template.findResources('AWS::Lambda::Permission')).filter((p) =>
+      JSON.stringify(p.Properties.FunctionName).includes('SubmitFunction'),
+    );
+    expect(permissions).toHaveLength(1);
   });
 });
 

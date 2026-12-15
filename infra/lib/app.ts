@@ -7,6 +7,7 @@ import { DataStack } from './data-stack';
 import { FoundationStack } from './foundation-stack';
 import { GithubOidcStack } from './github-oidc-stack';
 import { InboundStack } from './inbound-stack';
+import { OutboundStack } from './outbound-stack';
 import { WEB_DIST_DIR, WebStack } from './web-stack';
 
 export const STACK_IDS = {
@@ -15,6 +16,7 @@ export const STACK_IDS = {
   access: 'MailAccess',
   data: 'MailData',
   inbound: 'MailInbound',
+  outbound: 'MailOutbound',
   auth: 'MailAuth',
   api: 'MailApi',
   web: 'MailWeb',
@@ -57,6 +59,14 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     alarmTopic: foundation.alarmTopic,
   });
 
+  const outbound = new OutboundStack(app, STACK_IDS.outbound, {
+    env,
+    description: 'Outbound mail: SQS, the sender Lambda and the SES configuration set for aws-serverless-mail',
+    table: data.table,
+    bucket: data.bucket,
+    alarmTopic: foundation.alarmTopic,
+  });
+
   const auth = new AuthStack(app, STACK_IDS.auth, {
     env,
     description: 'Cognito user pool and sign-in guard for aws-serverless-mail',
@@ -73,6 +83,7 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     userPool: auth.userPool,
     userPoolClient: auth.userPoolClient,
     alarmTopic: foundation.alarmTopic,
+    outboundQueue: outbound.queue,
   });
 
   new WebStack(app, STACK_IDS.web, {

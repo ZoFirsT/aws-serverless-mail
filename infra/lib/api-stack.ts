@@ -12,6 +12,7 @@ import type * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import type * as s3 from 'aws-cdk-lib/aws-s3';
 import type * as sns from 'aws-cdk-lib/aws-sns';
+import type * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 import { goFunction } from './go-code';
 import {
@@ -19,8 +20,10 @@ import {
   ADMIN_USERS_FUNCTION_NAME,
   API_FUNCTION_NAME,
   HTTP_API_NAME,
+  OUTBOUND_PREFIX,
   RAW_MAIL_PREFIX,
   SES_IDENTITY_TAG,
+  SUBMIT_FUNCTION_NAME,
 } from './names';
 
 const API_TIMEOUT = Duration.seconds(10);
@@ -53,6 +56,8 @@ export interface ApiStackProps extends StackProps {
   readonly userPool: cognito.IUserPool;
   readonly userPoolClient: cognito.IUserPoolClient;
   readonly alarmTopic: sns.ITopic;
+  /** The send function queues message IDs here (#19). */
+  readonly outboundQueue: sqs.IQueue;
 }
 
 /** A DynamoDB write limited by partition key (`dynamodb:LeadingKeys`). */
@@ -105,6 +110,14 @@ const DOMAIN_ADMIN_WRITES: readonly ScopedWrite[] = [
   { keys: ['ADDR#*', 'SUB#*'], actions: ['dynamodb:ConditionCheckItem'] },
 ];
 
+/** The send function only counts recipients against the daily limits. */
+const SEND_WRITES: readonly ScopedWrite[] = [{ keys: ['SNDC#*'], actions: ['dynamodb:UpdateItem'] }];
+/**
+ * Daily recipients one user, and one domain, may send to (#19). The domain's
+ * limit stays well above the user's, so one mailbox cannot use it all.
+ */
+const SEND_LIMITS = { perUser: 200, perDomain: 1000 };
+
 const TABLE_READS = ['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Query'];
 const COGNITO_USER_ACTIONS = [
   'cognito-idp:AdminCreateUser',
@@ -125,6 +138,9 @@ const USER_ROUTES: readonly Route[] = [
 ];
 
 /** The routes the domain-management function serves. */
+/** The route the send function serves. */
+const SEND_ROUTES: readonly Route[] = [{ path: '/api/send', method: apigw.HttpMethod.POST }];
+
 const DOMAIN_ROUTES: readonly Route[] = [
   { path: '/api/admin/domains', method: apigw.HttpMethod.POST },
   { path: '/api/admin/domains/{domain}/identity', method: apigw.HttpMethod.POST },
@@ -147,9 +163,11 @@ export class ApiStack extends Stack {
     const webmail = this.createWebmailFunction(props);
     const users = this.createUserAdminFunction(props);
     const domains = this.createDomainAdminFunction(props);
+    const send = this.createSendFunction(props);
     this.httpApi = this.createHttpApi(webmail, props.userPool, props.userPoolClient);
     addRoutes(this.httpApi, 'UsersIntegration', users, USER_ROUTES);
     addRoutes(this.httpApi, 'DomainsIntegration', domains, DOMAIN_ROUTES);
+    addRoutes(this.httpApi, 'SendIntegration', send, SEND_ROUTES);
     this.createAlarm(this.httpApi, props.alarmTopic);
     new CfnOutput(this, 'ApiUrl', { value: this.httpApi.apiEndpoint });
   }
@@ -174,7 +192,12 @@ export class ApiStack extends Stack {
     fn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['s3:GetObject'],
-        resources: [bucket.arnForObjects('parsed/*'), bucket.arnForObjects(`${RAW_MAIL_PREFIX}*`)],
+        resources: [
+          bucket.arnForObjects('parsed/*'),
+          bucket.arnForObjects(`${RAW_MAIL_PREFIX}*`),
+          // Sent copies, and local copies of outbound mail, point at the outbox.
+          bucket.arnForObjects(`${OUTBOUND_PREFIX}*`),
+        ],
       }),
     );
     return fn;
@@ -234,6 +257,29 @@ export class ApiStack extends Stack {
         conditions: { StringEquals: { [`aws:ResourceTag/${SES_IDENTITY_TAG.key}`]: SES_IDENTITY_TAG.value } },
       }),
     );
+    return fn;
+  }
+
+  private createSendFunction({ table, bucket, userPool, userPoolClient, outboundQueue }: ApiStackProps): lambda.Function {
+    const fn = goFunction(this, 'SubmitFunction', SUBMIT_FUNCTION_NAME, 'submit', {
+      description: 'Send API: checks a message and puts it in the outbox',
+      memorySize: API_MEMORY_MB,
+      timeout: API_TIMEOUT,
+      environment: {
+        TABLE_NAME: table.tableName,
+        USER_POOL_ID: userPool.userPoolId,
+        CLIENT_ID: userPoolClient.userPoolClientId,
+        BUCKET_NAME: bucket.bucketName,
+        OUTBOUND_QUEUE_URL: outboundQueue.queueUrl,
+        SEND_LIMIT_PER_USER: String(SEND_LIMITS.perUser),
+        SEND_LIMIT_PER_DOMAIN: String(SEND_LIMITS.perDomain),
+      },
+    });
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: TABLE_READS, resources: [table.tableArn] }));
+    grantScopedWrites(fn, table, SEND_WRITES);
+    // Only this role writes the outbox, so the sender may trust the envelopes in it.
+    bucket.grantPut(fn, `${OUTBOUND_PREFIX}*`);
+    outboundQueue.grantSendMessages(fn);
     return fn;
   }
 
