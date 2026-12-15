@@ -49,6 +49,21 @@ describe('App', () => {
     expect(await screen.findByRole('dialog', { name: 'Security' })).toBeInTheDocument()
   })
 
+  it('opens the signature settings from the account menu', async () => {
+    const api = fakeApi({
+      '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
+      '/api/folders': { data: [], meta: {} },
+      '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
+      '/api/settings/signature': { data: { text: 'Hello' }, meta: {} },
+    })
+    render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
+
+    await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Signature' }))
+
+    expect(await screen.findByRole('dialog', { name: 'Signature' })).toBeInTheDocument()
+  })
+
   it('returns to sign-in when the API no longer accepts the session', async () => {
     const expired = new ApiError(401, 'unauthorized', 'Sign in again.')
     const api = fakeApi({ '/api/me': expired, '/api/folders': expired, '/api/folders/inbox/messages?limit=50': expired })

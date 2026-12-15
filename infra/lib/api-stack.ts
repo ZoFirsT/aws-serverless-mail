@@ -146,11 +146,15 @@ const USER_ROUTES: readonly Route[] = [
   { path: '/api/admin/domains/{domain}/users/{local}', method: apigw.HttpMethod.PATCH },
 ];
 
-/** The routes the mailbox function serves. */
+/**
+ * The routes the mailbox function serves: message changes, and the user's
+ * signature (#18), a setting kept with the user's own items (USR#{id}).
+ */
 const MAILBOX_ROUTES: readonly Route[] = [
   { path: '/api/messages/{folder}/{uid}', method: apigw.HttpMethod.PATCH },
   { path: '/api/messages/{folder}/{uid}/move', method: apigw.HttpMethod.POST },
   { path: '/api/messages/{folder}/{uid}', method: apigw.HttpMethod.DELETE },
+  { path: '/api/settings/signature', method: apigw.HttpMethod.PUT },
 ];
 
 /** The route the send function serves. */

@@ -60,8 +60,12 @@ type Server struct {
 	Sends Sends
 	// SendAs lists the aliases a webmail user may send as (#18).
 	SendAs SendAsDirectory
+	// Signatures reads the user's signature (#18), for the webmail function.
+	Signatures SignatureReader
 	// Changes changes the user's messages; only the mailbox function has it (#21).
 	Changes Changes
+	// SignatureEdits saves the user's signature; the mailbox function has it.
+	SignatureEdits SignatureWriter
 	// Region is the SES region, for the DNS records a domain must publish.
 	Region string
 	// ClientID and Issuer are the web app client and the user pool. The JWT
@@ -95,6 +99,9 @@ func (s Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/messages/{folder}/{uid}/raw", s.raw)
 		if s.SendAs != nil {
 			mux.HandleFunc("GET /api/identities", s.identities)
+		}
+		if s.Signatures != nil {
+			mux.HandleFunc("GET /api/settings/signature", s.signature)
 		}
 		if s.Admin != nil {
 			s.registerAdmin(mux)

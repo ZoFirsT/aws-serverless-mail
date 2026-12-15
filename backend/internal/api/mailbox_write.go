@@ -36,6 +36,9 @@ func (s Server) registerChanges(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/messages/{folder}/{uid}", s.setFlags)
 	mux.HandleFunc("POST /api/messages/{folder}/{uid}/move", s.moveMessage)
 	mux.HandleFunc("DELETE /api/messages/{folder}/{uid}", s.deleteMessage)
+	if s.SignatureEdits != nil {
+		mux.HandleFunc("PUT /api/settings/signature", s.setSignature)
+	}
 }
 
 func (s Server) setFlags(w http.ResponseWriter, r *http.Request) {

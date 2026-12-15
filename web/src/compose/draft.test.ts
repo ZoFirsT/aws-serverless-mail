@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MessageDetail } from '../api/types'
-import { forwardDraft, newDraft, parseAddresses, replyDraft, toSendRequest } from './draft'
+import { forwardDraft, newDraft, parseAddresses, replyDraft, toSendRequest, withSignature } from './draft'
 
 const ME = 'hello@example.net'
 
@@ -224,5 +224,21 @@ describe('toSendRequest', () => {
     expect(toSendRequest({ ...newDraft(), to: 'alice@example.org, oops' }, ME)).toEqual({ error: 'Not an address: oops' })
     const many = Array.from({ length: 51 }, (_, i) => `u${i}@example.org`).join(', ')
     expect(toSendRequest({ ...newDraft(), to: many }, ME)).toEqual({ error: 'A message can go to at most 50 recipients.' })
+  })
+})
+
+describe('withSignature', () => {
+  it('puts the signature under a delimiter line, above any quote', () => {
+    expect(withSignature(newDraft(), 'Alice\nACME').text).toBe('\n\n-- \nAlice\nACME')
+    const reply = replyDraft(detail(), [ME], false)
+    expect(withSignature(reply, 'Alice').text).toBe(`\n\n-- \nAlice${reply.text}`)
+  })
+
+  it('leaves the draft alone without a signature', () => {
+    const draft = newDraft()
+
+    expect(withSignature(draft, '')).toBe(draft)
+    expect(withSignature(draft, ' \n ')).toBe(draft)
+    expect(withSignature(draft, undefined)).toBe(draft)
   })
 })

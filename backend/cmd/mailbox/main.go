@@ -47,11 +47,12 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 	}
 	db := store.New(dynamodb.NewFromConfig(cfg), table)
 	return api.Server{
-		Principals: api.NewPrincipalCache(db, principalTTL),
-		Changes:    db,
-		Region:     cfg.Region,
-		ClientID:   clientID,
-		Issuer:     fmt.Sprintf("https://cognito-idp.%s.amazonaws.com/%s", cfg.Region, poolID),
-		Log:        log,
+		Principals:     api.NewPrincipalCache(db, principalTTL),
+		Changes:        db,
+		SignatureEdits: db,
+		Region:         cfg.Region,
+		ClientID:       clientID,
+		Issuer:         fmt.Sprintf("https://cognito-idp.%s.amazonaws.com/%s", cfg.Region, poolID),
+		Log:            log,
 	}, nil
 }

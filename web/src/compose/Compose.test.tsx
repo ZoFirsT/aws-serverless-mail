@@ -42,6 +42,7 @@ function routes(overrides: Parameters<typeof fakeApi>[0] = {}): Parameters<typeo
     '/api/folders/inbox/messages?limit=50': { data: [MESSAGE], meta: {} },
     '/api/messages/inbox/2': { data: { message: MESSAGE, body: BODY }, meta: {} },
     '/api/identities': IDENTITIES,
+    '/api/settings/signature': { data: { text: '' }, meta: {} },
     'POST /api/send': SENT,
     ...overrides,
   }
@@ -140,6 +141,19 @@ describe('Compose', () => {
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))
 
     expect(api.send).toHaveBeenCalledWith('POST', '/api/send', expect.objectContaining({ from: { address: 'hello@example.net' } }))
+  })
+
+  it('starts every message with my signature under it', async () => {
+    const user = userEvent.setup()
+    const api = renderAt('/mail/inbox', fakeApi(routes({ '/api/settings/signature': { data: { text: 'Hello\nACME' }, meta: {} } })))
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
+    await user.type(await within(drawer).findByRole('textbox', { name: 'Message' }), 'Hi')
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/send', expect.objectContaining({ text: 'Hi\n\n-- \nHello\nACME' }))
   })
 
   it('replies to the open message, quoting it, in its thread', async () => {
