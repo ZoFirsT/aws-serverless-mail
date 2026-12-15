@@ -39,6 +39,10 @@ func (s Server) registerChanges(mux *http.ServeMux) {
 	if s.SignatureEdits != nil {
 		mux.HandleFunc("PUT /api/settings/signature", s.setSignature)
 	}
+	if s.Drafts != nil {
+		mux.HandleFunc("POST /api/drafts", s.saveDraft)
+		mux.HandleFunc("DELETE /api/drafts/{uid}", s.discardDraft)
+	}
 }
 
 func (s Server) setFlags(w http.ResponseWriter, r *http.Request) {

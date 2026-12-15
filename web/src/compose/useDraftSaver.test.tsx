@@ -1,0 +1,158 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, renderHook } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiProvider } from '../api/ApiContext'
+import { ApiError } from '../api/client'
+import { fakeApi } from '../test/fakes'
+import type { SendRequest } from './draft'
+import { AUTOSAVE_MS, useDraftSaver } from './useDraftSaver'
+
+type Pending = { request: SendRequest } | { error: string } | undefined
+
+function request(subject: string): { request: SendRequest } {
+  return { request: { from: { address: 'hello@example.net' }, to: [], cc: [], bcc: [], subject, text: '' } }
+}
+
+const SAVED = (uid: number) => ({ data: { uid, modseq: uid * 10 }, meta: {} })
+
+function setup(api = fakeApi({ 'POST /api/drafts': SAVED(5), 'DELETE /api/drafts/5': { data: null, meta: {} } }), savedUid?: number) {
+  const client = new QueryClient()
+  const wrapper = ({ children }: { readonly children: ReactNode }) => (
+    <QueryClientProvider client={client}>
+      <ApiProvider api={api}>{children}</ApiProvider>
+    </QueryClientProvider>
+  )
+  const hook = renderHook(({ pending }: { pending: Pending }) => useDraftSaver(pending, savedUid), {
+    wrapper,
+    initialProps: { pending: undefined as Pending },
+  })
+  return { api, hook }
+}
+
+async function wait(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
+  })
+}
+
+beforeEach(() => vi.useFakeTimers())
+afterEach(() => vi.useRealTimers())
+
+describe('useDraftSaver', () => {
+  it('saves a while after the last change, then replaces that draft', async () => {
+    const { api, hook } = setup()
+
+    hook.rerender({ pending: request('A') })
+    await wait(AUTOSAVE_MS / 2)
+    hook.rerender({ pending: request('AB') })
+    await wait(AUTOSAVE_MS / 2)
+    expect(api.send).not.toHaveBeenCalled()
+    await wait(AUTOSAVE_MS / 2)
+
+    expect(api.send).toHaveBeenCalledTimes(1)
+    expect(api.send).toHaveBeenLastCalledWith('POST', '/api/drafts', { ...request('AB').request, replaces: 0 })
+    expect(hook.result.current.state).toEqual({ kind: 'saved' })
+
+    hook.rerender({ pending: request('ABC') })
+    await wait(AUTOSAVE_MS)
+    expect(api.send).toHaveBeenLastCalledWith('POST', '/api/drafts', { ...request('ABC').request, replaces: 5 })
+  })
+
+  it('saves nothing until something changed, and nothing twice', async () => {
+    const { api, hook } = setup()
+    await wait(AUTOSAVE_MS * 2)
+    expect(api.send).not.toHaveBeenCalled()
+
+    hook.rerender({ pending: request('A') })
+    await wait(AUTOSAVE_MS)
+    await act(async () => {
+      await hook.result.current.flush()
+    })
+
+    expect(api.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits for addresses that are not finished', async () => {
+    const { api, hook } = setup()
+
+    hook.rerender({ pending: { error: 'Not an address: carol@exa' } })
+    await wait(AUTOSAVE_MS)
+
+    expect(api.send).not.toHaveBeenCalled()
+    expect(hook.result.current.state.kind).toBe('waiting')
+    let saved = true
+    await act(async () => {
+      saved = await hook.result.current.flush()
+    })
+    expect(saved).toBe(false)
+  })
+
+  it('saves at once when flushed, as when the drawer closes', async () => {
+    const { api, hook } = setup()
+    hook.rerender({ pending: request('A') })
+
+    let saved = false
+    await act(async () => {
+      saved = await hook.result.current.flush()
+    })
+
+    expect(saved).toBe(true)
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/drafts', { ...request('A').request, replaces: 0 })
+  })
+
+  it('saves a new draft when the one it replaces is gone', async () => {
+    const api = fakeApi({})
+    api.send.mockRejectedValueOnce(new ApiError(404, 'not_found', 'no such draft')).mockResolvedValueOnce(SAVED(8))
+    const { hook } = setup(api, 3)
+    hook.rerender({ pending: request('A') })
+
+    await act(async () => {
+      await hook.result.current.flush()
+    })
+
+    expect(api.send).toHaveBeenNthCalledWith(1, 'POST', '/api/drafts', { ...request('A').request, replaces: 3 })
+    expect(api.send).toHaveBeenNthCalledWith(2, 'POST', '/api/drafts', { ...request('A').request, replaces: 0 })
+  })
+
+  it('says why a save failed, a full mailbox in words of its own', async () => {
+    const api = fakeApi({ 'POST /api/drafts': new ApiError(507, 'mailbox_full', 'try again later') })
+    const { hook } = setup(api)
+    hook.rerender({ pending: request('A') })
+
+    let saved = true
+    await act(async () => {
+      saved = await hook.result.current.flush()
+    })
+
+    expect(saved).toBe(false)
+    expect(hook.result.current.state).toEqual({ kind: 'failed', reason: 'Your mailbox is full.' })
+  })
+
+  it('deletes the saved draft when discarded, and saves nothing after', async () => {
+    const { api, hook } = setup()
+    hook.rerender({ pending: request('A') })
+    await act(async () => {
+      await hook.result.current.flush()
+    })
+
+    await act(async () => {
+      await hook.result.current.discard()
+    })
+    hook.rerender({ pending: request('AB') })
+    await wait(AUTOSAVE_MS * 2)
+
+    expect(api.send).toHaveBeenLastCalledWith('DELETE', '/api/drafts/5')
+    expect(api.send).toHaveBeenCalledTimes(2)
+  })
+
+  it('discards a draft it opened with, without saving it', async () => {
+    const { api, hook } = setup(undefined, 5)
+
+    await act(async () => {
+      await hook.result.current.discard()
+    })
+
+    expect(api.send).toHaveBeenCalledExactlyOnceWith('DELETE', '/api/drafts/5')
+  })
+})

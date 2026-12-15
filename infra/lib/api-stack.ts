@@ -19,11 +19,13 @@ import {
   ADMIN_DOMAINS_FUNCTION_NAME,
   ADMIN_USERS_FUNCTION_NAME,
   API_FUNCTION_NAME,
+  DRAFTS_PREFIX,
   DSN_PREFIX,
   ENVELOPE_PREFIX,
   HTTP_API_NAME,
   MAILBOX_FUNCTION_NAME,
   OUTBOUND_PREFIX,
+  PARSED_DRAFTS_PREFIX,
   RAW_MAIL_PREFIX,
   SES_IDENTITY_TAG,
   SUBMIT_FUNCTION_NAME,
@@ -109,11 +111,12 @@ const DOMAIN_ADMIN_WRITES: readonly ScopedWrite[] = [
 ];
 
 /**
- * The mailbox function changes messages (#21): flags, moves and expunges.
- * USR#{id} holds the user's messages, folders, #STATE and tombstones; IAM
- * cannot narrow by sort key, so this role could also change #STATE (the
- * quota), which its code never does. BLOB#: the reference count of a raw
- * message a user expunges; S3 is never touched.
+ * The mailbox function changes messages (#21): flags, moves and expunges,
+ * and keeps drafts (#18). USR#{id} holds the user's messages, folders,
+ * #STATE and tombstones; IAM cannot narrow by sort key, so this role could
+ * also change #STATE (the quota), which its code never does. BLOB#: the
+ * reference count of a raw message a user expunges, or of a draft. In S3 it
+ * touches only the objects of drafts (createMailboxFunction).
  */
 const MAILBOX_WRITES: readonly ScopedWrite[] = [
   { keys: ['USR#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'] },
@@ -147,14 +150,17 @@ const USER_ROUTES: readonly Route[] = [
 ];
 
 /**
- * The routes the mailbox function serves: message changes, and the user's
- * signature (#18), a setting kept with the user's own items (USR#{id}).
+ * The routes the mailbox function serves: message changes, the user's
+ * signature (#18), a setting kept with the user's own items (USR#{id}), and
+ * the user's drafts (#18), saved to and discarded from the Drafts folder.
  */
 const MAILBOX_ROUTES: readonly Route[] = [
   { path: '/api/messages/{folder}/{uid}', method: apigw.HttpMethod.PATCH },
   { path: '/api/messages/{folder}/{uid}/move', method: apigw.HttpMethod.POST },
   { path: '/api/messages/{folder}/{uid}', method: apigw.HttpMethod.DELETE },
   { path: '/api/settings/signature', method: apigw.HttpMethod.PUT },
+  { path: '/api/drafts', method: apigw.HttpMethod.POST },
+  { path: '/api/drafts/{uid}', method: apigw.HttpMethod.DELETE },
 ];
 
 /** The route the send function serves. */
@@ -221,6 +227,8 @@ export class ApiStack extends Stack {
           bucket.arnForObjects(`${OUTBOUND_PREFIX}*`),
           // Delivery reports the platform puts in the Inbox (#20).
           bucket.arnForObjects(`${DSN_PREFIX}*`),
+          // Drafts in the Drafts folder (#18).
+          bucket.arnForObjects(`${DRAFTS_PREFIX}*`),
         ],
       }),
     );
@@ -284,19 +292,28 @@ export class ApiStack extends Stack {
     return fn;
   }
 
-  private createMailboxFunction({ table, userPool, userPoolClient }: ApiStackProps): lambda.Function {
+  private createMailboxFunction({ table, bucket, userPool, userPoolClient }: ApiStackProps): lambda.Function {
     const fn = goFunction(this, 'MailboxFunction', MAILBOX_FUNCTION_NAME, 'mailbox', {
-      description: 'Mailbox API: mark, move and delete messages',
+      description: 'Mailbox API: mark, move and delete messages; signature and drafts',
       memorySize: API_MEMORY_MB,
       timeout: API_TIMEOUT,
       environment: {
         TABLE_NAME: table.tableName,
         USER_POOL_ID: userPool.userPoolId,
         CLIENT_ID: userPoolClient.userPoolClientId,
+        BUCKET_NAME: bucket.bucketName,
       },
     });
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: TABLE_READS, resources: [table.tableArn] }));
     grantScopedWrites(fn, table, MAILBOX_WRITES);
+    // A draft's MIME and parsed form, written at each save and deleted when
+    // replaced or discarded; the parsed form of other mail stays out of reach.
+    fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['s3:PutObject', 's3:DeleteObject'],
+        resources: [bucket.arnForObjects(`${DRAFTS_PREFIX}*`), bucket.arnForObjects(`${PARSED_DRAFTS_PREFIX}*`)],
+      }),
+    );
     return fn;
   }
 

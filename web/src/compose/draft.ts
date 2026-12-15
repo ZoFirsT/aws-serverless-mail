@@ -1,7 +1,8 @@
-import type { MessageDetail } from '../api/types'
+import type { MessageDetail, MessageSummary } from '../api/types'
 import { type Address, formatFullDate } from '../mail/format'
 
-export type DraftKind = 'new' | 'reply' | 'forward'
+/** A draft is one saved before, opened again from the Drafts folder. */
+export type DraftKind = 'new' | 'reply' | 'forward' | 'draft'
 
 /** What the compose form holds: address lists as the user types them. */
 export interface Draft {
@@ -18,6 +19,10 @@ export interface Draft {
   /** A reply's thread headers, with angle brackets. */
   readonly inReplyTo?: string
   readonly references?: readonly string[]
+  /** The UID of the saved draft this one replaces in the Drafts folder, once saved. */
+  readonly savedUid?: number
+  /** A saved draft's sender, chosen when it was written. */
+  readonly from?: string
 }
 
 export interface SendAddress {
@@ -63,7 +68,8 @@ const SIGNATURE_DELIMITER = '-- '
 
 /** The draft with my signature under where I write, above any quoted or forwarded text. */
 export function withSignature(draft: Draft, signature: string | undefined): Draft {
-  if (!signature?.trim()) {
+  // A saved draft got its signature when it was first written.
+  if (!signature?.trim() || draft.kind === 'draft') {
     return draft
   }
   return { ...draft, text: `\n\n${SIGNATURE_DELIMITER}\n${signature}${draft.text}` }
@@ -240,8 +246,46 @@ export function forwardDraft(detail: MessageDetail): Draft {
   }
 }
 
+/** A flag the API keeps on the drafts I saved, and not on mail moved to Drafts. */
+const DRAFT_FLAG = '\\Draft'
+
+export function isSavedDraft(message: Pick<MessageSummary, 'flags'>): boolean {
+  return message.flags.includes(DRAFT_FLAG)
+}
+
+/** A draft saved in the Drafts folder, opened to go on writing it. */
+export function savedDraft(detail: MessageDetail): Draft {
+  const { message, body } = detail
+  const list = (addresses: readonly Address[] | undefined) => (addresses ?? []).map(formatAddress).join(', ')
+  const parent = body?.inReplyTo?.[0] ? bracket(body.inReplyTo[0]) : ''
+  const thread = MESSAGE_ID.test(parent)
+    ? { inReplyTo: parent, references: (body?.references ?? []).map(bracket).filter((r) => MESSAGE_ID.test(r)).slice(-MAX_REFERENCES) }
+    : {}
+  return {
+    kind: 'draft',
+    savedUid: message.uid,
+    from: message.from[0]?.email.toLowerCase(),
+    to: list(body?.to ?? message.to),
+    cc: list(body?.cc),
+    bcc: list(body?.bcc),
+    subject: cleanSubject(body?.subject ?? message.subject),
+    text: lines(body?.text ?? ''),
+    ...(body?.html ? { html: body.html } : {}),
+    ...thread,
+  }
+}
+
 /** The request to send a draft from me, or what to fix first. */
 export function toSendRequest(draft: Draft, me: string): { request: SendRequest } | { error: string } {
+  return checkedRequest(draft, me, true)
+}
+
+/** The request to save a draft from me: as to send it, but it may have no recipients yet. */
+export function toDraftRequest(draft: Draft, me: string): { request: SendRequest } | { error: string } {
+  return checkedRequest(draft, me, false)
+}
+
+function checkedRequest(draft: Draft, me: string, toSend: boolean): { request: SendRequest } | { error: string } {
   const lists = [draft.to, draft.cc, draft.bcc].map(parseAddresses)
   const invalid = lists.flatMap((l) => l.invalid)
   if (invalid.length > 0) {
@@ -249,7 +293,7 @@ export function toSendRequest(draft: Draft, me: string): { request: SendRequest 
   }
   const [to, cc, bcc] = lists.map((l) => l.addresses) as [SendAddress[], SendAddress[], SendAddress[]]
   const count = new Set([...to, ...cc, ...bcc].map((a) => a.address)).size
-  if (count === 0) {
+  if (count === 0 && toSend) {
     return { error: 'Add at least one recipient.' }
   }
   if (count > MAX_RECIPIENTS) {

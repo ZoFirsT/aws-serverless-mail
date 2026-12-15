@@ -76,6 +76,15 @@ func invalid(format string, args ...any) error {
 // Validate checks everything that would make the message unsafe or
 // impossible to send. Errors name the field, never an address (logs).
 func (m Message) Validate() error {
+	if len(m.Recipients()) == 0 {
+		return invalid("no recipients")
+	}
+	return m.ValidateDraft()
+}
+
+// ValidateDraft checks a message being written (#18): as Validate, except
+// that it may have no recipients yet.
+func (m Message) ValidateDraft() error {
 	if err := checkAddress(m.From); err != nil {
 		return invalid("sender: %v", err)
 	}
@@ -86,10 +95,7 @@ func (m Message) Validate() error {
 			}
 		}
 	}
-	switch n := len(m.Recipients()); {
-	case n == 0:
-		return invalid("no recipients")
-	case n > MaxRecipients:
+	if n := len(m.Recipients()); n > MaxRecipients {
 		return invalid("%d recipients; at most %d", n, MaxRecipients)
 	}
 	if err := checkHeaderText(m.Subject, MaxSubjectBytes, MaxSubjectRunes); err != nil {
@@ -190,12 +196,25 @@ func (m Message) Recipients() []string {
 // quoted-printable so no line passes SMTP's limit. Bcc is left out; it goes
 // only in the envelope. id is the Message-ID without angle brackets.
 func Build(m Message, id string, date time.Time) ([]byte, error) {
+	return build(m, id, date, false)
+}
+
+// BuildDraft writes a draft as Build does, keeping the Bcc header, as mail
+// clients keep it in a draft: the draft is never sent as it is (#18).
+func BuildDraft(m Message, id string, date time.Time) ([]byte, error) {
+	return build(m, id, date, true)
+}
+
+func build(m Message, id string, date time.Time, keepBcc bool) ([]byte, error) {
 	var h gomail.Header
 	h.SetDate(date)
 	h.SetMessageID(id)
 	setAddresses(&h, "From", []mail.Address{m.From})
 	setAddresses(&h, "To", m.To)
 	setAddresses(&h, "Cc", m.Cc)
+	if keepBcc {
+		setAddresses(&h, "Bcc", m.Bcc)
+	}
 	h.Set("Subject", encodeText(m.Subject))
 	if m.InReplyTo != "" {
 		h.SetMsgIDList("In-Reply-To", []string{bare(m.InReplyTo)})

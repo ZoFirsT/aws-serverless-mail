@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MessageDetail } from '../api/types'
-import { forwardDraft, newDraft, parseAddresses, replyDraft, toSendRequest, withSignature } from './draft'
+import { forwardDraft, isSavedDraft, newDraft, parseAddresses, replyDraft, savedDraft, toDraftRequest, toSendRequest, withSignature } from './draft'
 
 const ME = 'hello@example.net'
 
@@ -240,5 +240,60 @@ describe('withSignature', () => {
     expect(withSignature(draft, '')).toBe(draft)
     expect(withSignature(draft, ' \n ')).toBe(draft)
     expect(withSignature(draft, undefined)).toBe(draft)
+  })
+})
+
+describe('toDraftRequest', () => {
+  it('saves a draft that has no recipients yet', () => {
+    expect(toDraftRequest({ ...newDraft(), subject: 'Ideas', text: 'later', html: '<p>later</p>' }, ME)).toEqual({
+      request: { from: { address: ME }, to: [], cc: [], bcc: [], subject: 'Ideas', text: 'later', html: '<p>later</p>' },
+    })
+  })
+
+  it('waits for addresses that are not finished', () => {
+    expect(toDraftRequest({ ...newDraft(), to: 'carol@exa' }, ME)).toEqual({ error: 'Not an address: carol@exa' })
+  })
+})
+
+describe('savedDraft', () => {
+  const saved = (): MessageDetail => {
+    const d = detail({
+      text: 'Half done',
+      html: '<p>Half <b>done</b></p>',
+      bcc: [{ email: 'secret@example.org' }],
+      inReplyTo: ['m0@example.org'],
+      references: ['root@example.org', 'm0@example.org'],
+    })
+    return {
+      ...d,
+      message: { ...d.message, folder: 'drafts', uid: 9, flags: ['\\Draft', '\\Seen'], from: [{ email: 'sales@example.net' }] },
+    }
+  }
+
+  it('opens a saved draft as it was, to go on writing it', () => {
+    expect(savedDraft(saved())).toEqual({
+      kind: 'draft',
+      savedUid: 9,
+      from: 'sales@example.net',
+      to: 'hello@example.net, bob@example.org',
+      cc: 'Carol <carol@example.org>, Hello@Example.net',
+      bcc: 'secret@example.org',
+      subject: 'Plans',
+      text: 'Half done',
+      html: '<p>Half <b>done</b></p>',
+      inReplyTo: '<m0@example.org>',
+      references: ['<root@example.org>', '<m0@example.org>'],
+    })
+  })
+
+  it('tells a draft from a message moved to Drafts', () => {
+    expect(isSavedDraft(saved().message)).toBe(true)
+    expect(isSavedDraft(detail().message)).toBe(false)
+  })
+
+  it('does not add the signature again', () => {
+    const draft = savedDraft(saved())
+
+    expect(withSignature(draft, 'Hello Team')).toBe(draft)
   })
 })

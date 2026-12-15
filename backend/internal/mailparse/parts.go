@@ -37,6 +37,7 @@ func parseHeaders(h mail.Header) *Message {
 		From:       addresses(h, "From"),
 		To:         addresses(h, "To"),
 		Cc:         addresses(h, "Cc"),
+		Bcc:        addresses(h, "Bcc"),
 		ReplyTo:    addresses(h, "Reply-To"),
 	}
 	if date, err := h.Date(); err == nil {

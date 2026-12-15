@@ -51,6 +51,9 @@ export const OUTBOUND_PREFIX = 'outbound/';
 export const ENVELOPE_PREFIX = 'envelopes/';
 /** Delivery reports (DSNs) the platform writes for the sender's Inbox (#20). */
 export const DSN_PREFIX = 'dsn/';
+/** Drafts the mailbox function keeps in the Drafts folder (#18); their parsed form is parsed/draft-*. */
+export const DRAFTS_PREFIX = 'drafts/';
+export const PARSED_DRAFTS_PREFIX = 'parsed/draft-';
 /** Tag on raw mail that no mailbox received; the bucket lifecycle expires it. */
 export const UNROUTED_TAG = { key: 'unrouted', value: 'true' } as const;
 

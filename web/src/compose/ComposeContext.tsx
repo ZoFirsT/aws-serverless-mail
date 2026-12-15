@@ -9,7 +9,7 @@ type OpenCompose = (draft: Draft) => void
 interface DrawerProps {
   readonly initial: Draft
   readonly from: string
-  readonly onClose: () => void
+  readonly onClose: (savedDraft?: boolean) => void
   readonly onSent: () => void
 }
 
@@ -38,6 +38,16 @@ export function ComposeProvider({ children }: { readonly children: ReactNode }) 
   const [open, setOpen] = useState<{ draft: Draft; key: number } | undefined>()
   const toasterId = useId('compose-toaster')
   const { dispatchToast } = useToastController(toasterId)
+  const notify = useCallback(
+    (title: string) =>
+      dispatchToast(
+        <Toast>
+          <ToastTitle>{title}</ToastTitle>
+        </Toast>,
+        { intent: 'success' },
+      ),
+    [dispatchToast],
+  )
   // A new key starts a fresh form, even for the same draft twice.
   // Loaded with the page, so the first message already has it.
   const signature = useSignature().data?.text
@@ -56,15 +66,15 @@ export function ComposeProvider({ children }: { readonly children: ReactNode }) 
             key={open.key}
             initial={open.draft}
             from={me.data.email}
-            onClose={() => setOpen(undefined)}
+            onClose={(savedDraft) => {
+              setOpen(undefined)
+              if (savedDraft) {
+                notify('Draft saved')
+              }
+            }}
             onSent={() => {
               setOpen(undefined)
-              dispatchToast(
-                <Toast>
-                  <ToastTitle>Message sent</ToastTitle>
-                </Toast>,
-                { intent: 'success' },
-              )
+              notify('Message sent')
             }}
           />
         </Suspense>

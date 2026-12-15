@@ -3,6 +3,7 @@ package outbound
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"net/mail"
 	"strings"
 	"testing"
@@ -185,5 +186,69 @@ func TestRecipients_AreTheEnvelopeOnceEach(t *testing.T) {
 	want := []string{"alice@example.org", "carol@company-a.com", "secret@example.org"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("Recipients = %v, want %v", got, want)
+	}
+}
+
+func TestValidateDraft_AllowsAnUnfinishedMessage(t *testing.T) {
+	empty := Message{From: addr("hello@company-a.com")}
+	if err := empty.ValidateDraft(); err != nil {
+		t.Errorf("ValidateDraft(no recipients, no subject, no body) = %v, want nil", err)
+	}
+}
+
+func TestValidateDraft_RefusesWhatCouldHarmTheHeaders(t *testing.T) {
+	cases := map[string]func(*Message){
+		"bad sender":    func(m *Message) { m.From = addr("not an address") },
+		"bad recipient": func(m *Message) { m.Bcc = []mail.Address{addr("x@")} },
+		"subject break": func(m *Message) { m.Subject = "a\r\nBcc: x@example.org" },
+		"big body":      func(m *Message) { m.Text = strings.Repeat("x", MaxBodyBytes+1) },
+		"bad reference": func(m *Message) { m.References = []string{"nope"} },
+		"too many": func(m *Message) {
+			m.To = nil
+			for i := range MaxRecipients + 1 {
+				m.To = append(m.To, addr(fmt.Sprintf("r%d@example.org", i)))
+			}
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			m := sample()
+			change(&m)
+
+			if err := m.ValidateDraft(); !errors.Is(err, ErrInvalidMessage) {
+				t.Errorf("ValidateDraft = %v, want ErrInvalidMessage", err)
+			}
+		})
+	}
+}
+
+func TestBuildDraft_KeepsTheBccAndMarksTheDraft(t *testing.T) {
+	date := time.Date(2026, 12, 15, 9, 30, 0, 0, time.UTC)
+
+	raw, err := BuildDraft(sample(), "draft-01ABC@company-a.com", date)
+	if err != nil {
+		t.Fatalf("BuildDraft: %v", err)
+	}
+	msg, err := mailparse.Parse(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("parse draft: %v", err)
+	}
+
+	if len(msg.Bcc) != 1 || msg.Bcc[0].Email != "secret@example.org" {
+		t.Errorf("bcc = %+v, want the draft's Bcc kept", msg.Bcc)
+	}
+	if msg.Subject != "สวัสดี: plans" || msg.MessageID != "draft-01ABC@company-a.com" || !strings.Contains(msg.HTML, "See you soon.") {
+		t.Errorf("subject, id, html = %q, %q, %q", msg.Subject, msg.MessageID, msg.HTML)
+	}
+}
+
+func TestBuildDraft_WritesAnEmptyDraft(t *testing.T) {
+	raw, err := BuildDraft(Message{From: addr("hello@company-a.com")}, "d@company-a.com", time.Unix(0, 0))
+	if err != nil {
+		t.Fatalf("BuildDraft: %v", err)
+	}
+	msg, err := mailparse.Parse(bytes.NewReader(raw))
+	if err != nil || len(msg.To) != 0 || strings.TrimSpace(msg.Text) != "" {
+		t.Errorf("empty draft = %+v, %v", msg, err)
 	}
 }
