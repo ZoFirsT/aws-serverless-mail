@@ -220,6 +220,21 @@ sequenceDiagram
 - SQS → sender ตั้ง reserved concurrency ไม่ให้เกิน SES max send rate
 - **Local delivery shortcut**: ส่งหากันภายในระบบไม่ผ่าน SES ประหยัดทั้งค่าส่งและค่ารับ เร็วกว่า
 
+**การทำงานจริง (`internal/outbound`, #19)**
+
+- **ส่งในนามใครได้:** From ต้องเป็นอีเมลของผู้ใช้เอง หรือ alias บนโดเมนเดียวกันที่มีผู้ใช้อยู่ในปลายทาง (ยังไม่มี field `sendAs` แยก) และโดเมนต้องเป็น `ACTIVE`
+- **โควตารายวัน (UTC):** นับเป็นจำนวนผู้รับ เก็บใน `SNDC#USR#{userId}` และ `SNDC#DOM#{domain}` (SK = วันที่, TTL 2 วัน) ทั้งสองตัวเพิ่มใน transaction เดียว ถ้าตัวใดเกินจะไม่นับอะไรเลย
+- **ข้อความ:** ผู้รับไม่เกิน 50, subject ไม่เกิน 998 bytes และห้ามขึ้นบรรทัด (กัน header injection), text + html ไม่เกิน 1 MiB
+  - MIME สร้างด้วย go-message แบบ quoted-printable จึงไม่มีบรรทัดเกิน 998
+  - Bcc อยู่ใน envelope เท่านั้น ไม่อยู่ใน header
+  - Message-ID คือ `<{ulid}@{โดเมนผู้ส่ง}>`
+- **คิว:** raw MIME เก็บที่ `outbound/{id}` (เก็บถาวร เพราะสำเนาใน Sent และสำเนาที่ส่งถึงผู้รับในระบบอ้างถึง) แล้วส่ง job `{id, userId, from, recipients, submittedAt}` เข้า SQS
+- **λ sender ส่งซ้ำได้อย่างปลอดภัย:**
+  - ผู้รับบนโดเมนที่ host อยู่ส่งผ่าน `routing.Resolve` + `Deliver` เส้นเดียวกับ ingest (marker `DLV#{id}`)
+  - ที่เหลือส่งผ่าน SES `SendRawEmail` ครั้งเดียว (marker `SNT#{id}`)
+  - สุดท้ายเก็บสำเนาที่อ่านแล้วใน Sent ของผู้ส่ง (`DLV#{id}:sent` จึงไม่ชนกับสำเนาที่ส่งหาตัวเอง)
+  - ผู้รับในระบบที่ไม่มีอยู่ หรือกล่องเต็ม นับลง log ไว้ก่อน การแจ้งผู้ส่ง (DSN) เป็นงานของ #20
+
 ---
 
 ## 6. Domain onboarding ("ตั้ง DNS แล้วใช้ได้")
