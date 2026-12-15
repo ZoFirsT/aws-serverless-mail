@@ -226,7 +226,7 @@ func TestRun_DirectoryReindexReportsWhatItIndexed(t *testing.T) {
 
 	out, err := runWith(t, s, newLogins(), "directory", "reindex")
 
-	want := "indexed 1 domains, 2 mailboxes and 3 aliases; moved 5 legacy alias entries; skipped 4 malformed addresses\n"
+	want := "indexed 1 domains, 2 mailboxes and 3 aliases; moved 5 legacy directory entries; skipped 4 malformed addresses\n"
 	if err != nil || out != want || s.scanner == nil {
 		t.Errorf("directory reindex: err = %v, out = %q, scanner = %v", err, out, s.scanner)
 	}
