@@ -1,6 +1,9 @@
 import { FluentProvider, MessageBar, MessageBarBody, Spinner, makeStyles } from '@fluentui/react-components'
-import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { AdminPage } from './admin/AdminPage'
+import { isAdminPath } from './admin/routes'
+import { isAdmin, type Role } from './admin/types'
 import { ApiProvider } from './api/ApiContext'
 import { ApiError } from './api/client'
 import { useMe } from './api/queries'
@@ -8,6 +11,7 @@ import { SignInPage } from './auth/SignInPage'
 import type { AuthService } from './auth/types'
 import type { Services } from './boot'
 import { MailPage } from './mail/MailPage'
+import { usePathname } from './navigation'
 import { SecurityPanel } from './shell/SecurityPanel'
 import { TopBar } from './shell/TopBar'
 import { appTheme } from './theme'
@@ -27,14 +31,14 @@ const STALE_MS = 30_000
 
 /** A fresh cache per session, so one user's mail never shows for the next. */
 function sessionClient(onUnauthorized: () => void): QueryClient {
+  const onError = (error: Error) => {
+    if (error instanceof ApiError && error.status === 401) {
+      onUnauthorized()
+    }
+  }
   return new QueryClient({
-    queryCache: new QueryCache({
-      onError: (error) => {
-        if (error instanceof ApiError && error.status === 401) {
-          onUnauthorized()
-        }
-      },
-    }),
+    queryCache: new QueryCache({ onError }),
+    mutationCache: new MutationCache({ onError }),
     defaultOptions: {
       queries: {
         staleTime: STALE_MS,
@@ -140,18 +144,34 @@ function SignedInApp({ auth, onSignOut }: { auth: AuthService; onSignOut: () => 
   const me = useMe()
   const [navOpen, setNavOpen] = useState(true)
   const [securityOpen, setSecurityOpen] = useState(false)
+  const pathname = usePathname()
+  const canAdmin = isAdmin(me.data?.role)
+  const wantsAdmin = isAdminPath(pathname)
   return (
     <div className={styles.app}>
       <TopBar
+        section={wantsAdmin && canAdmin ? 'admin' : 'mail'}
+        canAdmin={canAdmin}
         navOpen={navOpen}
         onToggleNav={() => setNavOpen((open) => !open)}
         onOpenSecurity={() => setSecurityOpen(true)}
         onSignOut={onSignOut}
       />
-      <MailPage navOpen={navOpen} />
+      {renderSection()}
       {me.data && (
         <SecurityPanel auth={auth} email={me.data.email} open={securityOpen} onClose={() => setSecurityOpen(false)} />
       )}
     </div>
   )
+
+  function renderSection() {
+    if (wantsAdmin && me.isPending) {
+      return <Spinner className={styles.center} label="Loading" />
+    }
+    // A user who opens an admin link gets the mailbox: the API would refuse anyway.
+    if (wantsAdmin && canAdmin) {
+      return <AdminPage role={me.data?.role as Role} />
+    }
+    return <MailPage navOpen={navOpen} />
+  }
 }

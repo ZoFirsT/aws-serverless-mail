@@ -1,0 +1,283 @@
+import { FluentProvider, webLightTheme } from '@fluentui/react-components'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ApiProvider } from '../api/ApiContext'
+import { ApiError } from '../api/client'
+import { fakeApi } from '../test/fakes'
+import { AdminPage } from './AdminPage'
+import type { DomainSummary, Role } from './types'
+
+const saveTextFile = vi.hoisted(() => vi.fn())
+vi.mock('../browser', () => ({ saveTextFile }))
+
+const ACTIVE: DomainSummary = { name: 'example.net', status: 'ACTIVE', type: 'PRIMARY', catchAll: 'hello@example.net' }
+const PENDING: DomainSummary = { name: 'new.example', status: 'PENDING_DNS', type: 'PRIMARY' }
+const SUSPENDED: DomainSummary = { name: 'example.net', status: 'SUSPENDED', type: 'PRIMARY' }
+
+const DNS = {
+  records: [
+    { type: 'MX', name: 'example.net', value: 'inbound-smtp.ap-southeast-1.amazonaws.com', priority: 10, purpose: 'inbound' },
+    { type: 'CNAME', name: 'tok1._domainkey.example.net', value: 'tok1.dkim.amazonses.com', purpose: 'dkim' },
+  ],
+  bind: '$ORIGIN example.net.\nexample.net. 3600 IN MX 10 inbound-smtp.ap-southeast-1.amazonaws.com.\n',
+}
+
+function detail(domain: DomainSummary, dns: typeof DNS | null = DNS) {
+  return { data: { domain, dns }, meta: dns ? {} : { dnsPending: true } }
+}
+
+function routes(overrides: Parameters<typeof fakeApi>[0] = {}): Parameters<typeof fakeApi>[0] {
+  return {
+    '/api/admin/domains': { data: [ACTIVE, PENDING], meta: {} },
+    '/api/admin/domains/example.net': detail(ACTIVE),
+    '/api/admin/domains/new.example': detail(PENDING, null),
+    ...overrides,
+  }
+}
+
+function renderAt(path: string, role: Role = 'SUPER_ADMIN', api = fakeApi(routes())) {
+  window.history.replaceState(null, '', path)
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <FluentProvider theme={webLightTheme}>
+      <QueryClientProvider client={queryClient}>
+        <ApiProvider api={api}>
+          <AdminPage role={role} />
+        </ApiProvider>
+      </QueryClientProvider>
+    </FluentProvider>,
+  )
+  return api
+}
+
+describe('AdminPage: domains', () => {
+  afterEach(() => saveTextFile.mockReset())
+
+  it('lists the domains with their status, each linking to its page', async () => {
+    renderAt('/admin')
+
+    const table = await screen.findByRole('table', { name: 'Domains' })
+    const link = await within(table).findByRole('link', { name: 'example.net' })
+    expect(link).toHaveAttribute('href', '/admin/domains/example.net')
+    const rows = within(table).getAllByRole('row')
+    expect(rows[1]).toHaveTextContent('Active')
+    expect(rows[1]).toHaveTextContent('hello@example.net')
+    expect(rows[2]).toHaveTextContent('Waiting for DNS')
+  })
+
+  it('opens a domain from the list', async () => {
+    renderAt('/admin')
+
+    await userEvent.click(await screen.findByRole('link', { name: 'example.net' }))
+
+    expect(window.location.pathname).toBe('/admin/domains/example.net')
+    expect(await screen.findByRole('heading', { name: 'example.net' })).toBeInTheDocument()
+  })
+
+  it('lets only a super admin add a domain', async () => {
+    renderAt('/admin', 'DOMAIN_ADMIN')
+
+    await screen.findByRole('table', { name: 'Domains' })
+    expect(screen.queryByRole('button', { name: 'Add domain' })).not.toBeInTheDocument()
+  })
+
+  it('adds a domain and opens it', async () => {
+    const api = renderAt('/admin', 'SUPER_ADMIN', fakeApi(routes({ 'POST /api/admin/domains': detail(PENDING, DNS) })))
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Add domain' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add domain' })
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Domain name' }), ' New.Example. ')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
+
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/admin/domains', { name: 'new.example' })
+    expect(await screen.findByRole('heading', { name: 'new.example' })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/admin/domains/new.example/dns')
+  })
+
+  it('refuses a name that is not a domain before asking the API', async () => {
+    const api = renderAt('/admin')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Add domain' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add domain' })
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Domain name' }), 'not a domain')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
+
+    expect(within(dialog).getByText('Enter a domain name, such as example.com.')).toBeInTheDocument()
+    expect(api.send).not.toHaveBeenCalled()
+  })
+
+  it('shows why the API refused a new domain, and keeps the dialog open', async () => {
+    const refused = new ApiError(409, 'identity_exists', 'SES has an identity for this domain that this platform did not create')
+    renderAt('/admin', 'SUPER_ADMIN', fakeApi(routes({ 'POST /api/admin/domains': refused })))
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Add domain' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add domain' })
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Domain name' }), 'taken.example')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
+
+    expect(await within(dialog).findByText(/did not create/)).toBeInTheDocument()
+  })
+
+  it('explains an unknown domain', async () => {
+    renderAt('/admin/domains/gone.example')
+
+    expect(await screen.findByText('no fake answer for /api/admin/domains/gone.example')).toBeInTheDocument()
+  })
+})
+
+describe('AdminPage: domain status', () => {
+  it('suspends an active domain after asking', async () => {
+    const api = renderAt(
+      '/admin/domains/example.net',
+      'SUPER_ADMIN',
+      fakeApi(routes({ 'PATCH /api/admin/domains/example.net': detail(SUSPENDED) })),
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Suspend' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Suspend example.net?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Suspend' }))
+
+    expect(api.send).toHaveBeenCalledWith('PATCH', '/api/admin/domains/example.net', { status: 'SUSPENDED' })
+    expect(await screen.findByRole('button', { name: 'Lift suspension' })).toBeInTheDocument()
+  })
+
+  it('activates a pending domain, and says why when SES has not verified it', async () => {
+    const notVerified = new ApiError(409, 'not_verified', "SES has not verified the domain's DKIM records yet")
+    const api = renderAt(
+      '/admin/domains/new.example',
+      'SUPER_ADMIN',
+      fakeApi(routes({ 'PATCH /api/admin/domains/new.example': notVerified })),
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Activate' }))
+
+    expect(api.send).toHaveBeenCalledWith('PATCH', '/api/admin/domains/new.example', { status: 'ACTIVE' })
+    expect(await screen.findByText(/has not verified/)).toBeInTheDocument()
+  })
+
+  it('shows a domain admin the status but no way to change it', async () => {
+    renderAt('/admin/domains/example.net', 'DOMAIN_ADMIN')
+
+    expect(await screen.findByText('Active')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Suspend' })).not.toBeInTheDocument()
+  })
+})
+
+describe('AdminPage: catch-all', () => {
+  it('changes the catch-all', async () => {
+    const changed = { ...ACTIVE, catchAll: 'sales@example.net' }
+    const api = renderAt(
+      '/admin/domains/example.net',
+      'DOMAIN_ADMIN',
+      fakeApi(routes({ 'PATCH /api/admin/domains/example.net': detail(changed) })),
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Change catch-all' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Catch-all address' })
+    const input = within(dialog).getByRole('textbox', { name: 'Address' })
+    expect(input).toHaveValue('hello@example.net')
+    await userEvent.clear(input)
+    await userEvent.type(input, 'Sales@example.net')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    expect(api.send).toHaveBeenCalledWith('PATCH', '/api/admin/domains/example.net', { catchAll: 'sales@example.net' })
+    expect(await screen.findByText('sales@example.net')).toBeInTheDocument()
+  })
+
+  it('removes the catch-all when the address is left empty', async () => {
+    const api = renderAt(
+      '/admin/domains/example.net',
+      'DOMAIN_ADMIN',
+      fakeApi(routes({ 'PATCH /api/admin/domains/example.net': detail({ ...ACTIVE, catchAll: undefined }) })),
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Change catch-all' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Catch-all address' })
+    await userEvent.clear(within(dialog).getByRole('textbox', { name: 'Address' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    expect(api.send).toHaveBeenCalledWith('PATCH', '/api/admin/domains/example.net', { catchAll: '' })
+  })
+
+  it('refuses an address on another domain before asking the API', async () => {
+    const api = renderAt('/admin/domains/example.net', 'DOMAIN_ADMIN')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Change catch-all' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Catch-all address' })
+    const input = within(dialog).getByRole('textbox', { name: 'Address' })
+    await userEvent.clear(input)
+    await userEvent.type(input, 'someone@elsewhere.example')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    expect(within(dialog).getByText('Enter an address on example.net, or leave it empty.')).toBeInTheDocument()
+    expect(api.send).not.toHaveBeenCalled()
+  })
+
+  it('does not let a domain admin change a suspended domain', async () => {
+    renderAt('/admin/domains/example.net', 'DOMAIN_ADMIN', fakeApi(routes({ '/api/admin/domains/example.net': detail(SUSPENDED) })))
+
+    expect(await screen.findByRole('button', { name: 'Change catch-all' })).toBeDisabled()
+  })
+})
+
+describe('AdminPage: DNS records', () => {
+  afterEach(() => saveTextFile.mockReset())
+
+  it('lists the records to publish, each value ready to copy', async () => {
+    const user = userEvent.setup()
+    renderAt('/admin/domains/example.net/dns')
+
+    const table = await screen.findByRole('table', { name: 'DNS records' })
+    const rows = within(table).getAllByRole('row')
+    expect(rows[1]).toHaveTextContent('MX')
+    expect(rows[1]).toHaveTextContent('10')
+    expect(rows[1]).toHaveTextContent('Receives mail')
+    await user.click(within(rows[2]!).getByRole('button', { name: 'Copy value of CNAME tok1._domainkey.example.net' }))
+
+    expect(await navigator.clipboard.readText()).toBe('tok1.dkim.amazonses.com')
+    expect(await within(rows[2]!).findByRole('button', { name: /Copied/ })).toBeInTheDocument()
+  })
+
+  it('copies or downloads the whole zone as a BIND file', async () => {
+    const user = userEvent.setup()
+    renderAt('/admin/domains/example.net/dns')
+
+    await user.click(await screen.findByRole('button', { name: 'Copy as BIND' }))
+    expect(await navigator.clipboard.readText()).toBe(DNS.bind)
+
+    await user.click(screen.getByRole('button', { name: 'Download BIND file' }))
+    expect(saveTextFile).toHaveBeenCalledWith('example.net.zone', DNS.bind)
+  })
+
+  it('switches tabs through the URL', async () => {
+    renderAt('/admin/domains/example.net')
+
+    await userEvent.click(await screen.findByRole('tab', { name: 'DNS records' }))
+
+    expect(window.location.pathname).toBe('/admin/domains/example.net/dns')
+    expect(await screen.findByRole('table', { name: 'DNS records' })).toBeInTheDocument()
+  })
+
+  it('sets up the SES identity again when SES has not given the records yet', async () => {
+    const api = renderAt(
+      '/admin/domains/new.example/dns',
+      'SUPER_ADMIN',
+      fakeApi(routes({ 'POST /api/admin/domains/new.example/identity': detail(PENDING, DNS) })),
+    )
+
+    expect(await screen.findByText(/SES has not given this domain its DKIM records yet/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Set up SES identity' }))
+
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/admin/domains/new.example/identity', {})
+    expect(await screen.findByRole('table', { name: 'DNS records' })).toBeInTheDocument()
+  })
+
+  it('does not offer a domain admin the SES set-up', async () => {
+    renderAt('/admin/domains/new.example/dns', 'DOMAIN_ADMIN')
+
+    expect(await screen.findByText(/SES has not given this domain its DKIM records yet/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Set up SES identity' })).not.toBeInTheDocument()
+  })
+})

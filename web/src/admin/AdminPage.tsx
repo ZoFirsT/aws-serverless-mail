@@ -1,0 +1,72 @@
+import {
+  Breadcrumb,
+  BreadcrumbButton,
+  BreadcrumbDivider,
+  BreadcrumbItem,
+  makeStyles,
+  tokens,
+} from '@fluentui/react-components'
+import { navigateTo, usePathname } from '../navigation'
+import { DomainDetail } from './DomainDetail'
+import { DomainList } from './DomainList'
+import { formatAdminRoute, parseAdminRoute } from './routes'
+import type { Role } from './types'
+
+const useStyles = makeStyles({
+  page: {
+    display: 'flex',
+    flexDirection: 'column',
+    flexGrow: 1,
+    minHeight: 0,
+    backgroundColor: tokens.colorNeutralBackground2,
+  },
+  breadcrumb: { padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalL}` },
+  blade: {
+    display: 'flex',
+    flexDirection: 'column',
+    flexGrow: 1,
+    minHeight: 0,
+    overflowY: 'auto',
+    margin: `0 ${tokens.spacingHorizontalS} ${tokens.spacingVerticalS}`,
+    backgroundColor: tokens.colorNeutralBackground1,
+    boxShadow: tokens.shadow4,
+  },
+})
+
+interface AdminPageProps {
+  readonly role: Role
+}
+
+/** Domain administration: the list of domains, then one domain's tabs, in a single blade. */
+export function AdminPage({ role }: AdminPageProps) {
+  const styles = useStyles()
+  const route = parseAdminRoute(usePathname())
+  const isSuperAdmin = role === 'SUPER_ADMIN'
+
+  return (
+    <main className={styles.page}>
+      <Breadcrumb className={styles.breadcrumb} aria-label="Location">
+        <BreadcrumbItem>
+          <BreadcrumbButton current={route.domain === undefined} onClick={() => navigateTo(formatAdminRoute({ tab: 'overview' }))}>
+            Domains
+          </BreadcrumbButton>
+        </BreadcrumbItem>
+        {route.domain !== undefined && (
+          <>
+            <BreadcrumbDivider />
+            <BreadcrumbItem>
+              <BreadcrumbButton current>{route.domain}</BreadcrumbButton>
+            </BreadcrumbItem>
+          </>
+        )}
+      </Breadcrumb>
+      <section className={styles.blade} aria-label={route.domain ?? 'Domains'}>
+        {route.domain === undefined ? (
+          <DomainList isSuperAdmin={isSuperAdmin} />
+        ) : (
+          <DomainDetail key={route.domain} name={route.domain} tab={route.tab} isSuperAdmin={isSuperAdmin} />
+        )}
+      </section>
+    </main>
+  )
+}
