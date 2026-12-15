@@ -78,6 +78,8 @@ const NAMED_RESOURCE_TYPES: Readonly<Record<string, string>> = {
   'AWS::StepFunctions::StateMachine': 'StateMachineName',
   'AWS::Cognito::UserPool': 'UserPoolName',
   'AWS::ApiGatewayV2::Api': 'Name',
+  'AWS::Events::Rule': 'Name',
+  'AWS::CloudWatch::Alarm': 'AlarmName',
   'AWS::CloudFront::Function': 'Name',
   'AWS::CloudFront::ResponseHeadersPolicy': 'ResponseHeadersPolicyConfig.Name',
 };

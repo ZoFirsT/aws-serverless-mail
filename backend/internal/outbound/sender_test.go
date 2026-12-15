@@ -150,7 +150,7 @@ func TestSend_ReportsUnknownAndFullLocalMailboxesWithoutFailing(t *testing.T) {
 		t.Fatalf("deliveries = %v, want the Sent copy, then a report in the sender's Inbox", got)
 	}
 	report := f.mailboxes.delivered[1]
-	if report.SESMessageID != "dsn-01OUT-local" || report.BlobKey != DSNPrefix+"dsn-01OUT-local" || f.objects.blobs[report.BlobKey] == nil {
+	if report.SESMessageID != "dsn-01OUT"+senderReportSuffix || report.BlobKey != DSNPrefix+"dsn-01OUT"+senderReportSuffix || f.objects.blobs[report.BlobKey] == nil {
 		t.Errorf("report = %+v", report)
 	}
 	for _, want := range []string{"nobody@company-a.com", "carol@company-a.com", "boss@company-b.com", "5.2.2"} {
@@ -248,18 +248,56 @@ func TestSend_RefusesABadIDOrAnEnvelopeForAnotherMessage(t *testing.T) {
 	}
 }
 
-func TestSend_KeepsTheSentCopyWhenSESRefusesForGood(t *testing.T) {
+func TestSend_KeepsTheSentCopyAndReportsWhenSESRefusesForGood(t *testing.T) {
 	f := newSender(t, "alice@example.org")
 	f.mailer.err = fmt.Errorf("%w: MessageRejected", ErrRejected)
 
 	if err := f.send(); err != nil {
 		t.Fatalf("Send = %v, want no retry for a permanent refusal", err)
 	}
-	if got := folders(f.mailboxes.delivered); !reflect.DeepEqual(got, []string{"u-hello/sent"}) {
-		t.Errorf("deliveries = %v", got)
+	if got := folders(f.mailboxes.delivered); !reflect.DeepEqual(got, []string{"u-hello/sent", "u-hello/inbox"}) {
+		t.Fatalf("deliveries = %v, want the Sent copy, then a report: SES sends no event for a refusal", got)
+	}
+	report := f.mailboxes.delivered[1].Message.Text
+	for _, want := range []string{"alice@example.org", "5.7.1", "MessageRejected"} {
+		if !strings.Contains(report, want) {
+			t.Errorf("report text has no %q:\n%s", want, report)
+		}
 	}
 	if !strings.Contains(f.logs.String(), `"sesError":"MessageRejected"`) {
 		t.Errorf("logs = %s", f.logs)
+	}
+}
+
+func TestSend_ARetryDeliversTheReportOnce(t *testing.T) {
+	f := newSender(t, "nobody@company-a.com")
+
+	for range 2 {
+		if err := f.send(); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+	}
+
+	var reports int
+	for _, d := range f.mailboxes.delivered {
+		if d.SESMessageID == "dsn-01OUT"+senderReportSuffix {
+			reports++
+		}
+	}
+	if reports != 2 || len(f.objects.blobs) == 0 {
+		t.Errorf("report deliveries = %d, want the same report ID each time, which the store keeps once", reports)
+	}
+}
+
+func TestSend_AFullSendersMailboxLosesOnlyTheReport(t *testing.T) {
+	f := newSender(t, "nobody@company-a.com")
+	f.mailboxes.full = map[string]bool{"u-hello": true}
+
+	if err := f.send(); err != nil {
+		t.Fatalf("Send = %v, want nil: the message went out", err)
+	}
+	if !strings.Contains(f.logs.String(), "no delivery report") {
+		t.Errorf("logs = %s, want the lost report logged", f.logs)
 	}
 }
 

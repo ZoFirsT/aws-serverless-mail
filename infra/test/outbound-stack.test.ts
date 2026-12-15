@@ -45,18 +45,16 @@ describe('OutboundStack', () => {
       RedrivePolicy: Match.objectLike({ maxReceiveCount: 5 }),
     });
     template.hasResourceProperties('AWS::SQS::Queue', { QueueName: 'aws-serverless-mail-outbound-dlq', SqsManagedSseEnabled: true });
-    const tlsOnly = Object.values(template.findResources('AWS::SQS::QueuePolicy')).filter(
-      (p) =>
-        JSON.stringify(p.Properties.PolicyDocument).includes('"aws:SecureTransport":"false"') &&
-        JSON.stringify(p.Properties.Queues).includes('OutboundD'),
-    );
-    expect(tlsOnly).toHaveLength(1);
-    const outboundTls = Object.values(template.findResources('AWS::SQS::QueuePolicy')).filter(
-      (p) =>
-        JSON.stringify(p.Properties.PolicyDocument).includes('"aws:SecureTransport":"false"') &&
-        JSON.stringify(p.Properties.Queues).includes('OutboundQueue'),
-    );
-    expect(outboundTls).toHaveLength(1);
+    const queueIds = Object.keys(template.findResources('AWS::SQS::Queue', { Properties: { QueueName: Match.stringLikeRegexp('-outbound') } }));
+    expect(queueIds).toHaveLength(2);
+    for (const id of queueIds) {
+      template.hasResourceProperties('AWS::SQS::QueuePolicy', {
+        Queues: [{ Ref: id }],
+        PolicyDocument: {
+          Statement: Match.arrayWith([Match.objectLike({ Effect: 'Deny', Condition: { Bool: { 'aws:SecureTransport': 'false' } } })]),
+        },
+      });
+    }
   });
 
   it('alarms when mail is dead-lettered or stuck, and when the platform\'s bounce or complaint rate climbs', () => {
