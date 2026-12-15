@@ -59,6 +59,8 @@ type Server struct {
 	Identities Identities
 	// Sends queues messages; only the send function has it (#19).
 	Sends Sends
+	// Changes changes the user's messages; only the mailbox function has it (#21).
+	Changes Changes
 	// Region is the SES region, for the DNS records a domain must publish.
 	Region string
 	// ClientID and Issuer are the web app client and the user pool. The JWT
@@ -82,6 +84,8 @@ func (s Server) Handler() http.Handler {
 		s.registerDomains(mux)
 	case s.Sends != nil:
 		s.registerSend(mux)
+	case s.Changes != nil:
+		s.registerChanges(mux)
 	default:
 		mux.HandleFunc("GET /api/me", s.me)
 		mux.HandleFunc("GET /api/folders", s.folders)
