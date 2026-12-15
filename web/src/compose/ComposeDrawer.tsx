@@ -116,8 +116,12 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
         </DrawerHeaderTitle>
       </DrawerHeader>
       <DrawerBody className={styles.body}>
-        <Field label="From">
-          <Select value={sender} onChange={(_, data) => setChosenSender(data.value)}>
+        <Field
+          label="From"
+          hint={identities.isError ? 'Your aliases could not be loaded, so only your own address is offered.' : undefined}
+        >
+          {/* Waits for the list, so a reply's sender does not change under the user. */}
+          <Select value={sender} disabled={identities.isPending} onChange={(_, data) => setChosenSender(data.value)}>
             {senders.map((address) => (
               <option key={address} value={address}>
                 {address}
@@ -154,7 +158,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
         )}
       </DrawerBody>
       <DrawerFooter className={styles.footer}>
-        <Button appearance="primary" icon={<Send20Regular />} disabled={send.isPending} onClick={submit}>
+        <Button appearance="primary" icon={<Send20Regular />} disabled={send.isPending || identities.isPending} onClick={submit}>
           {send.isPending ? 'Sending' : 'Send'}
         </Button>
         <Button disabled={send.isPending} onClick={requestClose}>

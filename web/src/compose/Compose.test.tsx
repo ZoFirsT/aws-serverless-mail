@@ -133,6 +133,7 @@ describe('Compose', () => {
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
     const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    expect(await within(drawer).findByText(/aliases could not be loaded/)).toBeInTheDocument()
     expect(within(drawer).getByRole('combobox', { name: 'From' })).toHaveValue('hello@example.net')
     await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))

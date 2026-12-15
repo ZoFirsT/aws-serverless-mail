@@ -73,7 +73,7 @@ describe('drafts', () => {
   })
 
   it('replies to the sender, quoting the message, in its thread', () => {
-    const draft = replyDraft(detail(), ME, false)
+    const draft = replyDraft(detail(), [ME], false)
 
     expect(draft.to).toBe('Alice <alice@example.org>')
     expect(draft.cc).toBe('')
@@ -84,11 +84,11 @@ describe('drafts', () => {
   })
 
   it('replies to the Reply-To address when the message has one', () => {
-    expect(replyDraft(detail({ replyTo: [{ email: 'list@example.org' }] }), ME, false).to).toBe('list@example.org')
+    expect(replyDraft(detail({ replyTo: [{ email: 'list@example.org' }] }), [ME], false).to).toBe('list@example.org')
   })
 
   it('replies to everyone but me, each once', () => {
-    const draft = replyDraft(detail(), ME, true)
+    const draft = replyDraft(detail(), [ME], true)
 
     expect(draft.to).toBe('Alice <alice@example.org>')
     expect(draft.cc).toBe('bob@example.org, Carol <carol@example.org>')
@@ -97,9 +97,9 @@ describe('drafts', () => {
   it('does not stack reply prefixes, and keeps at most 50 references', () => {
     const many = Array.from({ length: 60 }, (_, i) => `r${i}@example.org`)
     const lower = { ...detail(), message: { ...detail().message, subject: 'RE: Plans' } }
-    const long = replyDraft(detail({ references: many }), ME, false)
+    const long = replyDraft(detail({ references: many }), [ME], false)
 
-    expect(replyDraft(lower, ME, false).subject).toBe('Re: Plans')
+    expect(replyDraft(lower, [ME], false).subject).toBe('Re: Plans')
     expect(long.references).toHaveLength(50)
     expect(long.references?.at(-1)).toBe('<m1@example.org>')
   })
@@ -126,7 +126,7 @@ describe('drafts', () => {
         to: [{ name: 'B'.repeat(80), email: 'bob@example.org' }],
       },
     }
-    const draft = replyDraft(odd, ME, true)
+    const draft = replyDraft(odd, [ME], true)
 
     expect(draft.to).toBe('"Smith, John" <john@example.org>')
     expect(parseAddresses(draft.to).addresses).toEqual([{ name: 'Smith, John', address: 'john@example.org' }])
@@ -139,36 +139,46 @@ describe('drafts', () => {
   })
 
   it('replies unthreaded to a message whose ID the API would refuse, and drops bad references', () => {
-    expect(replyDraft(detail({ messageId: 'no-at-sign' }), ME, false).inReplyTo).toBeUndefined()
-    expect(replyDraft(detail({ references: ['bad ref@x.org', 'ok@x.org'] }), ME, false).references).toEqual([
+    expect(replyDraft(detail({ messageId: 'no-at-sign' }), [ME], false).inReplyTo).toBeUndefined()
+    expect(replyDraft(detail({ references: ['bad ref@x.org', 'ok@x.org'] }), [ME], false).references).toEqual([
       '<ok@x.org>',
       '<m1@example.org>',
     ])
   })
 
+  it('treats every address I may send as as mine', () => {
+    const mine = [ME, 'sales@example.net']
+    const asAlias = { ...detail(), message: { ...detail().message, from: [{ email: 'Sales@Example.net' }], to: [{ email: 'bob@example.org' }] } }
+    const toAlias = { ...detail(), message: { ...detail().message, to: [{ email: 'sales@example.net' }, { email: 'bob@example.org' }] } }
+
+    expect(replyDraft(asAlias, mine, false).to).toBe('bob@example.org')
+    expect(replyDraft(toAlias, mine, true).cc).toBe('bob@example.org, Carol <carol@example.org>')
+    expect(replyDraft(toAlias, mine, true).receivedAs).toEqual(['sales@example.net', 'bob@example.org', 'carol@example.org', 'hello@example.net'])
+  })
+
   it('replies to the recipients of my own message', () => {
     const mine = { ...detail(), message: { ...detail().message, from: [{ email: ME }], to: [{ email: 'bob@example.org' }] } }
 
-    expect(replyDraft(mine, ME, false).to).toBe('bob@example.org')
+    expect(replyDraft(mine, [ME], false).to).toBe('bob@example.org')
   })
 
   it('strips every stacked prefix', () => {
     const stacked = { ...detail(), message: { ...detail().message, subject: 'Re: RE: re: Plans' } }
 
-    expect(replyDraft(stacked, ME, false).subject).toBe('Re: Plans')
+    expect(replyDraft(stacked, [ME], false).subject).toBe('Re: Plans')
   })
 
   it('quotes nothing when the body is not available', () => {
     const missing = { ...detail(), body: null, bodyMissing: true }
 
-    expect(replyDraft(missing, ME, false).text).toBe('')
-    expect(replyDraft(missing, ME, false).inReplyTo).toBeUndefined()
+    expect(replyDraft(missing, [ME], false).text).toBe('')
+    expect(replyDraft(missing, [ME], false).inReplyTo).toBeUndefined()
   })
 })
 
 describe('toSendRequest', () => {
   it('sends from me, with the thread headers of a reply', () => {
-    const draft = { ...replyDraft(detail(), ME, true), bcc: 'secret@example.org' }
+    const draft = { ...replyDraft(detail(), [ME], true), bcc: 'secret@example.org' }
 
     expect(toSendRequest(draft, ME)).toEqual({
       request: {

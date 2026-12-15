@@ -31,7 +31,7 @@ import {
 } from '@fluentui/react-icons'
 import { useEffect, useRef, useState } from 'react'
 import { errorMessage } from '../api/client'
-import { useFolders, useMe, useMessage, useRawLink } from '../api/queries'
+import { useFolders, useIdentities, useMe, useMessage, useRawLink } from '../api/queries'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { useMessageActions } from './useMessageActions'
 import { useCompose } from '../compose/ComposeContext'
@@ -69,7 +69,10 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
   const download = useDownload(folder, uid)
   const compose = useCompose()
   const me = useMe()
+  const identities = useIdentities()
   const detail = message.data
+  // Every address I may send as; just the mailbox until (or unless) the list loads.
+  const mine = me.data ? [me.data.email, ...(identities.data?.map((i) => i.address) ?? [])] : []
   const canWrite = detail !== undefined && me.data !== undefined
   const actions = useMessageActions(folder)
   const folders = useFolders()
@@ -117,7 +120,7 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
           appearance="subtle"
           icon={<ArrowReply20Regular />}
           disabled={!canWrite}
-          onClick={() => detail && me.data && compose(replyDraft(detail, me.data.email, false))}
+          onClick={() => detail && me.data && compose(replyDraft(detail, mine, false))}
         >
           Reply
         </Button>
@@ -125,7 +128,7 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
           appearance="subtle"
           icon={<ArrowReplyAll20Regular />}
           disabled={!canWrite}
-          onClick={() => detail && me.data && compose(replyDraft(detail, me.data.email, true))}
+          onClick={() => detail && me.data && compose(replyDraft(detail, mine, true))}
         >
           Reply all
         </Button>
