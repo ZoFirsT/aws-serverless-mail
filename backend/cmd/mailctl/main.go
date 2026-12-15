@@ -336,7 +336,7 @@ func reindex(ctx context.Context, svc services, args []string, out io.Writer) er
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "indexed %d domains, %d mailboxes and %d aliases; moved %d legacy alias entries; skipped %d malformed addresses\n", r.Domains, r.Users, r.Aliases, r.Moved, r.Skipped)
+	_, err = fmt.Fprintf(out, "indexed %d domains, %d mailboxes and %d aliases; moved %d legacy directory entries; skipped %d malformed addresses\n", r.Domains, r.Users, r.Aliases, r.Moved, r.Skipped)
 	return err
 }
 

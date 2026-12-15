@@ -28,8 +28,8 @@ type ReindexResult struct {
 	Users   int
 	Aliases int
 	Skipped int
-	// Moved counts legacy alias entries (DOM#/ALS#) removed; each alias is
-	// indexed again under ALS#{domain}.
+	// Moved counts legacy directory entries (DOM#/ALS# and DOM#/USR#) removed;
+	// each is indexed again under ALS#{domain} or MBX#{domain}.
 	Moved int
 }
 
@@ -46,7 +46,7 @@ type scannedItem struct {
 
 // Reindex adds the directory entries (domain registry, mailbox and alias
 // entries) that data written before the index existed lacks, and moves alias
-// entries from their old place under DOM# to ALS#. It scans the
+// and mailbox entries from their old place under DOM# to ALS# and MBX#. It scans the
 // whole table once, so it is an operator task, and it only creates missing
 // entries: running it again changes nothing.
 func (s *Store) Reindex(ctx context.Context, scanner Scanner) (ReindexResult, error) {
