@@ -11,12 +11,14 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 import { goFunction } from './go-code';
 import {
+  ENVELOPE_PREFIX,
   OUTBOUND_DLQ_NAME,
   OUTBOUND_PREFIX,
   OUTBOUND_QUEUE_NAME,
   SENDER_FUNCTION_NAME,
   SES_CONFIGURATION_SET_NAME,
 } from './names';
+import { grantScopedWrites, grantTableReads, type ScopedWrite } from './table-grants';
 
 const SENDER_TIMEOUT = Duration.seconds(60);
 /** Messages up to 40 MB are read and parsed in memory, as ingest does. */
@@ -27,11 +29,41 @@ const SENDER_MEMORY_MB = 1024;
  * 14 messages a second.
  */
 const MAX_SENDER_CONCURRENCY = 2;
-const BATCH_SIZE = 10;
+/** Five messages of up to 40 MB fit in one invocation's minute. */
+const BATCH_SIZE = 5;
 const MAX_RECEIVES = 5;
 const QUEUE_RETENTION = Duration.days(14);
 /** AWS recommends at least six times the function timeout. */
 const VISIBILITY_TIMEOUT = Duration.seconds(SENDER_TIMEOUT.toSeconds() * 6);
+const ALARM_PERIOD = Duration.minutes(5);
+/** Mail should leave within seconds; a quarter hour means the sender is stuck. */
+const MAX_QUEUE_AGE = Duration.minutes(15);
+/**
+ * SES reviews an account at a 5% bounce rate and a 0.1% complaint rate; the
+ * alarms fire before that, while there is time to act (#20 automates it).
+ */
+const BOUNCE_RATE_ALARM = 0.04;
+/** Every alarm here fires on one period at or above its threshold; no data is fine. */
+const AT_OR_ABOVE_ONCE = {
+  evaluationPeriods: 1,
+  comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+  treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+};
+const COMPLAINT_RATE_ALARM = 0.0008;
+
+/**
+ * The sender writes what a delivery writes, as ingest does, and its SES
+ * marker; nothing else. It cannot change domains, addresses or principals,
+ * which its checks of who may send read.
+ */
+const SENDER_WRITES: readonly ScopedWrite[] = [
+  // #STATE, folders, messages and delivery markers of the recipients and the sender.
+  { keys: ['USR#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'] },
+  // Thread index and the reference count of the shared raw message.
+  { keys: ['MID#*', 'BLOB#*'], actions: ['dynamodb:UpdateItem'] },
+  // SES took the message.
+  { keys: ['SNT#*'], actions: ['dynamodb:PutItem'] },
+];
 
 export interface OutboundStackProps extends StackProps {
   readonly table: dynamodb.ITable;
@@ -58,7 +90,7 @@ export class OutboundStack extends Stack {
       sendingEnabled: true,
     });
     this.createSender(queue, configurationSet, props);
-    this.createDlqAlarm(dlq, props.alarmTopic);
+    this.createAlarms(queue, dlq, props.alarmTopic);
   }
 
   private createQueues(): { queue: sqs.Queue; dlq: sqs.Queue } {
@@ -90,12 +122,22 @@ export class OutboundStack extends Stack {
         CONFIGURATION_SET: SES_CONFIGURATION_SET_NAME,
       },
     });
-    // Deliveries write the same items ingest does (messages, folders, markers).
-    props.table.grantReadWriteData(fn);
-    props.bucket.grantRead(fn, `${OUTBOUND_PREFIX}*`);
-    props.bucket.grantPut(fn, 'parsed/*');
-    // Any hosted domain's identity may be the sender, including ones made
-    // before identities were tagged; the configuration set is required.
+    grantTableReads(fn, props.table);
+    grantScopedWrites(fn, props.table, SENDER_WRITES);
+    fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['s3:GetObject'],
+        resources: [props.bucket.arnForObjects(`${OUTBOUND_PREFIX}*`), props.bucket.arnForObjects(`${ENVELOPE_PREFIX}*`)],
+      }),
+    );
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['s3:PutObject'], resources: [props.bucket.arnForObjects('parsed/*')] }));
+    // SendRawEmail's identity resource takes no condition keys (no tags), so
+    // this is every identity of the account and region, the shared account's
+    // other workloads' included (ADR-012). The sender sends only as an
+    // address the user may use on a hosted, active domain (MaySendAs), from
+    // data this role cannot write, for envelopes only the send function
+    // writes. Its code always names the configuration set; IAM cannot
+    // require that.
     fn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['ses:SendRawEmail'],
@@ -105,7 +147,8 @@ export class OutboundStack extends Stack {
         ],
       }),
     );
-    // SES refuses a send that names a configuration set it does not have.
+    // The queue's trigger waits for the configuration set: SES refuses a send
+    // that names a set it does not have.
     fn.node.addDependency(configurationSet);
     fn.addEventSource(
       new SqsEventSource(queue, {
@@ -116,16 +159,44 @@ export class OutboundStack extends Stack {
     );
   }
 
-  private createDlqAlarm(dlq: sqs.Queue, alarmTopic: sns.ITopic): void {
-    const alarm = new cloudwatch.Alarm(this, 'DlqAlarm', {
-      alarmName: `${OUTBOUND_DLQ_NAME}-not-empty`,
-      alarmDescription: 'Outbound mail failed 5 times. Check the sender logs, fix, then redrive the DLQ.',
-      metric: dlq.metricApproximateNumberOfMessagesVisible({ period: Duration.minutes(5), statistic: 'Maximum' }),
-      threshold: 1,
-      evaluationPeriods: 1,
-      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
-      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+  private createAlarms(queue: sqs.Queue, dlq: sqs.Queue, alarmTopic: sns.ITopic): void {
+    const alarms = [
+      new cloudwatch.Alarm(this, 'DlqAlarm', {
+        alarmName: `${OUTBOUND_DLQ_NAME}-not-empty`,
+        alarmDescription: 'Outbound mail failed 5 times. Check the sender logs, fix, then redrive the DLQ.',
+        metric: dlq.metricApproximateNumberOfMessagesVisible({ period: ALARM_PERIOD, statistic: 'Maximum' }),
+        threshold: 1,
+        ...AT_OR_ABOVE_ONCE,
+      }),
+      new cloudwatch.Alarm(this, 'QueueAgeAlarm', {
+        alarmName: `${OUTBOUND_QUEUE_NAME}-stuck`,
+        alarmDescription: 'Outbound mail has waited 15 minutes. Check the sender logs and SES sending.',
+        metric: queue.metricApproximateAgeOfOldestMessage({ period: ALARM_PERIOD, statistic: 'Maximum' }),
+        threshold: MAX_QUEUE_AGE.toSeconds(),
+        ...AT_OR_ABOVE_ONCE,
+      }),
+      this.reputationAlarm('BounceRateAlarm', 'Reputation.BounceRate', BOUNCE_RATE_ALARM, 'bounce'),
+      this.reputationAlarm('ComplaintRateAlarm', 'Reputation.ComplaintRate', COMPLAINT_RATE_ALARM, 'complaint'),
+    ];
+    for (const alarm of alarms) {
+      alarm.addAlarmAction(new cloudwatchActions.SnsAction(alarmTopic));
+    }
+  }
+
+  /** The configuration set's own rate, so other workloads' mail does not count. */
+  private reputationAlarm(id: string, metricName: string, threshold: number, what: string): cloudwatch.Alarm {
+    return new cloudwatch.Alarm(this, id, {
+      alarmName: `${SES_CONFIGURATION_SET_NAME}-${what}-rate`,
+      alarmDescription: `The ${what} rate of mail sent by the platform is near the level at which SES reviews the account. Find the sender and suspend it.`,
+      metric: new cloudwatch.Metric({
+        namespace: 'AWS/SES',
+        metricName,
+        dimensionsMap: { 'ses:configuration-set': SES_CONFIGURATION_SET_NAME },
+        period: Duration.hours(1),
+        statistic: 'Maximum',
+      }),
+      threshold,
+      ...AT_OR_ABOVE_ONCE,
     });
-    alarm.addAlarmAction(new cloudwatchActions.SnsAction(alarmTopic));
   }
 }

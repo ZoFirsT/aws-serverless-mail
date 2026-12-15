@@ -34,61 +34,116 @@ function actions(s: Statement): string[] {
 }
 
 describe('OutboundStack', () => {
-  it('queues messages for 14 days, with a dead-letter queue after 5 receives, and alarms on it', () => {
+  it('queues messages for 14 days, encrypted and over TLS only, with a dead-letter queue after 5 receives', () => {
     const template = synth();
 
     template.hasResourceProperties('AWS::SQS::Queue', {
       QueueName: 'aws-serverless-mail-outbound',
       MessageRetentionPeriod: 1209600,
+      VisibilityTimeout: 360,
       SqsManagedSseEnabled: true,
       RedrivePolicy: Match.objectLike({ maxReceiveCount: 5 }),
     });
-    template.hasResourceProperties('AWS::SQS::Queue', { QueueName: 'aws-serverless-mail-outbound-dlq' });
-    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
-      AlarmName: 'aws-serverless-mail-outbound-dlq-not-empty',
-      Threshold: 1,
-    });
+    template.hasResourceProperties('AWS::SQS::Queue', { QueueName: 'aws-serverless-mail-outbound-dlq', SqsManagedSseEnabled: true });
+    const tlsOnly = Object.values(template.findResources('AWS::SQS::QueuePolicy')).filter((p) =>
+      JSON.stringify(p.Properties.PolicyDocument).includes('"aws:SecureTransport":"false"'),
+    );
+    expect(tlsOnly).toHaveLength(2);
   });
 
-  it('has its own SES configuration set with reputation metrics', () => {
-    synth().hasResourceProperties('AWS::SES::ConfigurationSet', {
+  it('alarms when mail is dead-lettered or stuck, and when the platform\'s bounce or complaint rate climbs', () => {
+    const template = synth();
+    const alarms = Object.values(template.findResources('AWS::CloudWatch::Alarm')).map((a) => a.Properties);
+    const byName = Object.fromEntries(alarms.map((a) => [a.AlarmName as string, a]));
+
+    expect(Object.keys(byName).sort()).toEqual([
+      'aws-serverless-mail-bounce-rate',
+      'aws-serverless-mail-complaint-rate',
+      'aws-serverless-mail-outbound-dlq-not-empty',
+      'aws-serverless-mail-outbound-stuck',
+    ]);
+    expect(byName['aws-serverless-mail-outbound-dlq-not-empty']).toMatchObject({ MetricName: 'ApproximateNumberOfMessagesVisible', Threshold: 1, Period: 300 });
+    expect(byName['aws-serverless-mail-outbound-stuck']).toMatchObject({ MetricName: 'ApproximateAgeOfOldestMessage', Threshold: 900 });
+    expect(byName['aws-serverless-mail-bounce-rate']).toMatchObject({
+      Namespace: 'AWS/SES',
+      MetricName: 'Reputation.BounceRate',
+      Dimensions: [{ Name: 'ses:configuration-set', Value: 'aws-serverless-mail' }],
+      Threshold: 0.04,
+    });
+    expect(byName['aws-serverless-mail-complaint-rate']).toMatchObject({ MetricName: 'Reputation.ComplaintRate', Threshold: 0.0008 });
+    for (const alarm of alarms) {
+      expect(alarm.ComparisonOperator).toBe('GreaterThanOrEqualToThreshold');
+      expect(alarm.AlarmActions).toHaveLength(1);
+    }
+  });
+
+  it('has its own SES configuration set with reputation metrics, which the sender waits for', () => {
+    const template = synth();
+
+    template.hasResourceProperties('AWS::SES::ConfigurationSet', {
       Name: 'aws-serverless-mail',
       ReputationOptions: { ReputationMetricsEnabled: true },
       SendingOptions: { SendingEnabled: true },
     });
+    const [setId] = Object.keys(template.findResources('AWS::SES::ConfigurationSet'));
+    const mapping = Object.values(template.findResources('AWS::Lambda::EventSourceMapping'))[0];
+    expect(mapping?.DependsOn).toContain(setId);
   });
 
-  it('runs the sender from the queue, reporting failed jobs, at bounded concurrency', () => {
+  it('runs the sender from the queue in batches of 5, reporting failed jobs, at bounded concurrency', () => {
     const template = synth();
 
     template.hasResourceProperties('AWS::Lambda::Function', {
       FunctionName: 'aws-serverless-mail-sender',
+      Timeout: 60,
       Environment: {
         Variables: Match.objectLike({ CONFIGURATION_SET: 'aws-serverless-mail', TABLE_NAME: Match.anyValue(), BUCKET_NAME: Match.anyValue() }),
       },
     });
     template.hasResourceProperties('AWS::Lambda::EventSourceMapping', {
+      BatchSize: 5,
       FunctionResponseTypes: ['ReportBatchItemFailures'],
       ScalingConfig: { MaximumConcurrency: 2 },
     });
   });
 
-  it('lets the sender read the outbox, save parsed messages and send only through SES with the configuration set', () => {
+  it('lets the sender read the outbox and envelopes, save parsed messages, and nothing else in the bucket', () => {
     const statements = senderStatements(synth());
-    const json = JSON.stringify(statements);
+    const s3 = statements.filter((s) => actions(s).some((a) => a.startsWith('s3:')));
 
-    expect(json).toContain('/outbound/*');
-    expect(json).toContain('/parsed/*');
-    const ses = statements.filter((s) => actions(s).some((a) => a.startsWith('ses:')));
+    expect(s3.map((s) => actions(s)).sort()).toEqual([['s3:GetObject'], ['s3:PutObject']]);
+    const get = JSON.stringify(s3.find((s) => actions(s)[0] === 's3:GetObject')?.Resource);
+    expect([get.includes('/outbound/*'), get.includes('/envelopes/*')]).toEqual([true, true]);
+    expect(JSON.stringify(s3.find((s) => actions(s)[0] === 's3:PutObject')?.Resource)).toContain('/parsed/*');
+  });
+
+  it('writes only deliveries and its SES marker in the table, each limited by partition', () => {
+    const statements = senderStatements(synth());
+    const writes = statements
+      .filter((s) => s.Condition !== undefined)
+      .map((s) => ({
+        actions: actions(s).sort(),
+        keys: (s.Condition as Record<string, Record<string, unknown>>)['ForAllValues:StringLike']?.['dynamodb:LeadingKeys'],
+      }))
+      .sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
+
+    expect(writes).toEqual([
+      { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], keys: ['USR#*'] },
+      { actions: ['dynamodb:PutItem'], keys: ['SNT#*'] },
+      { actions: ['dynamodb:UpdateItem'], keys: ['MID#*', 'BLOB#*'] },
+    ]);
+    const unscoped = statements.filter((s) => s.Condition === undefined).flatMap(actions);
+    expect(unscoped.filter((a) => a.startsWith('dynamodb:')).sort()).toEqual(['dynamodb:BatchGetItem', 'dynamodb:GetItem', 'dynamodb:Query']);
+  });
+
+  it('sends only through SES with SendRawEmail, on this account\'s identities and the configuration set', () => {
+    const ses = senderStatements(synth()).filter((s) => actions(s).some((a) => a.startsWith('ses:')));
+
     expect(ses).toHaveLength(1);
     expect(actions(ses[0]!)).toEqual(['ses:SendRawEmail']);
-    const resources = JSON.stringify(ses[0]!.Resource);
-    expect(resources).toContain(':identity/*');
-    expect(resources).toContain(':configuration-set/aws-serverless-mail');
-    // The sender deletes nothing and never writes the outbox (only the submitter does).
-    expect(statements.flatMap(actions).filter((a) => a.startsWith('s3:Delete'))).toEqual([]);
-    for (const s of statements.filter((st) => actions(st).some((a) => a.startsWith('s3:PutObject')))) {
-      expect(JSON.stringify(s.Resource)).not.toContain('/outbound/');
-    }
+    expect(ses[0]!.Resource).toEqual([
+      { 'Fn::Join': ['', ['arn:', { Ref: 'AWS::Partition' }, ':ses:ap-southeast-1:123456789012:identity/*']] },
+      { 'Fn::Join': ['', ['arn:', { Ref: 'AWS::Partition' }, ':ses:ap-southeast-1:123456789012:configuration-set/aws-serverless-mail']] },
+    ]);
   });
 });

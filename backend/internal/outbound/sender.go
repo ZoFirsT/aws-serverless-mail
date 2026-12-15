@@ -21,6 +21,11 @@ import (
 // the copies in the sender's Sent folder and in local mailboxes point at them.
 const OutboxPrefix = "outbound/"
 
+// EnvelopePrefix holds each queued message's envelope, Bcc included. It is
+// apart from the outbox so that readers of a message's original, who may
+// download outbound/*, can never read who else got it.
+const EnvelopePrefix = "envelopes/"
+
 const (
 	// sentFolder holds the sender's copy; sentCopy keeps it apart from a
 	// copy of the same message delivered to the sender's own inbox.
@@ -50,7 +55,7 @@ type queued struct {
 }
 
 func envelopeKey(id string) string {
-	return OutboxPrefix + id + ".json"
+	return EnvelopePrefix + id + ".json"
 }
 
 // Mailboxes is what the sender needs from the store.

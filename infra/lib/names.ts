@@ -39,8 +39,10 @@ export const WEB_DEPLOY_FUNCTION_NAME = `${PROJECT_NAME}-web-deploy`;
 
 /** Where the receipt rule writes raw messages; ingest only reads keys under it. */
 export const RAW_MAIL_PREFIX = 'inbound/';
-/** Queued outbound messages and their envelopes; kept, since copies point at them. */
+/** Queued outbound messages; kept, since the Sent and local copies point at them. */
 export const OUTBOUND_PREFIX = 'outbound/';
+/** Each queued message's envelope (Bcc included), apart so readers of outbound/* never see it. */
+export const ENVELOPE_PREFIX = 'envelopes/';
 /** Tag on raw mail that no mailbox received; the bucket lifecycle expires it. */
 export const UNROUTED_TAG = { key: 'unrouted', value: 'true' } as const;
 

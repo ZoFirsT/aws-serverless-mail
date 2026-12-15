@@ -64,7 +64,7 @@ func TestQueueOutbox_StoresTheMessageAndEnvelopeThenQueuesOnlyTheID(t *testing.T
 		t.Errorf("put = %+v, bodies %q", put, bucket.bodies)
 	}
 	var envelope Job
-	if err := json.Unmarshal(bucket.bodies["outbound/01OUT.json"], &envelope); err != nil || envelope.UserID != "u1" || envelope.Recipients[0] != "c@d.co" {
+	if err := json.Unmarshal(bucket.bodies["envelopes/01OUT.json"], &envelope); err != nil || envelope.UserID != "u1" || envelope.Recipients[0] != "c@d.co" {
 		t.Errorf("envelope = %+v, %v", envelope, err)
 	}
 	if body := aws.ToString(queue.sent[0].MessageBody); body != `{"id":"01OUT"}` || aws.ToString(queue.sent[0].QueueUrl) != "https://sqs/outbound" {

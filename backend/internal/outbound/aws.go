@@ -25,8 +25,8 @@ type SQSAPI interface {
 	SendMessage(ctx context.Context, in *sqs.SendMessageInput, opts ...func(*sqs.Options)) (*sqs.SendMessageOutput, error)
 }
 
-// QueueOutbox stores the raw message and its envelope in the mail bucket,
-// then queues only the message's ID. The sender reads the envelope from the
+// QueueOutbox stores the raw message (outbound/) and its envelope
+// (envelopes/) in the mail bucket, then queues only the message's ID. The sender reads the envelope from the
 // bucket, which only the submitter may write, so a forged queue message can
 // at most resend a message that was submitted. A message whose ID could not
 // be queued (the queue was down) is an orphan the submitter was told about.

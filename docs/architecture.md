@@ -223,9 +223,15 @@ sequenceDiagram
 **การทำงานจริง (`internal/outbound`, #19)**
 
 - **Infra (`MailOutbound`, `MailApi`):**
-  - `POST /api/send` เสิร์ฟโดย `λ submit` (role ของตัวเอง): อ่านตาราง, `UpdateItem` เฉพาะ `SNDC#*`, `PutObject` เฉพาะ `outbound/*`, `SendMessage` เฉพาะคิว outbound ค่าโควตาเริ่มต้นคือผู้ใช้ละ 200 และโดเมนละ 1000 ผู้รับต่อวัน
-  - คิว `aws-serverless-mail-outbound` (+ DLQ หลังรับ 5 ครั้ง พร้อม alarm) เรียก `λ sender` ด้วย `maxConcurrency` 2 (ไม่ใช้ reserved concurrency เพราะโควตา concurrency ของ account ยังต่ำ #3)
-  - `λ sender` อ่าน `outbound/*`, เขียน `parsed/*` และตาราง และใช้ `ses:SendRawEmail` ได้บน identity ของ account กับ configuration set `aws-serverless-mail` (reputation metrics; event destination มาใน #20)
+  - `POST /api/send` เสิร์ฟโดย `λ submit` (role ของตัวเอง): อ่านตาราง, `UpdateItem` เฉพาะ `SNDC#*`, `s3:PutObject` เฉพาะ `outbound/*` และ `envelopes/*` (role เดียวที่เขียนได้ sender จึงเชื่อ envelope ได้), `sqs:SendMessage` เฉพาะคิว outbound ค่าโควตาเริ่มต้นคือผู้ใช้ละ 200 และโดเมนละ 1000 ผู้รับต่อวัน
+  - คิว `aws-serverless-mail-outbound` (+ DLQ หลังรับ 5 ครั้ง) เรียก `λ sender` ทีละ 5 ฉบับด้วย `maxConcurrency` 2 (ไม่ใช้ reserved concurrency เพราะโควตา concurrency ของ account ยังต่ำ #3)
+  - alarm: DLQ มีของ, เมลค้างในคิวเกิน 15 นาที, bounce rate ของ configuration set ≥ 4% และ complaint rate ≥ 0.08% (ต่ำกว่าเกณฑ์ที่ SES เริ่มรีวิว account คือ 5% และ 0.1%)
+  - `λ sender`:
+    - อ่าน `outbound/*` และ `envelopes/*`, เขียน `parsed/*`
+    - เขียนตารางได้เฉพาะสิ่งที่การส่งถึง mailbox ต้องใช้ (`USR#*`, `MID#*`, `BLOB#*`) และ marker `SNT#*` จำกัดด้วย partition จึงแก้ข้อมูลโดเมน ที่อยู่ หรือ principal ที่ `MaySendAs` อ่านไม่ได้
+    - ใช้ `ses:SendRawEmail` บน identity ของ account กับ configuration set `aws-serverless-mail` (reputation metrics; event destination มาใน #20)
+    - **ข้อจำกัด:** resource ประเภท identity ของ `SendRawEmail` ไม่รองรับ condition key (กรองด้วย tag ไม่ได้) role นี้จึงส่งในนาม identity ของ workload อื่นใน account เดียวกันได้ (ADR-012) สิ่งที่กันไว้คือ `MaySendAs` จากข้อมูลที่ role นี้แก้ไม่ได้ และ envelope ที่มีแต่ λ submit เขียนได้ ทางแก้ต่อไปคือย้ายไปใช้ SES v2 `SendEmail` ซึ่งกรองด้วย tag ได้ หลัง tag identity เก่าแล้ว
+  - envelope (มี Bcc) อยู่ที่ `envelopes/` แยกจาก `outbound/` คนที่ดาวน์โหลด raw จึงไม่เห็นว่าใครได้รับอีก
   - `λ api` อ่าน `outbound/*` ได้ด้วย เพื่อดาวน์โหลด raw ของสำเนาใน Sent
 
 - **ส่งในนามใครได้ (`MaySendAs`):** From ต้องเป็น mailbox ของผู้ใช้เอง หรือ alias ที่มีปลายทางเป็น mailbox ของผู้ใช้บนโดเมนเดียวกับ alias และโดเมนต้องเป็น `ACTIVE` สมาชิกทุกคนของ alias ที่แชร์กันส่งในนาม alias นั้นได้ ไม่ตาม alias ซ้อน alias และยังไม่มี field `sendAs` แยก ทั้ง submitter และ sender ตรวจกติกานี้ ถ้าโดเมนถูกระงับหลังเมลเข้าคิว เมลนั้นจึงไม่ถูกส่ง
@@ -243,7 +249,7 @@ sequenceDiagram
   - Bcc อยู่ใน envelope เท่านั้น ไม่อยู่ใน header
   - Message-ID คือ `<{ulid}@{โดเมนผู้ส่ง}>`
 - **คิว:**
-  - raw MIME เก็บที่ `outbound/{id}` และ envelope `{id, userId, from, recipients, submittedAt}` เก็บที่ `outbound/{id}.json` ใน bucket ที่ submitter เขียนได้คนเดียว
+  - raw MIME เก็บที่ `outbound/{id}` และ envelope `{id, userId, from, recipients, submittedAt}` เก็บที่ `envelopes/{id}.json` ใน bucket ที่ submitter เขียนได้คนเดียว
   - SQS รับแค่ `{"id"}` คนที่ส่ง message เข้าคิวปลอมได้จึงทำได้มากสุดแค่สั่งส่งเมลที่ submit ไว้แล้วซ้ำ
   - raw เก็บถาวร เพราะสำเนาใน Sent และสำเนาที่ส่งถึงผู้รับในระบบอ้างถึง
   - ถ้าเก็บ object สำเร็จแต่ส่งเข้าคิวไม่สำเร็จ object นั้นจะค้างอยู่ (lifecycle สำหรับกรณีนี้เป็นงานของ PR infra)
