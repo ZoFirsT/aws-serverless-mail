@@ -23,6 +23,7 @@ import {
   Attach16Regular,
   Delete20Regular,
   Dismiss20Regular,
+  Edit20Regular,
   Flag20Regular,
   FlagOff20Regular,
   FolderArrowRight20Regular,
@@ -35,7 +36,7 @@ import { useFolders, useIdentities, useMe, useMessage, useRawLink } from '../api
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { useMessageActions } from './useMessageActions'
 import { useCompose } from '../compose/ComposeContext'
-import { forwardDraft, replyDraft } from '../compose/draft'
+import { forwardDraft, isSavedDraft, replyDraft, savedDraft } from '../compose/draft'
 import type { MessageDetail } from '../api/types'
 import { openDownload } from '../browser'
 import { DeliveryStatus } from './DeliveryStatus'
@@ -81,6 +82,8 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
   const unread = detail ? isUnread(detail.message.flags) : false
   const flagged = detail ? isFlagged(detail.message.flags) : false
   const inTrash = folder === 'trash'
+  // A draft I saved opens again in the editor; there is nothing to reply to.
+  const isDraft = detail !== undefined && isSavedDraft(detail.message)
   const failure = actions.setFlags.error ?? actions.move.error ?? actions.remove.error
 
   const busy = actions.setFlags.isPending || actions.markReadOnOpen.isPending || actions.move.isPending || actions.remove.isPending
@@ -116,25 +119,38 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
   return (
     <section className={styles.view} aria-label="Reading pane">
       <Toolbar aria-label="Message actions">
-        <Button
-          appearance="subtle"
-          icon={<ArrowReply20Regular />}
-          disabled={!canWrite}
-          onClick={() => detail && me.data && compose(replyDraft(detail, mine, false))}
-        >
-          Reply
-        </Button>
-        <Button
-          appearance="subtle"
-          icon={<ArrowReplyAll20Regular />}
-          disabled={!canWrite}
-          onClick={() => detail && me.data && compose(replyDraft(detail, mine, true))}
-        >
-          Reply all
-        </Button>
-        <Button appearance="subtle" icon={<ArrowForward20Regular />} disabled={!detail} onClick={() => detail && compose(forwardDraft(detail))}>
-          Forward
-        </Button>
+        {isDraft ? (
+          <Button appearance="subtle" icon={<Edit20Regular />} disabled={!canWrite} onClick={() => compose(savedDraft(detail))}>
+            Edit draft
+          </Button>
+        ) : (
+          <>
+            <Button
+              appearance="subtle"
+              icon={<ArrowReply20Regular />}
+              disabled={!canWrite}
+              onClick={() => detail && me.data && compose(replyDraft(detail, mine, false))}
+            >
+              Reply
+            </Button>
+            <Button
+              appearance="subtle"
+              icon={<ArrowReplyAll20Regular />}
+              disabled={!canWrite}
+              onClick={() => detail && me.data && compose(replyDraft(detail, mine, true))}
+            >
+              Reply all
+            </Button>
+            <Button
+              appearance="subtle"
+              icon={<ArrowForward20Regular />}
+              disabled={!detail}
+              onClick={() => detail && compose(forwardDraft(detail))}
+            >
+              Forward
+            </Button>
+          </>
+        )}
         <Button
           appearance="subtle"
           icon={unread ? <MailRead20Regular /> : <MailUnread20Regular />}

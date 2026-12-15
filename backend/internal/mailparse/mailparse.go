@@ -68,13 +68,15 @@ type Attachment struct {
 // header is missing or unparseable; callers fall back to the receipt time.
 // Warnings lists parts that could only be read partly.
 type Message struct {
-	MessageID   string       `json:"messageId,omitempty"`
-	InReplyTo   []string     `json:"inReplyTo,omitempty"`
-	References  []string     `json:"references,omitempty"`
-	Subject     string       `json:"subject"`
-	From        []Address    `json:"from,omitempty"`
-	To          []Address    `json:"to,omitempty"`
-	Cc          []Address    `json:"cc,omitempty"`
+	MessageID  string    `json:"messageId,omitempty"`
+	InReplyTo  []string  `json:"inReplyTo,omitempty"`
+	References []string  `json:"references,omitempty"`
+	Subject    string    `json:"subject"`
+	From       []Address `json:"from,omitempty"`
+	To         []Address `json:"to,omitempty"`
+	Cc         []Address `json:"cc,omitempty"`
+	// Bcc is in a message only where it was kept: a draft (#18).
+	Bcc         []Address    `json:"bcc,omitempty"`
 	ReplyTo     []Address    `json:"replyTo,omitempty"`
 	Date        time.Time    `json:"date"`
 	Text        string       `json:"text"`

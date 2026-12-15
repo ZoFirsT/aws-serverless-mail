@@ -357,3 +357,17 @@ func wideMultipart(parts int) string {
 	b.WriteString("--w--\r\n")
 	return b.String()
 }
+
+func TestParse_KeepsBccWhenTheMessageHasIt(t *testing.T) {
+	raw := "From: a@example.com\r\nTo: b@example.com\r\nBcc: Eve <eve@example.org>, f@example.org\r\nSubject: s\r\n\r\nbody\r\n"
+
+	msg, err := Parse(strings.NewReader(raw))
+
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	want := []Address{{Name: "Eve", Email: "eve@example.org"}, {Email: "f@example.org"}}
+	if !reflect.DeepEqual(msg.Bcc, want) {
+		t.Errorf("Bcc = %+v, want %+v", msg.Bcc, want)
+	}
+}

@@ -46,6 +46,8 @@ export interface MessageBody {
 interface RichTextEditorProps {
   /** The draft's text when the form opened; quoted lines become a quote. */
   readonly initialText: string
+  /** A saved draft's HTML, which keeps its formatting; the editor drops what it does not support. */
+  readonly initialHtml?: string
   readonly autoFocus: boolean
   readonly onChange: (body: MessageBody) => void
 }
@@ -103,12 +105,12 @@ function activeFormats(editor: Editor | null): ReadonlySet<Format> {
 }
 
 /** The message body: a small formatting toolbar over a TipTap editor. */
-export function RichTextEditor({ initialText, autoFocus, onChange }: RichTextEditorProps) {
+export function RichTextEditor({ initialText, initialHtml, autoFocus, onChange }: RichTextEditorProps) {
   const styles = useStyles()
   const labelId = useId('message-label')
   const editor = useEditor({
     extensions: EXTENSIONS,
-    content: textToHtml(initialText),
+    content: initialHtml ?? textToHtml(initialText),
     // Keeps the spaces of quoted and forwarded text.
     parseOptions: { preserveWhitespace: 'full' },
     // A reply starts above the quote.

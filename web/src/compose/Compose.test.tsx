@@ -35,6 +35,37 @@ const IDENTITIES = {
   meta: {},
 }
 
+const DRAFT_SAVED = { data: { uid: 11, modseq: 40 }, meta: {} }
+
+const DRAFT = {
+  ...MESSAGE,
+  folder: 'drafts',
+  uid: 9,
+  subject: 'Re: Lunch',
+  from: [{ email: 'sales@example.net' }],
+  to: [{ email: 'carol@example.org' }],
+  flags: ['\\Draft', '\\Seen'],
+}
+
+const DRAFT_BODY = {
+  subject: 'Re: Lunch',
+  text: 'Half done',
+  html: '<p>Half <strong>done</strong></p>',
+  bcc: [{ email: 'secret@example.org' }],
+  inReplyTo: ['lunch@example.org'],
+  references: ['lunch@example.org'],
+}
+
+function draftRoutes(): Parameters<typeof fakeApi>[0] {
+  return routes({
+    '/api/folders/drafts/messages?limit=50': { data: [DRAFT], meta: {} },
+    '/api/messages/drafts/9': { data: { message: DRAFT, body: DRAFT_BODY }, meta: {} },
+    '/api/settings/signature': { data: { text: 'Hello Team' }, meta: {} },
+    'POST /api/drafts': DRAFT_SAVED,
+    'DELETE /api/drafts/9': { data: null, meta: {} },
+  })
+}
+
 function routes(overrides: Parameters<typeof fakeApi>[0] = {}): Parameters<typeof fakeApi>[0] {
   return {
     '/api/me': { data: ME, meta: {} },
@@ -282,25 +313,112 @@ describe('Compose', () => {
     vi.doUnmock('./ComposeDrawer')
   })
 
-  it('asks before throwing away what was written, and not when nothing was', async () => {
+  it('closes at once when nothing was written', async () => {
+    const user = userEvent.setup()
+    const api = renderAt('/mail/inbox')
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    await user.click(within(drawer).getByRole('button', { name: 'Discard' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New message' })).not.toBeInTheDocument())
+    expect(api.send).not.toHaveBeenCalled()
+  })
+
+  it('keeps what was written in Drafts when the drawer closes', async () => {
+    const user = userEvent.setup()
+    const api = renderAt('/mail/inbox', fakeApi(routes({ 'POST /api/drafts': DRAFT_SAVED })))
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    await user.type(within(drawer).getByRole('textbox', { name: 'Bcc' }), 'secret@example.org')
+    await user.type(within(drawer).getByRole('textbox', { name: 'Subject' }), 'Ideas')
+    await user.click(within(drawer).getByRole('button', { name: 'Close' }))
+
+    expect(await screen.findByText('Draft saved')).toBeInTheDocument()
+    expect(api.send).toHaveBeenCalledWith(
+      'POST',
+      '/api/drafts',
+      expect.objectContaining({ subject: 'Ideas', bcc: [{ address: 'secret@example.org' }], to: [], replaces: 0 }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New message' })).not.toBeInTheDocument())
+  })
+
+  it('asks before closing a draft that could not be saved', async () => {
     const user = userEvent.setup()
     renderAt('/mail/inbox')
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
-    let drawer = await screen.findByRole('dialog', { name: 'New message' })
-    await user.click(within(drawer).getByRole('button', { name: 'Discard' }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New message' })).not.toBeInTheDocument())
+    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@exa')
+    await user.click(within(drawer).getByRole('button', { name: 'Close' }))
+    const confirm = await screen.findByRole('alertdialog', { name: 'Close without saving?' })
+    expect(confirm).toHaveTextContent('Not an address: carol@exa')
+    await user.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    expect(within(drawer).getByRole('textbox', { name: 'To' })).toHaveValue('carol@exa')
 
-    await user.click(screen.getByRole('button', { name: 'New message' }))
-    drawer = await screen.findByRole('dialog', { name: 'New message' })
+    await user.click(within(drawer).getByRole('button', { name: 'Close' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New message' })).not.toBeInTheDocument())
+  })
+
+  it('asks before throwing a message away', async () => {
+    const user = userEvent.setup()
+    const api = renderAt('/mail/inbox')
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await screen.findByRole('dialog', { name: 'New message' })
     await user.type(within(drawer).getByRole('textbox', { name: 'Subject' }), 'Draft')
     await user.click(within(drawer).getByRole('button', { name: 'Discard' }))
-    const confirm = await screen.findByRole('alertdialog', { name: 'Discard this message?' })
+    const confirm = await screen.findByRole('alertdialog', { name: 'Discard this draft?' })
     await user.click(within(confirm).getByRole('button', { name: 'Cancel' }))
     expect(within(drawer).getByRole('textbox', { name: 'Subject' })).toHaveValue('Draft')
 
     await user.click(within(drawer).getByRole('button', { name: 'Discard' }))
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Discard' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New message' })).not.toBeInTheDocument())
+    // Never saved, so there is nothing to delete.
+    expect(api.send).not.toHaveBeenCalledWith('DELETE', expect.anything())
+  })
+
+  it('opens a saved draft to go on writing it, and deletes it once sent', async () => {
+    const user = userEvent.setup()
+    const api = renderAt('/mail/drafts/9', fakeApi(draftRoutes()))
+
+    const edit = await screen.findByRole('button', { name: 'Edit draft' })
+    await waitFor(() => expect(edit).toBeEnabled())
+    expect(screen.queryByRole('button', { name: 'Reply' })).not.toBeInTheDocument()
+    await user.click(edit)
+    const drawer = await screen.findByRole('dialog', { name: 'Draft' })
+    expect(within(drawer).getByRole('combobox', { name: 'From' })).toHaveValue('sales@example.net')
+    expect(within(drawer).getByRole('textbox', { name: 'To' })).toHaveValue('carol@example.org')
+    expect(within(drawer).getByRole('textbox', { name: 'Bcc' })).toHaveValue('secret@example.org')
+    const message = await within(drawer).findByRole('textbox', { name: 'Message' })
+    // The formatting comes back, and the signature is not added again.
+    expect(within(message).getByText('done').tagName).toBe('STRONG')
+    expect(message.textContent).not.toContain('Hello Team')
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+
+    expect(api.send).toHaveBeenCalledWith(
+      'POST',
+      '/api/send',
+      expect.objectContaining({ from: { address: 'sales@example.net' }, inReplyTo: '<lunch@example.org>', text: 'Half done' }),
+    )
+    await waitFor(() => expect(api.send).toHaveBeenCalledWith('DELETE', '/api/drafts/9'))
+  })
+
+  it('throws a saved draft away after asking', async () => {
+    const user = userEvent.setup()
+    const api = renderAt('/mail/drafts/9', fakeApi(draftRoutes()))
+
+    const edit = await screen.findByRole('button', { name: 'Edit draft' })
+    await waitFor(() => expect(edit).toBeEnabled())
+    await user.click(edit)
+    const drawer = await screen.findByRole('dialog', { name: 'Draft' })
+    await user.click(within(drawer).getByRole('button', { name: 'Discard' }))
+    await user.click(within(await screen.findByRole('alertdialog', { name: 'Discard this draft?' })).getByRole('button', { name: 'Discard' }))
+
+    await waitFor(() => expect(api.send).toHaveBeenCalledWith('DELETE', '/api/drafts/9'))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Draft' })).not.toBeInTheDocument())
   })
 })

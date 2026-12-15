@@ -34,6 +34,8 @@ const (
 	transactionConflict   = "TransactionConflict"
 	// flagSeen is the IMAP flag of a read message.
 	flagSeen = `\Seen`
+	// flagDraft marks a message being written, in the Drafts folder (#18).
+	flagDraft = `\Draft`
 )
 
 // Order of the items in the delivery transaction.
@@ -58,6 +60,20 @@ type Delivery struct {
 	// Copy names a second copy of one message in the same mailbox, such as
 	// the Sent copy of a message to oneself, so it is not a duplicate.
 	Copy string
+	// Draft marks the copy as a message being written (#18).
+	Draft bool
+}
+
+// flags are the flags a new copy starts with, sorted.
+func (d Delivery) flags() []string {
+	var flags []string
+	if d.Draft {
+		flags = append(flags, flagDraft)
+	}
+	if d.Seen {
+		flags = append(flags, flagSeen)
+	}
+	return flags
 }
 
 // marker is the sort key that makes a delivery happen once per mailbox.
@@ -257,8 +273,8 @@ func (s *Store) messageAttributes(d Delivery, msg *mailparse.Message, next Deliv
 	if err != nil {
 		return nil, fmt.Errorf("store: encode message: %w", err)
 	}
-	if d.Seen {
-		item["flags"] = &types.AttributeValueMemberSS{Value: []string{flagSeen}}
+	if flags := d.flags(); len(flags) > 0 {
+		item["flags"] = &types.AttributeValueMemberSS{Value: flags}
 	}
 	return item, nil
 }

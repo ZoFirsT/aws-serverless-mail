@@ -1,0 +1,136 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useApi } from '../api/ApiContext'
+import { ApiError, errorMessage } from '../api/client'
+import type { SendRequest } from './draft'
+
+/** How long after the last change a draft is saved. */
+export const AUTOSAVE_MS = 2000
+
+const NOT_FOUND = 404
+
+export type SaveState =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'saving' }
+  | { readonly kind: 'saved' }
+  /** The draft cannot be saved as it is, such as while an address is half typed. */
+  | { readonly kind: 'waiting'; readonly reason: string }
+  | { readonly kind: 'failed'; readonly reason: string }
+
+export interface DraftSaver {
+  readonly state: SaveState
+  /** Saves what is unsaved now; false if it could not be saved. */
+  readonly flush: () => Promise<boolean>
+  /** Stops saving, and deletes the saved draft, as once it is sent or thrown away. */
+  readonly discard: () => Promise<void>
+}
+
+/** What the drawer would save: nothing until the user changed something, or why it cannot be saved yet. */
+export type PendingDraft = { readonly request: SendRequest } | { readonly error: string } | undefined
+
+interface SavedView {
+  readonly uid: number
+}
+
+function failure(error: unknown): string {
+  return error instanceof ApiError && error.code === 'mailbox_full' ? 'Your mailbox is full.' : errorMessage(error)
+}
+
+/**
+ * Keeps the message being written in the Drafts folder (POST /api/drafts):
+ * a while after each change, and at once on flush. Every save replaces the
+ * draft saved before it, so the folder holds one copy; saves run one at a
+ * time, so each knows the draft it replaces.
+ */
+export function useDraftSaver(pending: PendingDraft, savedUid: number | undefined): DraftSaver {
+  const api = useApi()
+  const client = useQueryClient()
+  const [state, setState] = useState<SaveState>({ kind: 'idle' })
+  const uid = useRef(savedUid)
+  const savedKey = useRef<string | undefined>(undefined)
+  const chain = useRef<Promise<boolean>>(Promise.resolve(true))
+  const closed = useRef(false)
+  const key = pending && 'request' in pending ? JSON.stringify(pending.request) : undefined
+  const problem = pending && 'error' in pending ? pending.error : undefined
+
+  const refresh = useCallback(() => {
+    void client.invalidateQueries({ queryKey: ['folders'] })
+    void client.invalidateQueries({ queryKey: ['messages', 'drafts'] })
+  }, [client])
+
+  const post = useCallback(
+    async (request: SendRequest, replaces: number | undefined): Promise<number> => {
+      const saveAs = async (old: number) => (await api.send<SavedView>('POST', '/api/drafts', { ...request, replaces: old })).data.uid
+      try {
+        return await saveAs(replaces ?? 0)
+      } catch (error) {
+        // The draft was sent or deleted elsewhere: this one is saved as new.
+        if (replaces && error instanceof ApiError && error.status === NOT_FOUND) {
+          return saveAs(0)
+        }
+        throw error
+      }
+    },
+    [api],
+  )
+
+  const save = useCallback(
+    (requestKey: string): Promise<boolean> => {
+      const run = async (): Promise<boolean> => {
+        if (closed.current || requestKey === savedKey.current) {
+          return true
+        }
+        setState({ kind: 'saving' })
+        try {
+          uid.current = await post(JSON.parse(requestKey) as SendRequest, uid.current)
+          savedKey.current = requestKey
+          setState({ kind: 'saved' })
+          refresh()
+          return true
+        } catch (error) {
+          setState({ kind: 'failed', reason: failure(error) })
+          return false
+        }
+      }
+      chain.current = chain.current.then(run)
+      return chain.current
+    },
+    [post, refresh],
+  )
+
+  useEffect(() => {
+    if (key === undefined) {
+      return undefined
+    }
+    const timer = setTimeout(() => void save(key), AUTOSAVE_MS)
+    return () => clearTimeout(timer)
+  }, [key, save])
+
+  const flush = useCallback(async (): Promise<boolean> => {
+    if (problem !== undefined) {
+      return false
+    }
+    return key === undefined ? chain.current : save(key)
+  }, [key, problem, save])
+
+  const discard = useCallback(async (): Promise<void> => {
+    closed.current = true
+    await chain.current
+    const saved = uid.current
+    uid.current = undefined
+    if (saved === undefined) {
+      return
+    }
+    try {
+      await api.send('DELETE', `/api/drafts/${saved}`)
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === NOT_FOUND)) {
+        throw error
+      }
+    }
+    refresh()
+  }, [api, refresh])
+
+  const shown: SaveState = problem !== undefined ? { kind: 'waiting', reason: problem } : state
+  return { state: shown, flush, discard }
+}

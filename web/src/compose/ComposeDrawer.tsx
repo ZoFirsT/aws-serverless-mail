@@ -1,5 +1,6 @@
 import {
   Button,
+  Caption1,
   DrawerBody,
   DrawerFooter,
   DrawerHeader,
@@ -20,16 +21,34 @@ import { useApi } from '../api/ApiContext'
 import { errorMessage } from '../api/client'
 import { useIdentities } from '../api/queries'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
-import { type Draft, type SendRequest, toSendRequest } from './draft'
+import { type Draft, type SendRequest, toDraftRequest, toSendRequest } from './draft'
 import { type MessageBody, RichTextEditor } from './RichTextEditor'
+import { type SaveState, useDraftSaver } from './useDraftSaver'
 
 /** The sender keeps the Sent copy a moment after the API queues the message. */
 const SENT_REFRESH_MS = 3000
 
 const useStyles = makeStyles({
   body: { display: 'grid', gap: tokens.spacingVerticalM, alignContent: 'start' },
-  footer: { justifyContent: 'flex-start' },
+  footer: { justifyContent: 'flex-start', alignItems: 'center' },
+  status: { color: tokens.colorNeutralForeground3, marginInlineStart: tokens.spacingHorizontalS },
 })
+
+/** A quiet line under the form; the reason a draft is not saved shows when the user closes it. */
+function saveStatus(state: SaveState): string {
+  switch (state.kind) {
+    case 'saving':
+      return 'Saving draft…'
+    case 'saved':
+      return 'Draft saved'
+    case 'waiting':
+      return 'Draft not saved yet'
+    case 'failed':
+      return 'Draft not saved'
+    default:
+      return ''
+  }
+}
 
 interface SendResult {
   readonly id: string
@@ -57,31 +76,40 @@ interface ComposeDrawerProps {
   readonly initial: Draft
   /** My mailbox address: the default sender, and the only one if the identities cannot load. */
   readonly from: string
-  readonly onClose: () => void
+  /** Closes the drawer; savedDraft says what was written is kept in Drafts. */
+  readonly onClose: (savedDraft?: boolean) => void
   readonly onSent: () => void
 }
 
 type DraftField = 'to' | 'cc' | 'bcc' | 'subject'
 
-const TITLES: Readonly<Record<Draft['kind'], string>> = { new: 'New message', reply: 'Reply', forward: 'Forward' }
+const TITLES: Readonly<Record<Draft['kind'], string>> = { new: 'New message', reply: 'Reply', forward: 'Forward', draft: 'Draft' }
 
 const FIELDS: readonly DraftField[] = ['to', 'cc', 'bcc', 'subject']
 
-/** Writes and sends one message, as HTML and plain text, from my mailbox or an alias that forwards to it. */
+/**
+ * Writes and sends one message, as HTML and plain text, from my mailbox or an
+ * alias that forwards to it. What is written is kept in Drafts as it changes
+ * and when the drawer closes; a sent or discarded message leaves no draft.
+ */
 export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerProps) {
   const styles = useStyles()
   const send = useSendMessage()
   const identities = useIdentities()
   const [chosenSender, setChosenSender] = useState<string | undefined>()
   const senders = senderOptions(from, identities.data?.map((i) => i.address))
-  // A reply goes out from the address it came to, when that is mine.
-  const sender = chosenSender ?? senders.find((a) => initial.receivedAs?.includes(a)) ?? from
+  // A saved draft keeps its sender; a reply goes out from the address it came to, when that is mine.
+  const sender =
+    chosenSender ?? senders.find((a) => a === initial.from) ?? senders.find((a) => initial.receivedAs?.includes(a)) ?? from
   const [draft, setDraft] = useState(initial)
   const [problem, setProblem] = useState<string | undefined>()
-  const [confirming, setConfirming] = useState(false)
+  const [asking, setAsking] = useState<'discard' | 'close' | undefined>()
+  const [closing, setClosing] = useState(false)
   // The editor tidies the opening text, so only a change made in it counts.
   const [bodyEdited, setBodyEdited] = useState(false)
-  const dirty = bodyEdited || FIELDS.some((f) => draft[f] !== initial[f])
+  const dirty = bodyEdited || chosenSender !== undefined || FIELDS.some((f) => draft[f] !== initial[f])
+  const saver = useDraftSaver(dirty ? toDraftRequest(draft, sender) : undefined, initial.savedUid)
+  const notSaved = saver.state.kind === 'waiting' || saver.state.kind === 'failed' ? saver.state.reason : ''
 
   const set = (field: DraftField) => (_: unknown, data: { value: string }) => setDraft((d) => ({ ...d, [field]: data.value }))
   const setBody = (body: MessageBody) => {
@@ -89,14 +117,43 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
     setDraft((d) => ({ ...d, text: body.text, html: body.html }))
   }
 
-  function requestClose(): void {
+  /** Closing keeps what was written in Drafts, or asks when it cannot be saved. */
+  async function requestClose(): Promise<void> {
+    if (send.isPending || closing) {
+      return
+    }
+    if (!dirty) {
+      onClose()
+      return
+    }
+    setClosing(true)
+    const saved = await saver.flush()
+    setClosing(false)
+    if (saved) {
+      onClose(true)
+    } else {
+      setAsking('close')
+    }
+  }
+
+  function requestDiscard(): void {
     if (send.isPending) {
       return
     }
-    if (dirty) {
-      setConfirming(true)
+    if (dirty || initial.savedUid !== undefined) {
+      setAsking('discard')
     } else {
       onClose()
+    }
+  }
+
+  async function discard(): Promise<void> {
+    setAsking(undefined)
+    try {
+      await saver.discard()
+      onClose()
+    } catch (error) {
+      setProblem(errorMessage(error))
     }
   }
 
@@ -107,15 +164,23 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
       return
     }
     setProblem(undefined)
-    send.mutate(result.request, { onSuccess: onSent })
+    send.mutate(result.request, {
+      onSuccess: () => {
+        // The message is sent; a draft left behind would only be clutter.
+        saver.discard().catch(() => undefined)
+        onSent()
+      },
+    })
   }
 
   const error = problem ?? (send.isError ? errorMessage(send.error) : undefined)
   return (
-    <OverlayDrawer position="end" size="large" open onOpenChange={(_, data) => !data.open && requestClose()}>
+    <OverlayDrawer position="end" size="large" open onOpenChange={(_, data) => !data.open && void requestClose()}>
       <DrawerHeader>
         <DrawerHeaderTitle
-          action={<Button appearance="subtle" aria-label="Close" icon={<Dismiss24Regular />} onClick={requestClose} />}
+          action={
+            <Button appearance="subtle" aria-label="Close" icon={<Dismiss24Regular />} disabled={closing} onClick={() => void requestClose()} />
+          }
         >
           {TITLES[initial.kind]}
         </DrawerHeaderTitle>
@@ -147,7 +212,12 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
         <Field label="Subject">
           <Input value={draft.subject} onChange={set('subject')} />
         </Field>
-        <RichTextEditor initialText={initial.text} autoFocus={initial.kind === 'reply'} onChange={setBody} />
+        <RichTextEditor
+          initialText={initial.text}
+          initialHtml={initial.kind === 'draft' ? initial.html : undefined}
+          autoFocus={initial.kind === 'reply'}
+          onChange={setBody}
+        />
         {error && (
           <MessageBar intent="error" politeness="assertive">
             <MessageBarBody>{error}</MessageBarBody>
@@ -158,21 +228,33 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
         <Button appearance="primary" icon={<Send20Regular />} disabled={send.isPending || identities.isPending} onClick={submit}>
           {send.isPending ? 'Sending' : 'Send'}
         </Button>
-        <Button disabled={send.isPending} onClick={requestClose}>
+        <Button disabled={send.isPending || closing} onClick={requestDiscard}>
           Discard
         </Button>
+        <Caption1 aria-live="polite" className={styles.status}>
+          {saveStatus(saver.state)}
+        </Caption1>
       </DrawerFooter>
       <ConfirmDialog
-        open={confirming}
-        title="Discard this message?"
+        open={asking === 'discard'}
+        title="Discard this draft?"
         confirmLabel="Discard"
-        onCancel={() => setConfirming(false)}
+        onCancel={() => setAsking(undefined)}
+        onConfirm={() => void discard()}
+      >
+        What you wrote is deleted, and not kept in Drafts.
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={asking === 'close'}
+        title="Close without saving?"
+        confirmLabel="Close"
+        onCancel={() => setAsking(undefined)}
         onConfirm={() => {
-          setConfirming(false)
+          setAsking(undefined)
           onClose()
         }}
       >
-        What you wrote is not saved.
+        The draft could not be saved: {notSaved}
       </ConfirmDialog>
     </OverlayDrawer>
   )

@@ -146,28 +146,38 @@ func (s *Store) ExpungeMessage(ctx context.Context, userID, folder string, uid i
 		if err != nil {
 			return false, err
 		}
-		next, size := snap.stateModSeq+1, snap.msg.Size
-		items := []types.TransactWriteItem{
-			s.stateBump(userID, snap.stateModSeq, next, -size),
-			s.messageDelete(userID, folder, uid, snap.msg.ModSeq),
-			s.folderCounts(userID, folder, -1, -unseen(snap.msg.Flags), -size),
-			s.tombstone(userID, folder, uid, next),
-		}
-		// A message from before blobs were counted has no BLOB# item; an ADD
-		// would create one with -1 references.
-		var blob struct{}
-		hasBlob, err := s.get(ctx, "BLOB#"+snap.msg.BlobKey, "#", &blob)
-		if err != nil {
-			return false, err
-		}
-		if hasBlob {
-			update := s.update(itemKey("BLOB#"+snap.msg.BlobKey, "#"), "ADD refs :minus", nil,
-				map[string]types.AttributeValue{":minus": num(-1)})
-			update.Update.ConditionExpression = aws.String("attribute_exists(PK)")
-			items = append(items, update)
-		}
-		return s.commit(ctx, items, map[int]error{2: errMissingFolder(folder)})
+		return s.expunge(ctx, userID, folder, snap)
 	})
+}
+
+// expunge makes one attempt at deleting the message of a snapshot.
+func (s *Store) expunge(ctx context.Context, userID, folder string, snap snapshot) (bool, error) {
+	next, size := snap.stateModSeq+1, snap.msg.Size
+	items := []types.TransactWriteItem{
+		s.stateBump(userID, snap.stateModSeq, next, -size),
+		s.messageDelete(userID, folder, snap.msg.UID, snap.msg.ModSeq),
+		s.folderCounts(userID, folder, -1, -unseen(snap.msg.Flags), -size),
+		s.tombstone(userID, folder, snap.msg.UID, next),
+	}
+	release, err := s.blobRelease(ctx, snap.msg.BlobKey)
+	if err != nil {
+		return false, err
+	}
+	return s.commit(ctx, append(items, release...), map[int]error{2: errMissingFolder(folder)})
+}
+
+// blobRelease gives back a message's reference to its raw message. A message
+// from before blobs were counted has no BLOB# item; an ADD would create one
+// with -1 references, so there is nothing to write.
+func (s *Store) blobRelease(ctx context.Context, blobKey string) ([]types.TransactWriteItem, error) {
+	var blob struct{}
+	hasBlob, err := s.get(ctx, "BLOB#"+blobKey, "#", &blob)
+	if err != nil || !hasBlob {
+		return nil, err
+	}
+	update := s.update(itemKey("BLOB#"+blobKey, "#"), "ADD refs :minus", nil, map[string]types.AttributeValue{":minus": num(-1)})
+	update.Update.ConditionExpression = aws.String("attribute_exists(PK)")
+	return []types.TransactWriteItem{update}, nil
 }
 
 // snapshot reads a message, all its attributes, and the user's modseq.

@@ -66,6 +66,8 @@ type Server struct {
 	Changes Changes
 	// SignatureEdits saves the user's signature; the mailbox function has it.
 	SignatureEdits SignatureWriter
+	// Drafts saves and discards the user's drafts; the mailbox function has it.
+	Drafts Drafts
 	// Region is the SES region, for the DNS records a domain must publish.
 	Region string
 	// ClientID and Issuer are the web app client and the user pool. The JWT

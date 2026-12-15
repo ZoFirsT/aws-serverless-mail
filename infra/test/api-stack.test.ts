@@ -115,6 +115,8 @@ describe('ApiStack function', () => {
     expect(resources).toContain('/outbound/*');
     // Delivery reports in the Inbox (#20).
     expect(resources).toContain('/dsn/*');
+    // Drafts in the Drafts folder (#18).
+    expect(resources).toContain('/drafts/*');
     expect(resources).not.toMatch(/"\/\*"|sent\/|tmp\//);
   });
 
@@ -283,16 +285,29 @@ describe('ApiStack send function', () => {
 });
 
 describe('ApiStack mailbox function', () => {
-  it('is its own arm64 Go function, without the mail bucket', () => {
+  it('is its own arm64 Go function that knows the mail bucket, for drafts', () => {
     synth().hasResourceProperties('AWS::Lambda::Function', {
       FunctionName: 'aws-serverless-mail-mailbox',
       Architectures: ['arm64'],
-      Environment: { Variables: { TABLE_NAME: Match.anyValue(), USER_POOL_ID: Match.anyValue(), CLIENT_ID: Match.anyValue() } },
+      Environment: {
+        Variables: {
+          TABLE_NAME: Match.anyValue(),
+          USER_POOL_ID: Match.anyValue(),
+          CLIENT_ID: Match.anyValue(),
+          BUCKET_NAME: Match.anyValue(),
+        },
+      },
     });
   });
 
-  it('reads the table, and nothing else without a partition limit', () => {
-    expect(unscopedActions('MailboxFunction')).toEqual(TABLE_READS);
+  it('reads the table, and puts and deletes only the objects of drafts', () => {
+    expect(unscopedActions('MailboxFunction')).toEqual([...TABLE_READS, 's3:DeleteObject', 's3:PutObject']);
+    const drafts = statementsOf(synth(), 'MailboxFunction').find((s) => actionsOf(s).includes('s3:PutObject'));
+    expect(actionsOf(drafts!).sort()).toEqual(['s3:DeleteObject', 's3:PutObject']);
+    const resources = JSON.stringify(drafts?.Resource);
+    expect([resources.includes('/drafts/*'), resources.includes('/parsed/draft-*')]).toEqual([true, true]);
+    // Never the parsed form of received or sent mail, nor any other prefix.
+    expect(resources).not.toMatch(/parsed\/\*|inbound|outbound|"\/\*"/);
   });
 
   it('changes only the users\' mailboxes and the shared blobs\' reference counts', () => {
@@ -302,7 +317,7 @@ describe('ApiStack mailbox function', () => {
     ]);
   });
 
-  it('serves only the message changes and the signature', () => {
+  it('serves only the message changes, the signature and drafts', () => {
     const template = synth();
 
     const routes = Object.values(template.findResources('AWS::ApiGatewayV2::Route'))
@@ -310,15 +325,17 @@ describe('ApiStack mailbox function', () => {
       .map((r) => r.Properties.RouteKey as string)
       .sort();
     expect(routes).toEqual([
+      'DELETE /api/drafts/{uid}',
       'DELETE /api/messages/{folder}/{uid}',
       'PATCH /api/messages/{folder}/{uid}',
+      'POST /api/drafts',
       'POST /api/messages/{folder}/{uid}/move',
       'PUT /api/settings/signature',
     ]);
     const permissions = Object.values(template.findResources('AWS::Lambda::Permission')).filter((p) =>
       JSON.stringify(p.Properties.FunctionName).includes('MailboxFunction'),
     );
-    expect(permissions).toHaveLength(4);
+    expect(permissions).toHaveLength(6);
   });
 });
 

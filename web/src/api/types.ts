@@ -56,10 +56,15 @@ export interface MessageBody {
   readonly subject: string
   readonly text: string
   readonly html?: string
+  /** All of them; the summary keeps the first few. */
+  readonly to?: readonly Address[]
   readonly cc?: readonly Address[]
+  /** Only in a draft of mine (#18): received mail does not show its Bcc. */
+  readonly bcc?: readonly Address[]
   readonly attachments?: readonly Attachment[]
   /** Without angle brackets, as the parser keeps them; replies thread on these. */
   readonly messageId?: string
+  readonly inReplyTo?: readonly string[]
   readonly references?: readonly string[]
   readonly replyTo?: readonly Address[]
   readonly date?: string
