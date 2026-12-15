@@ -5,10 +5,10 @@ package outbound
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net/mail"
 	"regexp"
 	"strings"
@@ -231,7 +231,9 @@ func encodeText(s string) string {
 			}
 			n += size
 		}
-		words = append(words, mime.BEncoding.Encode("utf-8", s[:n]))
+		// Every chunk is a word, even an ASCII one, which mime.BEncoding
+		// would leave bare: readers drop the space only between two words.
+		words = append(words, "=?utf-8?b?"+base64.StdEncoding.EncodeToString([]byte(s[:n]))+"?=")
 		s = s[n:]
 	}
 	return strings.Join(words, " ")

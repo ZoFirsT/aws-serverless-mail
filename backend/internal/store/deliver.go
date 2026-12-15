@@ -201,8 +201,13 @@ func (s *Store) deliveryItems(d Delivery, msg *mailparse.Message, next Delivered
 		}},
 		txFolder: s.folderWrite(d, next.UID, oldUID, folderExists),
 		txMarker: {Put: &types.Put{
-			TableName:           aws.String(s.table),
-			Item:                map[string]types.AttributeValue{"PK": str(userPK), "SK": str(d.marker()), "expiresAt": num(s.expiresAt())},
+			TableName: aws.String(s.table),
+			// The marker keeps where the copy went: the events of a sent
+			// message find its Sent copy by it (#20).
+			Item: map[string]types.AttributeValue{
+				"PK": str(userPK), "SK": str(d.marker()), "expiresAt": num(s.expiresAt()),
+				"folderId": str(string(d.Folder)), "uid": num(next.UID),
+			},
 			ConditionExpression: aws.String("attribute_not_exists(PK)"),
 		}},
 		{Put: &types.Put{TableName: aws.String(s.table), Item: message, ConditionExpression: aws.String("attribute_not_exists(PK)")}},

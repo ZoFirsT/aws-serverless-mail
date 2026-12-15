@@ -108,6 +108,24 @@ func TestBuild_FoldsALongNonASCIISubjectIntoShortLines(t *testing.T) {
 	}
 }
 
+func TestBuild_KeepsASubjectWholeWhenItsLastWordIsASCII(t *testing.T) {
+	// The first 39 bytes of this subject are one encoded word; the rest,
+	// "s", is plain ASCII, which must still be an encoded word, or readers
+	// keep the space between the two.
+	m := sample()
+	m.Subject = "Undeliverable: สวัสดี: plans"
+
+	raw, err := Build(m, "01ABC@company-a.com", time.Now())
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	msg, err := mailparse.Parse(bytes.NewReader(raw))
+	if err != nil || msg.Subject != m.Subject {
+		t.Errorf("parsed subject %q, %v; want %q", msg.Subject, err, m.Subject)
+	}
+}
+
 func TestValidate_AcceptsAGoodMessage(t *testing.T) {
 	if err := sample().Validate(); err != nil {
 		t.Errorf("Validate = %v", err)

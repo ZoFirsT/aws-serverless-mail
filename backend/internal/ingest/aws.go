@@ -52,9 +52,14 @@ func (o S3Objects) PutJSON(ctx context.Context, key string, v any) error {
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", key, err)
 	}
-	_, err = o.Client.PutObject(ctx, &s3.PutObjectInput{
-		Bucket: aws.String(o.Bucket), Key: aws.String(key), Body: bytes.NewReader(data),
-		ContentType: aws.String("application/json"),
+	return o.Put(ctx, key, data, "application/json")
+}
+
+// Put writes an object.
+func (o S3Objects) Put(ctx context.Context, key string, body []byte, contentType string) error {
+	_, err := o.Client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket: aws.String(o.Bucket), Key: aws.String(key), Body: bytes.NewReader(body),
+		ContentType: aws.String(contentType),
 	})
 	if err != nil {
 		return fmt.Errorf("s3 put %s: %w", key, err)

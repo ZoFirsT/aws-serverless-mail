@@ -63,7 +63,7 @@ type Mailboxes interface {
 	routing.Directory
 	Deliver(ctx context.Context, d store.Delivery) (store.Delivered, error)
 	SentAs(ctx context.Context, id string) (string, error)
-	MarkSent(ctx context.Context, id, sesMessageID string) error
+	MarkSent(ctx context.Context, r store.SentRecord) error
 }
 
 // Objects reads queued messages and saves their parsed form.
@@ -72,9 +72,10 @@ type Objects interface {
 	PutJSON(ctx context.Context, key string, v any) error
 }
 
-// Mailer hands a raw message to SES for the given envelope.
+// Mailer hands a raw message to SES for the given envelope. id is the
+// outbound ID, which SES's events of the message carry back (#20).
 type Mailer interface {
-	SendRaw(ctx context.Context, from string, to []string, raw []byte) (sesMessageID string, err error)
+	SendRaw(ctx context.Context, id, from string, to []string, raw []byte) (sesMessageID string, err error)
 }
 
 // Sender delivers queued messages. It is safe to run again for the same job:
@@ -299,19 +300,20 @@ func (s *Sender) sendExternal(ctx context.Context, job Job, recipients []string,
 	if err != nil || done != "" {
 		return err
 	}
-	sesID, err := s.Mailer.SendRaw(ctx, job.From, recipients, raw)
+	sesID, err := s.Mailer.SendRaw(ctx, job.ID, job.From, recipients, raw)
 	if err != nil {
 		return fmt.Errorf("outbound: send %s through SES: %w", job.ID, err)
 	}
-	return s.markSent(ctx, job.ID, sesID)
+	_, domain, _ := strings.Cut(job.From, "@")
+	return s.markSent(ctx, store.SentRecord{ID: job.ID, SESMessageID: sesID, UserID: job.UserID, Domain: domain})
 }
 
 // markSent retries the marker, since a failure here makes the next attempt
 // send the message again.
-func (s *Sender) markSent(ctx context.Context, id, sesID string) error {
+func (s *Sender) markSent(ctx context.Context, r store.SentRecord) error {
 	var err error
 	for attempt := range markSentAttempts {
-		if err = s.Mailboxes.MarkSent(ctx, id, sesID); err == nil {
+		if err = s.Mailboxes.MarkSent(ctx, r); err == nil {
 			return nil
 		}
 		select {

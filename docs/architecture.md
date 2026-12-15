@@ -261,6 +261,17 @@ sequenceDiagram
   - error ของ SES เก็บแค่ error code เพราะข้อความ error มีที่อยู่อีเมล
   - สุดท้ายเก็บสำเนาที่อ่านแล้วใน Sent ของผู้ส่ง (`DLV#{id}:sent` จึงไม่ชนกับสำเนาที่ส่งหาตัวเอง)
   - ผู้รับในระบบที่ไม่มีอยู่ หรือกล่องเต็ม นับลง log ไว้ก่อน การแจ้งผู้ส่ง (DSN) เป็นงานของ #20
+  - ส่ง SES พร้อม message tag `outbound-id={id}` และ marker `SNT#{id}` เก็บ `sesMessageId`, `userId`, `domain` ไว้ให้ λ events หาผู้ส่ง
+
+**Delivery events (`internal/sesevents`, `cmd/events`, #20)**
+
+- **ทางเดิน:** configuration set → EventBridge (Send, Delivery, DeliveryDelay, Bounce, Complaint, Reject) → SQS → `λ events` (event ที่ไว้ใจไม่ได้ทิ้งพร้อม log, ที่เหลือ retry จน DLQ)
+- **ตรวจก่อนทำ:** source ต้องเป็น `aws.ses`, มี tag `outbound-id` ที่ `SNT#` รู้จัก และ `mail.messageId` ตรงกับ `sesMessageId` ใน `SNT#` ถ้า `SNT#` หรือสำเนาใน Sent ยังไม่มีภายใน 15 นาทีหลังส่ง ให้ retry (sender อาจยังเขียนไม่เสร็จ) เกินนั้นทิ้ง
+- **สถานะบนสำเนาใน Sent:** attribute `delivery` = map ผู้รับ → `{status, at, detail}` โดย status คือ `delayed` < `delivered` < `bounced`/`rejected` < `complained` สถานะที่อ่อนกว่าไม่ทับสถานะที่แรงกว่า (event มาไม่เรียงได้) ทุกการเปลี่ยนขยับ modseq ของ message และของผู้ใช้ใน transaction เดียว (delta sync เห็น) หาสำเนาจาก marker `DLV#{id}:sent` ซึ่งตอนนี้เก็บ `folderId` และ `uid` ด้วย ถ้าผู้ใช้ย้ายหรือลบสำเนาไปแล้ว จะไม่อัปเดต (ข้อจำกัดที่ยอมรับ) `detail` ตัดเหลือบรรทัดเดียว 200 bytes
+- **DSN:** bounce (ทุกชนิด) และ reject สร้าง report แบบ RFC 3464 (`multipart/report; report-type=delivery-status`, From `mailer-daemon@<โดเมนผู้ส่ง>`, `Auto-Submitted: auto-replied`, In-Reply-To ฉบับเดิม) เก็บ raw ที่ `dsn/{id}` และ parsed ที่ `parsed/{id}.json` แล้วส่งเข้า Inbox ผู้ส่ง ID ของ report มาจาก feedbackId ของ SES จึงส่งครั้งเดียวต่อ event ข้อความจาก server ปลายทางถูกทำให้เป็นบรรทัดเดียว (part ที่เครื่องอ่านเป็น ASCII) กล่องเต็มหรือถูกลบจะไม่ได้ report
+- **อัตราต่อโดเมน:** นับ `EVC#{domain}` / วัน (`sent` = ผู้รับที่ SES ส่ง, `bounced` = hard bounce ที่ไม่ใช่ suppression list, `complained`) กันนับซ้ำด้วย `EVT#{key}` (key = hash ของ feedbackId หรือ SES message ID, TTL 15 วัน)
+- **Auto-suspend:** หลัง bounce หรือ complaint ถ้า 7 วันล่าสุดมีผู้รับอย่างน้อย 100 ราย และ bounce ≥ 5% หรือ complaint ≥ 0.3% โดเมนที่ `ACTIVE` จะถูกตั้งเป็น `SUSPENDED` (actor `platform`, audit `domain.update`) แล้วแจ้ง alarm topic เมลที่ค้างคิวของโดเมนนั้นจะไม่ถูกส่ง (`MaySendAs`) ปลดได้โดย super admin
+- log เก็บแค่ outbound ID, user ID, ชนิด event และชื่อโดเมน ไม่มีที่อยู่อีเมล
 
 ---
 
@@ -354,6 +365,9 @@ stateDiagram-v2
 | App password | `USR#{userId}` | `APP#{id}` | name, argon2Hash, lastUsedAt |
 | Contact | `USR#{userId}` | `CON#{id}` | name, emails (autocomplete) |
 | Idempotency | `ING#{sesMessageId}` | `#` | TTL 7 วัน |
+| Sent through SES | `SNT#{outboundId}` | `#` | sesMessageId, userId, domain (λ events หาผู้ส่งจากนี่) |
+| Domain event counts | `EVC#{domain}` | `{yyyy-mm-dd}` | sent, bounced, complained, TTL 32 วัน |
+| Event seen | `EVT#{key}` | `#` | กันนับ event ซ้ำ, TTL 15 วัน |
 | Rate limit | `RL#{scope}#{yyyymmdd}` | `#` | counter, TTL 2 วัน |
 | Audit log | `AUD#{domain}` | `{ts}#{ulid}` | actorId, actorEmail, action, target, detail (เช่นปลายทางใหม่ของ alias), expiresAt (TTL 365 วัน, `ts` ความกว้างคงที่จึงเรียงตามเวลา, ไม่ทับ entry เดิม) |
 
@@ -375,6 +389,7 @@ stateDiagram-v2
 inbound/{sesMessageId}            ← SES เขียน (raw MIME, source of truth)
 sent/{userId}/{ulid}.eml          ← เมลที่ส่งออก
 parsed/{blobId}.json              ← headers, text, sanitized HTML, รายการไฟล์แนบ (MIME part path)
+dsn/{reportId}                    ← delivery report (DSN) ที่ส่งเข้า Inbox ผู้ส่ง (#20)
 tmp/uploads/{userId}/{uuid}       ← ไฟล์แนบขาออก (lifecycle ลบหลัง 1 วัน)
 tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจาก raw ตอนกดดาวน์โหลด (cache 1 วัน)
 ```
