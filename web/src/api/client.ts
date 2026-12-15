@@ -60,6 +60,9 @@ function toApiError(status: number, body: unknown): ApiError {
 }
 
 const NO_CONTENT = 204
+const UNREACHABLE = 'Could not reach the mail service. Check your connection.'
+/** The change may have been made before the connection failed. */
+const UNREACHABLE_WRITE = 'Could not reach the mail service, so the change may or may not have been made. Reload before trying again.'
 
 export function createApiClient(getToken: TokenSource): ApiClient {
   async function request<T>(path: string, init: RequestInit, extraHeaders: Record<string, string> = {}): Promise<ApiResult<T>> {
@@ -72,12 +75,14 @@ export function createApiClient(getToken: TokenSource): ApiClient {
       response = await fetch(path, {
         ...init,
         headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...extraHeaders },
+        // The token must never follow a redirect.
+        redirect: 'error',
       })
     } catch (error) {
       if (init.signal?.aborted) {
         throw error
       }
-      throw new ApiError(0, 'unavailable', 'Could not reach the mail service. Check your connection.')
+      throw new ApiError(0, 'unavailable', init.method ? UNREACHABLE_WRITE : UNREACHABLE)
     }
     if (response.status === NO_CONTENT) {
       return { data: undefined as T, meta: {} }

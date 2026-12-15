@@ -1,13 +1,13 @@
 import { FluentProvider, webLightTheme } from '@fluentui/react-components'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiProvider } from '../api/ApiContext'
 import { ApiError } from '../api/client'
 import { fakeApi } from '../test/fakes'
 import { AdminPage } from './AdminPage'
-import type { DomainSummary, Role } from './types'
+import type { AdminRole, DomainSummary } from './types'
 
 const saveTextFile = vi.hoisted(() => vi.fn())
 vi.mock('../browser', () => ({ saveTextFile }))
@@ -37,7 +37,7 @@ function routes(overrides: Parameters<typeof fakeApi>[0] = {}): Parameters<typeo
   }
 }
 
-function renderAt(path: string, role: Role = 'SUPER_ADMIN', api = fakeApi(routes())) {
+function renderAt(path: string, role: AdminRole = 'SUPER_ADMIN', api = fakeApi(routes())) {
   window.history.replaceState(null, '', path)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -51,6 +51,11 @@ function renderAt(path: string, role: Role = 'SUPER_ADMIN', api = fakeApi(routes
   )
   return api
 }
+
+afterEach(() => {
+  window.history.replaceState(null, '', '/')
+  vi.restoreAllMocks()
+})
 
 describe('AdminPage: domains', () => {
   afterEach(() => saveTextFile.mockReset())
@@ -251,13 +256,43 @@ describe('AdminPage: DNS records', () => {
     expect(saveTextFile).toHaveBeenCalledWith('example.net.zone', DNS.bind)
   })
 
-  it('switches tabs through the URL', async () => {
+  it('switches tabs through the URL, the panel named by its tab', async () => {
     renderAt('/admin/domains/example.net')
 
     await userEvent.click(await screen.findByRole('tab', { name: 'DNS records' }))
 
     expect(window.location.pathname).toBe('/admin/domains/example.net/dns')
     expect(await screen.findByRole('table', { name: 'DNS records' })).toBeInTheDocument()
+    expect(screen.getByRole('tabpanel', { name: 'DNS records' })).toBeInTheDocument()
+  })
+
+  it('says so when the browser refuses to copy', async () => {
+    const user = userEvent.setup()
+    renderAt('/admin/domains/example.net/dns')
+    const table = await screen.findByRole('table', { name: 'DNS records' })
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'))
+
+    await user.click(within(table).getAllByRole('button', { name: /Copy value of/ })[0]!)
+
+    expect(await screen.findByText(/did not allow copying/)).toBeInTheDocument()
+  })
+
+  it('announces a copy, then forgets it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      renderAt('/admin/domains/example.net/dns')
+      const table = await screen.findByRole('table', { name: 'DNS records' })
+
+      await user.click(within(table).getAllByRole('button', { name: /Copy value of/ })[0]!)
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Copied to the clipboard.'))
+
+      await act(() => vi.advanceTimersByTimeAsync(2000))
+      expect(screen.getByRole('status')).toHaveTextContent('')
+      expect(within(table).queryByRole('button', { name: /Copied/ })).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('sets up the SES identity again when SES has not given the records yet', async () => {
@@ -272,6 +307,18 @@ describe('AdminPage: DNS records', () => {
 
     expect(api.send).toHaveBeenCalledWith('POST', '/api/admin/domains/new.example/identity', {})
     expect(await screen.findByRole('table', { name: 'DNS records' })).toBeInTheDocument()
+  })
+
+  it('says when SES still has no records after setting it up again', async () => {
+    renderAt(
+      '/admin/domains/new.example/dns',
+      'SUPER_ADMIN',
+      fakeApi(routes({ 'POST /api/admin/domains/new.example/identity': detail(PENDING, null) })),
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Set up SES identity' }))
+
+    expect(await screen.findByText(/SES still has no DKIM records/)).toBeInTheDocument()
   })
 
   it('does not offer a domain admin the SES set-up', async () => {

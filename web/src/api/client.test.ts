@@ -19,6 +19,7 @@ describe('createApiClient', () => {
     expect(fetch).toHaveBeenCalledWith('/api/folders', {
       headers: { Authorization: 'Bearer token-1', Accept: 'application/json' },
       signal: undefined,
+      redirect: 'error',
     })
   })
 
@@ -102,6 +103,7 @@ describe('createApiClient', () => {
         method: 'POST',
         headers: { Authorization: 'Bearer token-1', Accept: 'application/json', 'Content-Type': 'application/json' },
         body: '{"name":"new.example"}',
+        redirect: 'error',
       })
     })
 
@@ -114,6 +116,7 @@ describe('createApiClient', () => {
       expect(fetch).toHaveBeenCalledWith('/api/admin/domains/a.example/aliases/x', {
         method: 'DELETE',
         headers: { Authorization: 'Bearer t', Accept: 'application/json' },
+        redirect: 'error',
       })
     })
 
@@ -139,7 +142,7 @@ describe('createApiClient', () => {
 
       const error = await createApiClient(async () => 't').send('POST', '/api/admin/domains', {}).catch((e: unknown) => e)
 
-      expect(error).toMatchObject({ status: 0, code: 'unavailable' })
+      expect(error).toMatchObject({ status: 0, code: 'unavailable', message: expect.stringContaining('may or may not') })
     })
   })
 })

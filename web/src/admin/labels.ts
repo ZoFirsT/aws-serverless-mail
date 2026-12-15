@@ -16,7 +16,7 @@ const STATUS: Readonly<Record<DomainStatus, StatusLabel>> = {
 
 /** An unknown status (a newer API) still shows, as itself. */
 export function statusLabel(status: string): StatusLabel {
-  return STATUS[status as DomainStatus] ?? { text: status, color: 'subtle' }
+  return Object.hasOwn(STATUS, status) ? STATUS[status as DomainStatus] : { text: status, color: 'subtle' }
 }
 
 const PURPOSE: Readonly<Record<DnsPurpose, string>> = {
@@ -28,7 +28,7 @@ const PURPOSE: Readonly<Record<DnsPurpose, string>> = {
 }
 
 export function purposeLabel(purpose: string): string {
-  return PURPOSE[purpose as DnsPurpose] ?? purpose
+  return Object.hasOwn(PURPOSE, purpose) ? PURPOSE[purpose as DnsPurpose] : purpose
 }
 
 export function typeLabel(domain: DomainSummary): string {

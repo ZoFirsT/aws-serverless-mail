@@ -16,6 +16,10 @@ export function isHostname(name: string): boolean {
   return HOSTNAME.test(name)
 }
 
+export function parseTab(value: unknown): AdminTab | undefined {
+  return TABS.find((t) => t === value)
+}
+
 export function isAdminPath(pathname: string): boolean {
   return pathname === ADMIN_ROOT || pathname.startsWith(`${ADMIN_ROOT}/`)
 }
@@ -28,7 +32,7 @@ export function parseAdminRoute(pathname: string): AdminRoute {
   if (!domain || !HOSTNAME.test(domain)) {
     return { tab: 'overview' }
   }
-  return { domain, tab: TABS.find((t) => t === tab) ?? 'overview' }
+  return { domain, tab: parseTab(tab) ?? 'overview' }
 }
 
 export function formatAdminRoute(route: AdminRoute): string {

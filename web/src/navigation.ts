@@ -1,15 +1,29 @@
 import { useEffect, useState } from 'react'
 
-/**
- * Moves to an in-app path and tells every listener, as the back button does,
- * so the app and the page under it see the same location.
- */
-export function navigateTo(path: string): void {
-  window.history.pushState(null, '', path)
+function notify(): void {
   window.dispatchEvent(new PopStateEvent('popstate'))
 }
 
-/** The current path, kept in step with navigateTo and the back button. */
+/**
+ * Moves to an in-app path and tells every listener, as the back button does,
+ * so the app and the page under it see the same location. Moving to where
+ * the reader already is adds no history entry.
+ */
+export function navigateTo(path: string): void {
+  if (path === window.location.pathname) {
+    return
+  }
+  window.history.pushState(null, '', path)
+  notify()
+}
+
+/** Like navigateTo, but replaces the current entry: for a URL the reader cannot use. */
+export function replaceWith(path: string): void {
+  window.history.replaceState(null, '', path)
+  notify()
+}
+
+/** The current path, kept in step with navigateTo, replaceWith and the back button. */
 export function usePathname(): string {
   const [pathname, setPathname] = useState(() => window.location.pathname)
   useEffect(() => {

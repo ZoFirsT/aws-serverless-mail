@@ -69,9 +69,9 @@ export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity
           />
         )}
         <Text className={styles.product}>Serverless Mail</Text>
-        <nav className={styles.sections} aria-label="Sections">
-          {canAdmin &&
-            SECTIONS.map((item) => (
+        {canAdmin ? (
+          <nav className={styles.sections} aria-label="Sections">
+            {SECTIONS.map((item) => (
               <Button
                 key={item.section}
                 as="a"
@@ -84,7 +84,10 @@ export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity
                 {item.label}
               </Button>
             ))}
-        </nav>
+          </nav>
+        ) : (
+          <span className={styles.sections} />
+        )}
         <Menu positioning="below-end">
           <MenuTrigger disableButtonEnhancement>
             <Button

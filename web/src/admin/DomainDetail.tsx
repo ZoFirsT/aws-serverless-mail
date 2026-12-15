@@ -5,7 +5,7 @@ import { DnsRecords } from './DnsRecords'
 import { DomainOverview } from './DomainOverview'
 import { statusLabel } from './labels'
 import { useDomain } from './queries'
-import { type AdminTab, formatAdminRoute } from './routes'
+import { type AdminTab, formatAdminRoute, parseTab } from './routes'
 
 const useStyles = makeStyles({
   header: {
@@ -17,6 +17,8 @@ const useStyles = makeStyles({
   tabs: { padding: `0 ${tokens.spacingHorizontalS}`, borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
   body: { padding: tokens.spacingHorizontalL },
 })
+
+const PANEL_ID = 'admin-tab-panel'
 
 interface DomainDetailProps {
   readonly name: string
@@ -51,12 +53,21 @@ export function DomainDetail({ name, tab, isSuperAdmin }: DomainDetailProps) {
       <TabList
         className={styles.tabs}
         selectedValue={tab}
-        onTabSelect={(_, data) => navigateTo(formatAdminRoute({ domain: name, tab: data.value as AdminTab }))}
+        onTabSelect={(_, data) => {
+          const next = parseTab(data.value)
+          if (next) {
+            navigateTo(formatAdminRoute({ domain: name, tab: next }))
+          }
+        }}
       >
-        <Tab value="overview">Overview</Tab>
-        <Tab value="dns">DNS records</Tab>
+        <Tab value="overview" id="admin-tab-overview" aria-controls={PANEL_ID}>
+          Overview
+        </Tab>
+        <Tab value="dns" id="admin-tab-dns" aria-controls={PANEL_ID}>
+          DNS records
+        </Tab>
       </TabList>
-      <div className={styles.body} role="tabpanel">
+      <div className={styles.body} role="tabpanel" id={PANEL_ID} aria-labelledby={`admin-tab-${tab}`} tabIndex={0}>
         {tab === 'overview' ? (
           <DomainOverview detail={detail} isSuperAdmin={isSuperAdmin} />
         ) : (
