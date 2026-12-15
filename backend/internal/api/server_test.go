@@ -513,6 +513,23 @@ func TestGetMessage_ReturnsTheSummaryAndParsedBody(t *testing.T) {
 	}
 }
 
+func TestGetMessage_IncludesTheRecipientsDeliveryStates(t *testing.T) {
+	f := newFixture()
+	at := time.Date(2026, 12, 15, 9, 18, 5, 0, time.UTC)
+	f.mailbox.messages["u-alice"][1].Delivery = map[string]store.RecipientState{
+		"carol@example.org": {Status: store.DeliveryBounced, At: at, Detail: "5.1.1 user unknown"},
+	}
+
+	rec := f.get(t, "/api/messages/inbox/1", "sub-alice")
+
+	data, _ := decode(t, rec)["data"].(map[string]any)
+	message, _ := data["message"].(map[string]any)
+	carol, _ := message["delivery"].(map[string]any)["carol@example.org"].(map[string]any)
+	if carol["status"] != "bounced" || carol["at"] != "2026-12-15T09:18:05Z" || carol["detail"] != "5.1.1 user unknown" {
+		t.Errorf("delivery = %v", message["delivery"])
+	}
+}
+
 func TestGetMessage_LeavesOutABodyThatIsTooLarge(t *testing.T) {
 	f := newFixture()
 	f.blobs.tooLarge = true

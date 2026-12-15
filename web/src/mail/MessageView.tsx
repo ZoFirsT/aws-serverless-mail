@@ -40,6 +40,7 @@ import type { MessageDetail } from '../api/types'
 import { openDownload } from '../browser'
 import { ErrorState } from './ErrorState'
 import { formatAddresses, formatFullDate, formatSize, isFlagged, isUnread } from './format'
+import { DeliveryStatus } from './DeliveryStatus'
 import { MessageBody } from './MessageBody'
 
 const useStyles = makeStyles({
@@ -233,6 +234,7 @@ function MessageContent({ detail }: { detail: MessageDetail }) {
           </div>
         )}
       </header>
+      <DeliveryStatus delivery={message.delivery} />
       {detail.bodyTooLarge && <Notice text="This message is too large to show here. Download the original to read it." />}
       {detail.bodyMissing && <Notice text="The content of this message is not available yet. Try again in a moment." />}
       {body && <MessageBody body={body} />}
