@@ -97,7 +97,8 @@ var clean = routing.Verdicts{
 type outcome struct {
 	local, undeliverable, full int
 	rejected                   string
-	// failures are the local recipients the message did not reach.
+	// failures are the recipients the sender knows the message did not
+	// reach: local ones, and remote ones when SES refused it outright.
 	failures []Failure
 }
 
@@ -105,8 +106,9 @@ type outcome struct {
 const (
 	statusNoMailbox   = "5.1.1"
 	statusMailboxFull = "5.2.2"
-	// localReportSuffix names the one report of a message's local failures.
-	localReportSuffix = "-local"
+	statusRefused     = "5.7.1"
+	// senderReportSuffix names the one report of the failures the sender found.
+	senderReportSuffix = "-sender"
 )
 
 func (o *outcome) fail(recipient, status, why string) {
@@ -173,37 +175,44 @@ func (s *Sender) deliver(ctx context.Context, job Job, raw []byte, msg *mailpars
 	err = s.sendExternal(ctx, job, external, raw)
 	switch {
 	case errors.Is(err, ErrRejected):
-		// A retry cannot help; the sender still keeps the copy (DSN: #20).
-		msg := err.Error()
-		res.rejected = msg[strings.LastIndex(msg, ": ")+2:]
+		// A retry cannot help, and SES sends no event for a message it
+		// refused: the sender keeps the copy and reports it.
+		text := err.Error()
+		res.rejected = text[strings.LastIndex(text, ": ")+2:]
+		for _, rcpt := range external {
+			res.fail(rcpt, statusRefused, "refused by the platform's mail service ("+res.rejected+")")
+		}
 	case err != nil:
 		return outcome{}, err
 	}
 	if err := s.keepSentCopy(ctx, job, delivery, log); err != nil {
 		return outcome{}, err
 	}
-	return res, s.reportLocal(ctx, job, msg, res.failures, log)
+	return res, s.reportFailures(ctx, job, msg, res.failures, log)
 }
 
-// reportLocal tells the sender, in a report in the Inbox, which local
-// recipients the message did not reach. Remote ones are reported from SES's
-// events (internal/sesevents).
-func (s *Sender) reportLocal(ctx context.Context, job Job, msg *mailparse.Message, failures []Failure, log *slog.Logger) error {
+// reportFailures tells the sender, in a report in the Inbox, which
+// recipients the message did not reach as far as the sender knows. SES's
+// events report the rest (internal/sesevents).
+func (s *Sender) reportFailures(ctx context.Context, job Job, msg *mailparse.Message, failures []Failure, log *slog.Logger) error {
 	if len(failures) == 0 {
 		return nil
 	}
 	_, domain, _ := strings.Cut(job.From, "@")
 	r := Report{
-		ID: "dsn-" + job.ID + localReportSuffix, Domain: domain, To: job.From, Subject: msg.Subject,
+		ID: "dsn-" + job.ID + senderReportSuffix, Domain: domain, To: job.From, Subject: msg.Subject,
 		Date: job.SubmittedAt, Failures: failures,
 	}
 	if msg.MessageID != "" {
 		r.InReplyTo = "<" + msg.MessageID + ">"
 	}
 	err := DeliverReport(ctx, s.Objects, s.Mailboxes, job.UserID, r)
-	if errors.Is(err, store.ErrQuotaExceeded) || errors.Is(err, store.ErrNoSuchUser) || errors.Is(err, ErrInvalidMessage) {
-		log.Warn("no delivery report for local recipients", "failed", len(failures))
-		return nil
+	for _, lost := range []error{store.ErrQuotaExceeded, store.ErrNoSuchUser, ErrInvalidMessage} {
+		if errors.Is(err, lost) {
+			// The known errors name no address.
+			log.Warn("no delivery report", "reason", lost.Error(), "failed", len(failures))
+			return nil
+		}
 	}
 	return err
 }
@@ -308,7 +317,7 @@ func (s *Sender) split(ctx context.Context, recipients []string) (local, externa
 // deliverLocal stores a copy per local mailbox, through the same routing as
 // inbound mail. Recipients with no mailbox here (or on an inactive domain),
 // mailboxes that are full and mailboxes deleted meanwhile are counted and
-// reported to the sender (reportLocal).
+// reported to the sender (reportFailures).
 func (s *Sender) deliverLocal(ctx context.Context, recipients []string, d store.Delivery) (outcome, error) {
 	if len(recipients) == 0 {
 		return outcome{}, nil

@@ -49,33 +49,63 @@ describe('delivery events (#20)', () => {
     });
   });
 
-  it('routes only SES events of this configuration set to the events queue', () => {
+  it('routes only SES events of this configuration set to the events queue, dead-lettering what it cannot deliver', () => {
     const template = synth();
 
     template.hasResourceProperties('AWS::Events::Rule', {
       Name: 'aws-serverless-mail-ses-events',
       EventPattern: {
         source: ['aws.ses'],
-        detail: { mail: { tags: { 'ses:configuration-set': ['aws-serverless-mail'] } } },
+        detail: {
+          eventType: Match.arrayEquals(['Send', 'Reject', 'Bounce', 'Complaint', 'Delivery', 'DeliveryDelay']),
+          mail: { tags: { 'ses:configuration-set': ['aws-serverless-mail'] } },
+        },
       },
-      Targets: [Match.objectLike({ Arn: { 'Fn::GetAtt': [Match.stringLikeRegexp('^DeliveryEventsQueue'), 'Arn'] } })],
+      Targets: [
+        Match.objectLike({
+          Arn: { 'Fn::GetAtt': [Match.stringLikeRegexp('^DeliveryEventsQueue'), 'Arn'] },
+          DeadLetterConfig: { Arn: { 'Fn::GetAtt': [Match.stringLikeRegexp('^DeliveryEventsDLQ'), 'Arn'] } },
+        }),
+      ],
     });
-    const policies = Object.values(template.findResources('AWS::SQS::QueuePolicy')).map((p) => JSON.stringify(p.Properties.PolicyDocument));
-    const eventsSend = policies.filter((p) => p.includes('events.amazonaws.com'));
-    expect(eventsSend).toHaveLength(1);
-    expect(eventsSend[0]).toContain('aws:SourceArn');
+    const ruleId = Object.keys(template.findResources('AWS::Events::Rule'))[0];
+    template.hasResourceProperties('AWS::SQS::QueuePolicy', {
+      Queues: [{ Ref: Match.stringLikeRegexp('^DeliveryEventsQueue') }],
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Effect: 'Allow',
+            Principal: { Service: 'events.amazonaws.com' },
+            Action: Match.arrayWith(['sqs:SendMessage']),
+            Condition: { ArnEquals: { 'aws:SourceArn': { 'Fn::GetAtt': [ruleId, 'Arn'] } } },
+          }),
+        ]),
+      },
+    });
   });
 
-  it('retries an event for an hour before dead-lettering it, and alarms on the dead-letter queue', () => {
+  it('holds each event 30 seconds, retries it for an hour, then dead-letters it, over TLS only, with an alarm', () => {
     const template = synth();
 
     template.hasResourceProperties('AWS::SQS::Queue', {
       QueueName: 'aws-serverless-mail-ses-events',
+      // The sender records a message just after SES takes it; its first events come sooner.
+      DelaySeconds: 30,
       VisibilityTimeout: 360,
       SqsManagedSseEnabled: true,
       RedrivePolicy: Match.objectLike({ maxReceiveCount: 10 }),
     });
     template.hasResourceProperties('AWS::SQS::Queue', { QueueName: 'aws-serverless-mail-ses-events-dlq', SqsManagedSseEnabled: true });
+    const queueIds = Object.keys(template.findResources('AWS::SQS::Queue', { Properties: { QueueName: Match.stringLikeRegexp('ses-events') } }));
+    expect(queueIds).toHaveLength(2);
+    for (const id of queueIds) {
+      template.hasResourceProperties('AWS::SQS::QueuePolicy', {
+        Queues: [{ Ref: id }],
+        PolicyDocument: {
+          Statement: Match.arrayWith([Match.objectLike({ Effect: 'Deny', Condition: { Bool: { 'aws:SecureTransport': 'false' } } })]),
+        },
+      });
+    }
     template.hasResourceProperties('AWS::CloudWatch::Alarm', {
       AlarmName: 'aws-serverless-mail-ses-events-dlq-not-empty',
       MetricName: 'ApproximateNumberOfMessagesVisible',
@@ -92,6 +122,8 @@ describe('delivery events (#20)', () => {
   it('runs the events function with the table, bucket and alarm topic', () => {
     synth().hasResourceProperties('AWS::Lambda::Function', {
       FunctionName: 'aws-serverless-mail-events',
+      // The queue's visibility timeout (360 s) is six times this.
+      Timeout: 60,
       Environment: {
         Variables: {
           TABLE_NAME: Match.anyValue(),
@@ -125,8 +157,9 @@ describe('delivery events (#20)', () => {
       { actions: ['dynamodb:UpdateItem'], keys: ['MID#*', 'BLOB#*'], attributes: undefined },
       ].sort(byKeys),
     );
-    const domain = statements.find((s) => JSON.stringify(s.Condition ?? {}).includes('DOM#'));
-    expect(domain?.Condition?.['StringEqualsIfExists']).toEqual({ 'dynamodb:ReturnValues': ['NONE', 'UPDATED_OLD', 'UPDATED_NEW'] });
+    // Fails closed: a request without the attribute list is refused.
+    const domain = statements.find((s) => JSON.stringify(s.Condition?.['ForAllValues:StringLike'] ?? {}).includes('DOM#'));
+    expect(domain?.Condition?.['Null']).toEqual({ 'dynamodb:LeadingKeys': 'false', 'dynamodb:Attributes': 'false' });
     const unscoped = statements.filter((s) => s.Condition === undefined).flatMap(actions);
     expect(unscoped.filter((a) => a.startsWith('dynamodb:')).sort()).toEqual(['dynamodb:BatchGetItem', 'dynamodb:GetItem', 'dynamodb:Query']);
   });

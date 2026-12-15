@@ -35,6 +35,12 @@ const BATCH_SIZE = 10;
 /** Keeps the events' table writes small next to the sender's and ingest's. */
 const MAX_CONCURRENCY = 2;
 const QUEUE_RETENTION = Duration.days(14);
+/**
+ * SES's first events of a message can come before the sender has recorded
+ * it (SNT#) and kept its Sent copy; holding each event this long lets most
+ * find both on their first try instead of waiting a visibility timeout.
+ */
+const DELIVERY_DELAY = Duration.seconds(30);
 const ALARM_PERIOD = Duration.minutes(5);
 
 /** SES's events for a message, as backend/internal/sesevents reads them. */
@@ -46,6 +52,8 @@ const EVENT_TYPES = [
   ses.EmailSendingEvent.DELIVERY,
   ses.EmailSendingEvent.DELIVERY_DELAY,
 ];
+/** The same types as `detail.eventType` names them in an event. */
+const DETAIL_EVENT_TYPES = ['Send', 'Reject', 'Bounce', 'Complaint', 'Delivery', 'DeliveryDelay'];
 
 /**
  * What the events function writes: a recipient state on the Sent copy, a
@@ -54,6 +62,8 @@ const EVENT_TYPES = [
  */
 const EVENTS_WRITES: readonly ScopedWrite[] = [
   // The Sent copy and #STATE; a report's message, folder counts and marker.
+  // IAM cannot limit sort keys, so this is every item of a user's partition,
+  // as for ingest and the sender.
   { keys: ['USR#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'] },
   // A report's thread index and the reference count of its raw message.
   { keys: ['MID#*', 'BLOB#*'], actions: ['dynamodb:UpdateItem'] },
@@ -92,11 +102,16 @@ export class DeliveryEvents extends Construct {
       ruleName: SES_EVENTS_RULE_NAME,
       description: "SES delivery events of the platform's configuration set",
       eventBus: bus,
+      // The account's SES is shared (ADR-012): only this configuration set's events.
       eventPattern: {
         source: ['aws.ses'],
-        detail: { mail: { tags: { 'ses:configuration-set': [SES_CONFIGURATION_SET_NAME] } } },
+        detail: {
+          eventType: DETAIL_EVENT_TYPES,
+          mail: { tags: { 'ses:configuration-set': [SES_CONFIGURATION_SET_NAME] } },
+        },
       },
-      targets: [new targets.SqsQueue(queue)],
+      // An event EventBridge cannot queue goes to the same DLQ, and its alarm.
+      targets: [new targets.SqsQueue(queue, { deadLetterQueue: dlq })],
     });
     this.createFunction(queue, props);
     const alarm = new cloudwatch.Alarm(this, 'DlqAlarm', {
@@ -122,6 +137,7 @@ export class DeliveryEvents extends Construct {
       queueName: SES_EVENTS_QUEUE_NAME,
       retentionPeriod: QUEUE_RETENTION,
       visibilityTimeout: VISIBILITY_TIMEOUT,
+      deliveryDelay: DELIVERY_DELAY,
       encryption: sqs.QueueEncryption.SQS_MANAGED,
       enforceSSL: true,
       deadLetterQueue: { queue: dlq, maxReceiveCount: MAX_RECEIVES },
@@ -142,8 +158,8 @@ export class DeliveryEvents extends Construct {
     grantTableReads(fn, table);
     grantScopedWrites(fn, table, EVENTS_WRITES);
     // A suspension changes a domain's status and nothing else: not its
-    // catch-all, DKIM or onboarding state. A write that returns whole items
-    // is refused, so the grant reads no more than it changes.
+    // catch-all, DKIM or onboarding state (store.UpdateDomain names only PK
+    // and status). A request without an attribute list is refused.
     fn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['dynamodb:UpdateItem'],
@@ -151,8 +167,7 @@ export class DeliveryEvents extends Construct {
         conditions: {
           'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['DOM#*'] },
           'ForAllValues:StringEquals': { 'dynamodb:Attributes': ['PK', 'SK', 'status'] },
-          StringEqualsIfExists: { 'dynamodb:ReturnValues': ['NONE', 'UPDATED_OLD', 'UPDATED_NEW'] },
-          Null: { 'dynamodb:LeadingKeys': 'false' },
+          Null: { 'dynamodb:LeadingKeys': 'false', 'dynamodb:Attributes': 'false' },
         },
       }),
     );
