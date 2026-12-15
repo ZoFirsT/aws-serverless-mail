@@ -37,10 +37,16 @@ func (f *fakeAdmin) ListAudit(_ context.Context, domain, cursor string, limit in
 		return store.AuditPage{}, f.err
 	}
 	return store.AuditPage{
-		Entries: []store.AuditEntry{{
-			At: time.Date(2026, 12, 15, 9, 30, 0, 0, time.UTC), ActorID: "u-bob", ActorEmail: "bob@" + domain,
-			Action: store.AuditAliasPut, Target: "team@" + domain,
-		}},
+		Entries: []store.AuditEntry{
+			{
+				At: time.Date(2026, 12, 15, 9, 30, 0, 0, time.UTC), ActorID: "u-bob", ActorEmail: "bob@" + domain,
+				Action: store.AuditAliasPut, Target: "team@" + domain, Detail: []string{"bob@" + domain},
+			},
+			{
+				At: time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC), ActorID: "u-root", ActorEmail: "root@example.net",
+				Action: store.AuditAliasDelete, Target: "old@" + domain,
+			},
+		},
 		NextCursor: "c1",
 	}, nil
 }
@@ -87,24 +93,48 @@ func TestPutAlias_OnlyASuperAdminTargetsAnotherDomain(t *testing.T) {
 }
 
 func TestPutAlias_RejectsBadRequests(t *testing.T) {
-	cases := []struct{ name, path, body string }{
-		{"upper-case local part", "/api/admin/domains/example.com/aliases/Team", `{"targets":["bob@example.com"]}`},
-		{"local part with @", "/api/admin/domains/example.com/aliases/a@b", `{"targets":["bob@example.com"]}`},
-		{"no targets", "/api/admin/domains/example.com/aliases/team", `{"targets":[]}`},
-		{"target without @", "/api/admin/domains/example.com/aliases/team", `{"targets":["bob"]}`},
-		{"unknown field", "/api/admin/domains/example.com/aliases/team", `{"targets":["bob@example.com"],"admin":true}`},
-		{"not JSON", "/api/admin/domains/example.com/aliases/team", `targets=bob`},
-		{"two objects", "/api/admin/domains/example.com/aliases/team", `{"targets":["bob@example.com"]}{}`},
-		{"too large", "/api/admin/domains/example.com/aliases/team", `{"targets":["` + strings.Repeat("a", maxBodyBytes) + `@example.com"]}`},
+	const path = "/api/admin/domains/example.com/aliases/team"
+	cases := []struct {
+		name, path, contentType, body string
+		status                        int
+	}{
+		{"upper-case local part", "/api/admin/domains/example.com/aliases/Team", "application/json", `{"targets":["bob@example.com"]}`, http.StatusBadRequest},
+		{"local part with @", "/api/admin/domains/example.com/aliases/a@b", "application/json", `{"targets":["bob@example.com"]}`, http.StatusBadRequest},
+		{"local part with a quote", "/api/admin/domains/example.com/aliases/a%22b", "application/json", `{"targets":["bob@example.com"]}`, http.StatusBadRequest},
+		{"local part with a double dot", "/api/admin/domains/example.com/aliases/a..b", "application/json", `{"targets":["bob@example.com"]}`, http.StatusBadRequest},
+		{"no targets", path, "application/json", `{"targets":[]}`, http.StatusBadRequest},
+		{"target without @", path, "application/json", `{"targets":["bob"]}`, http.StatusBadRequest},
+		{"unknown field", path, "application/json", `{"targets":["bob@example.com"],"admin":true}`, http.StatusBadRequest},
+		{"not JSON", path, "application/json", `targets=bob`, http.StatusBadRequest},
+		{"two objects", path, "application/json", `{"targets":["bob@example.com"]}{}`, http.StatusBadRequest},
+		{"form content type", path, "application/x-www-form-urlencoded", `{"targets":["bob@example.com"]}`, http.StatusUnsupportedMediaType},
+		{"no content type", path, "", `{"targets":["bob@example.com"]}`, http.StatusUnsupportedMediaType},
+		{"too large", path, "application/json", `{"targets":["` + strings.Repeat("a", maxBodyBytes) + `@example.com"]}`, http.StatusRequestEntityTooLarge},
 	}
 	for _, tc := range cases {
-		f := newFixture()
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			req := httptest.NewRequest(http.MethodPut, tc.path, strings.NewReader(tc.body))
+			if tc.contentType != "" {
+				req.Header.Set("Content-Type", tc.contentType)
+			}
 
-		rec := f.send(t, http.MethodPut, tc.path, tc.body, superAdminSub)
+			rec := f.doWith(t, req, accessClaims(superAdminSub))
 
-		if rec.Code != http.StatusBadRequest || errorCode(t, rec) != "bad_request" || len(f.admin.writes) != 0 {
-			t.Errorf("%s: %d %s, writes %+v; want 400 and no write", tc.name, rec.Code, rec.Body, f.admin.writes)
-		}
+			if rec.Code != tc.status || len(f.admin.writes) != 0 {
+				t.Errorf("%d %s, writes %+v; want %d and no write", rec.Code, rec.Body, f.admin.writes, tc.status)
+			}
+		})
+	}
+}
+
+func TestPutAlias_DropsRepeatedTargets(t *testing.T) {
+	f := newFixture()
+
+	rec := f.send(t, http.MethodPut, "/api/admin/domains/example.com/aliases/team", `{"targets":["bob@example.com","BOB@example.com"]}`, superAdminSub)
+
+	if rec.Code != http.StatusOK || len(f.admin.writes) != 1 || len(f.admin.writes[0].targets) != 1 {
+		t.Errorf("PUT with a repeated target = %d %s; writes %+v", rec.Code, rec.Body, f.admin.writes)
 	}
 }
 
@@ -116,17 +146,21 @@ func TestPutAlias_MapsStoreErrors(t *testing.T) {
 	}{
 		{store.ErrAddressTaken, http.StatusConflict, "conflict"},
 		{store.ErrInvalidAlias, http.StatusBadRequest, "bad_request"},
+		{store.ErrInvalidEmail, http.StatusBadRequest, "bad_request"},
 		{store.ErrNoSuchDomain, http.StatusNotFound, "not_found"},
+		{store.ErrNoSuchAlias, http.StatusNotFound, "not_found"},
 	}
 	for _, tc := range cases {
-		f := newFixture()
-		f.admin.writeErr = tc.err
+		t.Run(tc.err.Error(), func(t *testing.T) {
+			f := newFixture()
+			f.admin.writeErr = tc.err
 
-		rec := f.send(t, http.MethodPut, "/api/admin/domains/example.com/aliases/team", `{"targets":["bob@example.com"]}`, superAdminSub)
+			rec := f.send(t, http.MethodPut, "/api/admin/domains/example.com/aliases/team", `{"targets":["bob@example.com"]}`, superAdminSub)
 
-		if rec.Code != tc.status || errorCode(t, rec) != tc.code {
-			t.Errorf("store error %v = %d %s, want %d %s", tc.err, rec.Code, rec.Body, tc.status, tc.code)
-		}
+			if rec.Code != tc.status || errorCode(t, rec) != tc.code {
+				t.Errorf("%d %s, want %d %s", rec.Code, rec.Body, tc.status, tc.code)
+			}
+		})
 	}
 }
 
@@ -179,12 +213,23 @@ func TestListAudit(t *testing.T) {
 
 	body := decode(t, f.get(t, "/api/admin/domains/example.com/audit?cursor=c0&limit=5", domainAdminSub))
 
-	entry := body["data"].([]any)[0].(map[string]any)
-	if entry["at"] != "2026-12-15T09:30:00Z" || entry["action"] != "alias.put" || entry["actorEmail"] != "bob@example.com" || entry["target"] != "team@example.com" {
+	entries := body["data"].([]any)
+	entry := entries[0].(map[string]any)
+	if entry["at"] != "2026-12-15T09:30:00Z" || entry["action"] != "alias.put" || entry["actorEmail"] != "bob@example.com" ||
+		entry["target"] != "team@example.com" || len(entry["detail"].([]any)) != 1 {
 		t.Errorf("entry = %v", entry)
+	}
+	// A platform admin's change shows no name to a domain admin.
+	platform := entries[1].(map[string]any)
+	if platform["byPlatform"] != true || platform["actorEmail"] != nil || platform["actorId"] != nil {
+		t.Errorf("platform entry for a domain admin = %v", platform)
 	}
 	if body["meta"].(map[string]any)["nextCursor"] != "c1" || f.admin.cursor != "c0" || f.admin.limit != 5 {
 		t.Errorf("meta = %v, asked %q %d", body["meta"], f.admin.cursor, f.admin.limit)
+	}
+	asSuper := decode(t, f.get(t, "/api/admin/domains/example.com/audit", superAdminSub))["data"].([]any)[1].(map[string]any)
+	if asSuper["actorEmail"] != "root@example.net" || asSuper["byPlatform"] != nil {
+		t.Errorf("platform entry for a super admin = %v", asSuper)
 	}
 	if rec := f.get(t, "/api/admin/domains/example.com/audit", userSub); rec.Code != http.StatusForbidden {
 		t.Errorf("audit as a user = %d, want 403", rec.Code)

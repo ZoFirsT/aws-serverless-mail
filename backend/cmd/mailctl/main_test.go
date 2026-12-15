@@ -215,11 +215,11 @@ func TestRun_DomainDNSSyncNeedsAHostedDomain(t *testing.T) {
 }
 
 func TestRun_DirectoryReindexReportsWhatItIndexed(t *testing.T) {
-	s := &fakeStore{reindexed: store.ReindexResult{Domains: 1, Users: 2, Aliases: 3, Skipped: 4}}
+	s := &fakeStore{reindexed: store.ReindexResult{Domains: 1, Users: 2, Aliases: 3, Skipped: 4, Moved: 5}}
 
 	out, err := runWith(t, s, newLogins(), "directory", "reindex")
 
-	want := "indexed 1 domains, 2 mailboxes and 3 aliases; skipped 4 malformed addresses\n"
+	want := "indexed 1 domains, 2 mailboxes and 3 aliases; moved 5 legacy alias entries; skipped 4 malformed addresses\n"
 	if err != nil || out != want || s.scanner == nil {
 		t.Errorf("directory reindex: err = %v, out = %q, scanner = %v", err, out, s.scanner)
 	}

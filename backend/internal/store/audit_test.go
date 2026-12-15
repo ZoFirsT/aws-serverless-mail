@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 )
 
 var testActor = Actor{UserID: "u-admin", Email: "admin@company-a.com"}
@@ -22,7 +24,7 @@ func TestPutAlias_RecordsWhoChangedIt(t *testing.T) {
 
 	want := []AuditEntry{{
 		At: time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC), ActorID: "u-admin", ActorEmail: "admin@company-a.com",
-		Action: AuditAliasPut, Target: "team@company-a.com",
+		Action: AuditAliasPut, Target: "team@company-a.com", Detail: []string{"x@company-a.com"},
 	}}
 	if err != nil || !reflect.DeepEqual(page.Entries, want) {
 		t.Errorf("ListAudit() = %+v, %v\nwant %+v", page.Entries, err, want)
@@ -85,6 +87,42 @@ func TestListAudit_PagesNewestFirst(t *testing.T) {
 	}
 	if len(second.Entries) != 1 || !second.Entries[0].At.Equal(start) || second.NextCursor != "" {
 		t.Errorf("page 2 = %+v next %q", second.Entries, second.NextCursor)
+	}
+}
+
+func TestPutAlias_FailedWriteLeavesNoAuditEntry(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	mustCreateUser(t, s, "alice@company-a.com", 0)
+
+	err := s.PutAlias(ctx, testActor, "alice@company-a.com", []string{"x@company-a.com"})
+
+	page, _ := s.ListAudit(ctx, "company-a.com", "", 10)
+	if !errors.Is(err, ErrAddressTaken) || len(page.Entries) != 0 {
+		t.Errorf("PutAlias over a mailbox: err %v, audit %+v; want ErrAddressTaken and no entry", err, page.Entries)
+	}
+}
+
+func TestPutAlias_RefusesASuspendedDomain(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	if err := s.CreateDomain(ctx, routing.Domain{Name: "company-a.com", Status: routing.DomainSuspended, Type: routing.DomainPrimary}); err != nil {
+		t.Fatalf("CreateDomain: %v", err)
+	}
+
+	err := s.PutAlias(ctx, testActor, "team@company-a.com", []string{"x@company-a.com"})
+
+	if !errors.Is(err, ErrNoSuchDomain) {
+		t.Errorf("PutAlias on a suspended domain error = %v, want ErrNoSuchDomain", err)
+	}
+}
+
+func TestListAudit_RejectsACursorItDidNotIssue(t *testing.T) {
+	s, _ := newTestStore(t)
+	for _, cursor := range []string{"garbage", "2026-12-13T12:00:00.000000000Z", "2026-12-13T12:00:00Z#id", "2026-12-13T12:00:00.000000000Z#a#b"} {
+		if _, err := s.ListAudit(context.Background(), "company-a.com", cursor, 10); !errors.Is(err, ErrInvalidPage) {
+			t.Errorf("ListAudit(cursor %q) error = %v, want ErrInvalidPage", cursor, err)
+		}
 	}
 }
 

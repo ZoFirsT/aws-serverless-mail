@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -26,12 +27,18 @@ import (
 //	DOMAINS        / {domain}      the registry of hosted domains
 //	DOM#{domain}   / #META         the domain: status, type, DNS details
 //	DOM#{domain}   / USR#{local}   a mailbox: userId, email, cognitoSub
-//	DOM#{domain}   / ALS#{local}   an alias: email, targets
+//	ALS#{domain}   / {local}       an alias: email, targets
+//
+// Alias entries have their own partition, so the API, which writes aliases,
+// needs no write access to DOM# (domain status and mailbox entries).
 const (
 	domainRegistryPK = "DOMAINS"
 	domainMetaSK     = "#META"
 	userEntryPrefix  = "USR#"
-	aliasEntryPrefix = "ALS#"
+	aliasPKPrefix    = "ALS#"
+	// legacyAliasPrefix is where alias entries lived before they had their
+	// own partition (DOM#{domain} / ALS#{local}); Reindex moves them.
+	legacyAliasPrefix = "ALS#"
 	// MaxUserPage caps one page of ListUsers.
 	MaxUserPage = 100
 	// MaxAliasTargets keeps an alias item small and its fan-out bounded.
@@ -303,22 +310,40 @@ func (s *Store) summarize(ctx context.Context, entries []userEntry) ([]UserSumma
 	return users, nil
 }
 
-// domainHosted is a transaction check that the domain exists, so no address
-// is created on a domain nobody hosts (and later inherits).
+// domainHosted is a transaction check that the domain exists and is not
+// suspended, so no address is created on a domain nobody hosts (and later
+// inherits) or changed on a suspended one. Onboarding statuses are allowed:
+// a domain's admin sets it up before it is ACTIVE.
 func (s *Store) domainHosted(domain string) *types.ConditionCheck {
 	return &types.ConditionCheck{
 		TableName: aws.String(s.table), Key: itemKey("DOM#"+domain, domainMetaSK),
-		ConditionExpression: aws.String("attribute_exists(PK)"),
+		ConditionExpression:      aws.String("attribute_exists(PK) AND #status IN (:pending, :verifying, :active, :failed)"),
+		ExpressionAttributeNames: map[string]string{"#status": "status"},
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":pending": str(string(routing.DomainPendingDNS)), ":verifying": str(string(routing.DomainVerifying)),
+			":active": str(string(routing.DomainActive)), ":failed": str(string(routing.DomainFailed)),
+		},
 	}
 }
 
-// splitAddress checks that email is lowercase, on a hostname, and safe in a
-// key and in a mail header: no '#', no space and no control character. The
-// error names no address (ADR-013).
+// localPartPattern is an allow-list: lowercase letters, digits, and single
+// '.', '_', '+' or '-' between them. It is safe in a key, a header and the
+// UI, and SES delivers to it.
+var localPartPattern = regexp.MustCompile(`^[a-z0-9]+([._+-][a-z0-9]+)*$`)
+
+// maxLocalPartLength is the RFC 5321 limit.
+const maxLocalPartLength = 64
+
+// ValidLocalPart reports whether local may be the part of an address before '@'.
+func ValidLocalPart(local string) bool {
+	return len(local) <= maxLocalPartLength && localPartPattern.MatchString(local)
+}
+
+// splitAddress checks that email is a lowercase local part (ValidLocalPart)
+// on a hostname. The error names no address (ADR-013).
 func splitAddress(email string) (local, domain string, err error) {
 	local, domain, ok := strings.Cut(email, "@")
-	unsafe := strings.ContainsFunc(local, func(r rune) bool { return r <= ' ' || r == 0x7f || r == '#' || r == '@' })
-	if !ok || local == "" || unsafe || !dnsrecords.IsHostname(domain) || email != strings.ToLower(email) {
+	if !ok || !ValidLocalPart(local) || !dnsrecords.IsHostname(domain) {
 		return "", "", ErrInvalidEmail
 	}
 	return local, domain, nil

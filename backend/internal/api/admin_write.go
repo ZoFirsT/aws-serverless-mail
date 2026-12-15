@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 	"time"
@@ -13,18 +14,26 @@ import (
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
 
-const (
-	// maxBodyBytes caps a request body; admin requests are small.
-	maxBodyBytes   = 16 << 10
-	maxLocalLength = 64
+// maxBodyBytes caps a request body; admin requests are small.
+const maxBodyBytes = 16 << 10
+
+// errBodyTooLarge and errNotJSON tell decodeBody's callers which status to send.
+var (
+	errBodyTooLarge = errors.New("api: body too large")
+	errNotJSON      = errors.New("api: body is not JSON")
 )
 
+// auditView is one audit entry. A change a platform administrator (a super
+// admin of another domain, or mailctl) made is shown to a domain admin as
+// byPlatform, without who it was.
 type auditView struct {
-	At         string `json:"at"`
-	ActorID    string `json:"actorId"`
-	ActorEmail string `json:"actorEmail"`
-	Action     string `json:"action"`
-	Target     string `json:"target"`
+	At         string   `json:"at"`
+	ActorID    string   `json:"actorId,omitempty"`
+	ActorEmail string   `json:"actorEmail,omitempty"`
+	ByPlatform bool     `json:"byPlatform,omitempty"`
+	Action     string   `json:"action"`
+	Target     string   `json:"target"`
+	Detail     []string `json:"detail,omitempty"`
 }
 
 type aliasRequest struct {
@@ -35,9 +44,12 @@ type aliasRequest struct {
 // forward to its own domain; a super admin may forward anywhere.
 func (s Server) putAlias(w http.ResponseWriter, r *http.Request, info store.DomainInfo) {
 	email, ok := aliasAddress(r, info)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid alias name")
+		return
+	}
 	var req aliasRequest
-	if !ok || !decodeBody(w, r, &req) {
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid alias or body")
+	if !readBody(w, r, &req) {
 		return
 	}
 	p := principalFrom(r.Context())
@@ -77,11 +89,10 @@ func (s Server) audit(w http.ResponseWriter, r *http.Request, info store.DomainI
 		s.fail(w, r, err)
 		return
 	}
+	viewer := principalFrom(r.Context())
 	views := make([]auditView, len(page.Entries))
 	for i, e := range page.Entries {
-		views[i] = auditView{
-			At: e.At.UTC().Format(time.RFC3339Nano), ActorID: e.ActorID, ActorEmail: e.ActorEmail, Action: e.Action, Target: e.Target,
-		}
+		views[i] = toAuditView(e, viewer, info.Domain.Name)
 	}
 	var meta map[string]any
 	if page.NextCursor != "" {
@@ -90,14 +101,23 @@ func (s Server) audit(w http.ResponseWriter, r *http.Request, info store.DomainI
 	writeJSON(w, http.StatusOK, envelope{Data: views, Meta: meta})
 }
 
+func toAuditView(e store.AuditEntry, viewer auth.Principal, domain string) auditView {
+	v := auditView{
+		At: e.At.UTC().Format(time.RFC3339Nano), ActorID: e.ActorID, ActorEmail: e.ActorEmail,
+		Action: e.Action, Target: e.Target, Detail: e.Detail,
+	}
+	_, actorDomain, _ := strings.Cut(e.ActorEmail, "@")
+	if viewer.Role != auth.RoleSuperAdmin && actorDomain != domain {
+		v.ActorID, v.ActorEmail, v.ByPlatform = "", "", true
+	}
+	return v
+}
+
 // aliasAddress builds the alias address from the {local} path value, which
-// must already be lowercase and hold nothing that belongs in a key or header.
+// must pass the store's allow-list (lowercase letters, digits and . _ + -).
 func aliasAddress(r *http.Request, info store.DomainInfo) (string, bool) {
 	local := r.PathValue("local")
-	bad := strings.ContainsFunc(local, func(c rune) bool {
-		return c <= ' ' || c == 0x7f || strings.ContainsRune("@#/\\", c) || (c >= 'A' && c <= 'Z')
-	})
-	if local == "" || len(local) > maxLocalLength || bad {
+	if !store.ValidLocalPart(local) {
 		return "", false
 	}
 	return local + "@" + info.Domain.Name, true
@@ -109,7 +129,8 @@ func normalizeTargets(raw []string, p auth.Principal, domain string) ([]string, 
 	if len(raw) == 0 {
 		return nil, errors.New("an alias needs at least one target")
 	}
-	targets := make([]string, len(raw))
+	targets := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
 	for i, t := range raw {
 		target := strings.ToLower(strings.TrimSpace(t))
 		_, targetDomain, ok := strings.Cut(target, "@")
@@ -119,7 +140,10 @@ func normalizeTargets(raw []string, p auth.Principal, domain string) ([]string, 
 		if p.Role != auth.RoleSuperAdmin && targetDomain != domain {
 			return nil, fmt.Errorf("target %d is not on %s; only a super admin may forward to another domain", i+1, domain)
 		}
-		targets[i] = target
+		if !seen[target] {
+			seen[target] = true
+			targets = append(targets, target)
+		}
 	}
 	return targets, nil
 }
@@ -128,16 +152,43 @@ func actorOf(p auth.Principal) store.Actor {
 	return store.Actor{UserID: p.UserID, Email: p.Email}
 }
 
+// readBody decodes the request body into v, or writes the error response
+// (415, 413 or 400) and returns false.
+func readBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	err := decodeBody(w, r, v)
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, errNotJSON):
+		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "send application/json")
+	case errors.Is(err, errBodyTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "the body is too large")
+	default:
+		writeError(w, http.StatusBadRequest, "bad_request", "the body must be one JSON object with known fields")
+	}
+	return false
+}
+
 // decodeBody reads exactly one JSON object with known fields, at most
-// maxBodyBytes long.
-func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
+// maxBodyBytes long, sent as application/json.
+func decodeBody(w http.ResponseWriter, r *http.Request, v any) error {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		return errNotJSON
+	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
-		return false
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return errBodyTooLarge
+		}
+		return err
 	}
-	_, err := dec.Token()
-	return errors.Is(err, io.EOF)
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("api: more than one JSON value")
+	}
+	return nil
 }
 
 // failWrite answers the errors a write expects with what the client can fix,
@@ -149,7 +200,7 @@ func (s Server) failWrite(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, store.ErrInvalidAlias), errors.Is(err, store.ErrInvalidEmail):
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid alias or targets")
 	case errors.Is(err, store.ErrNoSuchDomain), errors.Is(err, store.ErrNoSuchAlias):
-		writeError(w, http.StatusNotFound, "not_found", "no such alias or domain")
+		writeError(w, http.StatusNotFound, "not_found", "no such alias, or the domain is not hosted or is suspended")
 	default:
 		s.fail(w, r, err)
 	}
