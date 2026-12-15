@@ -47,3 +47,10 @@ export function formatSize(bytes: number): string {
 export function isUnread(flags: readonly string[]): boolean {
   return !flags.includes(SEEN_FLAG)
 }
+
+/** The IMAP flag of a flagged message. */
+export const FLAGGED = '\\Flagged'
+
+export function isFlagged(flags: readonly string[]): boolean {
+  return flags.includes(FLAGGED)
+}
