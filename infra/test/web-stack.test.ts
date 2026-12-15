@@ -96,8 +96,8 @@ describe('WebStack distribution', () => {
 
     const api = (config.CacheBehaviors as Behavior[]).find((b) => b.PathPattern === '/api/*');
     expect(api?.ViewerProtocolPolicy).toBe('https-only');
-    // The API only reads for now; #21 widens this with the write routes.
-    expect(api?.AllowedMethods).toEqual(['GET', 'HEAD', 'OPTIONS']);
+    // Every method reaches the API, which needs a bearer token (no cookies, so no CSRF).
+    expect(api?.AllowedMethods).toEqual(['GET', 'HEAD', 'OPTIONS', 'PUT', 'PATCH', 'POST', 'DELETE']);
     expect(JSON.stringify(config.Origins)).not.toContain('OriginPath');
     // Managed-CachingDisabled and Managed-AllViewerExceptHostHeader
     expect(api?.CachePolicyId).toBe('4135ea2d-6df8-44a3-9df3-4b5a84be39ad');

@@ -84,7 +84,10 @@ func (f *fakeStore) CreateUser(_ context.Context, u store.NewUser) (store.User, 
 	return store.User{ID: "u1", Email: strings.ToLower(u.Email)}, nil
 }
 
-func (f *fakeStore) PutAlias(_ context.Context, email string, targets []string) error {
+func (f *fakeStore) PutAlias(_ context.Context, by store.Actor, email string, targets []string) error {
+	if by != operator {
+		return fmt.Errorf("actor %+v, want the operator", by)
+	}
 	f.addresses = append(f.addresses, routing.AddressEntry{Email: email, Type: routing.AddressAlias, Targets: targets})
 	return nil
 }

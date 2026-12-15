@@ -26,7 +26,7 @@ function synth(): Template {
   );
 }
 
-type Statement = { Action: string | string[]; Resource: unknown };
+type Statement = { Action: string | string[]; Resource: unknown; Condition?: unknown };
 
 function apiStatements(template: Template): Statement[] {
   return Object.values(template.findResources('AWS::IAM::Policy'))
@@ -53,12 +53,24 @@ describe('ApiStack function', () => {
     });
   });
 
-  it('may only read: items, batches and queries on the table, parsed and raw mail in the bucket', () => {
+  it('reads the table and the parsed and raw mail, and writes only directory, address and audit items', () => {
     const template = synth();
 
     const statements = apiStatements(template);
     const actions = statements.flatMap((s) => (Array.isArray(s.Action) ? s.Action : [s.Action])).sort();
-    expect(actions).toEqual(['dynamodb:BatchGetItem', 'dynamodb:GetItem', 'dynamodb:Query', 's3:GetObject']);
+    expect(actions).toEqual([
+      'dynamodb:BatchGetItem',
+      'dynamodb:ConditionCheckItem',
+      'dynamodb:DeleteItem',
+      'dynamodb:GetItem',
+      'dynamodb:PutItem',
+      'dynamodb:Query',
+      's3:GetObject',
+    ]);
+    const write = statements.find((s) => JSON.stringify(s.Action).includes('dynamodb:PutItem'));
+    expect(write?.Condition).toEqual({
+      'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['ADDR#*', 'AUD#*', 'DOM#*'] },
+    });
     const s3 = statements.find((s) => s.Action === 's3:GetObject');
     const resources = JSON.stringify(s3?.Resource);
     expect(resources).toContain('/parsed/*');
@@ -83,11 +95,13 @@ describe('ApiStack HTTP API', () => {
     const issuer = JSON.stringify(template.findResources('AWS::ApiGatewayV2::Authorizer'));
     expect(issuer).toMatch(/cognito-idp\.ap-southeast-1\.amazonaws\.com\//);
     expect(issuer).toMatch(/Support:ExportsOutputRefPool/);
-    template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
-      RouteKey: 'GET /api/{proxy+}',
-      AuthorizationType: 'JWT',
-      AuthorizerId: Match.anyValue(),
-    });
+    for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+      template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
+        RouteKey: `${method} /api/{proxy+}`,
+        AuthorizationType: 'JWT',
+        AuthorizerId: Match.anyValue(),
+      });
+    }
     template.hasResourceProperties('AWS::ApiGatewayV2::Integration', {
       IntegrationType: 'AWS_PROXY',
       PayloadFormatVersion: '2.0',

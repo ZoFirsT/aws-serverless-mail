@@ -133,7 +133,7 @@ func TestDirectory_RoundTripAndMissing(t *testing.T) {
 	if err := s.CreateDomain(ctx, domain); err != nil {
 		t.Fatalf("CreateDomain: %v", err)
 	}
-	if err := s.PutAlias(ctx, alias.Email, alias.Targets); err != nil {
+	if err := s.PutAlias(ctx, testActor, alias.Email, alias.Targets); err != nil {
 		t.Fatalf("PutAlias: %v", err)
 	}
 	gotDomain, err := s.GetDomain(ctx, "company-a.com")

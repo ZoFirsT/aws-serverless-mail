@@ -1,0 +1,104 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+	"time"
+)
+
+var testActor = Actor{UserID: "u-admin", Email: "admin@company-a.com"}
+
+func TestPutAlias_RecordsWhoChangedIt(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	host(t, s, "company-a.com")
+
+	if err := s.PutAlias(ctx, testActor, "team@company-a.com", []string{"x@company-a.com"}); err != nil {
+		t.Fatalf("PutAlias: %v", err)
+	}
+	page, err := s.ListAudit(ctx, "company-a.com", "", 10)
+
+	want := []AuditEntry{{
+		At: time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC), ActorID: "u-admin", ActorEmail: "admin@company-a.com",
+		Action: AuditAliasPut, Target: "team@company-a.com",
+	}}
+	if err != nil || !reflect.DeepEqual(page.Entries, want) {
+		t.Errorf("ListAudit() = %+v, %v\nwant %+v", page.Entries, err, want)
+	}
+}
+
+func TestDeleteAlias_RemovesTheAliasAndItsEntry(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	mustCreateUser(t, s, "alice@company-a.com", 0)
+	if err := s.PutAlias(ctx, testActor, "team@company-a.com", []string{"alice@company-a.com"}); err != nil {
+		t.Fatalf("PutAlias: %v", err)
+	}
+
+	if err := s.DeleteAlias(ctx, testActor, "team@company-a.com"); err != nil {
+		t.Fatalf("DeleteAlias: %v", err)
+	}
+
+	if entry, _ := s.GetAddress(ctx, "team@company-a.com"); entry != nil {
+		t.Errorf("address still there: %+v", entry)
+	}
+	if aliases, _ := s.ListAliases(ctx, "company-a.com"); len(aliases) != 0 {
+		t.Errorf("directory entry still there: %+v", aliases)
+	}
+	// Neither a missing alias nor a mailbox can be deleted as an alias.
+	for _, email := range []string{"team@company-a.com", "alice@company-a.com"} {
+		if err := s.DeleteAlias(ctx, testActor, email); !errors.Is(err, ErrNoSuchAlias) {
+			t.Errorf("DeleteAlias(%s) error = %v, want ErrNoSuchAlias", email, err)
+		}
+	}
+	page, _ := s.ListAudit(ctx, "company-a.com", "", 10)
+	if len(page.Entries) != 2 || page.Entries[0].Action != AuditAliasDelete {
+		t.Errorf("audit = %+v, want the delete first, then the put", page.Entries)
+	}
+}
+
+func TestListAudit_PagesNewestFirst(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	host(t, s, "company-a.com")
+	start := s.now()
+	for i := range 3 {
+		s.now = func() time.Time { return start.Add(time.Duration(i) * time.Minute) }
+		if err := s.PutAlias(ctx, testActor, "team@company-a.com", []string{"x@company-a.com"}); err != nil {
+			t.Fatalf("PutAlias %d: %v", i, err)
+		}
+	}
+
+	first, err := s.ListAudit(ctx, "company-a.com", "", 2)
+	if err != nil {
+		t.Fatalf("ListAudit page 1: %v", err)
+	}
+	second, err := s.ListAudit(ctx, "company-a.com", first.NextCursor, 2)
+	if err != nil {
+		t.Fatalf("ListAudit page 2: %v", err)
+	}
+
+	if len(first.Entries) != 2 || !first.Entries[0].At.Equal(start.Add(2*time.Minute)) || first.NextCursor == "" {
+		t.Errorf("page 1 = %+v next %q", first.Entries, first.NextCursor)
+	}
+	if len(second.Entries) != 1 || !second.Entries[0].At.Equal(start) || second.NextCursor != "" {
+		t.Errorf("page 2 = %+v next %q", second.Entries, second.NextCursor)
+	}
+}
+
+func TestAudit_RejectsBadInput(t *testing.T) {
+	s := New(&conflictDB{}, "t")
+	ctx := context.Background()
+
+	if err := s.PutAlias(ctx, Actor{}, "team@a.com", []string{"x@a.com"}); !errors.Is(err, ErrInvalidActor) {
+		t.Errorf("PutAlias without an actor error = %v, want ErrInvalidActor", err)
+	}
+	if err := s.DeleteAlias(ctx, testActor, "Team@a.com"); !errors.Is(err, ErrInvalidAlias) {
+		t.Errorf("DeleteAlias(upper case) error = %v, want ErrInvalidAlias", err)
+	}
+	if _, err := s.ListAudit(ctx, "a.com", "", 0); !errors.Is(err, ErrInvalidPage) {
+		t.Errorf("ListAudit(limit 0) error = %v, want ErrInvalidPage", err)
+	}
+}

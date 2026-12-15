@@ -48,10 +48,14 @@ export interface ApiStackProps extends StackProps {
   readonly alarmTopic: sns.ITopic;
 }
 
+/** Partition keys the API may write: aliases, directory entries and the audit log. */
+const ADMIN_WRITE_KEYS = ['ADDR#*', 'AUD#*', 'DOM#*'];
+
 /**
  * The webmail API (architecture section 9): an HTTP API whose routes all need
  * a Cognito access token for the web client, in front of one Go Lambda.
- * The function only reads; mutations come with their own routes and grants.
+ * The function reads the table and mail. It writes only the admin items it
+ * changes (#15): addresses, directory entries and the audit log.
  */
 export class ApiStack extends Stack {
   readonly httpApi: apigw.HttpApi;
@@ -82,6 +86,15 @@ export class ApiStack extends Stack {
       new iam.PolicyStatement({
         actions: ['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Query'],
         resources: [table.tableArn],
+      }),
+    );
+    // Admin writes (#15), limited by partition key: ADDR# (aliases), DOM# (directory
+    // entries) and AUD# (audit log). Mail, principals and user state stay read-only.
+    fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['dynamodb:PutItem', 'dynamodb:DeleteItem', 'dynamodb:ConditionCheckItem'],
+        resources: [table.tableArn],
+        conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ADMIN_WRITE_KEYS } },
       }),
     );
     // Parsed bodies are read; raw messages are signed for download with these credentials.
@@ -124,7 +137,14 @@ export class ApiStack extends Stack {
     });
     api.addRoutes({
       path: '/api/{proxy+}',
-      methods: [apigw.HttpMethod.GET],
+      // Every route needs the JWT authorizer; the function answers unknown routes with 404.
+      methods: [
+        apigw.HttpMethod.GET,
+        apigw.HttpMethod.POST,
+        apigw.HttpMethod.PUT,
+        apigw.HttpMethod.PATCH,
+        apigw.HttpMethod.DELETE,
+      ],
       integration: new HttpLambdaIntegration('ApiIntegration', fn),
     });
     return api;

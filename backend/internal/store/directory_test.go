@@ -159,7 +159,7 @@ func TestCreateUserAndPutAlias_NeedAHostedDomain(t *testing.T) {
 	ctx := context.Background()
 
 	_, userErr := s.CreateUser(ctx, NewUser{Email: "alice@nowhere.com"})
-	aliasErr := s.PutAlias(ctx, "team@nowhere.com", []string{"alice@company-a.com"})
+	aliasErr := s.PutAlias(ctx, testActor, "team@nowhere.com", []string{"alice@company-a.com"})
 
 	if !errors.Is(userErr, ErrNoSuchDomain) || !errors.Is(aliasErr, ErrNoSuchDomain) {
 		t.Errorf("CreateUser error = %v, PutAlias error = %v; want ErrNoSuchDomain", userErr, aliasErr)
@@ -174,14 +174,14 @@ func TestPutAlias_IndexesItAndNeverReplacesAMailbox(t *testing.T) {
 	ctx := context.Background()
 	mustCreateUser(t, s, "alice@company-a.com", 0)
 
-	if err := s.PutAlias(ctx, "team@company-a.com", []string{"alice@company-a.com"}); err != nil {
+	if err := s.PutAlias(ctx, testActor, "team@company-a.com", []string{"alice@company-a.com"}); err != nil {
 		t.Fatalf("PutAlias: %v", err)
 	}
-	if err := s.PutAlias(ctx, "team@company-a.com", []string{"alice@company-a.com", "x@else.com", "alice@company-a.com"}); err != nil {
+	if err := s.PutAlias(ctx, testActor, "team@company-a.com", []string{"alice@company-a.com", "x@else.com", "alice@company-a.com"}); err != nil {
 		t.Fatalf("PutAlias (update targets): %v", err)
 	}
 	// From the review of #45: an alias must never take over a mailbox's address.
-	err := s.PutAlias(ctx, "alice@company-a.com", []string{"evil@else.com"})
+	err := s.PutAlias(ctx, testActor, "alice@company-a.com", []string{"evil@else.com"})
 
 	if !errors.Is(err, ErrAddressTaken) {
 		t.Errorf("PutAlias over a mailbox error = %v, want ErrAddressTaken", err)
@@ -194,7 +194,7 @@ func TestPutAlias_IndexesItAndNeverReplacesAMailbox(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(aliases, want) {
 		t.Errorf("ListAliases() = %+v, %v; want %+v", aliases, err, want)
 	}
-	if err := s.PutAlias(ctx, "team@company-a.com", nil); !errors.Is(err, ErrInvalidAlias) {
+	if err := s.PutAlias(ctx, testActor, "team@company-a.com", nil); !errors.Is(err, ErrInvalidAlias) {
 		t.Errorf("PutAlias without targets error = %v, want ErrInvalidAlias", err)
 	}
 }

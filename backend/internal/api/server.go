@@ -25,6 +25,7 @@ const (
 // Authorizer returns the principal of a Cognito user, or auth.ErrNotActive.
 type Authorizer interface {
 	Authorize(ctx context.Context, sub string) (auth.Principal, error)
+	AuthorizeFresh(ctx context.Context, sub string) (auth.Principal, error)
 }
 
 // Mailbox is the part of the store the API reads.
@@ -104,7 +105,11 @@ func (s Server) authenticate(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "an access token is required")
 			return
 		}
-		p, err := s.Principals.Authorize(r.Context(), sub)
+		authorize := s.Principals.Authorize
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			authorize = s.Principals.AuthorizeFresh // a write must see a demotion at once
+		}
+		p, err := authorize(r.Context(), sub)
 		if errors.Is(err, auth.ErrNotActive) {
 			s.Log.InfoContext(r.Context(), "request denied", "sub", sub, "reason", err.Error())
 			writeError(w, http.StatusForbidden, "forbidden", "this account cannot use the API")
