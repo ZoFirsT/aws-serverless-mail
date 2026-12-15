@@ -1,4 +1,4 @@
-import { Caption1, Text, makeStyles, tokens } from '@fluentui/react-components'
+import { Caption1, Text, makeStyles, tokens, useId } from '@fluentui/react-components'
 import { CheckmarkCircle16Regular, Clock16Regular, ErrorCircle16Regular, Warning16Regular } from '@fluentui/react-icons'
 import type { ReactElement } from 'react'
 import type { RecipientState } from '../api/types'
@@ -11,11 +11,10 @@ const useStyles = makeStyles({
     gap: tokens.spacingVerticalXS,
     padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalL}`,
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
-    backgroundColor: tokens.colorNeutralBackground2,
   },
   list: { listStyleType: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXXS },
   row: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: tokens.spacingHorizontalS },
-  address: { fontWeight: tokens.fontWeightSemibold },
+  address: { fontWeight: tokens.fontWeightSemibold, overflowWrap: 'anywhere' },
   state: { display: 'inline-flex', alignItems: 'center', gap: tokens.spacingHorizontalXXS },
   danger: { color: tokens.colorStatusDangerForeground1 },
   warning: { color: tokens.colorStatusWarningForeground1 },
@@ -42,7 +41,21 @@ const LOOKS: Readonly<Record<string, StatusLook>> = {
   delayed: { label: 'Delayed', tone: 'warning', icon: <Clock16Regular aria-hidden />, rank: 2 },
   delivered: { label: 'Delivered', tone: 'success', icon: <CheckmarkCircle16Regular aria-hidden />, rank: 1 },
 }
-const UNKNOWN: StatusLook = { label: 'Unknown', tone: 'warning', icon: <Clock16Regular aria-hidden />, rank: 0 }
+/** A state this app does not know yet is shown by name, with the problems. */
+function unknownLook(status: string): StatusLook {
+  return { label: `Unknown (${plain(status)})`, tone: 'warning', icon: <Warning16Regular aria-hidden />, rank: 3 }
+}
+
+function lookOf(status: string): StatusLook {
+  return Object.hasOwn(LOOKS, status) ? LOOKS[status]! : unknownLook(status)
+}
+
+/** Bidi controls could make a remote server's text read differently from what it says. */
+const BIDI_CONTROLS = /[\u202A-\u202E\u2066-\u2069]/g
+
+function plain(text: string): string {
+  return text.replace(BIDI_CONTROLS, '')
+}
 
 interface DeliveryStatusProps {
   readonly delivery?: Readonly<Record<string, RecipientState>>
@@ -55,18 +68,22 @@ interface DeliveryStatusProps {
  */
 export function DeliveryStatus({ delivery }: DeliveryStatusProps) {
   const styles = useStyles()
+  const titleId = useId('delivery-title')
   const rows = Object.entries(delivery ?? {})
-    .map(([address, state]) => ({ address, state, look: LOOKS[state.status] ?? UNKNOWN }))
+    .map(([key, state]) => ({ key, address: plain(key), state, look: lookOf(state.status) }))
     .sort((a, b) => b.look.rank - a.look.rank || a.address.localeCompare(b.address))
   if (rows.length === 0) {
     return null
   }
   return (
-    <section className={styles.section} aria-label="Delivery">
-      <Caption1 className={styles.muted}>Delivery</Caption1>
-      <ul className={styles.list}>
-        {rows.map(({ address, state, look }) => (
-          <li key={address} className={styles.row}>
+    <section className={styles.section} aria-labelledby={titleId}>
+      <Caption1 id={titleId} className={styles.muted}>
+        Delivery
+      </Caption1>
+      {/* Safari drops the list role of a list without bullets unless it is set. */}
+      <ul className={styles.list} role="list">
+        {rows.map(({ key, address, state, look }) => (
+          <li key={key} className={styles.row}>
             <Text size={200} className={styles.address}>
               {address}
             </Text>
@@ -74,7 +91,7 @@ export function DeliveryStatus({ delivery }: DeliveryStatusProps) {
               {look.icon} {look.label}
             </Text>
             <Caption1 className={styles.muted}>{formatFullDate(state.at)}</Caption1>
-            {state.detail && <Caption1 className={styles.detail}>{state.detail}</Caption1>}
+            {state.detail && <Caption1 className={styles.detail}>{plain(state.detail)}</Caption1>}
           </li>
         ))}
       </ul>

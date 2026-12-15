@@ -36,6 +36,7 @@ export interface MessageSummary {
 
 /** How far one recipient's copy got, as SES reported it. */
 export interface RecipientState {
+  /** Open by design: a state added later still type-checks, and the app shows its name. */
   readonly status: 'delayed' | 'delivered' | 'bounced' | 'rejected' | 'complained' | (string & {})
   readonly at: string
   /** The receiving server's reply: text from outside, never markup. */
