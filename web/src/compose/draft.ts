@@ -1,8 +1,11 @@
 import type { MessageDetail } from '../api/types'
 import { type Address, formatFullDate } from '../mail/format'
 
+export type DraftKind = 'new' | 'reply' | 'forward'
+
 /** What the compose form holds: address lists as the user types them. */
 export interface Draft {
+  readonly kind: DraftKind
   readonly to: string
   readonly cc: string
   readonly bcc: string
@@ -30,32 +33,83 @@ export interface SendRequest {
   readonly references?: readonly string[]
 }
 
-/** The API's caps: recipients in all, and references in a thread. */
+/** The API's limits (backend/internal/outbound/message.go), checked here first. */
 const MAX_RECIPIENTS = 50
 const MAX_REFERENCES = 50
-/** An ASCII address SES can send to, as the API checks it. */
-const ADDRESS = /^[A-Za-z0-9!$%&'*+/=?^_`{|}~.-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/
-const NAMED = /^\s*"?([^"<]*?)"?\s*<([^<>]+)>\s*$/
-const REPLY_PREFIX = /^\s*re:\s*/i
-const FORWARD_PREFIX = /^\s*fwd?:\s*/i
+const MAX_SUBJECT_CHARS = 250
+const MAX_SUBJECT_BYTES = 998
+const MAX_NAME_CHARS = 64
+const MAX_BODY_BYTES = 1 << 20
+const MAX_LOCAL_BYTES = 64
+const MAX_ADDRESS_BYTES = 254
+/** An ASCII local part of dot-separated atoms, without '#'. */
+const LOCAL = /^[A-Za-z0-9!$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!$%&'*+/=?^_`{|}~-]+)*$/
+const LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/
+const MESSAGE_ID = /^<[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,200}@[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,200}>$/
+/** Control characters and bidirectional overrides, which the API refuses in headers. */
+const HIDDEN = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/u
+const HIDDEN_ALL = /[\p{Cc}\u202A-\u202E\u2066-\u2069]+/gu
+const NAMED = /^"?([^"<]*?)"?\s*<([^<>]+)>$/
+const REPLY_PREFIX = /^(?:\s*re:\s*)+/i
+const FORWARD_PREFIX = /^(?:\s*fwd?:\s*)+/i
 
 export function newDraft(): Draft {
-  return { to: '', cc: '', bcc: '', subject: '', text: '' }
+  return { kind: 'new', to: '', cc: '', bcc: '', subject: '', text: '' }
+}
+
+function isAddress(address: string): boolean {
+  const at = address.lastIndexOf('@')
+  const local = address.slice(0, at)
+  const labels = address.slice(at + 1).split('.')
+  return (
+    at > 0 &&
+    address.length <= MAX_ADDRESS_BYTES &&
+    local.length <= MAX_LOCAL_BYTES &&
+    LOCAL.test(local) &&
+    labels.length >= 2 &&
+    labels.every((l) => LABEL.test(l))
+  )
+}
+
+function nameProblem(name: string): string | undefined {
+  if ([...name].length > MAX_NAME_CHARS) {
+    return `Name too long (at most ${MAX_NAME_CHARS} characters): ${name}`
+  }
+  if (HIDDEN.test(name) || name.includes('=?')) {
+    return `Name has a character that cannot be sent: ${name}`
+  }
+  return undefined
+}
+
+/** Splits a typed list on commas, semicolons and lines outside double quotes. */
+function entries(text: string): string[] {
+  const out: string[] = []
+  let current = ''
+  let quoted = false
+  for (const ch of text) {
+    if (ch === '"') {
+      quoted = !quoted
+    }
+    if (!quoted && (ch === ',' || ch === ';' || ch === '\n')) {
+      out.push(current)
+      current = ''
+    } else {
+      current += ch
+    }
+  }
+  out.push(current)
+  return out.map((e) => e.trim()).filter((e) => e !== '')
 }
 
 /** Reads a typed list: commas, semicolons or lines between entries, "Name <address>" allowed. */
 export function parseAddresses(text: string): { addresses: SendAddress[]; invalid: string[] } {
   const addresses: SendAddress[] = []
   const invalid: string[] = []
-  for (const part of text.split(/[,;\n]/)) {
-    const entry = part.trim()
-    if (entry === '') {
-      continue
-    }
+  for (const entry of entries(text)) {
     const named = NAMED.exec(entry)
-    const address = (named ? named[2]! : entry).trim().toLowerCase()
+    const address = (named?.[2] ?? entry).trim().toLowerCase()
     const name = named?.[1]?.trim()
-    if (!ADDRESS.test(address)) {
+    if (!isAddress(address)) {
       invalid.push(entry)
     } else {
       addresses.push(name ? { name, address } : { address })
@@ -64,8 +118,30 @@ export function parseAddresses(text: string): { addresses: SendAddress[]; invali
   return { addresses, invalid }
 }
 
+/** A name from a received message, made sendable: hidden characters out, at most 64 characters. */
+function cleanName(name: string | undefined): string {
+  if (!name || name.includes('=?')) {
+    return ''
+  }
+  return [...name.replace(HIDDEN_ALL, ' ').replace(/"/g, "'").trim()].slice(0, MAX_NAME_CHARS).join('').trim()
+}
+
 function formatAddress(a: Address): string {
-  return a.name ? `${a.name} <${a.email}>` : a.email
+  const name = cleanName(a.name)
+  if (!name) {
+    return a.email
+  }
+  return /[,;<>]/.test(name) ? `"${name}" <${a.email}>` : `${name} <${a.email}>`
+}
+
+/** A subject from a received message, made sendable: one line, at most 250 characters. */
+function cleanSubject(subject: string): string {
+  return [...subject.replace(HIDDEN_ALL, ' ').trim()].slice(0, MAX_SUBJECT_CHARS).join('')
+}
+
+/** Text from a received message with one kind of line break. */
+function lines(text: string): string {
+  return text.replace(/\r\n?/g, '\n')
 }
 
 function bracket(id: string): string {
@@ -73,14 +149,29 @@ function bracket(id: string): string {
 }
 
 function prefixed(prefix: string, pattern: RegExp, subject: string): string {
-  return `${prefix} ${subject.replace(pattern, '')}`
+  return cleanSubject(`${prefix} ${subject.replace(pattern, '')}`)
+}
+
+/**
+ * In-Reply-To and References, keeping only IDs the API accepts; a parent
+ * whose own ID it would refuse gets an unthreaded reply rather than none.
+ */
+function threadOf(messageId: string | undefined, references: readonly string[] | undefined) {
+  const parent = messageId ? bracket(messageId) : ''
+  if (!MESSAGE_ID.test(parent)) {
+    return {}
+  }
+  const refs = [...(references ?? []).map(bracket).filter((r) => MESSAGE_ID.test(r)), parent].slice(-MAX_REFERENCES)
+  return { inReplyTo: parent, references: refs }
 }
 
 /** A reply to the sender (Reply-To if set), or to everyone but me; it quotes the text and joins the thread. */
 export function replyDraft(detail: MessageDetail, me: string, all: boolean): Draft {
   const { message, body } = detail
   const self = me.toLowerCase()
-  const recipients = body?.replyTo?.length ? body.replyTo : message.from
+  const fromMe = message.from.every((a) => a.email.toLowerCase() === self)
+  // A reply to one's own message goes to its recipients again.
+  const recipients = body?.replyTo?.length ? body.replyTo : fromMe ? message.to : message.from
   const to = recipients.map(formatAddress).join(', ')
   let cc = ''
   if (all) {
@@ -97,20 +188,15 @@ export function replyDraft(detail: MessageDetail, me: string, all: boolean): Dra
   }
   const author = message.from[0]
   const quoted = body?.text
-    ? `\n\nOn ${formatFullDate(body.date ?? message.internalDate)}, ${author?.name || author?.email || 'someone'} wrote:\n` +
-      body.text
+    ? `\n\nOn ${formatFullDate(body.date ?? message.internalDate)}, ${cleanName(author?.name) || author?.email || 'someone'} wrote:\n` +
+      lines(body.text)
         .replace(/\n+$/, '')
         .split('\n')
         .map((line) => `> ${line}`)
         .join('\n')
     : ''
-  const thread = body?.messageId
-    ? {
-        inReplyTo: bracket(body.messageId),
-        references: [...(body.references ?? []), body.messageId].map(bracket).slice(-MAX_REFERENCES),
-      }
-    : {}
-  return { to, cc, bcc: '', subject: prefixed('Re:', REPLY_PREFIX, message.subject), text: quoted, ...thread }
+  const thread = threadOf(body?.messageId, body?.references)
+  return { kind: 'reply', to, cc, bcc: '', subject: prefixed('Re:', REPLY_PREFIX, message.subject), text: quoted, ...thread }
 }
 
 /** A forward: the original's headers and text below the user's own; no thread. */
@@ -120,15 +206,16 @@ export function forwardDraft(detail: MessageDetail): Draft {
     '---------- Forwarded message ----------',
     `From: ${message.from.map(formatAddress).join(', ')}`,
     `Date: ${formatFullDate(body?.date ?? message.internalDate)}`,
-    `Subject: ${message.subject}`,
+    `Subject: ${cleanSubject(message.subject)}`,
     `To: ${message.to.map(formatAddress).join(', ')}`,
   ].join('\n')
   return {
+    kind: 'forward',
     to: '',
     cc: '',
     bcc: '',
     subject: prefixed('Fwd:', FORWARD_PREFIX, message.subject),
-    text: `\n\n${header}\n\n${body?.text ?? ''}`,
+    text: `\n\n${header}\n\n${lines(body?.text ?? '')}`,
   }
 }
 
@@ -146,6 +233,20 @@ export function toSendRequest(draft: Draft, me: string): { request: SendRequest 
   }
   if (count > MAX_RECIPIENTS) {
     return { error: `A message can go to at most ${MAX_RECIPIENTS} recipients.` }
+  }
+  const badName = [...to, ...cc, ...bcc].map((a) => (a.name ? nameProblem(a.name) : undefined)).find(Boolean)
+  if (badName) {
+    return { error: badName }
+  }
+  const bytes = new TextEncoder()
+  if ([...draft.subject].length > MAX_SUBJECT_CHARS || bytes.encode(draft.subject).length > MAX_SUBJECT_BYTES) {
+    return { error: `The subject is too long (at most ${MAX_SUBJECT_CHARS} characters).` }
+  }
+  if (HIDDEN.test(draft.subject)) {
+    return { error: 'The subject has a character that cannot be sent.' }
+  }
+  if (bytes.encode(draft.text).length > MAX_BODY_BYTES) {
+    return { error: 'The message is too long (at most 1 MB of text).' }
   }
   const thread = draft.inReplyTo ? { inReplyTo: draft.inReplyTo, references: draft.references ?? [] } : {}
   return { request: { from: { address: me }, to, cc, bcc, subject: draft.subject, text: draft.text, ...thread } }
