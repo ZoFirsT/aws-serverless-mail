@@ -39,6 +39,8 @@ export interface DomainChange {
   readonly catchAll?: string
 }
 
-export function isAdmin(role: string | undefined): boolean {
+export type AdminRole = Exclude<Role, 'USER'>
+
+export function isAdmin(role: string | undefined): role is AdminRole {
   return role === 'SUPER_ADMIN' || role === 'DOMAIN_ADMIN'
 }

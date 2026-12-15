@@ -18,6 +18,7 @@ import { useEffect, useState } from 'react'
 import { errorMessage } from '../api/client'
 import { saveTextFile } from '../browser'
 import { purposeLabel } from './labels'
+import { isHostname } from './routes'
 import { useProvisionDomain } from './queries'
 import type { DnsRecord, DomainDetail } from './types'
 
@@ -42,7 +43,12 @@ const useStyles = makeStyles({
 })
 
 function recordKey(record: DnsRecord): string {
-  return `${record.type} ${record.name} ${record.value}`
+  return `${record.type} ${record.name} ${record.priority ?? ''} ${record.value}`
+}
+
+/** The domain names the file when it is a plain host name, as it always should be. */
+function zoneFileName(name: string): string {
+  return isHostname(name) ? `${name}.zone` : 'dns.zone'
 }
 
 interface DnsRecordsProps {
@@ -93,10 +99,13 @@ function DnsTable({ name, records, bind }: DnsTableProps) {
         <Button icon={copied === BIND_KEY ? <Checkmark16Regular /> : <Copy20Regular />} onClick={() => void copy(BIND_KEY, bind)}>
           {copied === BIND_KEY ? 'Copied' : 'Copy as BIND'}
         </Button>
-        <Button icon={<ArrowDownload20Regular />} onClick={() => saveTextFile(`${name}.zone`, bind)}>
+        <Button icon={<ArrowDownload20Regular />} onClick={() => saveTextFile(zoneFileName(name), bind)}>
           Download BIND file
         </Button>
       </div>
+      <span role="status" className={styles.srOnly}>
+        {copied === undefined ? '' : 'Copied to the clipboard.'}
+      </span>
       {copyFailed && (
         <MessageBar intent="warning">
           <MessageBarBody>The browser did not allow copying. Select the text and copy it yourself.</MessageBarBody>
@@ -163,6 +172,11 @@ function DnsPending({ name, isSuperAdmin }: { readonly name: string; readonly is
           </MessageBarActions>
         )}
       </MessageBar>
+      {provision.data?.dnsPending && (
+        <MessageBar intent="warning">
+          <MessageBarBody>SES still has no DKIM records for this domain. Try again in a minute.</MessageBarBody>
+        </MessageBar>
+      )}
       {provision.isError && (
         <MessageBar intent="error">
           <MessageBarBody>{errorMessage(provision.error)}</MessageBarBody>

@@ -10,7 +10,7 @@ import { navigateTo, usePathname } from '../navigation'
 import { DomainDetail } from './DomainDetail'
 import { DomainList } from './DomainList'
 import { formatAdminRoute, parseAdminRoute } from './routes'
-import type { Role } from './types'
+import type { AdminRole } from './types'
 
 const useStyles = makeStyles({
   page: {
@@ -34,7 +34,7 @@ const useStyles = makeStyles({
 })
 
 interface AdminPageProps {
-  readonly role: Role
+  readonly role: AdminRole
 }
 
 /** Domain administration: the list of domains, then one domain's tabs, in a single blade. */

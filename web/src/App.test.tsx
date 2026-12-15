@@ -101,7 +101,18 @@ describe('App', () => {
 
       expect(await screen.findByRole('navigation', { name: 'Folders' })).toBeInTheDocument()
       expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('navigation', { name: 'Sections' })).not.toBeInTheDocument()
       expect(api.get).not.toHaveBeenCalledWith('/api/admin/domains', expect.anything())
+      expect(window.location.pathname).toBe('/mail/inbox')
+    })
+
+    it('explains when the account cannot be read on an admin link', async () => {
+      window.history.replaceState(null, '', '/admin')
+      const api = adminApi('SUPER_ADMIN', { '/api/me': new ApiError(403, 'forbidden', 'account not active') })
+      render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
+
+      expect(await screen.findByText('account not active')).toBeInTheDocument()
+      expect(screen.queryByRole('table', { name: 'Domains' })).not.toBeInTheDocument()
     })
 
     it('returns to sign-in when a change is refused because the session ended', async () => {

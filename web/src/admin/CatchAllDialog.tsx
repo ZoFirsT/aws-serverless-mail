@@ -49,7 +49,7 @@ export function CatchAllDialog({ domain, onClose }: CatchAllDialogProps) {
   return (
     <Dialog open onOpenChange={(_, data) => !data.open && !update.isPending && onClose()}>
       <DialogSurface>
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit} noValidate>
           <DialogBody>
             <DialogTitle>Catch-all address</DialogTitle>
             <DialogContent>

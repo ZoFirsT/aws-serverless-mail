@@ -22,7 +22,7 @@ import { navigateTo } from '../navigation'
 import { AddDomainDialog } from './AddDomainDialog'
 import { statusLabel, typeLabel } from './labels'
 import { useDomains } from './queries'
-import { formatAdminRoute } from './routes'
+import { formatAdminRoute, isHostname } from './routes'
 
 const useStyles = makeStyles({
   header: {
@@ -79,9 +79,13 @@ export function DomainList({ isSuperAdmin }: DomainListProps) {
                 return (
                   <TableRow key={domain.name}>
                     <TableCell>
-                      <Link href={href} onClick={(event) => handleInAppClick(event, () => navigateTo(href))}>
-                        {domain.name}
-                      </Link>
+                      {isHostname(domain.name) ? (
+                        <Link href={href} onClick={(event) => handleInAppClick(event, () => navigateTo(href))}>
+                          {domain.name}
+                        </Link>
+                      ) : (
+                        domain.name
+                      )}
                     </TableCell>
                     <TableCell>
                       <Badge appearance="tint" color={status.color}>

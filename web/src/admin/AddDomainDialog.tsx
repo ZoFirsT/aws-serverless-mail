@@ -41,9 +41,9 @@ export function AddDomainDialog({ onClose }: AddDomainDialogProps) {
     }
     setInvalid(false)
     create.mutate(domain, {
-      onSuccess: (detail) => {
+      onSuccess: () => {
         onClose()
-        navigateTo(formatAdminRoute({ domain: detail.domain.name, tab: 'dns' }))
+        navigateTo(formatAdminRoute({ domain, tab: 'dns' }))
       },
     })
   }
@@ -51,7 +51,7 @@ export function AddDomainDialog({ onClose }: AddDomainDialogProps) {
   return (
     <Dialog open onOpenChange={(_, data) => !data.open && !create.isPending && onClose()}>
       <DialogSurface>
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit} noValidate>
           <DialogBody>
             <DialogTitle>Add domain</DialogTitle>
             <DialogContent>
