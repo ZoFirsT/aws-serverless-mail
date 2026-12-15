@@ -278,14 +278,37 @@ func TestCreateDomain_StoreFailures(t *testing.T) {
 	}
 }
 
-func TestCreateDomain_StoreFailureAfterSES(t *testing.T) {
+func TestCreateDomain_StoreFailureAfterSESIsFinishedByTheIdentityRoute(t *testing.T) {
 	f := newFixture()
 	f.domains.dnsErr = errors.New("table unavailable")
 
 	rec := f.sendDomain(t, http.MethodPost, "/api/admin/domains", `{"name":"new.com"}`, superAdminSub)
 
 	if rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("status = %d, want 503: %s", rec.Code, rec.Body)
+		t.Fatalf("status = %d, want 503: %s", rec.Code, rec.Body)
+	}
+	if _, ok := f.admin.domains["new.com"]; !ok {
+		t.Fatal("the domain row is gone, want it kept for the identity route")
+	}
+	f.domains.dnsErr = nil
+	retry := f.sendDomain(t, http.MethodPost, "/api/admin/domains/new.com/identity", `{}`, superAdminSub)
+	if retry.Code != http.StatusOK || !reflect.DeepEqual(f.domains.dns["new.com"], testDNS) {
+		t.Errorf("retry status = %d, DNS %+v; want 200 with the DNS stored", retry.Code, f.domains.dns["new.com"])
+	}
+}
+
+func TestCreateDomain_ARetryAfterAStoreFailureTakesUpTheIdentity(t *testing.T) {
+	f := newFixture()
+	f.domains.createErr = errors.New("table unavailable")
+	if rec := f.sendDomain(t, http.MethodPost, "/api/admin/domains", `{"name":"new.com"}`, superAdminSub); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("first status = %d, want 503", rec.Code)
+	}
+	f.domains.createErr = nil
+
+	rec := f.sendDomain(t, http.MethodPost, "/api/admin/domains", `{"name":"new.com"}`, superAdminSub)
+
+	if rec.Code != http.StatusCreated || !reflect.DeepEqual(f.identities.provisioned, []string{"new.com", "new.com"}) {
+		t.Errorf("status = %d, provisioned %v; want 201 after setting up the identity again", rec.Code, f.identities.provisioned)
 	}
 }
 
