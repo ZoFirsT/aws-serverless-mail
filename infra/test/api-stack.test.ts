@@ -29,7 +29,7 @@ function synth(): Template {
 }
 
 type Statement = { Effect: string; Action: string | string[]; Resource: unknown; Condition?: unknown };
-type FunctionId = 'ApiFunction' | 'AdminUsersFunction' | 'AdminDomainsFunction' | 'SubmitFunction';
+type FunctionId = 'ApiFunction' | 'AdminUsersFunction' | 'AdminDomainsFunction' | 'SubmitFunction' | 'MailboxFunction';
 
 function statementsOf(template: Template, fn: FunctionId): Statement[] {
   return Object.values(template.findResources('AWS::IAM::Policy'))
@@ -277,6 +277,45 @@ describe('ApiStack send function', () => {
       JSON.stringify(p.Properties.FunctionName).includes('SubmitFunction'),
     );
     expect(permissions).toHaveLength(1);
+  });
+});
+
+describe('ApiStack mailbox function', () => {
+  it('is its own arm64 Go function, without the mail bucket', () => {
+    synth().hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: 'aws-serverless-mail-mailbox',
+      Architectures: ['arm64'],
+      Environment: { Variables: { TABLE_NAME: Match.anyValue(), USER_POOL_ID: Match.anyValue(), CLIENT_ID: Match.anyValue() } },
+    });
+  });
+
+  it('reads the table, and nothing else without a partition limit', () => {
+    expect(unscopedActions('MailboxFunction')).toEqual(TABLE_READS);
+  });
+
+  it('changes only the users\' mailboxes and the shared blobs\' reference counts', () => {
+    expectScopedWrites('MailboxFunction', [
+      { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'], keys: ['USR#*'] },
+      { actions: ['dynamodb:UpdateItem'], keys: ['BLOB#*'] },
+    ]);
+  });
+
+  it('serves only the message changes', () => {
+    const template = synth();
+
+    const routes = Object.values(template.findResources('AWS::ApiGatewayV2::Route'))
+      .filter((r) => JSON.stringify(r.Properties.Target).includes('MailboxIntegration'))
+      .map((r) => r.Properties.RouteKey as string)
+      .sort();
+    expect(routes).toEqual([
+      'DELETE /api/messages/{folder}/{uid}',
+      'PATCH /api/messages/{folder}/{uid}',
+      'POST /api/messages/{folder}/{uid}/move',
+    ]);
+    const permissions = Object.values(template.findResources('AWS::Lambda::Permission')).filter((p) =>
+      JSON.stringify(p.Properties.FunctionName).includes('MailboxFunction'),
+    );
+    expect(permissions).toHaveLength(3);
   });
 });
 
