@@ -85,10 +85,10 @@ type fakeIdentities struct {
 	verified     bool
 	provisionErr error
 	verifiedErr  error
-	availableErr error
+	// admin and hostedFirst record whether the domain was stored before SES was called.
+	admin       *fakeAdmin
+	hostedFirst []bool
 }
-
-func (f *fakeIdentities) Available(context.Context, string) error { return f.availableErr }
 
 var testDNS = store.DomainDNS{
 	DKIMTokens:    []string{strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32)},
@@ -97,6 +97,10 @@ var testDNS = store.DomainDNS{
 
 func (f *fakeIdentities) Provision(_ context.Context, domain string) (store.DomainDNS, error) {
 	f.provisioned = append(f.provisioned, domain)
+	if f.admin != nil {
+		_, hosted := f.admin.domains[domain]
+		f.hostedFirst = append(f.hostedFirst, hosted)
+	}
 	if f.provisionErr != nil {
 		return store.DomainDNS{}, f.provisionErr
 	}
@@ -158,7 +162,10 @@ func TestCreateDomain_AddsItPendingWithItsSESIdentity(t *testing.T) {
 	}
 	want := []routing.Domain{{Name: "new-domain.com", Status: routing.DomainPendingDNS, Type: routing.DomainPrimary}}
 	if !reflect.DeepEqual(f.domains.created, want) || !reflect.DeepEqual(f.identities.provisioned, []string{"new-domain.com"}) {
-		t.Errorf("created %+v, provisioned %v; want new-domain.com pending, then its identity", f.domains.created, f.identities.provisioned)
+		t.Errorf("created %+v, provisioned %v; want new-domain.com pending, with its identity", f.domains.created, f.identities.provisioned)
+	}
+	if !reflect.DeepEqual(f.identities.hostedFirst, []bool{false}) {
+		t.Errorf("domain stored before SES = %v, want SES first", f.identities.hostedFirst)
 	}
 	if !reflect.DeepEqual(f.domains.dns["new-domain.com"], testDNS) {
 		t.Errorf("stored DNS = %+v, want %+v", f.domains.dns["new-domain.com"], testDNS)
@@ -189,9 +196,10 @@ func TestCreateDomain_Refusals(t *testing.T) {
 		{"no name", `{}`, superAdminSub, nil, http.StatusBadRequest, "bad_request"},
 		{"unknown field", `{"name":"new.com","status":"ACTIVE"}`, superAdminSub, nil, http.StatusBadRequest, "bad_request"},
 		{"already hosted", `{"name":"example.org"}`, superAdminSub, nil, http.StatusConflict, "conflict"},
+		{"the MAIL FROM of a hosted domain", `{"name":"bounce.example.com"}`, superAdminSub, nil, http.StatusConflict, "reserved"},
 		{
-			"admin rights gone", `{"name":"new.com"}`, superAdminSub,
-			func(f *fixture) { f.domains.createErr = store.ErrActorNotAllowed }, http.StatusForbidden, "forbidden",
+			"table unavailable", `{"name":"new.com"}`, superAdminSub,
+			func(f *fixture) { f.admin.err = errors.New("table unavailable") }, http.StatusServiceUnavailable, "unavailable",
 		},
 	}
 	for _, tc := range cases {
@@ -213,15 +221,18 @@ func TestCreateDomain_Refusals(t *testing.T) {
 	}
 }
 
-func TestCreateDomain_KeepsTheDomainWhenSESFails(t *testing.T) {
+func TestCreateDomain_StoresNothingWhenSESRefuses(t *testing.T) {
+	denied := &smithy.GenericAPIError{Code: "AccessDeniedException"}
 	cases := []struct {
 		name     string
 		err      error
 		wantCode int
 		wantErr  string
+		wantLog  string
 	}{
-		{"SES fails", &smithy.GenericAPIError{Code: "TooManyRequestsException"}, http.StatusBadGateway, "identity_failed"},
-		{"identity of another workload", sesidentity.ErrNotManaged, http.StatusConflict, "identity_exists"},
+		{"SES fails", &smithy.GenericAPIError{Code: "TooManyRequestsException"}, http.StatusBadGateway, "identity_failed", "TooManyRequestsException"},
+		{"identity of another workload", fmt.Errorf("%w: %w", sesidentity.ErrNotManaged, denied), http.StatusConflict, "identity_exists", "AccessDeniedException"},
+		{"unsupported identity", fmt.Errorf("%w: BYODKIM", sesidentity.ErrUnsupported), http.StatusConflict, "identity_unsupported", "none"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -233,19 +244,37 @@ func TestCreateDomain_KeepsTheDomainWhenSESFails(t *testing.T) {
 			if rec.Code != tc.wantCode || errorCode(t, rec) != tc.wantErr {
 				t.Errorf("status = %d %q, want %d %q", rec.Code, errorCode(t, rec), tc.wantCode, tc.wantErr)
 			}
-			if _, ok := f.admin.domains["new.com"]; !ok || len(f.domains.dns) != 0 {
-				t.Errorf("domain kept = %v, DNS %v; want the domain kept without DNS", ok, f.domains.dns)
+			if _, ok := f.admin.domains["new.com"]; ok || len(f.domains.created) != 0 {
+				t.Errorf("domain stored = %v, want nothing stored", ok)
 			}
-			if strings.Contains(f.logs.String(), "new.com") {
-				t.Errorf("logs name the domain: %s", f.logs)
+			if logs := f.logs.String(); !strings.Contains(logs, tc.wantLog) || strings.Contains(logs, "new.com") {
+				t.Errorf("logs = %s, want %s and no domain", logs, tc.wantLog)
 			}
 		})
 	}
-	f := newFixture()
-	f.identities.provisionErr = &smithy.GenericAPIError{Code: "TooManyRequestsException"}
-	f.sendDomain(t, http.MethodPost, "/api/admin/domains", `{"name":"new.com"}`, superAdminSub)
-	if !strings.Contains(f.logs.String(), "TooManyRequestsException") {
-		t.Errorf("logs = %s, want the SES error code", f.logs)
+}
+
+func TestCreateDomain_StoreFailures(t *testing.T) {
+	cases := []struct {
+		name      string
+		createErr error
+		wantCode  int
+		wantErr   string
+	}{
+		{"added meanwhile by someone else", store.ErrDomainExists, http.StatusConflict, "conflict"},
+		{"admin rights gone", store.ErrActorNotAllowed, http.StatusForbidden, "forbidden"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			f.domains.createErr = tc.createErr
+
+			rec := f.sendDomain(t, http.MethodPost, "/api/admin/domains", `{"name":"new.com"}`, superAdminSub)
+
+			if rec.Code != tc.wantCode || errorCode(t, rec) != tc.wantErr {
+				t.Errorf("status = %d %q, want %d %q", rec.Code, errorCode(t, rec), tc.wantCode, tc.wantErr)
+			}
+		})
 	}
 }
 
@@ -432,60 +461,12 @@ func TestUpdateDomain_SuperAdminChangesASuspendedDomainsCatchAll(t *testing.T) {
 	}
 }
 
-func TestCreateDomain_ChecksSESBeforeStoringTheDomain(t *testing.T) {
-	denied := &smithy.GenericAPIError{Code: "AccessDeniedException"}
-	cases := []struct {
-		name     string
-		err      error
-		wantCode int
-		wantErr  string
-		wantLog  string
-	}{
-		{"another workload's identity", fmt.Errorf("%w: %w", sesidentity.ErrNotManaged, denied), http.StatusConflict, "identity_exists", "AccessDeniedException"},
-		{"SES unavailable", &smithy.GenericAPIError{Code: "TooManyRequestsException"}, http.StatusBadGateway, "ses_unavailable", "TooManyRequestsException"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture()
-			f.identities.availableErr = tc.err
-
-			rec := f.sendDomain(t, http.MethodPost, "/api/admin/domains", `{"name":"new.com"}`, superAdminSub)
-
-			if rec.Code != tc.wantCode || errorCode(t, rec) != tc.wantErr {
-				t.Errorf("status = %d %q, want %d %q", rec.Code, errorCode(t, rec), tc.wantCode, tc.wantErr)
-			}
-			if len(f.domains.created) != 0 || len(f.identities.provisioned) != 0 {
-				t.Errorf("created %v, provisioned %v; want nothing", f.domains.created, f.identities.provisioned)
-			}
-			if logs := f.logs.String(); !strings.Contains(logs, tc.wantLog) || strings.Contains(logs, "new.com") {
-				t.Errorf("logs = %s, want %s and no domain", logs, tc.wantLog)
-			}
-		})
-	}
-}
-
-func TestCreateDomain_RefusesTheMailFromOfAHostedDomain(t *testing.T) {
+func TestCreateDomain_BounceOfAnotherDomainIsAnOrdinaryName(t *testing.T) {
 	f := newFixture()
 
-	rec := f.sendDomain(t, http.MethodPost, "/api/admin/domains", `{"name":"bounce.example.com"}`, superAdminSub)
-
-	if rec.Code != http.StatusConflict || errorCode(t, rec) != "reserved" || len(f.domains.created) != 0 {
-		t.Errorf("status = %d %q, created %v; want 409 reserved and nothing created", rec.Code, errorCode(t, rec), f.domains.created)
-	}
 	// bounce.<a domain not hosted here> is an ordinary name.
 	if ok := f.sendDomain(t, http.MethodPost, "/api/admin/domains", `{"name":"bounce.other.com"}`, superAdminSub); ok.Code != http.StatusCreated {
 		t.Errorf("bounce.other.com status = %d, want 201", ok.Code)
-	}
-}
-
-func TestCreateDomain_AnUnsupportedIdentityIsNotRetryable(t *testing.T) {
-	f := newFixture()
-	f.identities.provisionErr = fmt.Errorf("%w: BYODKIM", sesidentity.ErrUnsupported)
-
-	rec := f.sendDomain(t, http.MethodPost, "/api/admin/domains", `{"name":"new.com"}`, superAdminSub)
-
-	if rec.Code != http.StatusConflict || errorCode(t, rec) != "identity_unsupported" {
-		t.Errorf("status = %d %q, want 409 identity_unsupported", rec.Code, errorCode(t, rec))
 	}
 }
 
