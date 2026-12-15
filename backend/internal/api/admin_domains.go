@@ -90,7 +90,7 @@ func (s Server) createDomain(w http.ResponseWriter, r *http.Request) {
 		s.failDomain(w, r, err)
 		return
 	}
-	dns, ok := s.setUpIdentity(w, r, name, "the SES identity could not be set up and nothing was added; try again")
+	dns, ok := s.setUpIdentity(w, r, name, "the SES identity could not be set up, so the domain was not added; try again")
 	if !ok {
 		return
 	}
