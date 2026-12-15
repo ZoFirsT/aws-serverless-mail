@@ -21,6 +21,7 @@ export const API_FUNCTION_NAME = `${PROJECT_NAME}-api`;
 export const ADMIN_USERS_FUNCTION_NAME = `${PROJECT_NAME}-admin-users`;
 export const ADMIN_DOMAINS_FUNCTION_NAME = `${PROJECT_NAME}-admin-domains`;
 export const SUBMIT_FUNCTION_NAME = `${PROJECT_NAME}-submit`;
+export const MAILBOX_FUNCTION_NAME = `${PROJECT_NAME}-mailbox`;
 export const SENDER_FUNCTION_NAME = `${PROJECT_NAME}-sender`;
 export const OUTBOUND_QUEUE_NAME = `${PROJECT_NAME}-outbound`;
 export const OUTBOUND_DLQ_NAME = `${PROJECT_NAME}-outbound-dlq`;

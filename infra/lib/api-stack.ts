@@ -21,6 +21,7 @@ import {
   API_FUNCTION_NAME,
   ENVELOPE_PREFIX,
   HTTP_API_NAME,
+  MAILBOX_FUNCTION_NAME,
   OUTBOUND_PREFIX,
   RAW_MAIL_PREFIX,
   SES_IDENTITY_TAG,
@@ -106,6 +107,18 @@ const DOMAIN_ADMIN_WRITES: readonly ScopedWrite[] = [
   { keys: ['ADDR#*', 'SUB#*'], actions: ['dynamodb:ConditionCheckItem'] },
 ];
 
+/**
+ * The mailbox function changes messages (#21): flags, moves and expunges.
+ * USR#{id} holds the user's messages, folders, #STATE and tombstones; IAM
+ * cannot narrow by sort key, so this role could also change #STATE (the
+ * quota), which its code never does. BLOB#: the reference count of a raw
+ * message a user expunges; S3 is never touched.
+ */
+const MAILBOX_WRITES: readonly ScopedWrite[] = [
+  { keys: ['USR#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'] },
+  { keys: ['BLOB#*'], actions: ['dynamodb:UpdateItem'] },
+];
+
 /** The send function only counts recipients against the daily limits. */
 const SEND_WRITES: readonly ScopedWrite[] = [{ keys: ['SNDC#*'], actions: ['dynamodb:UpdateItem'] }];
 /**
@@ -130,6 +143,13 @@ const USER_ROUTES: readonly Route[] = [
   { path: '/api/admin/domains/{domain}/users', method: apigw.HttpMethod.POST },
   { path: '/api/admin/domains/{domain}/users/{local}/invite', method: apigw.HttpMethod.POST },
   { path: '/api/admin/domains/{domain}/users/{local}', method: apigw.HttpMethod.PATCH },
+];
+
+/** The routes the mailbox function serves. */
+const MAILBOX_ROUTES: readonly Route[] = [
+  { path: '/api/messages/{folder}/{uid}', method: apigw.HttpMethod.PATCH },
+  { path: '/api/messages/{folder}/{uid}/move', method: apigw.HttpMethod.POST },
+  { path: '/api/messages/{folder}/{uid}', method: apigw.HttpMethod.DELETE },
 ];
 
 /** The route the send function serves. */
@@ -159,10 +179,12 @@ export class ApiStack extends Stack {
     const users = this.createUserAdminFunction(props);
     const domains = this.createDomainAdminFunction(props);
     const send = this.createSendFunction(props);
+    const mailbox = this.createMailboxFunction(props);
     this.httpApi = this.createHttpApi(webmail, props.userPool, props.userPoolClient);
     addRoutes(this.httpApi, 'UsersIntegration', users, USER_ROUTES);
     addRoutes(this.httpApi, 'DomainsIntegration', domains, DOMAIN_ROUTES);
     addRoutes(this.httpApi, 'SendIntegration', send, SEND_ROUTES);
+    addRoutes(this.httpApi, 'MailboxIntegration', mailbox, MAILBOX_ROUTES);
     this.createAlarm(this.httpApi, props.alarmTopic);
     new CfnOutput(this, 'ApiUrl', { value: this.httpApi.apiEndpoint });
   }
@@ -252,6 +274,22 @@ export class ApiStack extends Stack {
         conditions: { StringEquals: { [`aws:ResourceTag/${SES_IDENTITY_TAG.key}`]: SES_IDENTITY_TAG.value } },
       }),
     );
+    return fn;
+  }
+
+  private createMailboxFunction({ table, userPool, userPoolClient }: ApiStackProps): lambda.Function {
+    const fn = goFunction(this, 'MailboxFunction', MAILBOX_FUNCTION_NAME, 'mailbox', {
+      description: 'Mailbox API: mark, move and delete messages',
+      memorySize: API_MEMORY_MB,
+      timeout: API_TIMEOUT,
+      environment: {
+        TABLE_NAME: table.tableName,
+        USER_POOL_ID: userPool.userPoolId,
+        CLIENT_ID: userPoolClient.userPoolClientId,
+      },
+    });
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: TABLE_READS, resources: [table.tableArn] }));
+    grantScopedWrites(fn, table, MAILBOX_WRITES);
     return fn;
   }
 
