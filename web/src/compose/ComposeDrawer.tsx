@@ -10,7 +10,6 @@ import {
   MessageBarBody,
   OverlayDrawer,
   Select,
-  Textarea,
   makeStyles,
   tokens,
 } from '@fluentui/react-components'
@@ -22,13 +21,13 @@ import { errorMessage } from '../api/client'
 import { useIdentities } from '../api/queries'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { type Draft, type SendRequest, toSendRequest } from './draft'
+import { type MessageBody, RichTextEditor } from './RichTextEditor'
 
 /** The sender keeps the Sent copy a moment after the API queues the message. */
 const SENT_REFRESH_MS = 3000
 
 const useStyles = makeStyles({
   body: { display: 'grid', gap: tokens.spacingVerticalM, alignContent: 'start' },
-  message: { minHeight: '280px' },
   footer: { justifyContent: 'flex-start' },
 })
 
@@ -62,13 +61,13 @@ interface ComposeDrawerProps {
   readonly onSent: () => void
 }
 
-type DraftField = 'to' | 'cc' | 'bcc' | 'subject' | 'text'
+type DraftField = 'to' | 'cc' | 'bcc' | 'subject'
 
 const TITLES: Readonly<Record<Draft['kind'], string>> = { new: 'New message', reply: 'Reply', forward: 'Forward' }
 
-const FIELDS: readonly DraftField[] = ['to', 'cc', 'bcc', 'subject', 'text']
+const FIELDS: readonly DraftField[] = ['to', 'cc', 'bcc', 'subject']
 
-/** Writes and sends one plain-text message, from my mailbox or an alias that forwards to it. */
+/** Writes and sends one message, as HTML and plain text, from my mailbox or an alias that forwards to it. */
 export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerProps) {
   const styles = useStyles()
   const send = useSendMessage()
@@ -80,9 +79,15 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   const [draft, setDraft] = useState(initial)
   const [problem, setProblem] = useState<string | undefined>()
   const [confirming, setConfirming] = useState(false)
-  const dirty = FIELDS.some((f) => draft[f] !== initial[f])
+  // The editor tidies the opening text, so only a change made in it counts.
+  const [bodyEdited, setBodyEdited] = useState(false)
+  const dirty = bodyEdited || FIELDS.some((f) => draft[f] !== initial[f])
 
   const set = (field: DraftField) => (_: unknown, data: { value: string }) => setDraft((d) => ({ ...d, [field]: data.value }))
+  const setBody = (body: MessageBody) => {
+    setBodyEdited(true)
+    setDraft((d) => ({ ...d, text: body.text, html: body.html }))
+  }
 
   function requestClose(): void {
     if (send.isPending) {
@@ -142,15 +147,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
         <Field label="Subject">
           <Input value={draft.subject} onChange={set('subject')} />
         </Field>
-        <Field label="Message">
-          <Textarea
-            className={styles.message}
-            value={draft.text}
-            onChange={set('text')}
-            resize="vertical"
-            autoFocus={initial.kind === 'reply'}
-          />
-        </Field>
+        <RichTextEditor initialText={initial.text} autoFocus={initial.kind === 'reply'} onChange={setBody} />
         {error && (
           <MessageBar intent="error" politeness="assertive">
             <MessageBarBody>{error}</MessageBarBody>

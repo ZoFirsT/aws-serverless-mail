@@ -1,10 +1,12 @@
 import { Toast, ToastTitle, Toaster, useId, useToastController } from '@fluentui/react-components'
-import { createContext, type ReactNode, useCallback, useContext, useState } from 'react'
+import { createContext, lazy, type ReactNode, Suspense, useCallback, useContext, useState } from 'react'
 import { useMe } from '../api/queries'
-import { ComposeDrawer } from './ComposeDrawer'
 import type { Draft } from './draft'
 
 type OpenCompose = (draft: Draft) => void
+
+// The editor is the largest library in the app; it loads with the first message written.
+const ComposeDrawer = lazy(async () => ({ default: (await import('./ComposeDrawer')).ComposeDrawer }))
 
 const ComposeContext = createContext<OpenCompose | undefined>(undefined)
 
@@ -22,21 +24,23 @@ export function ComposeProvider({ children }: { readonly children: ReactNode }) 
       {children}
       <Toaster toasterId={toasterId} position="bottom-end" />
       {open && me.data && (
-        <ComposeDrawer
-          key={open.key}
-          initial={open.draft}
-          from={me.data.email}
-          onClose={() => setOpen(undefined)}
-          onSent={() => {
-            setOpen(undefined)
-            dispatchToast(
-              <Toast>
-                <ToastTitle>Message sent</ToastTitle>
-              </Toast>,
-              { intent: 'success' },
-            )
-          }}
-        />
+        <Suspense fallback={null}>
+          <ComposeDrawer
+            key={open.key}
+            initial={open.draft}
+            from={me.data.email}
+            onClose={() => setOpen(undefined)}
+            onSent={() => {
+              setOpen(undefined)
+              dispatchToast(
+                <Toast>
+                  <ToastTitle>Message sent</ToastTitle>
+                </Toast>,
+                { intent: 'success' },
+              )
+            }}
+          />
+        </Suspense>
       )}
     </ComposeContext.Provider>
   )
