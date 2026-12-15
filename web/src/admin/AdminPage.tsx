@@ -35,13 +35,16 @@ const useStyles = makeStyles({
 
 interface AdminPageProps {
   readonly role: AdminRole
+  /** The signed-in admin, who may not change their own role or status. */
+  readonly userId: string
 }
 
 /** Domain administration: the list of domains, then one domain's tabs, in a single blade. */
-export function AdminPage({ role }: AdminPageProps) {
+export function AdminPage({ role, userId }: AdminPageProps) {
   const styles = useStyles()
   const route = parseAdminRoute(usePathname())
   const isSuperAdmin = role === 'SUPER_ADMIN'
+  const viewer = { userId, isSuperAdmin }
 
   return (
     <main className={styles.page}>
@@ -64,7 +67,7 @@ export function AdminPage({ role }: AdminPageProps) {
         {route.domain === undefined ? (
           <DomainList isSuperAdmin={isSuperAdmin} />
         ) : (
-          <DomainDetail key={route.domain} name={route.domain} tab={route.tab} isSuperAdmin={isSuperAdmin} />
+          <DomainDetail key={route.domain} name={route.domain} tab={route.tab} viewer={viewer} />
         )}
       </section>
     </main>

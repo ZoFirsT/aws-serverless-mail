@@ -1,19 +1,7 @@
-import {
-  Button,
-  Dialog,
-  DialogActions,
-  DialogBody,
-  DialogContent,
-  DialogSurface,
-  DialogTitle,
-  Field,
-  Input,
-  MessageBar,
-  MessageBarBody,
-} from '@fluentui/react-components'
-import { type FormEvent, useState } from 'react'
-import { errorMessage } from '../api/client'
+import { Field, Input } from '@fluentui/react-components'
+import { useState } from 'react'
 import { navigateTo } from '../navigation'
+import { FormDialog } from './FormDialog'
 import { useCreateDomain } from './queries'
 import { formatAdminRoute, isHostname } from './routes'
 
@@ -32,8 +20,7 @@ export function AddDomainDialog({ onClose }: AddDomainDialogProps) {
   const [name, setName] = useState('')
   const [invalid, setInvalid] = useState(false)
 
-  function handleSubmit(event: FormEvent): void {
-    event.preventDefault()
+  function submit(): void {
     const domain = normalize(name)
     if (!isHostname(domain)) {
       setInvalid(true)
@@ -49,36 +36,22 @@ export function AddDomainDialog({ onClose }: AddDomainDialogProps) {
   }
 
   return (
-    <Dialog open onOpenChange={(_, data) => !data.open && !create.isPending && onClose()}>
-      <DialogSurface>
-        <form onSubmit={handleSubmit} noValidate>
-          <DialogBody>
-            <DialogTitle>Add domain</DialogTitle>
-            <DialogContent>
-              <Field
-                label="Domain name"
-                hint="SES sets up the domain's identity. You then publish its DNS records."
-                validationMessage={invalid ? 'Enter a domain name, such as example.com.' : undefined}
-              >
-                <Input value={name} onChange={(_, data) => setName(data.value)} autoComplete="off" spellCheck={false} />
-              </Field>
-              {create.isError && (
-                <MessageBar intent="error">
-                  <MessageBarBody>{errorMessage(create.error)}</MessageBarBody>
-                </MessageBar>
-              )}
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={onClose} disabled={create.isPending}>
-                Cancel
-              </Button>
-              <Button appearance="primary" type="submit" disabled={create.isPending}>
-                {create.isPending ? 'Adding' : 'Add'}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </form>
-      </DialogSurface>
-    </Dialog>
+    <FormDialog
+      title="Add domain"
+      submitLabel="Add"
+      pendingLabel="Adding"
+      isPending={create.isPending}
+      error={create.error}
+      onSubmit={submit}
+      onClose={onClose}
+    >
+      <Field
+        label="Domain name"
+        hint="SES sets up the domain's identity. You then publish its DNS records."
+        validationMessage={invalid ? 'Enter a domain name, such as example.com.' : undefined}
+      >
+        <Input value={name} onChange={(_, data) => setName(data.value)} autoComplete="off" spellCheck={false} />
+      </Field>
+    </FormDialog>
   )
 }

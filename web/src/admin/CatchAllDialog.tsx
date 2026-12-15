@@ -1,18 +1,6 @@
-import {
-  Button,
-  Dialog,
-  DialogActions,
-  DialogBody,
-  DialogContent,
-  DialogSurface,
-  DialogTitle,
-  Field,
-  Input,
-  MessageBar,
-  MessageBarBody,
-} from '@fluentui/react-components'
-import { type FormEvent, useState } from 'react'
-import { errorMessage } from '../api/client'
+import { Field, Input } from '@fluentui/react-components'
+import { useState } from 'react'
+import { FormDialog } from './FormDialog'
 import { useUpdateDomain } from './queries'
 import type { DomainSummary } from './types'
 
@@ -35,8 +23,7 @@ export function CatchAllDialog({ domain, onClose }: CatchAllDialogProps) {
   const [address, setAddress] = useState(domain.catchAll ?? '')
   const [invalid, setInvalid] = useState(false)
 
-  function handleSubmit(event: FormEvent): void {
-    event.preventDefault()
+  function submit(): void {
     const catchAll = address.trim().toLowerCase()
     if (!isCatchAll(catchAll, domain.name)) {
       setInvalid(true)
@@ -47,42 +34,22 @@ export function CatchAllDialog({ domain, onClose }: CatchAllDialogProps) {
   }
 
   return (
-    <Dialog open onOpenChange={(_, data) => !data.open && !update.isPending && onClose()}>
-      <DialogSurface>
-        <form onSubmit={handleSubmit} noValidate>
-          <DialogBody>
-            <DialogTitle>Catch-all address</DialogTitle>
-            <DialogContent>
-              <Field
-                label="Address"
-                hint={`An existing mailbox or alias on ${domain.name}. Leave it empty for no catch-all.`}
-                validationMessage={invalid ? `Enter an address on ${domain.name}, or leave it empty.` : undefined}
-              >
-                <Input
-                  type="email"
-                  value={address}
-                  onChange={(_, data) => setAddress(data.value)}
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-              </Field>
-              {update.isError && (
-                <MessageBar intent="error">
-                  <MessageBarBody>{errorMessage(update.error)}</MessageBarBody>
-                </MessageBar>
-              )}
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={onClose} disabled={update.isPending}>
-                Cancel
-              </Button>
-              <Button appearance="primary" type="submit" disabled={update.isPending}>
-                {update.isPending ? 'Saving' : 'Save'}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </form>
-      </DialogSurface>
-    </Dialog>
+    <FormDialog
+      title="Catch-all address"
+      submitLabel="Save"
+      pendingLabel="Saving"
+      isPending={update.isPending}
+      error={update.error}
+      onSubmit={submit}
+      onClose={onClose}
+    >
+      <Field
+        label="Address"
+        hint={`An existing mailbox or alias on ${domain.name}. Leave it empty for no catch-all.`}
+        validationMessage={invalid ? `Enter an address on ${domain.name}, or leave it empty.` : undefined}
+      >
+        <Input type="email" value={address} onChange={(_, data) => setAddress(data.value)} autoComplete="off" spellCheck={false} />
+      </Field>
+    </FormDialog>
   )
 }

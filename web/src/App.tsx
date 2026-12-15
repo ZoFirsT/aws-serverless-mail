@@ -170,7 +170,7 @@ function SignedInApp({ auth, onSignOut }: { auth: AuthService; onSignOut: () => 
       )
     }
     if (wantsAdmin && isAdmin(role)) {
-      return <AdminPage role={role} />
+      return <AdminPage role={role} userId={me.data?.userId ?? ''} />
     }
     return <MailPage navOpen={navOpen} />
   }

@@ -1,12 +1,9 @@
-import { FluentProvider, webLightTheme } from '@fluentui/react-components'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiProvider } from '../api/ApiContext'
 import { ApiError } from '../api/client'
 import { fakeApi } from '../test/fakes'
-import { AdminPage } from './AdminPage'
+import { renderAdmin } from './testUtils'
 import type { AdminRole, DomainSummary } from './types'
 
 const saveTextFile = vi.hoisted(() => vi.fn())
@@ -38,18 +35,7 @@ function routes(overrides: Parameters<typeof fakeApi>[0] = {}): Parameters<typeo
 }
 
 function renderAt(path: string, role: AdminRole = 'SUPER_ADMIN', api = fakeApi(routes())) {
-  window.history.replaceState(null, '', path)
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <FluentProvider theme={webLightTheme}>
-      <QueryClientProvider client={queryClient}>
-        <ApiProvider api={api}>
-          <AdminPage role={role} />
-        </ApiProvider>
-      </QueryClientProvider>
-    </FluentProvider>,
-  )
-  return api
+  return renderAdmin(path, role, api)
 }
 
 afterEach(() => {
