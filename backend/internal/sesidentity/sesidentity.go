@@ -1,0 +1,163 @@
+// Package sesidentity sets up the SES identity of a domain the platform adds
+// (#15): Easy DKIM with RSA-2048 keys and a custom MAIL FROM domain one label
+// below it. The account's SES is shared with other workloads (ADR-012), so
+// every identity this package creates carries the project's tag, and it
+// reads or changes only identities with that tag; the admin-domains role is
+// limited the same way in IAM.
+package sesidentity
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/sesv2"
+	"github.com/aws/aws-sdk-go-v2/service/sesv2/types"
+	"github.com/aws/smithy-go"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
+)
+
+const (
+	// TagKey is the tag that marks the identities the project manages. The
+	// CDK API stack grants the admin-domains role SES actions on them only.
+	TagKey = "managed-by"
+	// TagValue is TagKey's value: the project's name (infra/lib/names.ts).
+	TagValue = "aws-serverless-mail"
+	// MailFromLabel is the custom MAIL FROM label: bounce.<domain>.
+	MailFromLabel = "bounce"
+	// easyDKIMTokens is how many CNAME tokens Easy DKIM gives a domain.
+	easyDKIMTokens = 3
+)
+
+// ErrNotManaged means the domain has an SES identity this project did not
+// create, such as another workload's. It is never changed.
+var ErrNotManaged = errors.New("sesidentity: the SES identity exists and is not managed by this project")
+
+// API is the part of the SES v2 client this package uses.
+type API interface {
+	CreateEmailIdentity(ctx context.Context, in *sesv2.CreateEmailIdentityInput, opts ...func(*sesv2.Options)) (*sesv2.CreateEmailIdentityOutput, error)
+	GetEmailIdentity(ctx context.Context, in *sesv2.GetEmailIdentityInput, opts ...func(*sesv2.Options)) (*sesv2.GetEmailIdentityOutput, error)
+	PutEmailIdentityMailFromAttributes(ctx context.Context, in *sesv2.PutEmailIdentityMailFromAttributesInput, opts ...func(*sesv2.Options)) (*sesv2.PutEmailIdentityMailFromAttributesOutput, error)
+}
+
+// Identities manages the project's SES domain identities.
+type Identities struct {
+	Client API
+}
+
+// Provision creates the domain's identity, or resumes one this project
+// created before (a retry after a failure), and sets its MAIL FROM domain.
+// It returns what the DNS table needs. The domain must be a lowercase
+// hostname; the caller checks it.
+func (i Identities) Provision(ctx context.Context, domain string) (store.DomainDNS, error) {
+	_, err := i.Client.CreateEmailIdentity(ctx, &sesv2.CreateEmailIdentityInput{
+		EmailIdentity:         aws.String(domain),
+		Tags:                  []types.Tag{{Key: aws.String(TagKey), Value: aws.String(TagValue)}},
+		DkimSigningAttributes: &types.DkimSigningAttributes{NextSigningKeyLength: types.DkimSigningKeyLengthRsa2048Bit},
+	})
+	var exists *types.AlreadyExistsException
+	if err != nil && !errors.As(err, &exists) {
+		return store.DomainDNS{}, fmt.Errorf("sesidentity: create the identity: %w", err)
+	}
+	out, err := i.managed(ctx, domain)
+	if err != nil {
+		return store.DomainDNS{}, err
+	}
+	tokens, err := easyDKIM(out.DkimAttributes)
+	if err != nil {
+		return store.DomainDNS{}, err
+	}
+	if label, _ := mailFromLabel(out.MailFromAttributes, domain); label != MailFromLabel {
+		_, err := i.Client.PutEmailIdentityMailFromAttributes(ctx, &sesv2.PutEmailIdentityMailFromAttributesInput{
+			EmailIdentity:       aws.String(domain),
+			MailFromDomain:      aws.String(MailFromLabel + "." + domain),
+			BehaviorOnMxFailure: types.BehaviorOnMxFailureUseDefaultValue,
+		})
+		if err != nil {
+			return store.DomainDNS{}, fmt.Errorf("sesidentity: set the MAIL FROM domain: %w", err)
+		}
+	}
+	return store.DomainDNS{DKIMTokens: tokens, MailFromLabel: MailFromLabel}, nil
+}
+
+// Verified tells whether SES has verified the domain's DKIM records, so mail
+// from it may be sent.
+func (i Identities) Verified(ctx context.Context, domain string) (bool, error) {
+	out, err := i.managed(ctx, domain)
+	if err != nil {
+		return false, err
+	}
+	return out.VerifiedForSendingStatus, nil
+}
+
+// managed reads the identity if it carries the project's tag. The role may
+// read no other identity, so IAM's refusal means the same as a missing tag.
+func (i Identities) managed(ctx context.Context, domain string) (*sesv2.GetEmailIdentityOutput, error) {
+	out, err := i.Client.GetEmailIdentity(ctx, &sesv2.GetEmailIdentityInput{EmailIdentity: aws.String(domain)})
+	var apiErr smithy.APIError
+	var notFound *types.NotFoundException
+	switch {
+	case errors.As(err, &notFound):
+		return nil, fmt.Errorf("%w: there is none", ErrNotManaged)
+	case errors.As(err, &apiErr) && apiErr.ErrorCode() == "AccessDeniedException":
+		return nil, ErrNotManaged
+	case err != nil:
+		return nil, fmt.Errorf("sesidentity: read the identity: %w", err)
+	case out == nil || !tagged(out.Tags):
+		return nil, ErrNotManaged
+	}
+	return out, nil
+}
+
+func tagged(tags []types.Tag) bool {
+	for _, t := range tags {
+		if aws.ToString(t.Key) == TagKey && aws.ToString(t.Value) == TagValue {
+			return true
+		}
+	}
+	return false
+}
+
+// DNS returns the Easy DKIM tokens and the custom MAIL FROM label of an
+// identity SES returned. Both are required: the DNS table lists records for
+// them, and records SES does not use would mislead.
+func DNS(domain string, out *sesv2.GetEmailIdentityOutput) (store.DomainDNS, error) {
+	tokens, err := easyDKIM(out.DkimAttributes)
+	if err != nil {
+		return store.DomainDNS{}, fmt.Errorf("the SES identity of %s: %w", domain, err)
+	}
+	label, err := mailFromLabel(out.MailFromAttributes, domain)
+	if err != nil {
+		return store.DomainDNS{}, err
+	}
+	return store.DomainDNS{DKIMTokens: tokens, MailFromLabel: label}, nil
+}
+
+func easyDKIM(dkim *types.DkimAttributes) ([]string, error) {
+	switch {
+	case dkim == nil:
+		return nil, errors.New("sesidentity: no DKIM attributes")
+	case dkim.SigningAttributesOrigin == types.DkimSigningAttributesOriginExternal:
+		return nil, errors.New("sesidentity: it signs with its own DKIM key (BYODKIM), which the DNS table cannot show")
+	case len(dkim.Tokens) != easyDKIMTokens:
+		return nil, fmt.Errorf("sesidentity: %d DKIM tokens, want %d", len(dkim.Tokens), easyDKIMTokens)
+	}
+	return append([]string(nil), dkim.Tokens...), nil
+}
+
+// mailFromLabel turns "bounce.example.com" into "bounce". The DNS table only
+// knows a MAIL FROM one label below the domain.
+func mailFromLabel(attrs *types.MailFromAttributes, domain string) (string, error) {
+	if attrs == nil || aws.ToString(attrs.MailFromDomain) == "" {
+		return "", fmt.Errorf("the SES identity of %s has no custom MAIL FROM domain; set one (for example bounce.%s) first", domain, domain)
+	}
+	mailFrom := strings.TrimSuffix(strings.ToLower(aws.ToString(attrs.MailFromDomain)), ".")
+	label, ok := strings.CutSuffix(mailFrom, "."+domain)
+	if !ok || label == "" || strings.Contains(label, ".") {
+		return "", fmt.Errorf("the MAIL FROM domain %s is not one label below %s", mailFrom, domain)
+	}
+	return label, nil
+}

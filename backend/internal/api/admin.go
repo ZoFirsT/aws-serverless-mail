@@ -147,10 +147,15 @@ func (s Server) listDomains(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s Server) domain(w http.ResponseWriter, r *http.Request, info store.DomainInfo) {
+	s.writeDomainInfo(w, r, info, http.StatusOK)
+}
+
+// writeDomainInfo answers with a domain and the DNS records it must publish.
+func (s Server) writeDomainInfo(w http.ResponseWriter, r *http.Request, info store.DomainInfo, status int) {
 	data := map[string]any{"domain": toDomainView(info), "dns": nil}
 	if len(info.DNS.DKIMTokens) == 0 {
-		// SES has not given the domain its DKIM tokens yet (#16).
-		writeJSON(w, http.StatusOK, envelope{Data: data, Meta: map[string]any{"dnsPending": true}})
+		// SES has not given the domain its DKIM tokens yet.
+		writeJSON(w, status, envelope{Data: data, Meta: map[string]any{"dnsPending": true}})
 		return
 	}
 	dns, err := s.dnsFor(info)
@@ -161,7 +166,7 @@ func (s Server) domain(w http.ResponseWriter, r *http.Request, info store.Domain
 		return
 	}
 	data["dns"] = dns
-	writeJSON(w, http.StatusOK, envelope{Data: data})
+	writeJSON(w, status, envelope{Data: data})
 }
 
 func (s Server) dnsFor(info store.DomainInfo) (dnsView, error) {

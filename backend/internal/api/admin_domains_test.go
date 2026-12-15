@@ -1,0 +1,408 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/aws/smithy-go"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/sesidentity"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
+)
+
+var rootActor = store.Actor{UserID: "u-root", Email: "root@example.net", Sub: superAdminSub}
+
+// fakeDomains writes into the admin fake's domains, so the reads after a
+// write see it.
+type fakeDomains struct {
+	admin     *fakeAdmin
+	created   []routing.Domain
+	dns       map[string]store.DomainDNS
+	changes   []domainUpdate
+	actors    []store.Actor
+	createErr error
+	dnsErr    error
+	updateErr error
+}
+
+type domainUpdate struct {
+	name   string
+	change store.DomainChange
+}
+
+func (f *fakeDomains) CreateDomain(_ context.Context, by store.Actor, d routing.Domain) error {
+	if f.createErr != nil {
+		return f.createErr
+	}
+	if _, ok := f.admin.domains[d.Name]; ok {
+		return store.ErrDomainExists
+	}
+	f.actors = append(f.actors, by)
+	f.created = append(f.created, d)
+	f.admin.domains[d.Name] = store.DomainInfo{Domain: d}
+	return nil
+}
+
+func (f *fakeDomains) SetDomainDNS(_ context.Context, by store.Actor, name string, dns store.DomainDNS) error {
+	if f.dnsErr != nil {
+		return f.dnsErr
+	}
+	f.actors = append(f.actors, by)
+	f.dns[name] = dns
+	info := f.admin.domains[name]
+	info.DNS = dns
+	f.admin.domains[name] = info
+	return nil
+}
+
+func (f *fakeDomains) UpdateDomain(_ context.Context, by store.Actor, name string, c store.DomainChange) error {
+	if f.updateErr != nil {
+		return f.updateErr
+	}
+	f.actors = append(f.actors, by)
+	f.changes = append(f.changes, domainUpdate{name: name, change: c})
+	info := f.admin.domains[name]
+	if c.Status != nil {
+		info.Domain.Status = *c.Status
+	}
+	if c.CatchAll != nil {
+		info.Domain.CatchAll = *c.CatchAll
+	}
+	f.admin.domains[name] = info
+	return nil
+}
+
+type fakeIdentities struct {
+	provisioned  []string
+	asked        []string
+	verified     bool
+	provisionErr error
+	verifiedErr  error
+}
+
+var testDNS = store.DomainDNS{
+	DKIMTokens:    []string{strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32)},
+	MailFromLabel: "bounce",
+}
+
+func (f *fakeIdentities) Provision(_ context.Context, domain string) (store.DomainDNS, error) {
+	f.provisioned = append(f.provisioned, domain)
+	if f.provisionErr != nil {
+		return store.DomainDNS{}, f.provisionErr
+	}
+	return testDNS, nil
+}
+
+func (f *fakeIdentities) Verified(_ context.Context, domain string) (bool, error) {
+	f.asked = append(f.asked, domain)
+	return f.verified, f.verifiedErr
+}
+
+func (f *fixture) sendDomain(t *testing.T, method, path, body, sub string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(WithClaims(req.Context(), accessClaims(sub)))
+	rec := httptest.NewRecorder()
+	f.domainsHandler.ServeHTTP(rec, req)
+	return rec
+}
+
+func suspend(f *fixture, name string) {
+	info := f.admin.domains[name]
+	info.Domain.Status = routing.DomainSuspended
+	f.admin.domains[name] = info
+}
+
+func TestDomainsHandler_ServesOnlyTheDomainWrites(t *testing.T) {
+	f := newFixture()
+
+	onWebmail := f.send(t, http.MethodPost, "/api/admin/domains", `{"name":"new.com"}`, superAdminSub)
+	mail := f.sendDomain(t, http.MethodGet, "/api/folders", "", superAdminSub)
+	reads := f.sendDomain(t, http.MethodGet, "/api/admin/domains", "", superAdminSub)
+
+	for name, rec := range map[string]*httptest.ResponseRecorder{"webmail POST domain": onWebmail, "mail": mail, "admin reads": reads} {
+		if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s: status = %d, want it not served", name, rec.Code)
+		}
+	}
+	if len(f.domains.created) != 0 {
+		t.Errorf("created %v, want nothing", f.domains.created)
+	}
+}
+
+func TestCreateDomain_AddsItPendingWithItsSESIdentity(t *testing.T) {
+	f := newFixture()
+
+	rec := f.sendDomain(t, http.MethodPost, "/api/admin/domains", `{"name":" New-Domain.COM. "}`, superAdminSub)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201: %s", rec.Code, rec.Body)
+	}
+	want := []routing.Domain{{Name: "new-domain.com", Status: routing.DomainPendingDNS, Type: routing.DomainPrimary}}
+	if !reflect.DeepEqual(f.domains.created, want) || !reflect.DeepEqual(f.identities.provisioned, []string{"new-domain.com"}) {
+		t.Errorf("created %+v, provisioned %v; want new-domain.com pending, then its identity", f.domains.created, f.identities.provisioned)
+	}
+	if !reflect.DeepEqual(f.domains.dns["new-domain.com"], testDNS) {
+		t.Errorf("stored DNS = %+v, want %+v", f.domains.dns["new-domain.com"], testDNS)
+	}
+	for _, by := range f.domains.actors {
+		if by != rootActor {
+			t.Errorf("actor = %+v, want %+v", by, rootActor)
+		}
+	}
+	data, _ := decode(t, rec)["data"].(map[string]any)
+	domain, _ := data["domain"].(map[string]any)
+	dns, _ := data["dns"].(map[string]any)
+	if domain["status"] != "PENDING_DNS" || dns == nil || !strings.Contains(dns["bind"].(string), "bounce.new-domain.com") {
+		t.Errorf("data = %v, want the pending domain and its DNS records", data)
+	}
+}
+
+func TestCreateDomain_Refusals(t *testing.T) {
+	cases := []struct {
+		name, body, sub string
+		setup           func(*fixture)
+		wantCode        int
+		wantErr         string
+	}{
+		{"domain admin", `{"name":"new.com"}`, domainAdminSub, nil, http.StatusForbidden, "forbidden"},
+		{"user", `{"name":"new.com"}`, userSub, nil, http.StatusForbidden, "forbidden"},
+		{"bad name", `{"name":"not a domain"}`, superAdminSub, nil, http.StatusBadRequest, "bad_request"},
+		{"no name", `{}`, superAdminSub, nil, http.StatusBadRequest, "bad_request"},
+		{"unknown field", `{"name":"new.com","status":"ACTIVE"}`, superAdminSub, nil, http.StatusBadRequest, "bad_request"},
+		{"already hosted", `{"name":"example.org"}`, superAdminSub, nil, http.StatusConflict, "conflict"},
+		{
+			"admin rights gone", `{"name":"new.com"}`, superAdminSub,
+			func(f *fixture) { f.domains.createErr = store.ErrActorNotAllowed }, http.StatusForbidden, "forbidden",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+
+			rec := f.sendDomain(t, http.MethodPost, "/api/admin/domains", tc.body, tc.sub)
+
+			if rec.Code != tc.wantCode || errorCode(t, rec) != tc.wantErr {
+				t.Errorf("status = %d %q, want %d %q: %s", rec.Code, errorCode(t, rec), tc.wantCode, tc.wantErr, rec.Body)
+			}
+			if len(f.identities.provisioned) != 0 {
+				t.Errorf("provisioned %v, want no SES call", f.identities.provisioned)
+			}
+		})
+	}
+}
+
+func TestCreateDomain_KeepsTheDomainWhenSESFails(t *testing.T) {
+	cases := []struct {
+		name     string
+		err      error
+		wantCode int
+		wantErr  string
+	}{
+		{"SES fails", &smithy.GenericAPIError{Code: "TooManyRequestsException"}, http.StatusBadGateway, "identity_failed"},
+		{"identity of another workload", sesidentity.ErrNotManaged, http.StatusConflict, "identity_exists"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			f.identities.provisionErr = tc.err
+
+			rec := f.sendDomain(t, http.MethodPost, "/api/admin/domains", `{"name":"new.com"}`, superAdminSub)
+
+			if rec.Code != tc.wantCode || errorCode(t, rec) != tc.wantErr {
+				t.Errorf("status = %d %q, want %d %q", rec.Code, errorCode(t, rec), tc.wantCode, tc.wantErr)
+			}
+			if _, ok := f.admin.domains["new.com"]; !ok || len(f.domains.dns) != 0 {
+				t.Errorf("domain kept = %v, DNS %v; want the domain kept without DNS", ok, f.domains.dns)
+			}
+			if strings.Contains(f.logs.String(), "new.com") {
+				t.Errorf("logs name the domain: %s", f.logs)
+			}
+		})
+	}
+	f := newFixture()
+	f.identities.provisionErr = &smithy.GenericAPIError{Code: "TooManyRequestsException"}
+	f.sendDomain(t, http.MethodPost, "/api/admin/domains", `{"name":"new.com"}`, superAdminSub)
+	if !strings.Contains(f.logs.String(), "TooManyRequestsException") {
+		t.Errorf("logs = %s, want the SES error code", f.logs)
+	}
+}
+
+func TestCreateDomain_StoreFailureAfterSES(t *testing.T) {
+	f := newFixture()
+	f.domains.dnsErr = errors.New("table unavailable")
+
+	rec := f.sendDomain(t, http.MethodPost, "/api/admin/domains", `{"name":"new.com"}`, superAdminSub)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestProvisionDomain_RetriesTheSESSetup(t *testing.T) {
+	f := newFixture()
+
+	rec := f.sendDomain(t, http.MethodPost, "/api/admin/domains/example.org/identity", `{}`, superAdminSub)
+
+	if rec.Code != http.StatusOK || !reflect.DeepEqual(f.identities.provisioned, []string{"example.org"}) {
+		t.Errorf("status = %d, provisioned %v; want 200 for example.org: %s", rec.Code, f.identities.provisioned, rec.Body)
+	}
+	if denied := f.sendDomain(t, http.MethodPost, "/api/admin/domains/example.com/identity", `{}`, domainAdminSub); denied.Code != http.StatusForbidden {
+		t.Errorf("domain admin retry status = %d, want 403", denied.Code)
+	}
+}
+
+func TestUpdateDomain_DomainAdminSetsTheCatchAll(t *testing.T) {
+	f := newFixture()
+
+	rec := f.sendDomain(t, http.MethodPatch, "/api/admin/domains/example.com", `{"catchAll":" Info@Example.com "}`, domainAdminSub)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
+	}
+	want := []domainUpdate{{name: "example.com", change: store.DomainChange{CatchAll: strPtr("info@example.com"), ExpectStatus: routing.DomainActive}}}
+	if !reflect.DeepEqual(f.domains.changes, want) {
+		t.Errorf("changes = %+v, want %+v", f.domains.changes, want)
+	}
+	data, _ := decode(t, rec)["data"].(map[string]any)
+	if domain, _ := data["domain"].(map[string]any); domain["catchAll"] != "info@example.com" {
+		t.Errorf("data = %v, want the new catch-all", data)
+	}
+}
+
+func strPtr(s string) *string { return &s }
+
+func TestUpdateDomain_StatusRules(t *testing.T) {
+	cases := []struct {
+		name       string
+		domain     string
+		body       string
+		setup      func(*fixture)
+		wantCode   int
+		wantErr    string
+		wantStatus routing.DomainStatus // after the request
+		wantAsked  bool                 // asked SES whether it is verified
+	}{
+		{"suspend an active domain", "example.com", `{"status":"SUSPENDED"}`, nil, http.StatusOK, "", routing.DomainSuspended, false},
+		{"lift a suspension", "example.com", `{"status":"ACTIVE"}`, func(f *fixture) { suspend(f, "example.com") }, http.StatusOK, "", routing.DomainActive, false},
+		{"activate a verified domain", "example.org", `{"status":"ACTIVE"}`, func(f *fixture) { f.identities.verified = true }, http.StatusOK, "", routing.DomainActive, true},
+		{"activate an unverified domain", "example.org", `{"status":"ACTIVE"}`, nil, http.StatusConflict, "not_verified", routing.DomainPendingDNS, true},
+		{
+			"activate a domain whose identity is not ours", "example.org", `{"status":"ACTIVE"}`,
+			func(f *fixture) { f.identities.verifiedErr = sesidentity.ErrNotManaged }, http.StatusConflict, "identity_exists", routing.DomainPendingDNS, true,
+		},
+		{
+			"SES unavailable", "example.org", `{"status":"ACTIVE"}`,
+			func(f *fixture) { f.identities.verifiedErr = errors.New("throttled") }, http.StatusBadGateway, "ses_unavailable", routing.DomainPendingDNS, true,
+		},
+		{"suspend a pending domain", "example.org", `{"status":"SUSPENDED"}`, nil, http.StatusConflict, "conflict", routing.DomainPendingDNS, false},
+		{"a status set by the checks", "example.com", `{"status":"FAILED"}`, nil, http.StatusBadRequest, "bad_request", routing.DomainActive, false},
+		{"nothing to change", "example.com", `{}`, nil, http.StatusBadRequest, "bad_request", routing.DomainActive, false},
+		{"the same status", "example.com", `{"status":"ACTIVE"}`, nil, http.StatusOK, "", routing.DomainActive, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+			before := f.admin.domains[tc.domain].Domain.Status
+
+			rec := f.sendDomain(t, http.MethodPatch, "/api/admin/domains/"+tc.domain, tc.body, superAdminSub)
+
+			if rec.Code != tc.wantCode || (tc.wantErr != "" && errorCode(t, rec) != tc.wantErr) {
+				t.Fatalf("status = %d %q, want %d %q: %s", rec.Code, errorCode(t, rec), tc.wantCode, tc.wantErr, rec.Body)
+			}
+			if got := f.admin.domains[tc.domain].Domain.Status; got != tc.wantStatus {
+				t.Errorf("domain status = %s, want %s", got, tc.wantStatus)
+			}
+			if (len(f.identities.asked) > 0) != tc.wantAsked {
+				t.Errorf("asked SES = %v, want %v", f.identities.asked, tc.wantAsked)
+			}
+			for _, c := range f.domains.changes {
+				if c.change.ExpectStatus != before {
+					t.Errorf("ExpectStatus = %s, want %s", c.change.ExpectStatus, before)
+				}
+			}
+		})
+	}
+}
+
+func TestUpdateDomain_SameStatusWritesNothing(t *testing.T) {
+	f := newFixture()
+
+	f.sendDomain(t, http.MethodPatch, "/api/admin/domains/example.com", `{"status":"ACTIVE"}`, superAdminSub)
+
+	if len(f.domains.changes) != 0 {
+		t.Errorf("changes = %+v, want none", f.domains.changes)
+	}
+}
+
+func TestUpdateDomain_Refusals(t *testing.T) {
+	cases := []struct {
+		name, body, sub string
+		setup           func(*fixture)
+		wantCode        int
+		wantErr         string
+	}{
+		{"domain admin changes the status", `{"status":"SUSPENDED"}`, domainAdminSub, nil, http.StatusForbidden, "forbidden"},
+		{"user", `{"catchAll":"info@example.com"}`, userSub, nil, http.StatusForbidden, "forbidden"},
+		{
+			"domain admin on a suspended domain", `{"catchAll":"info@example.com"}`, domainAdminSub,
+			func(f *fixture) { suspend(f, "example.com") }, http.StatusForbidden, "forbidden",
+		},
+		{"catch-all on another domain", `{"catchAll":"info@example.org"}`, domainAdminSub, nil, http.StatusBadRequest, "bad_request"},
+		{"catch-all that is not an address", `{"catchAll":"example.com"}`, domainAdminSub, nil, http.StatusBadRequest, "bad_request"},
+		{
+			"catch-all that does not exist", `{"catchAll":"nobody@example.com"}`, domainAdminSub,
+			func(f *fixture) { f.domains.updateErr = store.ErrNoSuchAddress }, http.StatusBadRequest, "bad_request",
+		},
+		{
+			"changed since read", `{"catchAll":"info@example.com"}`, domainAdminSub,
+			func(f *fixture) { f.domains.updateErr = store.ErrDomainChanged }, http.StatusConflict, "conflict",
+		},
+		{
+			"admin rights gone", `{"catchAll":"info@example.com"}`, domainAdminSub,
+			func(f *fixture) { f.domains.updateErr = store.ErrActorNotAllowed }, http.StatusForbidden, "forbidden",
+		},
+		{
+			"store says invalid", `{"catchAll":"info@example.com"}`, domainAdminSub,
+			func(f *fixture) { f.domains.updateErr = store.ErrInvalidChange }, http.StatusBadRequest, "bad_request",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+
+			rec := f.sendDomain(t, http.MethodPatch, "/api/admin/domains/example.com", tc.body, tc.sub)
+
+			if rec.Code != tc.wantCode || errorCode(t, rec) != tc.wantErr {
+				t.Errorf("status = %d %q, want %d %q: %s", rec.Code, errorCode(t, rec), tc.wantCode, tc.wantErr, rec.Body)
+			}
+		})
+	}
+}
+
+func TestUpdateDomain_SuperAdminChangesASuspendedDomainsCatchAll(t *testing.T) {
+	f := newFixture()
+	suspend(f, "example.com")
+
+	rec := f.sendDomain(t, http.MethodPatch, "/api/admin/domains/example.com", `{"catchAll":""}`, superAdminSub)
+
+	if rec.Code != http.StatusOK || len(f.domains.changes) != 1 || *f.domains.changes[0].change.CatchAll != "" {
+		t.Errorf("status = %d, changes %+v; want the catch-all cleared", rec.Code, f.domains.changes)
+	}
+}

@@ -24,10 +24,10 @@ func TestCreateDomain_RegistersItAndNeverOverwrites(t *testing.T) {
 	ctx := context.Background()
 	suspended := routing.Domain{Name: "company-a.com", Status: routing.DomainSuspended, Type: routing.DomainPrimary}
 
-	if err := s.CreateDomain(ctx, suspended); err != nil {
+	if err := s.CreateDomain(ctx, testActor, suspended); err != nil {
 		t.Fatalf("CreateDomain: %v", err)
 	}
-	err := s.CreateDomain(ctx, primary("company-a.com"))
+	err := s.CreateDomain(ctx, testActor, primary("company-a.com"))
 
 	if !errors.Is(err, ErrDomainExists) {
 		t.Fatalf("second CreateDomain error = %v, want ErrDomainExists", err)
@@ -40,7 +40,7 @@ func TestCreateDomain_RegistersItAndNeverOverwrites(t *testing.T) {
 
 func TestSetDomainDNS_RejectsBadNames(t *testing.T) {
 	s, _ := newTestStore(t)
-	if err := s.SetDomainDNS(context.Background(), "a#b.com", DomainDNS{}); !errors.Is(err, ErrInvalidDomain) {
+	if err := s.SetDomainDNS(context.Background(), testActor, "a#b.com", DomainDNS{}); !errors.Is(err, ErrInvalidDomain) {
 		t.Errorf("SetDomainDNS(bad name) error = %v, want ErrInvalidDomain", err)
 	}
 }
@@ -48,7 +48,7 @@ func TestSetDomainDNS_RejectsBadNames(t *testing.T) {
 func TestCreateDomain_RejectsBadNames(t *testing.T) {
 	s, _ := newTestStore(t)
 	for _, name := range []string{"", "Company-A.com", "a#b.com", "nodot", " spaced.com"} {
-		if err := s.CreateDomain(context.Background(), primary(name)); !errors.Is(err, ErrInvalidDomain) {
+		if err := s.CreateDomain(context.Background(), testActor, primary(name)); !errors.Is(err, ErrInvalidDomain) {
 			t.Errorf("CreateDomain(%q) error = %v, want ErrInvalidDomain", name, err)
 		}
 	}
@@ -58,11 +58,11 @@ func TestListDomains_ReturnsEveryDomainWithItsDNSDetails(t *testing.T) {
 	s, _ := newTestStore(t)
 	ctx := context.Background()
 	for _, name := range []string{"zeta.com", "alpha.com"} {
-		if err := s.CreateDomain(ctx, primary(name)); err != nil {
+		if err := s.CreateDomain(ctx, testActor, primary(name)); err != nil {
 			t.Fatalf("CreateDomain(%s): %v", name, err)
 		}
 	}
-	if err := s.SetDomainDNS(ctx, "alpha.com", DomainDNS{DKIMTokens: []string{"t1", "t2", "t3"}, MailFromLabel: "bounce"}); err != nil {
+	if err := s.SetDomainDNS(ctx, testActor, "alpha.com", DomainDNS{DKIMTokens: []string{"t1", "t2", "t3"}, MailFromLabel: "bounce"}); err != nil {
 		t.Fatalf("SetDomainDNS: %v", err)
 	}
 
@@ -81,7 +81,7 @@ func TestListDomains_ReturnsEveryDomainWithItsDNSDetails(t *testing.T) {
 	if info, err := s.GetDomainInfo(ctx, "alpha.com"); err != nil || !reflect.DeepEqual(info, &want[0]) {
 		t.Errorf("GetDomainInfo() = %+v, %v", info, err)
 	}
-	if err := s.SetDomainDNS(ctx, "missing.com", DomainDNS{}); !errors.Is(err, ErrNoSuchDomain) {
+	if err := s.SetDomainDNS(ctx, testActor, "missing.com", DomainDNS{}); !errors.Is(err, ErrNoSuchDomain) {
 		t.Errorf("SetDomainDNS(missing) error = %v, want ErrNoSuchDomain", err)
 	}
 }
@@ -243,7 +243,7 @@ func TestReindex_IndexesDataWrittenBeforeTheIndexExisted(t *testing.T) {
 // host makes sure the domain is hosted, as CreateUser and PutAlias require.
 func host(t *testing.T, s *Store, name string) {
 	t.Helper()
-	if err := s.CreateDomain(context.Background(), primary(name)); err != nil && !errors.Is(err, ErrDomainExists) {
+	if err := s.CreateDomain(context.Background(), testActor, primary(name)); err != nil && !errors.Is(err, ErrDomainExists) {
 		t.Fatalf("CreateDomain(%s): %v", name, err)
 	}
 }

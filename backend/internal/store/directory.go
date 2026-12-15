@@ -122,61 +122,6 @@ type aliasEntry struct {
 	Targets []string `dynamodbav:"targets"`
 }
 
-// CreateDomain hosts a new domain. It never replaces one (ErrDomainExists),
-// so adding a domain twice cannot lift a suspension (#47).
-func (s *Store) CreateDomain(ctx context.Context, d routing.Domain) error {
-	if !dnsrecords.IsHostname(d.Name) {
-		return fmt.Errorf("%w: not a lowercase hostname", ErrInvalidDomain)
-	}
-	if d.Status == "" || d.Type == "" {
-		return fmt.Errorf("%w: needs a status and a type", ErrInvalidDomain)
-	}
-	meta, err := attributevalue.MarshalMap(domainItem{
-		PK: "DOM#" + d.Name, SK: domainMetaSK, Status: string(d.Status), Type: string(d.Type),
-		AliasOf: d.AliasOf, CatchAll: d.CatchAll,
-	})
-	if err != nil {
-		return fmt.Errorf("store: encode domain: %w", err)
-	}
-	_, err = s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
-		{Put: &types.Put{TableName: aws.String(s.table), Item: meta, ConditionExpression: aws.String("attribute_not_exists(PK)")}},
-		{Put: &types.Put{TableName: aws.String(s.table), Item: itemKey(domainRegistryPK, d.Name)}},
-	}})
-	if cancellationCode(err, 0) == conditionFailed {
-		return ErrDomainExists
-	}
-	if err != nil {
-		return fmt.Errorf("store: create domain: %w", err)
-	}
-	return nil
-}
-
-// SetDomainDNS records the DKIM tokens and MAIL FROM label SES gave a domain.
-func (s *Store) SetDomainDNS(ctx context.Context, name string, dns DomainDNS) error {
-	if !dnsrecords.IsHostname(name) {
-		return fmt.Errorf("%w: not a lowercase hostname", ErrInvalidDomain)
-	}
-	tokens, err := attributevalue.Marshal(dns.DKIMTokens)
-	if err != nil {
-		return fmt.Errorf("store: encode DKIM tokens: %w", err)
-	}
-	_, err = s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
-		TableName:                 aws.String(s.table),
-		Key:                       itemKey("DOM#"+name, domainMetaSK),
-		UpdateExpression:          aws.String("SET dkimTokens = :tokens, mailFrom = :mailFrom"),
-		ConditionExpression:       aws.String("attribute_exists(PK)"),
-		ExpressionAttributeValues: map[string]types.AttributeValue{":tokens": tokens, ":mailFrom": str(dns.MailFromLabel)},
-	})
-	var failed *types.ConditionalCheckFailedException
-	if errors.As(err, &failed) {
-		return ErrNoSuchDomain
-	}
-	if err != nil {
-		return fmt.Errorf("store: set domain DNS: %w", err)
-	}
-	return nil
-}
-
 // GetDomain implements routing.Directory.
 func (s *Store) GetDomain(ctx context.Context, name string) (*routing.Domain, error) {
 	info, err := s.GetDomainInfo(ctx, name)

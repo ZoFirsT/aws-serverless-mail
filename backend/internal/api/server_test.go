@@ -169,11 +169,16 @@ type fixture struct {
 	admin   *fakeAdmin
 	users   *fakeUsers
 	logins  *fakeLogins
-	logs    *strings.Builder
-	handler http.Handler
+	domains *fakeDomains
+	// identities is SES, as the domain-management API sees it.
+	identities *fakeIdentities
+	logs       *strings.Builder
+	handler    http.Handler
 	// usersHandler is the user-management API (its own function in AWS).
 	usersHandler http.Handler
-	now          time.Time
+	// domainsHandler is the domain-management API (its own function in AWS).
+	domainsHandler http.Handler
+	now            time.Time
 }
 
 func newFixture() *fixture {
@@ -183,6 +188,8 @@ func newFixture() *fixture {
 		blobs: &fakeBlobs{parsed: map[string]string{"parsed/ses-alice-1.json": `{"subject":"alice-1","text":"hello"}`}},
 		now:   time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC),
 	}
+	f.domains = &fakeDomains{admin: f.admin, dns: map[string]store.DomainDNS{}}
+	f.identities = &fakeIdentities{}
 	principals := NewPrincipalCache(f.dir, time.Minute)
 	principals.now = func() time.Time { return f.now }
 	log := slog.New(slog.NewJSONHandler(f.logs, nil))
@@ -192,6 +199,10 @@ func newFixture() *fixture {
 	}.Handler()
 	f.usersHandler = Server{
 		Principals: principals, Admin: f.admin, Users: f.users, Logins: f.logins, Region: "ap-southeast-1",
+		ClientID: testClientID, Issuer: testIssuer, Log: log,
+	}.Handler()
+	f.domainsHandler = Server{
+		Principals: principals, Admin: f.admin, Domains: f.domains, Identities: f.identities, Region: "ap-southeast-1",
 		ClientID: testClientID, Issuer: testIssuer, Log: log,
 	}.Handler()
 	return f

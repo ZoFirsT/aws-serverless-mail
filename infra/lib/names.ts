@@ -19,6 +19,12 @@ export const USER_POOL_CLIENT_NAME = `${PROJECT_NAME}-web`;
 export const SIGNIN_GUARD_FUNCTION_NAME = `${PROJECT_NAME}-signin-guard`;
 export const API_FUNCTION_NAME = `${PROJECT_NAME}-api`;
 export const ADMIN_USERS_FUNCTION_NAME = `${PROJECT_NAME}-admin-users`;
+export const ADMIN_DOMAINS_FUNCTION_NAME = `${PROJECT_NAME}-admin-domains`;
+/**
+ * The tag on every SES identity the project creates (backend/internal/sesidentity).
+ * The account's SES is shared (ADR-012): the admin-domains role touches only these.
+ */
+export const SES_IDENTITY_TAG = { key: 'managed-by', value: PROJECT_NAME } as const;
 export const HTTP_API_NAME = `${PROJECT_NAME}-api`;
 export const SPA_FUNCTION_NAME = `${PROJECT_NAME}-web-spa`;
 export const SECURITY_HEADERS_POLICY_NAME = `${PROJECT_NAME}-web-security`;

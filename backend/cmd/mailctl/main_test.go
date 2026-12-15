@@ -27,7 +27,10 @@ type fakeStore struct {
 	dns       map[string]store.DomainDNS
 }
 
-func (f *fakeStore) SetDomainDNS(_ context.Context, name string, dns store.DomainDNS) error {
+func (f *fakeStore) SetDomainDNS(_ context.Context, by store.Actor, name string, dns store.DomainDNS) error {
+	if by != operator {
+		return fmt.Errorf("actor = %+v, want mailctl", by)
+	}
 	if d, _ := f.GetDomain(context.Background(), name); d == nil {
 		return store.ErrNoSuchDomain
 	}
@@ -67,7 +70,10 @@ func withDomains(names ...string) *fakeStore {
 }
 
 // CreateDomain mirrors the store: it never replaces a domain.
-func (f *fakeStore) CreateDomain(ctx context.Context, d routing.Domain) error {
+func (f *fakeStore) CreateDomain(ctx context.Context, by store.Actor, d routing.Domain) error {
+	if by != operator {
+		return fmt.Errorf("actor = %+v, want mailctl", by)
+	}
 	if old, _ := f.GetDomain(ctx, d.Name); old != nil {
 		return fmt.Errorf("%w: %s", store.ErrDomainExists, d.Name)
 	}

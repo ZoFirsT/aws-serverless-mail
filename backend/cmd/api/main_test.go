@@ -46,7 +46,7 @@ func TestNewServer_WiresEveryDependency(t *testing.T) {
 	if s.ClientID != "web-client" || s.Issuer != "https://cognito-idp.ap-southeast-1.amazonaws.com/ap-southeast-1_pool" {
 		t.Errorf("client %q issuer %q, want the web client and the pool's issuer", s.ClientID, s.Issuer)
 	}
-	if s.Principals == nil || s.Mailbox == nil || s.Log == nil || s.Users != nil || s.Logins != nil {
+	if s.Principals == nil || s.Mailbox == nil || s.Log == nil || s.Users != nil || s.Logins != nil || s.Domains != nil || s.Identities != nil {
 		t.Errorf("server not fully wired: %+v", s)
 	}
 	blobs, ok := s.Blobs.(api.S3Blobs)
