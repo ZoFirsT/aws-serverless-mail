@@ -70,7 +70,7 @@ func (s Server) failDraft(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusBadRequest, "bad_request", strings.TrimPrefix(err.Error(), "outbound: "))
 	case errors.Is(err, outbound.ErrFromNotAllowed):
 		writeError(w, http.StatusForbidden, "forbidden", "you may not write as this address")
-	case errors.Is(err, store.ErrNoSuchMessage):
+	case errors.Is(err, store.ErrNoSuchMessage), errors.Is(err, store.ErrNoSuchUser):
 		writeError(w, http.StatusNotFound, "not_found", "no such draft")
 	case errors.Is(err, store.ErrQuotaExceeded):
 		writeError(w, http.StatusInsufficientStorage, "mailbox_full", "your mailbox is full; delete some mail to save drafts")

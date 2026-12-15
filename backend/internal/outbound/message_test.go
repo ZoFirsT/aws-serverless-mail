@@ -229,7 +229,7 @@ func TestBuildDraft_KeepsTheBccAndMarksTheDraft(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildDraft: %v", err)
 	}
-	msg, err := mailparse.Parse(bytes.NewReader(raw))
+	msg, err := mailparse.ParseDraft(bytes.NewReader(raw))
 	if err != nil {
 		t.Fatalf("parse draft: %v", err)
 	}

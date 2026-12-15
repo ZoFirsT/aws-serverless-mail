@@ -113,7 +113,7 @@ func TestSave_StoresTheDraftAndItsParsedForm(t *testing.T) {
 		t.Errorf("UID = %d, want 7", saved.UID)
 	}
 	raw := objs.objects["drafts/01DRAFT"]
-	msg, err := mailparse.Parse(bytes.NewReader(raw))
+	msg, err := mailparse.ParseDraft(bytes.NewReader(raw))
 	if err != nil {
 		t.Fatalf("parse stored draft: %v", err)
 	}
@@ -268,5 +268,19 @@ func TestSave_AnEmptyDraftHasAnEmptyBody(t *testing.T) {
 
 	if strings.Contains(string(objs.objects["parsed/draft-01DRAFT.json"]), "Not done yet") {
 		t.Error("the parsed form has text the draft does not")
+	}
+}
+
+func TestSave_KeepsItsObjectsWhenTheDraftMayHaveBeenSaved(t *testing.T) {
+	svc, objs, boxes := newService()
+	// A lost answer: the change may have gone in, and its draft needs the objects.
+	boxes.saveErr = errBoom
+
+	if _, err := svc.Save(context.Background(), "u-bob", message(), 0); !errors.Is(err, errBoom) {
+		t.Fatalf("Save = %v, want errBoom", err)
+	}
+
+	if len(objs.deleted) != 0 || len(objs.objects) != 2 {
+		t.Errorf("deleted = %v, objects = %d; want both kept", objs.deleted, len(objs.objects))
 	}
 }

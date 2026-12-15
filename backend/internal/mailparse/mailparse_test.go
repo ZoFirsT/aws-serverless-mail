@@ -358,16 +358,26 @@ func wideMultipart(parts int) string {
 	return b.String()
 }
 
-func TestParse_KeepsBccWhenTheMessageHasIt(t *testing.T) {
-	raw := "From: a@example.com\r\nTo: b@example.com\r\nBcc: Eve <eve@example.org>, f@example.org\r\nSubject: s\r\n\r\nbody\r\n"
+func TestParse_ShowsNoBccOfReceivedMail(t *testing.T) {
+	raw := "From: a@example.com\r\nTo: b@example.com\r\nBcc: Eve <eve@example.org>\r\nSubject: s\r\n\r\nbody\r\n"
 
 	msg, err := Parse(strings.NewReader(raw))
 
+	if err != nil || len(msg.Bcc) != 0 {
+		t.Errorf("Parse = %+v, %v; want no Bcc", msg.Bcc, err)
+	}
+}
+
+func TestParseDraft_KeepsTheDraftsBcc(t *testing.T) {
+	raw := "From: a@example.com\r\nTo: b@example.com\r\nBcc: Eve <eve@example.org>, f@example.org\r\nSubject: s\r\n\r\nbody\r\n"
+
+	msg, err := ParseDraft(strings.NewReader(raw))
+
 	if err != nil {
-		t.Fatalf("Parse: %v", err)
+		t.Fatalf("ParseDraft: %v", err)
 	}
 	want := []Address{{Name: "Eve", Email: "eve@example.org"}, {Email: "f@example.org"}}
-	if !reflect.DeepEqual(msg.Bcc, want) {
+	if !reflect.DeepEqual(msg.Bcc, want) || msg.Subject != "s" {
 		t.Errorf("Bcc = %+v, want %+v", msg.Bcc, want)
 	}
 }

@@ -81,13 +81,25 @@ func (s Server) moveMessage(w http.ResponseWriter, r *http.Request) {
 }
 
 // deleteMessage moves a message to the trash; one already there is deleted
-// for good (204).
+// for good (204). A draft in Drafts is deleted for good at once, with its
+// objects (#18): a draft in the trash would keep its Bcc in S3.
 func (s Server) deleteMessage(w http.ResponseWriter, r *http.Request) {
 	folder, uid, ok := messageKey(w, r)
 	if !ok {
 		return
 	}
 	userID := principalFrom(r.Context()).UserID
+	if folder == string(store.DraftsFolder) && s.Drafts != nil {
+		err := s.Drafts.Discard(r.Context(), userID, uid)
+		if err == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if !errors.Is(err, store.ErrNoSuchMessage) {
+			s.failChange(w, r, err)
+			return
+		}
+	}
 	if folder != trashFolder {
 		m, err := s.Changes.MoveMessage(r.Context(), userID, folder, uid, trashFolder)
 		s.answerChange(w, r, m, err)

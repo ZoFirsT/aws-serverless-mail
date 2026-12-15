@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
@@ -14,6 +16,14 @@ import (
 
 // DraftsFolder holds the messages a user is writing (#18).
 const DraftsFolder routing.Folder = "drafts"
+
+const (
+	// draftForwardTTL is how long a replaced draft's UID still leads to the
+	// draft that replaced it: long enough for any retry or second tab.
+	draftForwardTTL = 24 * time.Hour
+	// maxDraftHops bounds the chain from a stale UID to the newest draft.
+	maxDraftHops = 50
+)
 
 // SavedDraft is where a draft went, and the draft it replaced, if any: the
 // caller deletes that draft's objects, which nothing else points at.
@@ -27,6 +37,9 @@ type SavedDraft struct {
 // non-zero replaces names the draft it takes the place of: the new draft goes
 // in and the old one goes out in one change, so a save never leaves two
 // copies or none. Only a draft may be replaced (ErrNoSuchMessage otherwise).
+// A draft already replaced leads to the draft that replaced it, so a retried
+// save, or a save from a second tab, replaces the newest copy instead of
+// adding one.
 func (s *Store) SaveDraft(ctx context.Context, d Delivery, replaces int64) (SavedDraft, error) {
 	d.Folder, d.Seen, d.Draft = DraftsFolder, true, true
 	if err := validateDelivery(d); err != nil {
@@ -69,7 +82,7 @@ func draftMessage(m *mailparse.Message) *mailparse.Message {
 // tryReplaceDraft makes one attempt. The user's modseq moves on by two: one
 // for the old draft's tombstone, one for the new draft.
 func (s *Store) tryReplaceDraft(ctx context.Context, d Delivery, msg *mailparse.Message, threadID string, replaces int64) (SavedDraft, bool, error) {
-	old, err := s.draftSnapshot(ctx, d.UserID, replaces)
+	old, err := s.currentDraft(ctx, d.UserID, replaces)
 	if err != nil {
 		return SavedDraft{}, false, err
 	}
@@ -93,10 +106,11 @@ func (s *Store) tryReplaceDraft(ctx context.Context, d Delivery, msg *mailparse.
 		return SavedDraft{}, false, err
 	}
 	items[txState] = s.stateBump(d.UserID, state.ModSeq, next.ModSeq, delta)
-	items[txFolder] = s.draftsFolderSwap(d.UserID, folder.LastUID, next.UID, delta)
+	items[txFolder] = s.draftsFolderSwap(d.UserID, folder.LastUID, next.UID, delta, -unseen(old.msg.Flags))
 	items = append(items,
-		s.messageDelete(d.UserID, string(DraftsFolder), replaces, old.msg.ModSeq),
-		s.tombstone(d.UserID, string(DraftsFolder), replaces, state.ModSeq+1))
+		s.messageDelete(d.UserID, string(DraftsFolder), old.msg.UID, old.msg.ModSeq),
+		s.tombstone(d.UserID, string(DraftsFolder), old.msg.UID, state.ModSeq+1),
+		s.draftForward(d.UserID, old.msg.UID, next.UID))
 	release, err := s.blobRelease(ctx, old.msg.BlobKey)
 	if err != nil {
 		return SavedDraft{}, false, err
@@ -112,21 +126,58 @@ func (s *Store) tryReplaceDraft(ctx context.Context, d Delivery, msg *mailparse.
 }
 
 // draftsFolderSwap counts one draft in and one out: the total stays, the
-// size changes by delta, and the next UID is taken.
-func (s *Store) draftsFolderSwap(userID string, oldUID, uid, delta int64) types.TransactWriteItem {
-	w := s.update(itemKey("USR#"+userID, "FLD#"+string(DraftsFolder)), "SET lastUid = :uid ADD sizeBytes :size", nil,
-		map[string]types.AttributeValue{":uid": num(uid), ":old": num(oldUID), ":size": num(delta)})
+// size changes by delta, the unread count by unseenDelta (a new draft is
+// read), and the next UID is taken.
+func (s *Store) draftsFolderSwap(userID string, oldUID, uid, delta, unseenDelta int64) types.TransactWriteItem {
+	w := s.update(itemKey("USR#"+userID, "FLD#"+string(DraftsFolder)), "SET lastUid = :uid ADD sizeBytes :size, unseen :unseen", nil,
+		map[string]types.AttributeValue{":uid": num(uid), ":old": num(oldUID), ":size": num(delta), ":unseen": num(unseenDelta)})
 	w.Update.ConditionExpression = aws.String("lastUid = :old")
 	return w
 }
 
+// draftForward records which draft replaced a draft, for a day.
+func (s *Store) draftForward(userID string, oldUID, uid int64) types.TransactWriteItem {
+	return types.TransactWriteItem{Put: &types.Put{TableName: aws.String(s.table), Item: map[string]types.AttributeValue{
+		"PK": str("USR#" + userID), "SK": str(forwardSK(oldUID)), "uid": num(uid),
+		"expiresAt": num(s.now().Add(draftForwardTTL).Unix()),
+	}}}
+}
+
+func forwardSK(uid int64) string {
+	return "DRP#" + pad(uid)
+}
+
+// currentDraft reads the draft uid names or, if it was replaced, the draft
+// that replaced it last.
+func (s *Store) currentDraft(ctx context.Context, userID string, uid int64) (snapshot, error) {
+	for range maxDraftHops {
+		snap, err := s.draftSnapshot(ctx, userID, uid)
+		if !errors.Is(err, ErrNoSuchMessage) {
+			return snap, err
+		}
+		var next struct {
+			UID int64 `dynamodbav:"uid"`
+		}
+		found, err := s.get(ctx, "USR#"+userID, forwardSK(uid), &next)
+		if err != nil {
+			return snapshot{}, err
+		}
+		// UIDs only grow, so the chain cannot loop.
+		if !found || next.UID <= uid {
+			return snapshot{}, ErrNoSuchMessage
+		}
+		uid = next.UID
+	}
+	return snapshot{}, ErrNoSuchMessage
+}
+
 // DiscardDraft deletes a draft for good, as when it has been sent, and
 // returns it so the caller can delete its objects. Only a draft is deleted
-// (ErrNoSuchMessage otherwise).
+// (ErrNoSuchMessage otherwise); a replaced draft's UID leads to the newest.
 func (s *Store) DiscardDraft(ctx context.Context, userID string, uid int64) (Message, error) {
 	var gone Message
 	err := s.retryChange(ctx, userID, func() (bool, error) {
-		snap, err := s.draftSnapshot(ctx, userID, uid)
+		snap, err := s.currentDraft(ctx, userID, uid)
 		if err != nil {
 			return false, err
 		}

@@ -421,4 +421,15 @@ describe('Compose', () => {
     await waitFor(() => expect(api.send).toHaveBeenCalledWith('DELETE', '/api/drafts/9'))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Draft' })).not.toBeInTheDocument())
   })
+
+  it('deletes a saved draft for good, after asking', async () => {
+    const user = userEvent.setup()
+    const api = renderAt('/mail/drafts/9', fakeApi({ ...draftRoutes(), 'DELETE /api/messages/drafts/9': { data: null, meta: {} } }))
+
+    const remove = await screen.findByRole('button', { name: 'Delete forever' })
+    await user.click(remove)
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete forever' }))
+
+    await waitFor(() => expect(api.send).toHaveBeenCalledWith('DELETE', '/api/messages/drafts/9'))
+  })
 })
