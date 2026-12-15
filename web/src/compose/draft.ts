@@ -11,6 +11,8 @@ export interface Draft {
   readonly bcc: string
   readonly subject: string
   readonly text: string
+  /** The message as HTML, once it was written in the editor; the text says the same. */
+  readonly html?: string
   /** A reply's original recipients, lower case: a reply goes out from the one that is mine. */
   readonly receivedAs?: readonly string[]
   /** A reply's thread headers, with angle brackets. */
@@ -31,6 +33,7 @@ export interface SendRequest {
   readonly bcc: readonly SendAddress[]
   readonly subject: string
   readonly text: string
+  readonly html?: string
   readonly inReplyTo?: string
   readonly references?: readonly string[]
 }
@@ -252,9 +255,11 @@ export function toSendRequest(draft: Draft, me: string): { request: SendRequest 
   if (HIDDEN.test(draft.subject)) {
     return { error: 'The subject has a character that cannot be sent.' }
   }
-  if (bytes.encode(draft.text).length > MAX_BODY_BYTES) {
-    return { error: 'The message is too long (at most 1 MB of text).' }
+  // An empty message goes as empty text, without an empty HTML part.
+  const html = draft.html && draft.text.trim() ? { html: draft.html } : {}
+  if (bytes.encode(draft.text).length + bytes.encode(html.html ?? '').length > MAX_BODY_BYTES) {
+    return { error: 'The message is too long (at most 1 MB with its formatting).' }
   }
   const thread = draft.inReplyTo ? { inReplyTo: draft.inReplyTo, references: draft.references ?? [] } : {}
-  return { request: { from: { address: me }, to, cc, bcc, subject: draft.subject, text: draft.text, ...thread } }
+  return { request: { from: { address: me }, to, cc, bcc, subject: draft.subject, text: draft.text, ...html, ...thread } }
 }

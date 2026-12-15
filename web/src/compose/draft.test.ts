@@ -201,7 +201,20 @@ describe('toSendRequest', () => {
     expect(toSendRequest({ ...base, to: 'Eve\u202E <a@example.org>' }, ME)).toEqual({ error: expect.stringContaining('cannot be sent') })
     expect(toSendRequest({ ...base, subject: 'x'.repeat(251) }, ME)).toEqual({ error: 'The subject is too long (at most 250 characters).' })
     expect(toSendRequest({ ...base, subject: 'a\tb' }, ME)).toEqual({ error: 'The subject has a character that cannot be sent.' })
-    expect(toSendRequest({ ...base, text: 'x'.repeat((1 << 20) + 1) }, ME)).toEqual({ error: 'The message is too long (at most 1 MB of text).' })
+    const tooLong = { error: 'The message is too long (at most 1 MB with its formatting).' }
+    expect(toSendRequest({ ...base, text: 'x'.repeat((1 << 20) + 1) }, ME)).toEqual(tooLong)
+    // The text and its HTML count together, as the API counts them.
+    const half = 'x'.repeat(1 << 19)
+    expect(toSendRequest({ ...base, text: half, html: `<p>${half}</p>` }, ME)).toEqual(tooLong)
+  })
+
+  it('sends the HTML with its text, and no HTML part for an empty message', () => {
+    const base = { ...newDraft(), to: 'alice@example.org' }
+
+    expect(toSendRequest({ ...base, text: 'Hi', html: '<p>Hi</p>' }, ME)).toEqual({
+      request: expect.objectContaining({ text: 'Hi', html: '<p>Hi</p>' }),
+    })
+    expect(toSendRequest({ ...base, text: '', html: '<p></p>' }, ME)).toEqual({ request: expect.not.objectContaining({ html: expect.anything() }) })
   })
 
   it('names the problem instead of sending', () => {

@@ -74,7 +74,7 @@ describe('Compose', () => {
     expect(within(drawer).getByRole('combobox', { name: 'From' })).toHaveValue('hello@example.net')
     await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'Carol <carol@example.org>, dave@example.org')
     await user.type(within(drawer).getByRole('textbox', { name: 'Subject' }), 'Hello')
-    await user.type(within(drawer).getByRole('textbox', { name: 'Message' }), 'Hi there')
+    await user.type(await within(drawer).findByRole('textbox', { name: 'Message' }), 'Hi there')
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))
 
     expect(api.send).toHaveBeenCalledWith('POST', '/api/send', {
@@ -84,6 +84,7 @@ describe('Compose', () => {
       bcc: [],
       subject: 'Hello',
       text: 'Hi there',
+      html: '<p>Hi there</p>',
     })
     expect(await screen.findByText('Message sent')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New message' })).not.toBeInTheDocument())
@@ -152,13 +153,20 @@ describe('Compose', () => {
     const drawer = await screen.findByRole('dialog', { name: 'Reply' })
     expect(within(drawer).getByRole('textbox', { name: 'To' })).toHaveValue('Alice <alice@example.org>')
     expect(within(drawer).getByRole('textbox', { name: 'Subject' })).toHaveValue('Re: Lunch')
-    expect((within(drawer).getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).value).toContain('> See you at noon.')
+    const message = await within(drawer).findByRole('textbox', { name: 'Message' })
+    expect(within(message).getByText('See you at noon.').closest('blockquote')).not.toBeNull()
+    await user.type(message, 'Sounds good')
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))
 
     expect(api.send).toHaveBeenCalledWith(
       'POST',
       '/api/send',
-      expect.objectContaining({ inReplyTo: '<lunch@example.org>', references: ['<lunch@example.org>'] }),
+      expect.objectContaining({
+        inReplyTo: '<lunch@example.org>',
+        references: ['<lunch@example.org>'],
+        text: expect.stringMatching(/^Sounds good\n\nOn .* Alice wrote:\n> See you at noon\.$/),
+        html: expect.stringContaining('<blockquote><p>See you at noon.</p></blockquote>'),
+      }),
     )
   })
 
@@ -172,7 +180,30 @@ describe('Compose', () => {
     const drawer = await screen.findByRole('dialog', { name: 'Forward' })
 
     expect(within(drawer).getByRole('textbox', { name: 'Subject' })).toHaveValue('Fwd: Lunch')
-    expect((within(drawer).getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).value).toContain('From: Alice <alice@example.org>')
+    expect((await within(drawer).findByRole('textbox', { name: 'Message' })).textContent).toContain('From: Alice <alice@example.org>')
+  })
+
+  it('formats words and sends them as HTML, with a plain-text part', async () => {
+    const user = userEvent.setup()
+    const api = renderAt('/mail/inbox')
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
+    const message = await within(drawer).findByRole('textbox', { name: 'Message' })
+    await user.type(message, 'Say ')
+    const bold = within(drawer).getByRole('button', { name: 'Bold' })
+    await user.click(bold)
+    await waitFor(() => expect(bold).toHaveAttribute('aria-pressed', 'true'))
+    expect(message).toHaveFocus()
+    await user.keyboard('loud')
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+
+    expect(api.send).toHaveBeenCalledWith(
+      'POST',
+      '/api/send',
+      expect.objectContaining({ text: 'Say loud', html: '<p>Say <strong>loud</strong></p>' }),
+    )
   })
 
   it('says what to fix before asking the API', async () => {

@@ -21,3 +21,10 @@ Element.prototype.getBoundingClientRect = function () {
 }
 Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 800 })
 Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 1000 })
+
+// The message editor (ProseMirror) measures the selection to scroll it into view.
+const NO_RECTS = { length: 0, item: () => null, [Symbol.iterator]: function* () {} }
+Element.prototype.getClientRects = () => NO_RECTS as unknown as DOMRectList
+Range.prototype.getClientRects = () => NO_RECTS as unknown as DOMRectList
+Range.prototype.getBoundingClientRect = Element.prototype.getBoundingClientRect
+document.elementFromPoint ??= () => null

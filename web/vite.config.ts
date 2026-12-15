@@ -24,6 +24,8 @@ export default defineConfig({
           groups: [
             { name: 'amplify', test: /node_modules[\\/](@aws-amplify|aws-amplify|@aws-crypto|@smithy|@aws-sdk)/ },
             { name: 'fluent', test: /node_modules[\\/](@fluentui|@griffel|@floating-ui|tabster|keyborg)/ },
+            // The message editor loads only when a message is written (ComposeContext).
+            { name: 'editor', test: /node_modules[\\/](@tiptap|prosemirror-|orderedmap|rope-sequence|w3c-keyname|linkifyjs)/ },
             { name: 'vendor', test: /node_modules/ },
           ],
         },
