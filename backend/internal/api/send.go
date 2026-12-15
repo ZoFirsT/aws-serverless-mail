@@ -11,6 +11,10 @@ import (
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
 
+// idempotencyKeyHeader carries a key the web app makes once per message,
+// so a retried send queues it once (#18).
+const idempotencyKeyHeader = "Idempotency-Key"
+
 // maxSendBodyBytes allows outbound.MaxBodyBytes of text and HTML with room
 // for JSON escaping and the headers.
 const maxSendBodyBytes = 3 << 20
@@ -56,7 +60,8 @@ func (s Server) send(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principalFrom(r.Context())
-	receipt, err := s.Sends.Submit(r.Context(), outbound.Author{UserID: p.UserID}, req.message())
+	author := outbound.Author{UserID: p.UserID, IdempotencyKey: r.Header.Get(idempotencyKeyHeader)}
+	receipt, err := s.Sends.Submit(r.Context(), author, req.message())
 	if err != nil {
 		s.failSend(w, r, err)
 		return
@@ -89,6 +94,8 @@ func (s Server) failSend(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusForbidden, "forbidden", "you may not send as this address")
 	case errors.Is(err, outbound.ErrDomainNotActive):
 		writeError(w, http.StatusConflict, "domain_inactive", "the sending domain is not active")
+	case errors.Is(err, store.ErrSendInProgress):
+		writeError(w, http.StatusConflict, "in_progress", "this message is still being sent; wait a moment and check Sent")
 	case errors.Is(err, store.ErrSendLimit):
 		writeError(w, http.StatusTooManyRequests, "send_limit", "the daily sending limit is reached; try again tomorrow")
 	default:

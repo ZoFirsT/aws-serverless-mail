@@ -266,8 +266,11 @@ describe('ApiStack send function', () => {
     expect(JSON.stringify(queue?.Resource)).toMatch(/Fn::ImportValue.*Outbound.*Arn/);
   });
 
-  it('counts sends, and writes nothing else in the table', () => {
-    expectScopedWrites('SubmitFunction', [{ actions: ['dynamodb:UpdateItem'], keys: ['SNDC#*'] }]);
+  it('counts sends and keeps their idempotency keys, and writes nothing else in the table', () => {
+    expectScopedWrites('SubmitFunction', [
+      { actions: ['dynamodb:UpdateItem'], keys: ['SNDC#*'] },
+      { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], keys: ['SNDK#*'] },
+    ]);
   });
 
   it('serves only POST /api/send', () => {

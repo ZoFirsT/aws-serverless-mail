@@ -160,3 +160,137 @@ var (
 	errDirectory = errors.New("directory down")
 	errOutbox    = errors.New("queue down")
 )
+
+// fakeSendKeys keeps claims as the store does, without the timing.
+type fakeSendKeys struct {
+	claims    map[string]store.SendClaim
+	released  []string
+	claimErr  error
+	finishErr error
+}
+
+func (k *fakeSendKeys) ClaimSend(_ context.Context, userID, key, newID string) (store.SendClaim, error) {
+	if k.claimErr != nil {
+		return store.SendClaim{}, k.claimErr
+	}
+	if k.claims == nil {
+		k.claims = map[string]store.SendClaim{}
+	}
+	if held, ok := k.claims[userID+"/"+key]; ok {
+		return held, nil
+	}
+	k.claims[userID+"/"+key] = store.SendClaim{ID: newID}
+	return store.SendClaim{ID: newID}, nil
+}
+
+func (k *fakeSendKeys) FinishSend(_ context.Context, userID, key, messageID string) error {
+	if k.finishErr != nil {
+		return k.finishErr
+	}
+	held := k.claims[userID+"/"+key]
+	k.claims[userID+"/"+key] = store.SendClaim{ID: held.ID, MessageID: messageID, Done: true}
+	return nil
+}
+
+func (k *fakeSendKeys) ReleaseSend(_ context.Context, userID, key string) error {
+	k.released = append(k.released, userID+"/"+key)
+	return nil
+}
+
+const testKey = "6f1c2b0e-8d4a-4f7e-9a51-2c3d4e5f6a7b"
+
+func withKeys() (Submitter, *fakeSendKeys, *fakeLimits, *fakeOutbox) {
+	s, _, limits, outbox := newSubmitter()
+	keys := &fakeSendKeys{}
+	s.SendKeys = keys
+	return s, keys, limits, outbox
+}
+
+func TestSubmit_ARepeatedKeyAnswersWithTheFirstMessage(t *testing.T) {
+	s, _, limits, outbox := withKeys()
+	author := Author{UserID: "u-hello", IdempotencyKey: testKey}
+	first, err := s.Submit(context.Background(), author, sample())
+	if err != nil {
+		t.Fatalf("first Submit: %v", err)
+	}
+	s.NewID = func() string { return "01SECOND" }
+
+	again, err := s.Submit(context.Background(), author, sample())
+
+	if err != nil || again != first {
+		t.Errorf("second Submit = %+v, %v; want %+v", again, err, first)
+	}
+	if len(outbox.jobs) != 1 || len(limits.calls) != 1 {
+		t.Errorf("queued %d, counted %d; want the message queued and counted once", len(outbox.jobs), len(limits.calls))
+	}
+}
+
+func TestSubmit_ARetryAfterAFailureQueuesTheSameID(t *testing.T) {
+	s, keys, _, outbox := withKeys()
+	author := Author{UserID: "u-hello", IdempotencyKey: testKey}
+	outbox.err = errors.New("queue down")
+	if _, err := s.Submit(context.Background(), author, sample()); err == nil {
+		t.Fatal("first Submit succeeded, want the queue error")
+	}
+	if len(keys.released) != 1 {
+		t.Fatalf("released = %v, want the claim given up", keys.released)
+	}
+	outbox.err = nil
+	s.NewID = func() string { return "01SECOND" }
+
+	receipt, err := s.Submit(context.Background(), author, sample())
+
+	if err != nil || receipt.ID != "01OUT" || outbox.jobs[0].ID != "01OUT" {
+		t.Errorf("retry = %+v, %v; want the first ID, 01OUT", receipt, err)
+	}
+}
+
+func TestSubmit_RefusesASendStillInProgress(t *testing.T) {
+	s, keys, _, outbox := withKeys()
+	keys.claimErr = store.ErrSendInProgress
+
+	_, err := s.Submit(context.Background(), Author{UserID: "u-hello", IdempotencyKey: testKey}, sample())
+
+	if !errors.Is(err, store.ErrSendInProgress) || len(outbox.jobs) != 0 {
+		t.Errorf("Submit = %v, queued %d; want ErrSendInProgress and nothing queued", err, len(outbox.jobs))
+	}
+}
+
+func TestSubmit_AnswersEvenWhenTheKeyCannotBeMarkedDone(t *testing.T) {
+	s, keys, _, outbox := withKeys()
+	keys.finishErr = errors.New("table down")
+
+	receipt, err := s.Submit(context.Background(), Author{UserID: "u-hello", IdempotencyKey: testKey}, sample())
+
+	// The message is queued; a retry would queue it under the same ID, which the sender sends once.
+	if err != nil || receipt.ID != "01OUT" || len(outbox.jobs) != 1 {
+		t.Errorf("Submit = %+v, %v; want the receipt", receipt, err)
+	}
+}
+
+func TestSubmit_RefusesAMalformedKey(t *testing.T) {
+	s, keys, _, outbox := withKeys()
+	for _, key := range []string{"short", "has space in it 1234567", "a#b-0123456789abcdef", string(make([]byte, 65))} {
+		_, err := s.Submit(context.Background(), Author{UserID: "u-hello", IdempotencyKey: key}, sample())
+
+		if !errors.Is(err, ErrInvalidMessage) {
+			t.Errorf("Submit with key %q = %v, want ErrInvalidMessage", key, err)
+		}
+	}
+	if len(keys.claims) != 0 || len(outbox.jobs) != 0 {
+		t.Errorf("claims %v, jobs %d; want none", keys.claims, len(outbox.jobs))
+	}
+}
+
+func TestSubmit_ChecksTheMessageBeforeClaimingTheKey(t *testing.T) {
+	s, keys, _, _ := withKeys()
+	m := sample()
+	m.To, m.Cc, m.Bcc = nil, nil, nil
+
+	if _, err := s.Submit(context.Background(), Author{UserID: "u-hello", IdempotencyKey: testKey}, m); !errors.Is(err, ErrInvalidMessage) {
+		t.Fatalf("Submit = %v, want ErrInvalidMessage", err)
+	}
+	if len(keys.claims) != 0 {
+		t.Errorf("claims = %v, want none for a message that cannot be sent", keys.claims)
+	}
+}

@@ -58,7 +58,7 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 	return api.Server{
 		Principals: api.NewPrincipalCache(db, principalTTL),
 		Sends: outbound.Submitter{
-			Directory: db, Limits: db, SendLimits: limits,
+			Directory: db, Limits: db, SendLimits: limits, SendKeys: db, Log: log,
 			Outbox: outbound.QueueOutbox{
 				S3: s3.NewFromConfig(cfg), Bucket: bucket, SQS: sqs.NewFromConfig(cfg), QueueURL: queueURL,
 			},

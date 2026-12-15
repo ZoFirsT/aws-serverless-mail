@@ -107,6 +107,19 @@ describe('createApiClient', () => {
       })
     })
 
+    it('sends an idempotency key as a header, so a retry is not done twice', async () => {
+      reply(202, { data: { id: '01OUT' }, meta: {} })
+
+      await createApiClient(async () => 't').send('POST', '/api/send', { subject: 'Hi' }, { idempotencyKey: 'key-1' })
+
+      expect(fetch).toHaveBeenCalledWith('/api/send', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer t', Accept: 'application/json', 'Content-Type': 'application/json', 'Idempotency-Key': 'key-1' },
+        body: '{"subject":"Hi"}',
+        redirect: 'error',
+      })
+    })
+
     it('sends no body or content type when there is nothing to send', async () => {
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
 

@@ -158,3 +158,29 @@ func TestSend_OnlyThisFunctionServesTheRoute(t *testing.T) {
 		t.Errorf("send function: GET /api/folders = %d, want 404", rec.Code)
 	}
 }
+
+func TestSend_PassesTheIdempotencyKeyOn(t *testing.T) {
+	_, sends, h := sendFixture()
+	req := httptest.NewRequest(http.MethodPost, "/api/send", strings.NewReader(goodSend))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "6f1c2b0e-8d4a-4f7e-9a51-2c3d4e5f6a7b")
+	req = req.WithContext(WithClaims(req.Context(), accessClaims(userSub)))
+	rec := httptest.NewRecorder()
+
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusAccepted || len(sends.authors) != 1 || sends.authors[0].IdempotencyKey != "6f1c2b0e-8d4a-4f7e-9a51-2c3d4e5f6a7b" {
+		t.Errorf("status = %d, authors = %+v; want the key passed on", rec.Code, sends.authors)
+	}
+}
+
+func TestSend_ASendStillInProgressIsAConflict(t *testing.T) {
+	_, sends, h := sendFixture()
+	sends.err = store.ErrSendInProgress
+
+	rec := postSend(t, h, goodSend)
+
+	if rec.Code != http.StatusConflict || errorCode(t, rec) != "in_progress" {
+		t.Errorf("status = %d, body = %s; want 409 in_progress", rec.Code, rec.Body)
+	}
+}

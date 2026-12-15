@@ -71,8 +71,10 @@ function useSendMessage() {
     void client.invalidateQueries({ queryKey: ['folders'] })
     void client.invalidateQueries({ queryKey: ['messages', 'sent'] })
   }
+  // One key per message: a retry after a lost answer is answered, not sent again.
+  const [idempotencyKey] = useState(() => crypto.randomUUID())
   return useMutation({
-    mutationFn: async (request: SendRequest) => (await api.send<SendResult>('POST', '/api/send', request)).data,
+    mutationFn: async (request: SendRequest) => (await api.send<SendResult>('POST', '/api/send', request, { idempotencyKey })).data,
     onSuccess: () => {
       refresh()
       setTimeout(refresh, SENT_REFRESH_MS)
