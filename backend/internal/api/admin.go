@@ -160,8 +160,9 @@ func (s Server) writeDomainInfo(w http.ResponseWriter, r *http.Request, info sto
 	}
 	dns, err := s.dnsFor(info)
 	if err != nil {
-		// Bad stored tokens or region: retrying cannot help, so not a 503.
-		s.Log.ErrorContext(r.Context(), "DNS records cannot be built", "requestId", RequestIDFrom(r.Context()), "error", err)
+		// Bad stored tokens or region: retrying cannot help, so not a 503. The
+		// error names the domain (ADR-013), so only the fact is logged.
+		s.Log.ErrorContext(r.Context(), "DNS records cannot be built", "requestId", RequestIDFrom(r.Context()))
 		writeError(w, http.StatusInternalServerError, "internal", "the DNS records cannot be shown")
 		return
 	}

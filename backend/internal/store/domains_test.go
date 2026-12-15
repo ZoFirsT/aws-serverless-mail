@@ -214,3 +214,15 @@ func TestUpdateDomain_NeedsAnActorAndAValidName(t *testing.T) {
 		t.Errorf("UpdateDomain(bad name) = %v, want ErrInvalidDomain", err)
 	}
 }
+
+func TestUpdateDomain_AnActorWithoutRightsWinsOverAStaleStatus(t *testing.T) {
+	s, _ := newTestStore(t)
+	host(t, s, "company-a.com")
+	by := adminOf(t, s, auth.RoleSuperAdmin, auth.StatusSuspended)
+
+	err := s.UpdateDomain(context.Background(), by, "company-a.com", DomainChange{Status: statusP(routing.DomainSuspended), ExpectStatus: routing.DomainPendingDNS})
+
+	if !errors.Is(err, ErrActorNotAllowed) {
+		t.Errorf("UpdateDomain = %v, want ErrActorNotAllowed: the caller must sign in again before retrying", err)
+	}
+}

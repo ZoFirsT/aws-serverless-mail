@@ -32,9 +32,16 @@ const (
 	easyDKIMTokens = 3
 )
 
-// ErrNotManaged means the domain has an SES identity this project did not
-// create, such as another workload's. It is never changed.
-var ErrNotManaged = errors.New("sesidentity: the SES identity exists and is not managed by this project")
+var (
+	// ErrNotManaged means the domain has an SES identity this project did not
+	// create, such as another workload's. It is never changed.
+	ErrNotManaged = errors.New("sesidentity: the SES identity exists and is not managed by this project")
+	// ErrNoIdentity means the domain has no SES identity yet.
+	ErrNoIdentity = errors.New("sesidentity: the domain has no SES identity")
+	// ErrUnsupported means the project's identity is set up in a way the DNS
+	// table cannot show, such as BYODKIM. Retrying cannot help.
+	ErrUnsupported = errors.New("sesidentity: the SES identity is set up in a way the platform does not support")
+)
 
 // API is the part of the SES v2 client this package uses.
 type API interface {
@@ -63,13 +70,19 @@ func (i Identities) Provision(ctx context.Context, domain string) (store.DomainD
 		return store.DomainDNS{}, fmt.Errorf("sesidentity: create the identity: %w", err)
 	}
 	out, err := i.managed(ctx, domain)
+	if errors.Is(err, ErrNoIdentity) {
+		// SES is eventually consistent: just created, not readable yet. A retry finishes.
+		return store.DomainDNS{}, fmt.Errorf("sesidentity: the new identity cannot be read yet: %w", err)
+	}
 	if err != nil {
 		return store.DomainDNS{}, err
 	}
 	tokens, err := easyDKIM(out.DkimAttributes)
 	if err != nil {
-		return store.DomainDNS{}, err
+		return store.DomainDNS{}, fmt.Errorf("%w: %w", ErrUnsupported, err)
 	}
+	// The project's identity uses bounce.<domain>; any other MAIL FROM it has
+	// (unset, or set by hand) is replaced.
 	if label, _ := mailFromLabel(out.MailFromAttributes, domain); label != MailFromLabel {
 		_, err := i.Client.PutEmailIdentityMailFromAttributes(ctx, &sesv2.PutEmailIdentityMailFromAttributesInput{
 			EmailIdentity:       aws.String(domain),
@@ -83,27 +96,40 @@ func (i Identities) Provision(ctx context.Context, domain string) (store.DomainD
 	return store.DomainDNS{DKIMTokens: tokens, MailFromLabel: MailFromLabel}, nil
 }
 
-// Verified tells whether SES has verified the domain's DKIM records, so mail
-// from it may be sent.
+// Verified tells whether SES has found the domain's own DKIM records. It
+// does not use VerifiedForSendingStatus, which a subdomain inherits from a
+// verified parent domain without publishing anything.
 func (i Identities) Verified(ctx context.Context, domain string) (bool, error) {
 	out, err := i.managed(ctx, domain)
 	if err != nil {
 		return false, err
 	}
-	return out.VerifiedForSendingStatus, nil
+	return out.DkimAttributes != nil && out.DkimAttributes.Status == types.DkimStatusSuccess, nil
+}
+
+// Available tells whether the project may set up the domain's identity: it
+// has none, or the project's own. ErrNotManaged means another identity
+// exists.
+func (i Identities) Available(ctx context.Context, domain string) error {
+	_, err := i.managed(ctx, domain)
+	if errors.Is(err, ErrNoIdentity) {
+		return nil
+	}
+	return err
 }
 
 // managed reads the identity if it carries the project's tag. The role may
-// read no other identity, so IAM's refusal means the same as a missing tag.
+// read no other identity, so IAM's refusal means the same as a missing tag;
+// the cause stays wrapped, to tell a misconfigured role apart in the logs.
 func (i Identities) managed(ctx context.Context, domain string) (*sesv2.GetEmailIdentityOutput, error) {
 	out, err := i.Client.GetEmailIdentity(ctx, &sesv2.GetEmailIdentityInput{EmailIdentity: aws.String(domain)})
 	var apiErr smithy.APIError
 	var notFound *types.NotFoundException
 	switch {
 	case errors.As(err, &notFound):
-		return nil, fmt.Errorf("%w: there is none", ErrNotManaged)
+		return nil, ErrNoIdentity
 	case errors.As(err, &apiErr) && apiErr.ErrorCode() == "AccessDeniedException":
-		return nil, ErrNotManaged
+		return nil, fmt.Errorf("%w: %w", ErrNotManaged, err)
 	case err != nil:
 		return nil, fmt.Errorf("sesidentity: read the identity: %w", err)
 	case out == nil || !tagged(out.Tags):

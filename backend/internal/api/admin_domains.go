@@ -27,6 +27,7 @@ type AdminDomains interface {
 type Identities interface {
 	Provision(ctx context.Context, domain string) (store.DomainDNS, error)
 	Verified(ctx context.Context, domain string) (bool, error)
+	Available(ctx context.Context, domain string) error
 }
 
 var (
@@ -35,6 +36,7 @@ var (
 	errSuperAdminsOnly  = errForbiddenChange{"only a super admin adds domains or sets up their SES identities"}
 	errSuspendNotActive = errors.New("api: only an active domain can be suspended")
 	errNotVerified      = errors.New("api: SES has not verified the domain")
+	errReservedName     = errors.New("api: the name is the MAIL FROM domain of a hosted domain")
 	// errSESUnavailable wraps an SES failure while checking a domain.
 	errSESUnavailable = errors.New("api: SES cannot be reached")
 )
@@ -80,6 +82,12 @@ func (s Server) createDomain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid domain")
 		return
 	}
+	// Check before the domain is stored, so a name that cannot be set up
+	// leaves nothing behind.
+	if err := s.checkNewDomain(r.Context(), name); err != nil {
+		s.failDomain(w, r, err)
+		return
+	}
 	err := s.Domains.CreateDomain(r.Context(), actorOf(principalFrom(r.Context())), routing.Domain{
 		Name: name, Status: routing.DomainPendingDNS, Type: routing.DomainPrimary,
 	})
@@ -94,6 +102,25 @@ func (s Server) createDomain(w http.ResponseWriter, r *http.Request) {
 	s.provision(w, r, name, http.StatusCreated)
 }
 
+// checkNewDomain refuses bounce.<hosted domain>, which is that domain's MAIL
+// FROM, and a name whose SES identity this project did not create.
+func (s Server) checkNewDomain(ctx context.Context, name string) error {
+	if parent, ok := strings.CutPrefix(name, sesidentity.MailFromLabel+"."); ok {
+		info, err := s.Admin.GetDomainInfo(ctx, parent)
+		if err != nil {
+			return err
+		}
+		if info != nil {
+			return errReservedName
+		}
+	}
+	err := s.Identities.Available(ctx, name)
+	if err != nil && !errors.Is(err, sesidentity.ErrNotManaged) {
+		return fmt.Errorf("%w: %w", errSESUnavailable, err)
+	}
+	return err
+}
+
 // provisionDomain sets up the SES identity of a hosted domain again, such as
 // one whose creation could not reach SES. It changes nothing that is done.
 func (s Server) provisionDomain(w http.ResponseWriter, r *http.Request, info store.DomainInfo) {
@@ -104,10 +131,12 @@ func (s Server) provision(w http.ResponseWriter, r *http.Request, name string, s
 	ctx := r.Context()
 	dns, err := s.Identities.Provision(ctx, name)
 	if err == nil {
-		// Store only what the DNS table can show.
-		_, err = s.dnsFor(store.DomainInfo{Domain: routing.Domain{Name: name}, DNS: dns})
+		// Store only what the DNS table can show. The error names the domain: not logged.
+		if _, dnsErr := s.dnsFor(store.DomainInfo{Domain: routing.Domain{Name: name}, DNS: dns}); dnsErr != nil {
+			err = sesidentity.ErrUnsupported
+		}
 	}
-	if errors.Is(err, sesidentity.ErrNotManaged) {
+	if errors.Is(err, sesidentity.ErrNotManaged) || errors.Is(err, sesidentity.ErrUnsupported) {
 		s.failDomain(w, r, err)
 		return
 	}
@@ -194,10 +223,12 @@ func (s Server) checkDomainChange(ctx context.Context, viewer auth.Principal, in
 		return c, errSuspendNotActive
 	case *c.Status == routing.DomainSuspended, current == routing.DomainSuspended:
 		return c, nil // suspend an active domain, or lift a suspension
+	case len(info.DNS.DKIMTokens) == 0:
+		return c, sesidentity.ErrNoIdentity // the DNS table would be empty
 	}
 	verified, err := s.Identities.Verified(ctx, info.Domain.Name)
 	switch {
-	case errors.Is(err, sesidentity.ErrNotManaged):
+	case errors.Is(err, sesidentity.ErrNotManaged), errors.Is(err, sesidentity.ErrNoIdentity):
 		return c, err
 	case err != nil:
 		return c, fmt.Errorf("%w: %w", errSESUnavailable, err)
@@ -217,6 +248,18 @@ func (s Server) logSES(r *http.Request, err error) {
 	s.Log.ErrorContext(r.Context(), "SES identity call failed", "requestId", RequestIDFrom(r.Context()), "sesError", code)
 }
 
+// The answers to SES conditions retrying cannot change.
+var identityConflicts = []struct {
+	err           error
+	code, message string
+}{
+	{errNotVerified, "not_verified", "SES has not verified the domain's DKIM records yet; publish the DNS records and try again"},
+	{sesidentity.ErrNoIdentity, "no_identity", "the domain has no SES identity yet; set it up with POST …/identity"},
+	{sesidentity.ErrNotManaged, "identity_exists", "SES has an identity for this domain that this platform did not create; an operator must resolve it"},
+	{sesidentity.ErrUnsupported, "identity_unsupported", "the domain's SES identity is set up in a way the platform does not support (such as BYODKIM); an operator must resolve it"},
+	{errReservedName, "reserved", "the name is the MAIL FROM domain of a hosted domain"},
+}
+
 func (s Server) writeDomain(w http.ResponseWriter, r *http.Request, name string, status int) {
 	info, err := s.Admin.GetDomainInfo(r.Context(), name)
 	if err != nil {
@@ -231,18 +274,21 @@ func (s Server) writeDomain(w http.ResponseWriter, r *http.Request, name string,
 }
 
 func (s Server) failDomain(w http.ResponseWriter, r *http.Request, err error) {
+	for _, c := range identityConflicts {
+		if errors.Is(err, c.err) {
+			s.logSES(r, err) // for a role refused by IAM, the log shows AccessDeniedException
+			writeError(w, http.StatusConflict, c.code, c.message)
+			return
+		}
+	}
 	var forbidden errForbiddenChange
 	switch {
 	case errors.As(err, &forbidden):
 		writeError(w, http.StatusForbidden, "forbidden", forbidden.reason)
 	case errors.Is(err, errSuspendNotActive):
 		writeError(w, http.StatusConflict, "conflict", "only an active domain can be suspended")
-	case errors.Is(err, errNotVerified):
-		writeError(w, http.StatusConflict, "not_verified",
-			"SES has not verified the domain's DKIM records yet; publish the DNS records and try again")
-	case errors.Is(err, sesidentity.ErrNotManaged):
-		writeError(w, http.StatusConflict, "identity_exists",
-			"SES has an identity for this domain that this platform did not create; an operator must resolve it")
+	case errors.Is(err, store.ErrNoSuchDomain):
+		writeError(w, http.StatusNotFound, "not_found", "no such domain")
 	case errors.Is(err, errSESUnavailable):
 		s.logSES(r, err)
 		writeError(w, http.StatusBadGateway, "ses_unavailable", "SES cannot be reached to check the domain; try again later")

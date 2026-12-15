@@ -45,8 +45,14 @@ function tableArn(statements: Statement[]): unknown {
 
 /** Writes limited by partition, sorted so the order of statements does not matter. */
 function scopedWrites(statements: Statement[]): { actions: string[]; keys: unknown; resource: unknown; effect: string }[] {
-  return statements
-    .filter((s) => s.Condition !== undefined && actionsOf(s).every((a) => a.startsWith('dynamodb:')))
+  const conditioned = statements.filter((s) => s.Condition !== undefined);
+  // A conditioned statement is DynamoDB-only or SES-only, so neither helper can miss a mixed one.
+  for (const s of conditioned) {
+    const services = new Set(actionsOf(s).map((a) => a.split(':')[0]));
+    expect(services.size).toBe(1);
+  }
+  return conditioned
+    .filter((s) => actionsOf(s)[0]?.startsWith('dynamodb:'))
     .map((s) => {
       const condition = s.Condition as Record<string, Record<string, unknown>>;
       expect(condition.Null).toEqual({ 'dynamodb:LeadingKeys': 'false' });
@@ -189,23 +195,26 @@ describe('ApiStack domain-management function', () => {
 
   it("creates only identities tagged as the project's, and changes no other identity", () => {
     const ses = statementsOf(synth(), 'AdminDomainsFunction').filter((s) => actionsOf(s).some((a) => a.startsWith('ses:')));
-    const byFirstAction = Object.fromEntries(ses.map((s) => [actionsOf(s).sort()[0], s]));
+    const create = ses.find((s) => actionsOf(s).includes('ses:CreateEmailIdentity'));
+    const manage = ses.find((s) => actionsOf(s).includes('ses:GetEmailIdentity'));
 
     expect(ses).toHaveLength(2);
+    expect(create).toBeDefined();
+    expect(manage).toBeDefined();
     for (const s of ses) {
       expect(s.Effect).toBe('Allow');
-      expect(JSON.stringify(s.Resource)).toMatch(/:ses:.*:identity\/\*"/);
+      // This account and region only: arn:<partition>:ses:ap-southeast-1:123456789012:identity/*
+      expect(s.Resource).toEqual({
+        'Fn::Join': ['', ['arn:', { Ref: 'AWS::Partition' }, ':ses:ap-southeast-1:123456789012:identity/*']],
+      });
     }
-    expect(actionsOf(byFirstAction['ses:CreateEmailIdentity']!).sort()).toEqual(['ses:CreateEmailIdentity', 'ses:TagResource']);
-    expect(byFirstAction['ses:CreateEmailIdentity']?.Condition).toEqual({
+    expect(actionsOf(create!).sort()).toEqual(['ses:CreateEmailIdentity', 'ses:TagResource']);
+    expect(create?.Condition).toEqual({
       StringEquals: { 'aws:RequestTag/managed-by': 'aws-serverless-mail' },
       'ForAllValues:StringEquals': { 'aws:TagKeys': ['managed-by'] },
     });
-    expect(actionsOf(byFirstAction['ses:GetEmailIdentity']!).sort()).toEqual([
-      'ses:GetEmailIdentity',
-      'ses:PutEmailIdentityMailFromAttributes',
-    ]);
-    expect(byFirstAction['ses:GetEmailIdentity']?.Condition).toEqual({
+    expect(actionsOf(manage!).sort()).toEqual(['ses:GetEmailIdentity', 'ses:PutEmailIdentityMailFromAttributes']);
+    expect(manage?.Condition).toEqual({
       StringEquals: { 'aws:ResourceTag/managed-by': 'aws-serverless-mail' },
     });
   });
@@ -282,6 +291,14 @@ describe('ApiStack HTTP API', () => {
       id.includes('DomainsIntegration'),
     );
     expect(JSON.stringify(integration?.[1].Properties.IntegrationUri)).toContain('AdminDomainsFunction');
+    // Without its invoke permission a route answers 500 at run time, though synth passes.
+    const permissions = Object.values(template.findResources('AWS::Lambda::Permission'))
+      .filter((p) => JSON.stringify(p.Properties.FunctionName).includes('AdminDomainsFunction'))
+      .map((p) => JSON.stringify(p.Properties.SourceArn));
+    expect(permissions).toHaveLength(3);
+    for (const route of ['/api/admin/domains"', '/api/admin/domains/{domain}/identity"', '/api/admin/domains/{domain}"']) {
+      expect(permissions.some((arn) => arn.includes(route))).toBe(true);
+    }
   });
 
   it('has no route without the authorizer', () => {
