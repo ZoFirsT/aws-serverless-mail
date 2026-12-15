@@ -160,16 +160,18 @@ func TestProvision_RejectsDKIMTheTableCannotShow(t *testing.T) {
 		Tags:           ours(),
 	}
 
-	if _, err := (Identities{Client: ses}).Provision(context.Background(), "example.com"); err == nil || !strings.Contains(err.Error(), "BYODKIM") {
+	if _, err := (Identities{Client: ses}).Provision(context.Background(), "example.com"); !errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), "BYODKIM") {
 		t.Errorf("Provision of a BYODKIM identity = %v, want it refused", err)
 	}
 }
 
 func TestVerified_ReadsOnlyOurIdentity(t *testing.T) {
 	ses := newFake()
-	ses.identities["ours.com"] = &sesv2.GetEmailIdentityOutput{VerifiedForSendingStatus: true, Tags: ours()}
-	ses.identities["waiting.com"] = &sesv2.GetEmailIdentityOutput{Tags: ours()}
-	ses.identities["theirs.com"] = &sesv2.GetEmailIdentityOutput{VerifiedForSendingStatus: true}
+	dkim := func(status types.DkimStatus) *types.DkimAttributes { return &types.DkimAttributes{Status: status} }
+	ses.identities["ours.com"] = &sesv2.GetEmailIdentityOutput{DkimAttributes: dkim(types.DkimStatusSuccess), Tags: ours()}
+	// A subdomain of a verified domain is verified for sending without its own records.
+	ses.identities["waiting.com"] = &sesv2.GetEmailIdentityOutput{VerifiedForSendingStatus: true, DkimAttributes: dkim(types.DkimStatusPending), Tags: ours()}
+	ses.identities["theirs.com"] = &sesv2.GetEmailIdentityOutput{DkimAttributes: dkim(types.DkimStatusSuccess)}
 	ids := Identities{Client: ses}
 
 	if ok, err := ids.Verified(context.Background(), "ours.com"); !ok || err != nil {
@@ -181,8 +183,37 @@ func TestVerified_ReadsOnlyOurIdentity(t *testing.T) {
 	if _, err := ids.Verified(context.Background(), "theirs.com"); !errors.Is(err, ErrNotManaged) {
 		t.Errorf("Verified(theirs) = %v, want ErrNotManaged", err)
 	}
-	if _, err := ids.Verified(context.Background(), "missing.com"); !errors.Is(err, ErrNotManaged) {
-		t.Errorf("Verified(missing) = %v, want ErrNotManaged", err)
+	if _, err := ids.Verified(context.Background(), "missing.com"); !errors.Is(err, ErrNoIdentity) {
+		t.Errorf("Verified(missing) = %v, want ErrNoIdentity", err)
+	}
+}
+
+func TestAvailable_AllowsNoIdentityOrOurOwn(t *testing.T) {
+	ses := newFake()
+	ses.identities["ours.com"] = &sesv2.GetEmailIdentityOutput{Tags: ours()}
+	ses.identities["theirs.com"] = &sesv2.GetEmailIdentityOutput{}
+	ids := Identities{Client: ses}
+
+	for domain, want := range map[string]error{"new.com": nil, "ours.com": nil, "theirs.com": ErrNotManaged} {
+		if err := ids.Available(context.Background(), domain); !errors.Is(err, want) {
+			t.Errorf("Available(%s) = %v, want %v", domain, err, want)
+		}
+	}
+	denied := &smithy.GenericAPIError{Code: "AccessDeniedException"}
+	ses.getErr = denied
+	if err := ids.Available(context.Background(), "theirs.com"); !errors.Is(err, ErrNotManaged) || !errors.Is(err, denied) {
+		t.Errorf("Available when IAM refuses = %v, want ErrNotManaged wrapping the cause", err)
+	}
+}
+
+func TestProvision_ANewIdentityNotYetReadableIsRetryable(t *testing.T) {
+	ses := newFake()
+	ses.getErr = &types.NotFoundException{Message: aws.String("missing")}
+
+	_, err := Identities{Client: ses}.Provision(context.Background(), "example.com")
+
+	if err == nil || errors.Is(err, ErrNotManaged) || errors.Is(err, ErrUnsupported) {
+		t.Errorf("Provision = %v, want a retryable error", err)
 	}
 }
 

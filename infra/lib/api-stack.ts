@@ -94,14 +94,14 @@ const USER_ADMIN_WRITES: readonly ScopedWrite[] = [
 
 /**
  * The domain-management function adds domains and changes their status and
- * catch-all. DOM# now holds only domain metadata (#62, #63 moved the directory
- * entries out), and DOMAINS is the registry of hosted domains.
+ * catch-all. DOM#{domain} holds only the domain's metadata (#META), and
+ * DOMAINS is the registry of hosted domains.
  */
 const DOMAIN_ADMIN_WRITES: readonly ScopedWrite[] = [
   { keys: ['DOM#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'] },
   { keys: ['DOMAINS'], actions: ['dynamodb:PutItem'] },
   { keys: ['AUD#*'], actions: ['dynamodb:PutItem'] },
-  // The catch-all exists; the acting admin may still act.
+  // ADDR#: the new catch-all is an existing address. SUB#: the acting admin's role, checked again.
   { keys: ['ADDR#*', 'SUB#*'], actions: ['dynamodb:ConditionCheckItem'] },
 ];
 
@@ -212,7 +212,10 @@ export class ApiStack extends Stack {
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: TABLE_READS, resources: [table.tableArn] }));
     grantScopedWrites(fn, table, DOMAIN_ADMIN_WRITES);
     const identities = this.formatArn({ service: 'ses', resource: 'identity', resourceName: '*' });
-    // A new identity must carry the project's tag, and only that tag.
+    // A new identity must carry the project's tag, and only that tag. Tagging on
+    // create needs ses:TagResource, which IAM cannot tell from tagging an existing
+    // identity (no resource tag exists yet), so this role could tag another
+    // identity. The code never calls TagResource, and the role cannot untag or delete.
     fn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['ses:CreateEmailIdentity', 'ses:TagResource'],

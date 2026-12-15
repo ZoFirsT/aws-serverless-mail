@@ -235,8 +235,8 @@ stateDiagram-v2
     SUSPENDED --> ACTIVE: ปลดระงับ
 ```
 
-1. Super admin กรอกชื่อโดเมน (`POST /admin/domains`) → `λ admin-domains` บันทึกโดเมนเป็น `PENDING_DNS` แล้วเรียก `CreateEmailIdentity` (Easy DKIM RSA-2048, tag `managed-by=aws-serverless-mail`) + `PutEmailIdentityMailFromAttributes` (`bounce.<domain>`) แล้วเก็บ DKIM token ใน `#META` ถ้า SES ล้มเหลว โดเมนยังอยู่ ให้เรียก `POST /admin/domains/{d}/identity` ซ้ำ ถ้า SES มี identity ของโดเมนนี้อยู่แล้วที่ไม่ได้ tag ของเรา (เช่นของ workload อื่นใน account) ระบบไม่แตะและตอบ 409
-   - จนกว่าจะมีตัวตรวจอัตโนมัติ (ข้อ 4) super admin เปลี่ยนเป็น `ACTIVE` เองด้วย `PATCH /admin/domains/{d}` ได้เมื่อ SES verify DKIM แล้วเท่านั้น
+1. Super admin กรอกชื่อโดเมน (`POST /admin/domains`) → `λ admin-domains` บันทึกโดเมนเป็น `PENDING_DNS` แล้วเรียก `CreateEmailIdentity` (Easy DKIM RSA-2048, tag `managed-by=aws-serverless-mail`) + `PutEmailIdentityMailFromAttributes` (`bounce.<domain>`) แล้วเก็บ DKIM token ใน `#META` ก่อนบันทึกโดเมน ระบบตรวจว่า SES ไม่มี identity ของคนอื่นชื่อนี้ และชื่อไม่ใช่ `bounce.<โดเมนที่ host อยู่>` (MAIL FROM ของโดเมนนั้น) ถ้า SES ล้มเหลว โดเมนยังอยู่ ให้เรียก `POST /admin/domains/{d}/identity` ซ้ำ ถ้า SES มี identity ของโดเมนนี้อยู่แล้วที่ไม่ได้ tag ของเรา (เช่นของ workload อื่นใน account) ระบบไม่แตะและตอบ 409
+   - จนกว่าจะมีตัวตรวจอัตโนมัติ (ข้อ 4) super admin เปลี่ยนเป็น `ACTIVE` เองด้วย `PATCH /admin/domains/{d}` ได้เมื่อ DKIM ของ identity นั้นเองเป็น `SUCCESS` และมี DKIM token ในตารางแล้วเท่านั้น (ไม่ใช้ `VerifiedForSendingStatus` เพราะ subdomain ได้สถานะนี้จากโดเมนแม่ที่ verify แล้วโดยไม่ต้องตั้ง DNS เอง)
 2. UI แสดงตาราง DNS records พร้อมปุ่ม copy และปุ่มดาวน์โหลดไฟล์ **BIND zone** (Cloudflare import ได้ในคลิกเดียว)
 3. **ตัวเลือก auto-setup**: วาง Cloudflare API token (สิทธิ์ `Zone.DNS:Edit` เฉพาะ zone นั้น) ระบบสร้าง record ให้ทั้งหมด (`proxied=false`) แล้วลบ token ทิ้งได้
 4. Step Functions วนตรวจทุก 5 นาที: `GetEmailIdentity` (DKIM/MAIL FROM status) + ตรวจ MX/SPF/DMARC ผ่าน DNS-over-HTTPS ผ่านครบ → `ACTIVE` และส่งอีเมลแจ้ง admin
