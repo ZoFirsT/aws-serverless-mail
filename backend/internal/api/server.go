@@ -57,6 +57,8 @@ type Server struct {
 	// domains and the project's SES identities. It needs Admin too.
 	Domains    AdminDomains
 	Identities Identities
+	// Sends queues messages; only the send function has it (#19).
+	Sends Sends
 	// Region is the SES region, for the DNS records a domain must publish.
 	Region string
 	// ClientID and Issuer are the web app client and the user pool. The JWT
@@ -78,6 +80,8 @@ func (s Server) Handler() http.Handler {
 		s.registerUsers(mux)
 	case s.Domains != nil && s.Identities != nil && s.Admin != nil:
 		s.registerDomains(mux)
+	case s.Sends != nil:
+		s.registerSend(mux)
 	default:
 		mux.HandleFunc("GET /api/me", s.me)
 		mux.HandleFunc("GET /api/folders", s.folders)

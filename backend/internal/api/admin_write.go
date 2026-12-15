@@ -155,7 +155,13 @@ func actorOf(p auth.Principal) store.Actor {
 // readBody decodes the request body into v, or writes the error response
 // (415, 413 or 400) and returns false.
 func readBody(w http.ResponseWriter, r *http.Request, v any) bool {
-	err := decodeBody(w, r, v)
+	return readBodyUpTo(w, r, v, maxBodyBytes)
+}
+
+// readBodyUpTo is readBody with its own size limit, for the larger bodies
+// of a message to send.
+func readBodyUpTo(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	err := decodeBody(w, r, v, limit)
 	switch {
 	case err == nil:
 		return true
@@ -169,14 +175,14 @@ func readBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	return false
 }
 
-// decodeBody reads exactly one JSON object with known fields, at most
-// maxBodyBytes long, sent as application/json.
-func decodeBody(w http.ResponseWriter, r *http.Request, v any) error {
+// decodeBody reads exactly one JSON object with known fields, at most limit
+// bytes long, sent as application/json.
+func decodeBody(w http.ResponseWriter, r *http.Request, v any, limit int64) error {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
 		return errNotJSON
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		var tooLarge *http.MaxBytesError

@@ -1,0 +1,99 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/mail"
+	"strings"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
+)
+
+// maxSendBodyBytes allows outbound.MaxBodyBytes of text and HTML with room
+// for JSON escaping and the headers.
+const maxSendBodyBytes = 3 << 20
+
+// Sends queues a message for sending (#19).
+type Sends interface {
+	Submit(ctx context.Context, author outbound.Author, m outbound.Message) (outbound.Receipt, error)
+}
+
+type addressJSON struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
+}
+
+type sendRequest struct {
+	From       addressJSON   `json:"from"`
+	To         []addressJSON `json:"to"`
+	Cc         []addressJSON `json:"cc"`
+	Bcc        []addressJSON `json:"bcc"`
+	Subject    string        `json:"subject"`
+	Text       string        `json:"text"`
+	HTML       string        `json:"html"`
+	InReplyTo  string        `json:"inReplyTo"`
+	References []string      `json:"references"`
+}
+
+type sendView struct {
+	ID        string `json:"id"`
+	MessageID string `json:"messageId"`
+}
+
+// registerSend serves the one route of the send function: its role may put
+// messages in the outbox, which no other function may.
+func (s Server) registerSend(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/send", s.send)
+}
+
+// send queues a message from the signed-in user and answers 202: the
+// sender delivers it, and keeps the copy in Sent, shortly after.
+func (s Server) send(w http.ResponseWriter, r *http.Request) {
+	var req sendRequest
+	if !readBodyUpTo(w, r, &req, maxSendBodyBytes) {
+		return
+	}
+	p := principalFrom(r.Context())
+	receipt, err := s.Sends.Submit(r.Context(), outbound.Author{UserID: p.UserID}, req.message())
+	if err != nil {
+		s.failSend(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, envelope{Data: sendView{ID: receipt.ID, MessageID: receipt.MessageID}})
+}
+
+func (req sendRequest) message() outbound.Message {
+	return outbound.Message{
+		From: mail.Address(req.From), To: addresses(req.To), Cc: addresses(req.Cc), Bcc: addresses(req.Bcc),
+		Subject: req.Subject, Text: req.Text, HTML: req.HTML, InReplyTo: req.InReplyTo, References: req.References,
+	}
+}
+
+func addresses(list []addressJSON) []mail.Address {
+	out := make([]mail.Address, len(list))
+	for i, a := range list {
+		out[i] = mail.Address(a)
+	}
+	return out
+}
+
+// failSend maps a refusal to what the user can do about it. Validation
+// errors name the field, never an address, so they are safe to show.
+func (s Server) failSend(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, outbound.ErrInvalidMessage):
+		writeError(w, http.StatusBadRequest, "bad_request", strings.TrimPrefix(err.Error(), "outbound: "))
+	case errors.Is(err, outbound.ErrFromNotAllowed):
+		writeError(w, http.StatusForbidden, "forbidden", "you may not send as this address")
+	case errors.Is(err, outbound.ErrDomainNotActive):
+		writeError(w, http.StatusConflict, "domain_inactive", "the sending domain is not active")
+	case errors.Is(err, store.ErrSendLimit):
+		writeError(w, http.StatusTooManyRequests, "send_limit", "the daily sending limit is reached; try again tomorrow")
+	default:
+		s.Log.ErrorContext(r.Context(), "send failed", "requestId", RequestIDFrom(r.Context()),
+			"userId", principalFrom(r.Context()).UserID, "error", err)
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "the message could not be queued; try again")
+	}
+}

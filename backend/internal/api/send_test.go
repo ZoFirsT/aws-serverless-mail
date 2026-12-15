@@ -1,0 +1,160 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
+)
+
+type fakeSends struct {
+	authors  []outbound.Author
+	messages []outbound.Message
+	err      error
+}
+
+func (f *fakeSends) Submit(_ context.Context, author outbound.Author, m outbound.Message) (outbound.Receipt, error) {
+	f.authors = append(f.authors, author)
+	f.messages = append(f.messages, m)
+	if f.err != nil {
+		return outbound.Receipt{}, f.err
+	}
+	return outbound.Receipt{ID: "01OUT", MessageID: "<01OUT@example.com>"}, nil
+}
+
+func sendFixture() (*fixture, *fakeSends, http.Handler) {
+	f := newFixture()
+	sends := &fakeSends{}
+	principals := NewPrincipalCache(f.dir, time.Minute)
+	h := Server{
+		Principals: principals, Sends: sends, Region: "ap-southeast-1",
+		ClientID: testClientID, Issuer: testIssuer, Log: slog.New(slog.NewJSONHandler(f.logs, nil)),
+	}.Handler()
+	return f, sends, h
+}
+
+// postSend posts as alice, a USER: anyone signed in may send as themselves.
+func postSend(t *testing.T, h http.Handler, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/send", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(WithClaims(req.Context(), accessClaims(userSub)))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+const goodSend = `{
+	"from": {"name": "Alice", "address": "alice@example.com"},
+	"to": [{"name": "Carol", "address": "carol@example.org"}],
+	"cc": [{"address": "bob@example.com"}],
+	"bcc": [{"address": "secret@example.org"}],
+	"subject": "Plans",
+	"text": "Hi",
+	"html": "<p>Hi</p>",
+	"inReplyTo": "<parent@example.org>",
+	"references": ["<root@example.org>", "<parent@example.org>"]
+}`
+
+func TestSend_QueuesTheMessageAsTheSignedInUser(t *testing.T) {
+	_, sends, h := sendFixture()
+
+	rec := postSend(t, h, goodSend)
+
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202: %s", rec.Code, rec.Body)
+	}
+	data, _ := decode(t, rec)["data"].(map[string]any)
+	if data["id"] != "01OUT" || data["messageId"] != "<01OUT@example.com>" {
+		t.Errorf("data = %v", data)
+	}
+	if len(sends.authors) != 1 || sends.authors[0].UserID != "u-alice" {
+		t.Errorf("author = %+v, want u-alice", sends.authors)
+	}
+	m := sends.messages[0]
+	if m.From.Name != "Alice" || m.From.Address != "alice@example.com" || len(m.To) != 1 || m.To[0].Address != "carol@example.org" ||
+		len(m.Cc) != 1 || len(m.Bcc) != 1 || m.Subject != "Plans" || m.Text != "Hi" || m.HTML != "<p>Hi</p>" ||
+		m.InReplyTo != "<parent@example.org>" || len(m.References) != 2 {
+		t.Errorf("message = %+v", m)
+	}
+}
+
+func TestSend_AnswersEachRefusalWithWhatToDo(t *testing.T) {
+	cases := []struct {
+		err      error
+		wantCode int
+		wantErr  string
+	}{
+		{fmt.Errorf("%w: recipient 2: not an address", outbound.ErrInvalidMessage), http.StatusBadRequest, "bad_request"},
+		{outbound.ErrFromNotAllowed, http.StatusForbidden, "forbidden"},
+		{outbound.ErrDomainNotActive, http.StatusConflict, "domain_inactive"},
+		{store.ErrSendLimit, http.StatusTooManyRequests, "send_limit"},
+		{errors.New("queue down"), http.StatusServiceUnavailable, "unavailable"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.wantErr, func(t *testing.T) {
+			f, sends, h := sendFixture()
+			sends.err = tc.err
+
+			rec := postSend(t, h, goodSend)
+
+			if rec.Code != tc.wantCode || errorCode(t, rec) != tc.wantErr {
+				t.Errorf("status = %d %q, want %d %q: %s", rec.Code, errorCode(t, rec), tc.wantCode, tc.wantErr, rec.Body)
+			}
+			if strings.Contains(f.logs.String(), "@") {
+				t.Errorf("logs name an address: %s", f.logs)
+			}
+		})
+	}
+}
+
+func TestSend_SaysWhichFieldIsWrong(t *testing.T) {
+	_, sends, h := sendFixture()
+	sends.err = fmt.Errorf("%w: recipient 2: not an address", outbound.ErrInvalidMessage)
+
+	rec := postSend(t, h, goodSend)
+
+	if !strings.Contains(rec.Body.String(), "recipient 2: not an address") {
+		t.Errorf("body = %s, want the field named", rec.Body)
+	}
+}
+
+func TestSend_RefusesBodiesItCannotRead(t *testing.T) {
+	_, sends, h := sendFixture()
+
+	for name, body := range map[string]string{
+		"unknown field": `{"to": [], "priority": "high"}`,
+		"not JSON":      `{`,
+		"too large":     `{"text": "` + strings.Repeat("x", maxSendBodyBytes) + `"}`,
+	} {
+		rec := postSend(t, h, body)
+		if rec.Code < 400 || rec.Code >= 500 {
+			t.Errorf("%s: status = %d, want a 4xx", name, rec.Code)
+		}
+	}
+	if len(sends.messages) != 0 {
+		t.Error("an unreadable body reached the submitter")
+	}
+}
+
+func TestSend_OnlyThisFunctionServesTheRoute(t *testing.T) {
+	f, _, h := sendFixture()
+
+	if rec := f.doWith(t, httptest.NewRequest(http.MethodPost, "/api/send", strings.NewReader(goodSend)), accessClaims(userSub)); rec.Code != http.StatusNotFound {
+		t.Errorf("webmail function: POST /api/send = %d, want 404", rec.Code)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/folders", nil).WithContext(WithClaims(context.Background(), accessClaims(userSub)))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("send function: GET /api/folders = %d, want 404", rec.Code)
+	}
+}
