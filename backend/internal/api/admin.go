@@ -15,6 +15,9 @@ type AdminDirectory interface {
 	GetDomainInfo(ctx context.Context, name string) (*store.DomainInfo, error)
 	ListUsers(ctx context.Context, domain, cursor string, limit int) (store.UserPage, error)
 	ListAliases(ctx context.Context, domain string) ([]store.Alias, error)
+	ListAudit(ctx context.Context, domain, cursor string, limit int) (store.AuditPage, error)
+	PutAlias(ctx context.Context, by store.Actor, email string, targets []string) error
+	DeleteAlias(ctx context.Context, by store.Actor, email string) error
 }
 
 type domainView struct {
@@ -58,6 +61,9 @@ func (s Server) registerAdmin(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/domains/{domain}", s.adminOnly(s.forDomain(s.domain)))
 	mux.HandleFunc("GET /api/admin/domains/{domain}/users", s.adminOnly(s.forDomain(s.users)))
 	mux.HandleFunc("GET /api/admin/domains/{domain}/aliases", s.adminOnly(s.forDomain(s.aliases)))
+	mux.HandleFunc("GET /api/admin/domains/{domain}/audit", s.adminOnly(s.forDomain(s.audit)))
+	mux.HandleFunc("PUT /api/admin/domains/{domain}/aliases/{local}", s.adminOnly(s.forDomain(s.putAlias)))
+	mux.HandleFunc("DELETE /api/admin/domains/{domain}/aliases/{local}", s.adminOnly(s.forDomain(s.deleteAlias)))
 }
 
 // adminOnly lets super and domain admins through; a user gets 403 before

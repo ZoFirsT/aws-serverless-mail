@@ -87,10 +87,10 @@ func TestDirectory_RejectsBadInput(t *testing.T) {
 		{"page too big", pageErr(s.ListUsers(ctx, "a.com", "", MaxUserPage+1)), ErrInvalidPage},
 		{"cursor with #", pageErr(s.ListUsers(ctx, "a.com", "x#y", 10)), ErrInvalidPage},
 		{"alias domain with #", aliasErr(s.ListAliases(ctx, "a#b.com")), ErrInvalidDomain},
-		{"alias with a bad target", s.PutAlias(ctx, "team@a.com", []string{"not-an-address"}), ErrInvalidAlias},
-		{"alias in upper case", s.PutAlias(ctx, "Team@a.com", []string{"x@a.com"}), ErrInvalidAlias},
-		{"alias with too many targets", s.PutAlias(ctx, "team@a.com", manyTargets(MaxAliasTargets+1)), ErrInvalidAlias},
-		{"alias with a control character", s.PutAlias(ctx, "te\nam@a.com", []string{"x@a.com"}), ErrInvalidAlias},
+		{"alias with a bad target", s.PutAlias(ctx, testActor, "team@a.com", []string{"not-an-address"}), ErrInvalidAlias},
+		{"alias in upper case", s.PutAlias(ctx, testActor, "Team@a.com", []string{"x@a.com"}), ErrInvalidAlias},
+		{"alias with too many targets", s.PutAlias(ctx, testActor, "team@a.com", manyTargets(MaxAliasTargets+1)), ErrInvalidAlias},
+		{"alias with a control character", s.PutAlias(ctx, testActor, "te\nam@a.com", []string{"x@a.com"}), ErrInvalidAlias},
 		{"user on a bad domain", userErr(s.CreateUser(ctx, NewUser{Email: "x@a#b.com"})), ErrInvalidEmail},
 	}
 	for _, tc := range cases {

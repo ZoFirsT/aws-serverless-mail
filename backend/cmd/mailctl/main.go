@@ -56,13 +56,16 @@ const (
 	bytesPerMB      = 1 << 20
 )
 
+// operator is the audit log's actor for changes made with mailctl.
+var operator = store.Actor{UserID: "mailctl"}
+
 var errUsage = errors.New("usage: mailctl domain add | domain dns-sync | user add | user invite | alias add | directory reindex | dns (see the package comment)")
 
 // adminStore is the part of the store mailctl reads and writes.
 type adminStore interface {
 	CreateDomain(ctx context.Context, d routing.Domain) error
 	CreateUser(ctx context.Context, u store.NewUser) (store.User, error)
-	PutAlias(ctx context.Context, email string, targets []string) error
+	PutAlias(ctx context.Context, by store.Actor, email string, targets []string) error
 	Reindex(ctx context.Context, scanner store.Scanner) (store.ReindexResult, error)
 	SetDomainDNS(ctx context.Context, name string, dns store.DomainDNS) error
 	GetAddress(ctx context.Context, email string) (*routing.AddressEntry, error)
@@ -317,7 +320,7 @@ func addAlias(ctx context.Context, svc services, args []string, out io.Writer) e
 		return errUsage
 	}
 	alias := normalize(args[0])
-	if err := svc.store.PutAlias(ctx, alias, targets); err != nil {
+	if err := svc.store.PutAlias(ctx, operator, alias, targets); err != nil {
 		return err
 	}
 	_, err := fmt.Fprintf(out, "alias %s -> %s\n", alias, strings.Join(targets, ", "))

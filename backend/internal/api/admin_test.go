@@ -23,6 +23,8 @@ type fakeAdmin struct {
 	askedFor []string
 	cursor   string
 	limit    int
+	writes   []aliasWrite
+	writeErr error
 }
 
 func newAdmin() *fakeAdmin {
