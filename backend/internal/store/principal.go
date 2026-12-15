@@ -8,7 +8,6 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
-	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
@@ -58,7 +57,7 @@ func (s *Store) LinkPrincipal(ctx context.Context, by Actor, l auth.Link) error 
 	if _, _, err := splitAddress(l.Email); err != nil {
 		return fmt.Errorf("%w: the email cannot be indexed: %w", auth.ErrInvalidPrincipal, err)
 	}
-	_, err := s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
+	err := s.transact(ctx, by, l.Domain, []types.TransactWriteItem{
 		{Update: s.principalUpdate(l)},
 		{Update: &types.Update{
 			TableName:           aws.String(s.table),
@@ -72,7 +71,7 @@ func (s *Store) LinkPrincipal(ctx context.Context, by Actor, l auth.Link) error 
 		}},
 		{Update: s.directoryUpdate(l)},
 		{Put: s.auditPut(l.Domain, by, AuditUserLink, l.Email, []string{"role=" + linkRole(l.Role)})},
-	}})
+	})
 	return principalError(l, err)
 }
 

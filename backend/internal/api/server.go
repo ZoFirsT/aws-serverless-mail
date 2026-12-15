@@ -47,7 +47,9 @@ type Server struct {
 	Mailbox    Mailbox
 	Blobs      Blobs
 	Admin      AdminDirectory
-	// Users and Logins serve the user write routes; both must be set.
+	// Users and Logins make this the user-management API: it serves only the
+	// user write routes, from its own function and role, and needs Admin
+	// (to read the domain). Without them it is the webmail API.
 	Users  AdminUsers
 	Logins Logins
 	// Region is the SES region, for the DNS records a domain must publish.
@@ -66,13 +68,18 @@ type Server struct {
 // name a domain, which must be in the caller's scope (admin.go).
 func (s Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/me", s.me)
-	mux.HandleFunc("GET /api/folders", s.folders)
-	mux.HandleFunc("GET /api/folders/{folder}/messages", s.messages)
-	mux.HandleFunc("GET /api/messages/{folder}/{uid}", s.message)
-	mux.HandleFunc("GET /api/messages/{folder}/{uid}/raw", s.raw)
-	if s.Admin != nil {
-		s.registerAdmin(mux)
+	switch {
+	case s.Users != nil && s.Logins != nil && s.Admin != nil:
+		s.registerUsers(mux)
+	default:
+		mux.HandleFunc("GET /api/me", s.me)
+		mux.HandleFunc("GET /api/folders", s.folders)
+		mux.HandleFunc("GET /api/folders/{folder}/messages", s.messages)
+		mux.HandleFunc("GET /api/messages/{folder}/{uid}", s.message)
+		mux.HandleFunc("GET /api/messages/{folder}/{uid}/raw", s.raw)
+		if s.Admin != nil {
+			s.registerAdmin(mux)
+		}
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such route")

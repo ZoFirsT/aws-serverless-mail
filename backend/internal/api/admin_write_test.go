@@ -65,7 +65,7 @@ func TestPutAlias_ADomainAdminSetsAnAliasOnItsDomain(t *testing.T) {
 	rec := f.send(t, http.MethodPut, "/api/admin/domains/example.com/aliases/team", `{"targets":[" Bob@Example.com ","alice@example.com"]}`, domainAdminSub)
 
 	want := []aliasWrite{{
-		by: store.Actor{UserID: "u-bob", Email: "bob@example.com"}, email: "team@example.com",
+		by: store.Actor{UserID: "u-bob", Email: "bob@example.com", Sub: domainAdminSub}, email: "team@example.com",
 		targets: []string{"bob@example.com", "alice@example.com"},
 	}}
 	if rec.Code != http.StatusOK || !reflect.DeepEqual(f.admin.writes, want) {

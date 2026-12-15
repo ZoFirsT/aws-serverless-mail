@@ -18,6 +18,7 @@ export const USER_POOL_NAME = `${PROJECT_NAME}-users`;
 export const USER_POOL_CLIENT_NAME = `${PROJECT_NAME}-web`;
 export const SIGNIN_GUARD_FUNCTION_NAME = `${PROJECT_NAME}-signin-guard`;
 export const API_FUNCTION_NAME = `${PROJECT_NAME}-api`;
+export const ADMIN_USERS_FUNCTION_NAME = `${PROJECT_NAME}-admin-users`;
 export const HTTP_API_NAME = `${PROJECT_NAME}-api`;
 export const SPA_FUNCTION_NAME = `${PROJECT_NAME}-web-spa`;
 export const SECURITY_HEADERS_POLICY_NAME = `${PROJECT_NAME}-web-security`;

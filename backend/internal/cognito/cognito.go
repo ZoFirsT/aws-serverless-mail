@@ -90,14 +90,20 @@ func (c *Logins) existingLogin(ctx context.Context, poolID, email, domain string
 }
 
 // SignOut ends every session of a mailbox's Cognito user: its refresh tokens
-// stop working. An access token already issued stays valid until it expires,
-// so the API also checks the principal's status on each request.
+// stop working. An access token already issued stays valid until it expires
+// (15 minutes); the API refuses a suspended principal on writes at once and on
+// reads within its principal cache (60 seconds). A user that no longer exists
+// has no session, so that is a success.
 func (c *Logins) SignOut(ctx context.Context, email string) error {
 	poolID, err := c.userPoolID(ctx)
 	if err != nil {
 		return err
 	}
 	_, err = c.Client.AdminUserGlobalSignOut(ctx, &cip.AdminUserGlobalSignOutInput{UserPoolId: aws.String(poolID), Username: aws.String(email)})
+	var gone *types.UserNotFoundException
+	if errors.As(err, &gone) {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("cognito: sign out: %w", err)
 	}

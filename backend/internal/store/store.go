@@ -147,7 +147,7 @@ func (s *Store) CreateUser(ctx context.Context, by Actor, in NewUser) (User, err
 	}
 	detail := []string{"quotaBytes=" + strconv.FormatInt(in.QuotaBytes, 10)}
 	items = append(items, types.TransactWriteItem{Put: s.auditPut(domain, by, AuditUserCreate, email, detail)})
-	_, err = s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
+	err = s.transact(ctx, by, domain, items)
 	if cancellationCode(err, 0) == conditionFailed {
 		return User{}, ErrAddressTaken
 	}

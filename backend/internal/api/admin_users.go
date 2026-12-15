@@ -30,7 +30,12 @@ type errForbiddenChange struct{ reason string }
 
 func (e errForbiddenChange) Error() string { return e.reason }
 
+// DefaultQuotaBytes is the quota of a mailbox a domain admin creates: only a
+// super admin sets quotas, because 0 means unlimited.
+const DefaultQuotaBytes = 5 << 30
+
 var (
+	errSetQuota        = errForbiddenChange{"only a super admin sets a mailbox quota"}
 	errGrantSuperAdmin = errForbiddenChange{"only an operator (mailctl) grants or changes the super admin role"}
 	errTouchSuperAdmin = errForbiddenChange{"only a super admin changes a super admin's mailbox, and only its quota"}
 	errChangeSelf      = errForbiddenChange{"you cannot change your own role or status"}
@@ -39,7 +44,7 @@ var (
 type newUserRequest struct {
 	Local      string `json:"local"`
 	Role       string `json:"role"`
-	QuotaBytes int64  `json:"quotaBytes"`
+	QuotaBytes *int64 `json:"quotaBytes"`
 }
 
 type inviteRequest struct {
@@ -59,17 +64,23 @@ func (s Server) createUser(w http.ResponseWriter, r *http.Request, info store.Do
 	if !readBody(w, r, &req) {
 		return
 	}
+	viewer := principalFrom(r.Context())
 	role, err := grantableRole(req.Role, auth.RoleUser)
-	if !store.ValidLocalPart(req.Local) || req.QuotaBytes < 0 {
+	quota := int64(DefaultQuotaBytes)
+	switch {
+	case !store.ValidLocalPart(req.Local) || (req.QuotaBytes != nil && *req.QuotaBytes < 0):
 		err = store.ErrInvalidChange
+	case err == nil && req.QuotaBytes != nil && viewer.Role != auth.RoleSuperAdmin:
+		err = errSetQuota
+	case req.QuotaBytes != nil:
+		quota = *req.QuotaBytes
 	}
 	if err != nil {
 		s.failUser(w, r, err)
 		return
 	}
-	viewer := principalFrom(r.Context())
 	user, err := s.Users.CreateUser(r.Context(), actorOf(viewer), store.NewUser{
-		Email: req.Local + "@" + info.Domain.Name, QuotaBytes: req.QuotaBytes,
+		Email: req.Local + "@" + info.Domain.Name, QuotaBytes: quota,
 	})
 	if err != nil {
 		s.failUser(w, r, err)
@@ -116,7 +127,15 @@ func (s Server) finishInvite(w http.ResponseWriter, r *http.Request, userID, ema
 			Sub: login.Sub, UserID: userID, Email: email, Domain: domain, Role: role,
 		})
 	}
-	if err != nil {
+	switch {
+	case errors.Is(err, store.ErrPrincipalConflict):
+		writeError(w, http.StatusConflict, "conflict",
+			"the sign-in belongs to another mailbox; an operator must resolve it (mailctl user invite says how)")
+		return
+	case errors.Is(err, store.ErrActorNotAllowed):
+		s.failUser(w, r, err)
+		return
+	case err != nil:
 		s.Log.ErrorContext(ctx, "invite failed", "requestId", RequestIDFrom(ctx), "userId", userID, "error", err)
 		writeError(w, http.StatusBadGateway, "invite_failed",
 			"the mailbox exists, but its sign-in could not be created; retry with POST …/users/{local}/invite")
@@ -201,6 +220,8 @@ func grantableRole(raw string, fallback auth.Role) (auth.Role, error) {
 func checkUserChange(viewer auth.Principal, target store.UserSummary, c store.UserChange) error {
 	touchesPrincipal := c.Role != "" || c.Status != ""
 	switch {
+	case c.QuotaBytes != nil && viewer.Role != auth.RoleSuperAdmin:
+		return errSetQuota
 	case target.Role == auth.RoleSuperAdmin && (viewer.Role != auth.RoleSuperAdmin || touchesPrincipal):
 		return errTouchSuperAdmin
 	case touchesPrincipal && target.UserID == viewer.UserID:

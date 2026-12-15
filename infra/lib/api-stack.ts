@@ -14,7 +14,7 @@ import type * as s3 from 'aws-cdk-lib/aws-s3';
 import type * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
 import { goFunction } from './go-code';
-import { API_FUNCTION_NAME, HTTP_API_NAME, RAW_MAIL_PREFIX } from './names';
+import { ADMIN_USERS_FUNCTION_NAME, API_FUNCTION_NAME, HTTP_API_NAME, RAW_MAIL_PREFIX } from './names';
 
 const API_TIMEOUT = Duration.seconds(10);
 const API_MEMORY_MB = 256;
@@ -48,42 +48,77 @@ export interface ApiStackProps extends StackProps {
   readonly alarmTopic: sns.ITopic;
 }
 
+/** A DynamoDB write limited by partition key (`dynamodb:LeadingKeys`). */
+interface ScopedWrite {
+  readonly keys: readonly string[];
+  readonly actions: readonly string[];
+}
+
 /**
- * What the API may write, by partition key (#15). DOM# (domain status and
- * mailbox entries), SUB#, USR# and mail stay read-only: a write there only
- * appears in a transaction as a condition check.
+ * The webmail function reads and renders mail. It writes only aliases and the
+ * append-only audit log (#15), and only checks DOM# (the domain is hosted) and
+ * SUB# (the acting admin still may act). Mailbox state, principals and mail
+ * stay read-only to it.
  */
-const ADMIN_WRITES = [
+const WEBMAIL_WRITES: readonly ScopedWrite[] = [
   { keys: ['ADDR#*', 'ALS#*'], actions: ['dynamodb:PutItem', 'dynamodb:DeleteItem'] },
-  // The audit log is append-only: entries are never replaced or deleted.
+  { keys: ['AUD#*'], actions: ['dynamodb:PutItem'] },
+  { keys: ['DOM#*', 'SUB#*'], actions: ['dynamodb:ConditionCheckItem'] },
+];
+
+/**
+ * The user-management function creates mailboxes and changes principals. It is
+ * separate so that the function exposed to mail content never holds these
+ * grants. USR#{id} also holds the user's mail, and IAM cannot narrow by sort
+ * key, so this role could overwrite mail; its code only writes #STATE and new
+ * folders. UpdateItem on SUB# could create an item; the store's conditions
+ * never do.
+ */
+const USER_ADMIN_WRITES: readonly ScopedWrite[] = [
+  // A new mailbox claims its address; this role never deletes one.
+  { keys: ['ADDR#*'], actions: ['dynamodb:PutItem'] },
   { keys: ['AUD#*'], actions: ['dynamodb:PutItem'] },
   { keys: ['DOM#*'], actions: ['dynamodb:ConditionCheckItem'] },
-  // Mailboxes: the directory entry, #STATE (quota, sign-in) and system folders.
+  // The mailbox entry, #STATE (quota, sign-in) and the system folders.
   { keys: ['MBX#*', 'USR#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'] },
-  // Principals: an admin changes a role or status; a link adds the sign-in.
-  { keys: ['SUB#*'], actions: ['dynamodb:UpdateItem'] },
+  // Role, status and the link of a new sign-in; the acting admin's check.
+  { keys: ['SUB#*'], actions: ['dynamodb:UpdateItem', 'dynamodb:ConditionCheckItem'] },
+];
+
+const TABLE_READS = ['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Query'];
+const COGNITO_USER_ACTIONS = [
+  'cognito-idp:AdminCreateUser',
+  'cognito-idp:AdminGetUser',
+  'cognito-idp:AdminUserGlobalSignOut',
+];
+
+/** The routes the user-management function serves; everything else is webmail. */
+const USER_ROUTES: readonly { path: string; method: apigw.HttpMethod }[] = [
+  { path: '/api/admin/domains/{domain}/users', method: apigw.HttpMethod.POST },
+  { path: '/api/admin/domains/{domain}/users/{local}/invite', method: apigw.HttpMethod.POST },
+  { path: '/api/admin/domains/{domain}/users/{local}', method: apigw.HttpMethod.PATCH },
 ];
 
 /**
  * The webmail API (architecture section 9): an HTTP API whose routes all need
- * a Cognito access token for the web client, in front of one Go Lambda.
- * The function reads the table and mail. It writes only the admin items it
- * changes (#15): addresses, alias and mailbox entries, mailbox state,
- * principals and the append-only audit log. It never writes DOM# (domain
- * status, catch-all), mail or blobs. It creates and signs out Cognito users.
+ * a Cognito access token for the web client, in front of two Go Lambdas. The
+ * webmail function serves mail and the admin reads and alias writes; the
+ * user-management function (#15) serves only the user write routes, with the
+ * grants those need (see WEBMAIL_WRITES and USER_ADMIN_WRITES).
  */
 export class ApiStack extends Stack {
   readonly httpApi: apigw.HttpApi;
 
   constructor(scope: Construct, id: string, props: ApiStackProps) {
     super(scope, id, props);
-    const fn = this.createFunction(props);
-    this.httpApi = this.createHttpApi(fn, props.userPool, props.userPoolClient);
+    const webmail = this.createWebmailFunction(props);
+    const users = this.createUserAdminFunction(props);
+    this.httpApi = this.createHttpApi(webmail, users, props.userPool, props.userPoolClient);
     this.createAlarm(this.httpApi, props.alarmTopic);
     new CfnOutput(this, 'ApiUrl', { value: this.httpApi.apiEndpoint });
   }
 
-  private createFunction({ table, bucket, userPool, userPoolClient }: ApiStackProps): lambda.Function {
+  private createWebmailFunction({ table, bucket, userPool, userPoolClient }: ApiStackProps): lambda.Function {
     const fn = goFunction(this, 'ApiFunction', API_FUNCTION_NAME, 'api', {
       description: 'Webmail REST API',
       memorySize: API_MEMORY_MB,
@@ -97,33 +132,8 @@ export class ApiStack extends Stack {
       },
     });
     // BatchGetItem: the admin lists join directory entries with #STATE and SUB# (#15).
-    fn.addToRolePolicy(
-      new iam.PolicyStatement({
-        actions: ['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Query'],
-        resources: [table.tableArn],
-      }),
-    );
-    // Admin writes, each limited by partition key. ForAllValues passes when the key
-    // is absent, so Null requires it.
-    for (const { keys, actions } of ADMIN_WRITES) {
-      fn.addToRolePolicy(
-        new iam.PolicyStatement({
-          actions,
-          resources: [table.tableArn],
-          conditions: {
-            'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': keys },
-            Null: { 'dynamodb:LeadingKeys': 'false' },
-          },
-        }),
-      );
-    }
-    // Admins create mailbox sign-ins and end a suspended user's sessions.
-    fn.addToRolePolicy(
-      new iam.PolicyStatement({
-        actions: ['cognito-idp:AdminCreateUser', 'cognito-idp:AdminGetUser', 'cognito-idp:AdminUserGlobalSignOut'],
-        resources: [userPool.userPoolArn],
-      }),
-    );
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: TABLE_READS, resources: [table.tableArn] }));
+    grantScopedWrites(fn, table, WEBMAIL_WRITES);
     // Parsed bodies are read; raw messages are signed for download with these credentials.
     fn.addToRolePolicy(
       new iam.PolicyStatement({
@@ -134,8 +144,27 @@ export class ApiStack extends Stack {
     return fn;
   }
 
+  private createUserAdminFunction({ table, userPool, userPoolClient }: ApiStackProps): lambda.Function {
+    const fn = goFunction(this, 'AdminUsersFunction', ADMIN_USERS_FUNCTION_NAME, 'admin-users', {
+      description: 'Admin API: create mailboxes, change roles, status and quotas',
+      memorySize: API_MEMORY_MB,
+      timeout: API_TIMEOUT,
+      environment: {
+        TABLE_NAME: table.tableName,
+        USER_POOL_ID: userPool.userPoolId,
+        CLIENT_ID: userPoolClient.userPoolClientId,
+      },
+    });
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: TABLE_READS, resources: [table.tableArn] }));
+    grantScopedWrites(fn, table, USER_ADMIN_WRITES);
+    // Admins create mailbox sign-ins and end a suspended user's sessions.
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: COGNITO_USER_ACTIONS, resources: [userPool.userPoolArn] }));
+    return fn;
+  }
+
   private createHttpApi(
-    fn: lambda.IFunction,
+    webmail: lambda.IFunction,
+    users: lambda.IFunction,
     userPool: cognito.IUserPool,
     userPoolClient: cognito.IUserPoolClient,
   ): apigw.HttpApi {
@@ -172,8 +201,13 @@ export class ApiStack extends Stack {
         apigw.HttpMethod.PATCH,
         apigw.HttpMethod.DELETE,
       ],
-      integration: new HttpLambdaIntegration('ApiIntegration', fn),
+      integration: new HttpLambdaIntegration('ApiIntegration', webmail),
     });
+    // More specific than /api/{proxy+}, so API Gateway sends these to the user-management function.
+    const usersIntegration = new HttpLambdaIntegration('UsersIntegration', users);
+    for (const { path, method } of USER_ROUTES) {
+      api.addRoutes({ path, methods: [method], integration: usersIntegration });
+    }
     return api;
   }
 
@@ -189,5 +223,21 @@ export class ApiStack extends Stack {
         treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
       });
     alarm.addAlarmAction(new cloudwatchActions.SnsAction(alarmTopic));
+  }
+}
+
+/** Grants each write on the table, limited by partition key. ForAllValues passes when the key is absent, so Null requires it. */
+function grantScopedWrites(fn: lambda.Function, table: dynamodb.ITable, writes: readonly ScopedWrite[]): void {
+  for (const { keys, actions } of writes) {
+    fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: [...actions],
+        resources: [table.tableArn],
+        conditions: {
+          'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': [...keys] },
+          Null: { 'dynamodb:LeadingKeys': 'false' },
+        },
+      }),
+    );
   }
 }

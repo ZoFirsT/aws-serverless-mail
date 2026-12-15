@@ -171,7 +171,9 @@ type fixture struct {
 	logins  *fakeLogins
 	logs    *strings.Builder
 	handler http.Handler
-	now     time.Time
+	// usersHandler is the user-management API (its own function in AWS).
+	usersHandler http.Handler
+	now          time.Time
 }
 
 func newFixture() *fixture {
@@ -183,11 +185,14 @@ func newFixture() *fixture {
 	}
 	principals := NewPrincipalCache(f.dir, time.Minute)
 	principals.now = func() time.Time { return f.now }
+	log := slog.New(slog.NewJSONHandler(f.logs, nil))
 	f.handler = Server{
 		Principals: principals, Mailbox: f.mailbox, Blobs: f.blobs, Admin: f.admin, Region: "ap-southeast-1",
-		Users: f.users, Logins: f.logins,
-		ClientID: testClientID, Issuer: testIssuer,
-		Log: slog.New(slog.NewJSONHandler(f.logs, nil)),
+		ClientID: testClientID, Issuer: testIssuer, Log: log,
+	}.Handler()
+	f.usersHandler = Server{
+		Principals: principals, Admin: f.admin, Users: f.users, Logins: f.logins, Region: "ap-southeast-1",
+		ClientID: testClientID, Issuer: testIssuer, Log: log,
 	}.Handler()
 	return f
 }

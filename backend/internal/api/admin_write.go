@@ -149,7 +149,7 @@ func normalizeTargets(raw []string, p auth.Principal, domain string) ([]string, 
 }
 
 func actorOf(p auth.Principal) store.Actor {
-	return store.Actor{UserID: p.UserID, Email: p.Email}
+	return store.Actor{UserID: p.UserID, Email: p.Email, Sub: p.Sub}
 }
 
 // readBody decodes the request body into v, or writes the error response
@@ -195,6 +195,8 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any) error {
 // and anything else as fail does.
 func (s Server) failWrite(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, store.ErrActorNotAllowed):
+		writeError(w, http.StatusForbidden, "forbidden", "your admin rights changed; sign in again")
 	case errors.Is(err, store.ErrAddressTaken):
 		writeError(w, http.StatusConflict, "conflict", "the address is already in use")
 	case errors.Is(err, store.ErrInvalidAlias), errors.Is(err, store.ErrInvalidEmail):

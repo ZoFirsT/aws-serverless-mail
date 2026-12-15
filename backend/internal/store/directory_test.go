@@ -205,7 +205,7 @@ func TestReindex_IndexesDataWrittenBeforeTheIndexExisted(t *testing.T) {
 	// What mailctl wrote before this change: no registry and no DOM# entries.
 	putRaw(t, client, s.table, map[string]string{"PK": "DOM#old.com", "SK": "#META", "status": "ACTIVE", "type": "PRIMARY"})
 	putRaw(t, client, s.table, map[string]string{"PK": "ADDR#ann@old.com", "SK": "#", "type": "USER", "userId": "u-ann"})
-	putRaw(t, client, s.table, map[string]string{"PK": "USR#u-ann", "SK": "#STATE", "email": "ann@old.com"})
+	putRaw(t, client, s.table, map[string]string{"PK": "USR#u-ann", "SK": "#STATE", "email": "ann@old.com", "cognitoSub": "sub-ann"})
 	putRaw(t, client, s.table, map[string]string{"PK": "ADDR#info@old.com", "SK": "#", "type": "ALIAS"})
 	setTargets(t, client, s.table, "ADDR#info@old.com", "ann@old.com")
 	// Mailbox and alias entries where they lived before they had their own partitions.
@@ -223,6 +223,9 @@ func TestReindex_IndexesDataWrittenBeforeTheIndexExisted(t *testing.T) {
 
 	if first != (ReindexResult{Domains: 1, Users: 1, Aliases: 1, Moved: 2}) || second != (ReindexResult{}) {
 		t.Errorf("Reindex() = %+v then %+v; want 1/1/1 and 2 moved, then nothing", first, second)
+	}
+	if entry := getItem(t, client, s.table, "MBX#old.com", "ann"); stringAttr(entry, "cognitoSub") != "sub-ann" {
+		t.Errorf("MBX# entry = %v, want the sign-in from #STATE", entry)
 	}
 	for _, sk := range []string{"ALS#info", "USR#ann"} {
 		if legacy := getItem(t, client, s.table, "DOM#old.com", sk); legacy != nil {
