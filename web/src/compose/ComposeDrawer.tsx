@@ -63,12 +63,9 @@ interface ComposeDrawerProps {
 
 type DraftField = 'to' | 'cc' | 'bcc' | 'subject' | 'text'
 
-function titleOf(draft: Draft): string {
-  if (draft.inReplyTo) {
-    return 'Reply'
-  }
-  return draft.subject.startsWith('Fwd:') ? 'Forward' : 'New message'
-}
+const TITLES: Readonly<Record<Draft['kind'], string>> = { new: 'New message', reply: 'Reply', forward: 'Forward' }
+
+const FIELDS: readonly DraftField[] = ['to', 'cc', 'bcc', 'subject', 'text']
 
 /** Writes and sends one plain-text message, from the signed-in user's own address. */
 export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerProps) {
@@ -77,7 +74,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   const [draft, setDraft] = useState(initial)
   const [problem, setProblem] = useState<string | undefined>()
   const [confirming, setConfirming] = useState(false)
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initial)
+  const dirty = FIELDS.some((f) => draft[f] !== initial[f])
 
   const set = (field: DraftField) => (_: unknown, data: { value: string }) => setDraft((d) => ({ ...d, [field]: data.value }))
 
@@ -109,13 +106,14 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
         <DrawerHeaderTitle
           action={<Button appearance="subtle" aria-label="Close" icon={<Dismiss24Regular />} onClick={requestClose} />}
         >
-          {titleOf(initial)}
+          {TITLES[initial.kind]}
         </DrawerHeaderTitle>
       </DrawerHeader>
       <DrawerBody className={styles.body}>
         <Body1 className={styles.from}>From: {from}</Body1>
         <Field label="To">
-          <Input value={draft.to} onChange={set('to')} autoComplete="off" spellCheck={false} />
+          {/* A reply is ready to address; the user starts above the quote. */}
+          <Input value={draft.to} onChange={set('to')} autoComplete="off" spellCheck={false} autoFocus={initial.kind !== 'reply'} />
         </Field>
         <Field label="Cc">
           <Input value={draft.cc} onChange={set('cc')} autoComplete="off" spellCheck={false} />
@@ -127,10 +125,16 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
           <Input value={draft.subject} onChange={set('subject')} />
         </Field>
         <Field label="Message">
-          <Textarea className={styles.message} value={draft.text} onChange={set('text')} resize="vertical" />
+          <Textarea
+            className={styles.message}
+            value={draft.text}
+            onChange={set('text')}
+            resize="vertical"
+            autoFocus={initial.kind === 'reply'}
+          />
         </Field>
         {error && (
-          <MessageBar intent="error">
+          <MessageBar intent="error" politeness="assertive">
             <MessageBarBody>{error}</MessageBarBody>
           </MessageBar>
         )}

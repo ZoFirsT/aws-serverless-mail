@@ -1,9 +1,12 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterEach } from 'vitest'
 
 // Vitest runs without globals, so Testing Library cannot register cleanup itself.
 afterEach(cleanup)
+
+// findBy* and waitFor give up after 1 s by default, too soon on a busy machine or CI runner.
+configure({ asyncUtilTimeout: 5000 })
 
 // jsdom has no layout. The message list is virtualized and only renders rows
 // that fit, so give every element a size and a no-op ResizeObserver.

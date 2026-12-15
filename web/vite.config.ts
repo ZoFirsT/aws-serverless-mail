@@ -33,6 +33,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
+    // userEvent types character by character; long fields under coverage exceed the 5 s default.
+    testTimeout: 15_000,
     // Date formatting tests assume the owner's time zone, whatever the machine's.
     env: { TZ: 'Asia/Bangkok' },
     coverage: {

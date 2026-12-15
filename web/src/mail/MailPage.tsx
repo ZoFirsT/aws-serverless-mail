@@ -12,7 +12,7 @@ import {
   tokens,
 } from '@fluentui/react-components'
 import { Compose20Regular } from '@fluentui/react-icons'
-import { useFolders, useMessages } from '../api/queries'
+import { useFolders, useMe, useMessages } from '../api/queries'
 import { ComposeProvider, useCompose } from '../compose/ComposeContext'
 import { newDraft } from '../compose/draft'
 import { DEFAULT_FOLDER } from '../routes'
@@ -42,7 +42,7 @@ const useStyles = makeStyles({
   empty: { padding: tokens.spacingHorizontalL, color: tokens.colorNeutralForeground3 },
 })
 
-/** Portal-style layout: folder navigation, then the list and the reading pane as side-by-side blades. */
+/** The mailbox, with a message being written over it when the user writes one. */
 export function MailPage({ navOpen = true }: { navOpen?: boolean }) {
   return (
     <ComposeProvider>
@@ -53,15 +53,17 @@ export function MailPage({ navOpen = true }: { navOpen?: boolean }) {
 
 function NewMessageButton() {
   const compose = useCompose()
+  // The message is sent from the user's own address, known once /api/me answers.
+  const me = useMe()
   return (
-    <Button appearance="primary" icon={<Compose20Regular />} onClick={() => compose(newDraft())}>
+    <Button appearance="primary" icon={<Compose20Regular />} disabled={!me.data} onClick={() => compose(newDraft())}>
       New message
     </Button>
   )
 }
 
 /** Portal-style layout: folder navigation, then the list and the reading pane as side-by-side blades. */
-function Mail({ navOpen = true }: { navOpen?: boolean }) {
+function Mail({ navOpen }: { readonly navOpen: boolean }) {
   const styles = useStyles()
   const [route, navigate] = useRoute()
   const folders = useFolders()

@@ -52,11 +52,24 @@ describe('parseAddresses', () => {
       invalid: ['nobody', 'x@[1.2.3.4]'],
     })
   })
+
+  it('refuses what the API would: dot rules, #, lengths, IDN', () => {
+    const long = `${'a'.repeat(65)}@example.org`
+    const label = `a@${'b'.repeat(64)}.org`
+    expect(parseAddresses(['a..b@x.org', '.a@x.org', 'a.@x.org', 'a#b@x.org', long, label, 'a@exämple.org'].join(',')).addresses).toEqual([])
+  })
+
+  it('keeps a quoted name with a comma together', () => {
+    expect(parseAddresses('"Smith, John" <john@example.org>, ann@example.org').addresses).toEqual([
+      { name: 'Smith, John', address: 'john@example.org' },
+      { address: 'ann@example.org' },
+    ])
+  })
 })
 
 describe('drafts', () => {
   it('starts a new message empty', () => {
-    expect(newDraft()).toEqual({ to: '', cc: '', bcc: '', subject: '', text: '' })
+    expect(newDraft()).toEqual({ kind: 'new', to: '', cc: '', bcc: '', subject: '', text: '' })
   })
 
   it('replies to the sender, quoting the message, in its thread', () => {
@@ -103,6 +116,48 @@ describe('drafts', () => {
     expect(draft.text).toContain('See you at noon.')
   })
 
+  it('makes names and subjects from the message sendable', () => {
+    const odd = {
+      ...detail({ text: 'one\r\ntwo\r\n' }),
+      message: {
+        ...detail().message,
+        subject: `Plans\t${'x'.repeat(300)}`,
+        from: [{ name: 'Smith, John', email: 'john@example.org' }],
+        to: [{ name: 'B'.repeat(80), email: 'bob@example.org' }],
+      },
+    }
+    const draft = replyDraft(odd, ME, true)
+
+    expect(draft.to).toBe('"Smith, John" <john@example.org>')
+    expect(parseAddresses(draft.to).addresses).toEqual([{ name: 'Smith, John', address: 'john@example.org' }])
+    expect(parseAddresses(draft.cc).addresses[0]?.name).toHaveLength(64)
+    expect([...draft.subject].length).toBeLessThanOrEqual(250)
+    expect(draft.subject).not.toMatch(/\t/)
+    expect(draft.text).toContain('> one\n> two')
+    expect(draft.text).not.toContain('\r')
+    expect('error' in toSendRequest(draft, ME)).toBe(false)
+  })
+
+  it('replies unthreaded to a message whose ID the API would refuse, and drops bad references', () => {
+    expect(replyDraft(detail({ messageId: 'no-at-sign' }), ME, false).inReplyTo).toBeUndefined()
+    expect(replyDraft(detail({ references: ['bad ref@x.org', 'ok@x.org'] }), ME, false).references).toEqual([
+      '<ok@x.org>',
+      '<m1@example.org>',
+    ])
+  })
+
+  it('replies to the recipients of my own message', () => {
+    const mine = { ...detail(), message: { ...detail().message, from: [{ email: ME }], to: [{ email: 'bob@example.org' }] } }
+
+    expect(replyDraft(mine, ME, false).to).toBe('bob@example.org')
+  })
+
+  it('strips every stacked prefix', () => {
+    const stacked = { ...detail(), message: { ...detail().message, subject: 'Re: RE: re: Plans' } }
+
+    expect(replyDraft(stacked, ME, false).subject).toBe('Re: Plans')
+  })
+
   it('quotes nothing when the body is not available', () => {
     const missing = { ...detail(), body: null, bodyMissing: true }
 
@@ -127,6 +182,16 @@ describe('toSendRequest', () => {
         references: ['<root@example.org>', '<m1@example.org>'],
       },
     })
+  })
+
+  it('refuses names, subjects and bodies the API would refuse', () => {
+    const base = { ...newDraft(), to: 'alice@example.org' }
+
+    expect(toSendRequest({ ...base, to: `${'N'.repeat(65)} <a@example.org>` }, ME)).toEqual({ error: expect.stringContaining('Name too long') })
+    expect(toSendRequest({ ...base, to: 'Eve\u202E <a@example.org>' }, ME)).toEqual({ error: expect.stringContaining('cannot be sent') })
+    expect(toSendRequest({ ...base, subject: 'x'.repeat(251) }, ME)).toEqual({ error: 'The subject is too long (at most 250 characters).' })
+    expect(toSendRequest({ ...base, subject: 'a\tb' }, ME)).toEqual({ error: 'The subject has a character that cannot be sent.' })
+    expect(toSendRequest({ ...base, text: 'x'.repeat((1 << 20) + 1) }, ME)).toEqual({ error: 'The message is too long (at most 1 MB of text).' })
   })
 
   it('names the problem instead of sending', () => {
