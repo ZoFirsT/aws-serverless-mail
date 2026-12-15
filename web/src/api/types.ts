@@ -47,6 +47,11 @@ export interface MessageBody {
   readonly html?: string
   readonly cc?: readonly Address[]
   readonly attachments?: readonly Attachment[]
+  /** Without angle brackets, as the parser keeps them; replies thread on these. */
+  readonly messageId?: string
+  readonly references?: readonly string[]
+  readonly replyTo?: readonly Address[]
+  readonly date?: string
 }
 
 export interface MessageDetail {

@@ -1,6 +1,7 @@
 import {
   Body1,
   Breadcrumb,
+  Button,
   BreadcrumbButton,
   BreadcrumbDivider,
   BreadcrumbItem,
@@ -10,7 +11,10 @@ import {
   mergeClasses,
   tokens,
 } from '@fluentui/react-components'
+import { Compose20Regular } from '@fluentui/react-icons'
 import { useFolders, useMessages } from '../api/queries'
+import { ComposeProvider, useCompose } from '../compose/ComposeContext'
+import { newDraft } from '../compose/draft'
 import { DEFAULT_FOLDER } from '../routes'
 import { useRoute } from '../useRoute'
 import { ErrorState } from './ErrorState'
@@ -21,7 +25,8 @@ import { MessageView } from './MessageView'
 const useStyles = makeStyles({
   page: { display: 'flex', flexGrow: 1, minHeight: 0 },
   content: { display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0, backgroundColor: tokens.colorNeutralBackground2 },
-  breadcrumb: { padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalL}` },
+  topRow: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalM, paddingRight: tokens.spacingHorizontalL },
+  breadcrumb: { padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalL}`, flexGrow: 1 },
   blades: { display: 'flex', flexGrow: 1, minHeight: 0, gap: tokens.spacingHorizontalS, padding: `0 ${tokens.spacingHorizontalS} ${tokens.spacingVerticalS}` },
   blade: {
     display: 'flex',
@@ -39,6 +44,24 @@ const useStyles = makeStyles({
 
 /** Portal-style layout: folder navigation, then the list and the reading pane as side-by-side blades. */
 export function MailPage({ navOpen = true }: { navOpen?: boolean }) {
+  return (
+    <ComposeProvider>
+      <Mail navOpen={navOpen} />
+    </ComposeProvider>
+  )
+}
+
+function NewMessageButton() {
+  const compose = useCompose()
+  return (
+    <Button appearance="primary" icon={<Compose20Regular />} onClick={() => compose(newDraft())}>
+      New message
+    </Button>
+  )
+}
+
+/** Portal-style layout: folder navigation, then the list and the reading pane as side-by-side blades. */
+function Mail({ navOpen = true }: { navOpen?: boolean }) {
   const styles = useStyles()
   const [route, navigate] = useRoute()
   const folders = useFolders()
@@ -48,15 +71,18 @@ export function MailPage({ navOpen = true }: { navOpen?: boolean }) {
     <div className={styles.page}>
       <FolderNav open={navOpen} selected={route.folder} onSelect={(folder) => navigate({ folder })} />
       <main className={styles.content}>
-        <Breadcrumb className={styles.breadcrumb} aria-label="Location">
-          <BreadcrumbItem>
-            <BreadcrumbButton onClick={() => navigate({ folder: DEFAULT_FOLDER })}>Mail</BreadcrumbButton>
-          </BreadcrumbItem>
-          <BreadcrumbDivider />
-          <BreadcrumbItem>
-            <BreadcrumbButton current>{folderName}</BreadcrumbButton>
-          </BreadcrumbItem>
-        </Breadcrumb>
+        <div className={styles.topRow}>
+          <Breadcrumb className={styles.breadcrumb} aria-label="Location">
+            <BreadcrumbItem>
+              <BreadcrumbButton onClick={() => navigate({ folder: DEFAULT_FOLDER })}>Mail</BreadcrumbButton>
+            </BreadcrumbItem>
+            <BreadcrumbDivider />
+            <BreadcrumbItem>
+              <BreadcrumbButton current>{folderName}</BreadcrumbButton>
+            </BreadcrumbItem>
+          </Breadcrumb>
+          <NewMessageButton />
+        </div>
         <div className={styles.blades}>
           <section
             aria-label={folderName}
