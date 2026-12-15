@@ -1,4 +1,4 @@
-import type { DirectoryUser, Viewer } from './types'
+import type { DirectoryUser, GrantableRole, UserChange, UserStatus, Viewer } from './types'
 
 /**
  * What the viewer may change, as the API decides it: role and status of a
@@ -34,4 +34,23 @@ export function parseTargets(text: string, domain: string, isSuperAdmin: boolean
     return { error: `Only a super admin can forward to another domain: ${outside}` }
   }
   return { targets }
+}
+
+/** The part of an address before its last @. */
+export function localOf(email: string): string {
+  const at = email.lastIndexOf('@')
+  return at < 0 ? email : email.slice(0, at)
+}
+
+export function parseRole(value: string): GrantableRole {
+  return value === 'DOMAIN_ADMIN' ? 'DOMAIN_ADMIN' : 'USER'
+}
+
+export function parseStatus(value: string): UserStatus {
+  return value === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE'
+}
+
+/** Changes that lock someone out or take rights away: the admin confirms them first. */
+export function isDrastic(user: DirectoryUser, change: UserChange): boolean {
+  return change.status === 'SUSPENDED' || (user.role === 'DOMAIN_ADMIN' && change.role === 'USER')
 }

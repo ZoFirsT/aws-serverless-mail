@@ -1,6 +1,6 @@
 import { type QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useApi } from '../api/ApiContext'
-import type { Alias, AuditEntry, DirectoryUser, NewUser, UserChange } from './types'
+import type { Alias, AuditEntry, DirectoryUser, GrantableRole, NewUser, UserChange } from './types'
 
 const PAGE_SIZE = '50'
 
@@ -81,8 +81,8 @@ export function useInviteUser(domain: string) {
   const api = useApi()
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async (local: string) =>
-      (await api.send<DirectoryUser>('POST', `${domainPath(domain)}/users/${encodeURIComponent(local)}/invite`, {})).data,
+    mutationFn: async ({ local, role }: { local: string; role: GrantableRole }) =>
+      (await api.send<DirectoryUser>('POST', `${domainPath(domain)}/users/${encodeURIComponent(local)}/invite`, { role })).data,
     onSettled: () => refresh(client, usersKey(domain), auditKey(domain)),
   })
 }

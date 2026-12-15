@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { usePutAlias } from './directoryQueries'
 import { FormDialog } from './FormDialog'
 import { isLocalPart } from './routes'
-import { parseTargets } from './rules'
+import { localOf, parseTargets } from './rules'
 import type { Alias, Viewer } from './types'
 
 interface AliasDialogProps {
@@ -16,7 +16,7 @@ interface AliasDialogProps {
 
 export function AliasDialog({ domain, viewer, alias, onClose }: AliasDialogProps) {
   const put = usePutAlias(domain)
-  const [local, setLocal] = useState(alias ? alias.email.slice(0, alias.email.lastIndexOf('@')) : '')
+  const [local, setLocal] = useState(alias ? localOf(alias.email) : '')
   const [text, setText] = useState(alias ? alias.targets.join('\n') : '')
   const [localInvalid, setLocalInvalid] = useState(false)
   const [targetsError, setTargetsError] = useState<string | undefined>()

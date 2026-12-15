@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatAuditTime, formatBytes, formatUsage, gibToQuota, quotaToGib } from './format'
+import { formatAuditTime, formatBytes, formatUsage, gibToQuota, plainText, quotaToGib, sameQuota } from './format'
 
 const GIB = 1024 ** 3
 
@@ -37,6 +37,19 @@ describe('admin format', () => {
   it('shows a stored quota in GiB', () => {
     expect(quotaToGib(5 * GIB)).toBe('5')
     expect(quotaToGib(1.25 * GIB)).toBe('1.25')
+    expect(quotaToGib(1024 ** 2)).toBe(String(1 / 1024))
+  })
+
+  it('knows a quota typed another way is the same quota', () => {
+    expect(sameQuota('5', 5 * GIB)).toBe(true)
+    expect(sameQuota('5.0', 5 * GIB)).toBe(true)
+    expect(sameQuota('6', 5 * GIB)).toBe(false)
+    expect(sameQuota('5.12', Math.round(5.123 * GIB))).toBe(true)
+  })
+
+  it('shows hidden characters in text others wrote', () => {
+    expect(plainText('a\u202Eb\u200Bc\nd')).toBe('a\uFFFDb\uFFFDc\uFFFDd')
+    expect(plainText('plain@example.net')).toBe('plain@example.net')
   })
 
   it('formats an audit time, or shows what it got', () => {

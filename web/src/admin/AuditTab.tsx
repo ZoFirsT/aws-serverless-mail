@@ -1,17 +1,24 @@
 import { Body1, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow } from '@fluentui/react-components'
 import { ErrorState } from '../mail/ErrorState'
 import { useAudit } from './directoryQueries'
-import { formatAuditTime } from './format'
+import { formatAuditTime, plainText } from './format'
 import { LoadMore } from './LoadMore'
 import { useTabStyles } from './tabStyles'
 import type { AuditEntry } from './types'
 
-/** A domain admin sees "Platform" for changes made by a super admin of another domain or by the operator. */
-function actorOf(entry: AuditEntry): string {
+const SHORT_ID = 6
+
+/**
+ * Who made a change. A domain admin sees "Platform" for changes by a super
+ * admin of another domain or by the operator; those, and an actor with no
+ * email, are set apart from real addresses.
+ */
+function Actor({ entry, mutedClass }: { readonly entry: AuditEntry; readonly mutedClass: string }) {
   if (entry.actorEmail) {
-    return entry.actorEmail
+    return <>{plainText(entry.actorEmail)}</>
   }
-  return entry.byPlatform ? 'Platform' : (entry.actorId ?? 'Unknown')
+  const label = entry.byPlatform ? 'Platform' : `Unknown (…${plainText((entry.actorId ?? '').slice(-SHORT_ID))})`
+  return <em className={mutedClass}>{label}</em>
 }
 
 export function AuditTab({ domain }: { readonly domain: string }) {
@@ -37,14 +44,16 @@ export function AuditTab({ domain }: { readonly domain: string }) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((entry, index) => (
-              // Two entries can share a time and target; the position within the log is stable.
-              <TableRow key={`${entry.at}-${index}`}>
+            {rows.map((entry) => (
+              // The time has nanoseconds, so with the action and target it names one entry.
+              <TableRow key={`${entry.at}|${entry.action}|${entry.target}`}>
                 <TableCell>{formatAuditTime(entry.at)}</TableCell>
-                <TableCell className={styles.wrap}>{actorOf(entry)}</TableCell>
-                <TableCell>{entry.action}</TableCell>
-                <TableCell className={styles.wrap}>{entry.target}</TableCell>
-                <TableCell className={styles.wrap}>{entry.detail?.join(', ') ?? ''}</TableCell>
+                <TableCell className={styles.wrap}>
+                  <Actor entry={entry} mutedClass={styles.muted} />
+                </TableCell>
+                <TableCell>{plainText(entry.action)}</TableCell>
+                <TableCell className={styles.wrap}>{plainText(entry.target)}</TableCell>
+                <TableCell className={styles.wrap}>{plainText(entry.detail?.join(', ') ?? '')}</TableCell>
               </TableRow>
             ))}
           </TableBody>

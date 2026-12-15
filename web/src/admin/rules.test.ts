@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseTargets, userPermissions } from './rules'
+import { isDrastic, localOf, parseRole, parseStatus, parseTargets, userPermissions } from './rules'
 import type { DirectoryUser } from './types'
 
 const USER: DirectoryUser = {
@@ -22,6 +22,9 @@ describe('userPermissions', () => {
     ['themselves', domainAdmin, { ...USER, userId: 'u1' }, { principal: false, quota: false }],
     ['a super admin, by a super admin', superAdmin, { ...USER, role: 'SUPER_ADMIN' as const }, { principal: false, quota: true }],
     ['a mailbox with no sign-in', domainAdmin, { ...USER, signIn: false, role: undefined }, { principal: false, quota: false }],
+    ['a mailbox with no sign-in, by a super admin', superAdmin, { ...USER, signIn: false, role: undefined }, { principal: false, quota: true }],
+    ['another domain admin', domainAdmin, { ...USER, role: 'DOMAIN_ADMIN' as const }, { principal: true, quota: false }],
+    ['a super admin themselves', superAdmin, { ...USER, userId: 'u1', role: 'SUPER_ADMIN' as const }, { principal: false, quota: true }],
   ])('%s', (_, viewer, user, want) => {
     expect(userPermissions(viewer, user)).toEqual(want)
   })
@@ -52,5 +55,29 @@ describe('parseTargets', () => {
 
   it('lets a super admin forward anywhere', () => {
     expect(parseTargets('x@other.example', 'example.net', true)).toEqual({ targets: ['x@other.example'] })
+  })
+})
+
+describe('user rule helpers', () => {
+  it('reads the part before the last @', () => {
+    expect(localOf('first.last@example.net')).toBe('first.last')
+    expect(localOf('no-at')).toBe('no-at')
+  })
+
+  it('reads only the roles and statuses the API accepts', () => {
+    expect(parseRole('DOMAIN_ADMIN')).toBe('DOMAIN_ADMIN')
+    expect(parseRole('SUPER_ADMIN')).toBe('USER')
+    expect(parseStatus('SUSPENDED')).toBe('SUSPENDED')
+    expect(parseStatus('anything')).toBe('ACTIVE')
+  })
+
+  it.each([
+    [{ status: 'SUSPENDED' as const }, USER, true],
+    [{ role: 'USER' as const }, { ...USER, role: 'DOMAIN_ADMIN' as const }, true],
+    [{ role: 'DOMAIN_ADMIN' as const }, USER, false],
+    [{ status: 'ACTIVE' as const }, USER, false],
+    [{ quotaBytes: 1 }, USER, false],
+  ])('isDrastic(%o)', (change, user, want) => {
+    expect(isDrastic(user, change)).toBe(want)
   })
 })
