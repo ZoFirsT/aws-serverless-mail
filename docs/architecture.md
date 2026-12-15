@@ -223,7 +223,7 @@ sequenceDiagram
 **การทำงานจริง (`internal/outbound`, #19)**
 
 - **Infra (`MailOutbound`, `MailApi`):**
-  - `POST /api/send` เสิร์ฟโดย `λ submit` (role ของตัวเอง): อ่านตาราง, `UpdateItem` เฉพาะ `SNDC#*`, `s3:PutObject` เฉพาะ `outbound/*` และ `envelopes/*` (role เดียวที่เขียนได้ sender จึงเชื่อ envelope ได้), `sqs:SendMessage` เฉพาะคิว outbound ค่าโควตาเริ่มต้นคือผู้ใช้ละ 200 และโดเมนละ 1000 ผู้รับต่อวัน
+  - `POST /api/send` เสิร์ฟโดย `λ submit` (role ของตัวเอง): อ่านตาราง, `UpdateItem` เฉพาะ `SNDC#*`, `PutItem`/`UpdateItem` เฉพาะ `SNDK#*` (idempotency key), `s3:PutObject` เฉพาะ `outbound/*` และ `envelopes/*` (role เดียวที่เขียนได้ sender จึงเชื่อ envelope ได้), `sqs:SendMessage` เฉพาะคิว outbound ค่าโควตาเริ่มต้นคือผู้ใช้ละ 200 และโดเมนละ 1000 ผู้รับต่อวัน
   - คิว `aws-serverless-mail-outbound` (+ DLQ หลังรับ 5 ครั้ง) เรียก `λ sender` ทีละ 5 ฉบับด้วย `maxConcurrency` 2 (ไม่ใช้ reserved concurrency เพราะโควตา concurrency ของ account ยังต่ำ #3)
   - alarm: DLQ มีของ, เมลค้างในคิวเกิน 15 นาที, bounce rate ของ configuration set ≥ 4% และ complaint rate ≥ 0.08% (ต่ำกว่าเกณฑ์ที่ SES เริ่มรีวิว account คือ 5% และ 0.1%)
   - `λ sender`:
@@ -366,6 +366,7 @@ stateDiagram-v2
 | App password | `USR#{userId}` | `APP#{id}` | name, argon2Hash, lastUsedAt |
 | Contact | `USR#{userId}` | `CON#{id}` | name, emails (autocomplete) |
 | Idempotency | `ING#{sesMessageId}` | `#` | TTL 7 วัน |
+| Send key | `SNDK#{userId}` | `{idempotencyKey}` | id (outbound), messageId, state (pending / done), claimedAt, TTL 1 วัน (#18) |
 | Sent through SES | `SNT#{outboundId}` | `#` | sesMessageId, userId, domain, recipients, sentAt (λ events เชื่อแค่นี่) |
 | Domain event counts | `EVC#{domain}` | `{yyyy-mm-dd}` | sent, bounced, complained, TTL 32 วัน |
 | Event seen | `EVT#{key}` | `#` | กันนับ event ซ้ำ, TTL 15 วัน |
@@ -438,7 +439,8 @@ tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจ
   - **ลบถาวร:** ลด `usedBytes` และ `refs` ของ `BLOB#` แต่ไม่ลบ object ใน S3 เพราะผู้รับหลายคนใช้ object เดียวกัน การลบ object เป็นงานของ janitor
   - **ความปลอดภัย:** key ทุกตัวสร้างจาก userId ของผู้เรียก เมลของคนอื่นจึงเป็น 404
   - **delta sync:** ผู้อ่าน GSI2 (`/changes` ในอนาคต) จะเห็นทั้งเมลที่เปลี่ยนและ tombstone `TMB#` ปนกัน เมลที่ถูกย้ายจึงปรากฏเป็นสองรายการ คือ tombstone ของ (โฟลเดอร์เดิม, UID เดิม) และ item ใหม่ที่มี UID ใหม่ client ที่ offline นานเกิน 30 วัน (อายุของ tombstone) ต้อง sync ใหม่ทั้งหมด
-- **ส่งเมล (#19)**, เสิร์ฟโดย `λ submit`: `POST /send` (`{from: {name, address}, to, cc, bcc: [{name, address}], subject, text, html, inReplyTo, references}`, ไม่เกิน 3 MiB) ตอบ 202 `{id, messageId}` เมื่อเข้าคิวแล้ว แล้ว sender จะส่งและเก็บสำเนาใน Sent ภายในไม่กี่วินาที error: 400 (ระบุ field ที่ผิด ไม่ระบุที่อยู่), 403 ส่งในนามที่อยู่นี้ไม่ได้, 409 `domain_inactive`, 429 `send_limit`
+- **ส่งเมล (#19)**, เสิร์ฟโดย `λ submit`: `POST /send` (`{from: {name, address}, to, cc, bcc: [{name, address}], subject, text, html, inReplyTo, references}`, ไม่เกิน 3 MiB) ตอบ 202 `{id, messageId}` เมื่อเข้าคิวแล้ว แล้ว sender จะส่งและเก็บสำเนาใน Sent ภายในไม่กี่วินาที error: 400 (ระบุ field ที่ผิด ไม่ระบุที่อยู่), 403 ส่งในนามที่อยู่นี้ไม่ได้, 409 `domain_inactive`, 409 `in_progress`, 429 `send_limit`
+  - header `Idempotency-Key` (16–64 ตัว `[A-Za-z0-9_-]`, ไม่บังคับ; webmail สร้าง UUID หนึ่งค่าต่อฉบับ) ทำให้ส่งซ้ำได้อย่างปลอดภัย (#18): key แรกจอง `SNDK#` ด้วย outbound ID ใหม่ key ที่เข้าคิวแล้วตอบ receipt เดิมโดยไม่ส่งอีก key ที่กำลังส่งอยู่ตอบ 409 `in_progress` ถ้าการส่งล้มเหลว key จะถูกปล่อย และ retry จะเข้าคิวด้วย ID เดิม ส่วน claim ที่ค้างเกิน 1 นาที (λ ตาย) retry รับช่วงต่อด้วย ID เดิม sender ส่งแต่ละ ID ครั้งเดียว (`SNT#`) จึงไม่ส่งซ้ำ แต่โควตาอาจถูกนับซ้ำในกรณีนี้
 - **Admin (โดเมน, #15)**, เสิร์ฟโดย `λ admin-domains`: `POST /admin/domains` (`{"name"}`, super admin, 201 พร้อมตาราง DNS; 409 ถ้ามีอยู่แล้ว; 502 `identity_failed` ถ้า SES ล้มเหลว และไม่มีอะไรถูกบันทึก), `POST /admin/domains/{d}/identity` (super admin, ตั้ง SES ซ้ำ ไม่ทำซ้ำสิ่งที่เสร็จแล้ว) และ `PATCH /admin/domains/{d}` (`{"status"?, "catchAll"?}`) กติกา: เปลี่ยนสถานะได้แค่ super admin เป็น `ACTIVE` หรือ `SUSPENDED` ระงับได้เฉพาะโดเมน `ACTIVE` ปลดระงับกลับเป็น `ACTIVE` สถานะอื่นเป็น `ACTIVE` ได้เมื่อ SES verify แล้ว (ไม่งั้น 409 `not_verified`) domain admin ตั้ง catch-all ของโดเมนตัวเองได้ (ต้องเป็น mailbox หรือ alias ที่มีอยู่ในโดเมน, `""` = ลบ) แต่แก้โดเมนที่ถูกระงับไม่ได้ audit: `domain.create`, `domain.dns`, `domain.update` ทุกการเขียนตรวจผู้สั่งใน transaction (สร้างโดเมนและเปลี่ยนสถานะต้องเป็น super admin)
 - **IDOR**: request ระบุได้แค่ folder กับ UID ส่วน key ของ DynamoDB สร้างจาก `userId` ของ principal เสมอ mailbox ของคนอื่นจึงอ้างถึงไม่ได้ (ได้ 404)
 - **Pagination**: `cursor` คือ UID ของรายการสุดท้ายในหน้าก่อน (`meta.nextCursor`) `limit` ปริยาย 50 สูงสุด 100

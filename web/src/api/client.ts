@@ -22,10 +22,15 @@ export interface ApiResult<T> {
 
 export type WriteMethod = 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
+export interface SendOptions {
+  /** Makes a retried request count once: the API answers a repeat with the first result. */
+  readonly idempotencyKey?: string
+}
+
 export interface ApiClient {
   get<T>(path: string, signal?: AbortSignal): Promise<ApiResult<T>>
   /** Sends a change; `body` goes as JSON. A 204 answers with `data: undefined`. */
-  send<T>(method: WriteMethod, path: string, body?: unknown): Promise<ApiResult<T>>
+  send<T>(method: WriteMethod, path: string, body?: unknown, options?: SendOptions): Promise<ApiResult<T>>
 }
 
 /** Returns the current access token, or undefined when the user is signed out. */
@@ -100,10 +105,12 @@ export function createApiClient(getToken: TokenSource): ApiClient {
 
   return {
     get: <T>(path: string, signal?: AbortSignal) => request<T>(path, { signal }),
-    send: <T>(method: WriteMethod, path: string, body?: unknown) =>
-      body === undefined
-        ? request<T>(path, { method })
-        : request<T>(path, { method, body: JSON.stringify(body) }, { 'Content-Type': 'application/json' }),
+    send: <T>(method: WriteMethod, path: string, body?: unknown, options: SendOptions = {}) => {
+      const key: Record<string, string> = options.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : {}
+      return body === undefined
+        ? request<T>(path, { method }, key)
+        : request<T>(path, { method, body: JSON.stringify(body) }, { 'Content-Type': 'application/json', ...key })
+    },
   }
 }
 

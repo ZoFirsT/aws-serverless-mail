@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
@@ -24,6 +26,20 @@ var (
 // Author is the signed-in user who asks to send.
 type Author struct {
 	UserID string
+	// IdempotencyKey, when set, makes a repeated request (a retry after a lost
+	// answer, a double click) answer with the first message instead of
+	// sending another (#18).
+	IdempotencyKey string
+}
+
+// idempotencyKeyPattern allows a UUID or any similar random token.
+var idempotencyKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
+
+// SendKeys remembers which message each idempotency key sent.
+type SendKeys interface {
+	ClaimSend(ctx context.Context, userID, key, newID string) (store.SendClaim, error)
+	FinishSend(ctx context.Context, userID, key, messageID string) error
+	ReleaseSend(ctx context.Context, userID, key string) error
 }
 
 // Directory answers who may send as an address.
@@ -65,17 +81,59 @@ type Submitter struct {
 	Limits     Limits
 	Outbox     Outbox
 	SendLimits store.SendLimits
-	Now        func() time.Time
-	NewID      func() string
+	// SendKeys is optional: without it, idempotency keys are ignored.
+	SendKeys SendKeys
+	Now      func() time.Time
+	NewID    func() string
+	Log      *slog.Logger
 }
 
 // Submit checks that the author may send the message, builds it, counts it
 // against the daily limits and queues it. Nothing is queued if a check
-// fails, and the count is given back if queueing fails.
+// fails, and the count is given back if queueing fails. With an idempotency
+// key, a key already used answers with the message it queued, and a retry
+// after a failure queues under the same ID, which the sender sends once.
 func (s Submitter) Submit(ctx context.Context, author Author, m Message) (Receipt, error) {
 	if err := m.Validate(); err != nil {
 		return Receipt{}, err
 	}
+	key := author.IdempotencyKey
+	if key == "" || s.SendKeys == nil {
+		return s.submit(ctx, author, m, s.NewID())
+	}
+	if !idempotencyKeyPattern.MatchString(key) {
+		return Receipt{}, invalid("idempotency key: 16 to 64 letters, digits, '-' or '_'")
+	}
+	claim, err := s.SendKeys.ClaimSend(ctx, author.UserID, key, s.NewID())
+	if err != nil {
+		return Receipt{}, err
+	}
+	if claim.Done {
+		return Receipt{ID: claim.ID, MessageID: claim.MessageID}, nil
+	}
+	receipt, err := s.submit(ctx, author, m, claim.ID)
+	if err != nil {
+		if releaseErr := s.SendKeys.ReleaseSend(ctx, author.UserID, key); releaseErr != nil {
+			err = errors.Join(err, releaseErr)
+		}
+		return Receipt{}, err
+	}
+	if err := s.SendKeys.FinishSend(ctx, author.UserID, key, receipt.MessageID); err != nil {
+		// The message is queued; a retry queues it again under the same ID.
+		s.logger().WarnContext(ctx, "send key not marked done", "userId", author.UserID, "outboundId", receipt.ID, "error", err)
+	}
+	return receipt, nil
+}
+
+func (s Submitter) logger() *slog.Logger {
+	if s.Log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return s.Log
+}
+
+// submit queues a checked message under the outbound ID id.
+func (s Submitter) submit(ctx context.Context, author Author, m Message, id string) (Receipt, error) {
 	from := strings.ToLower(m.From.Address)
 	m.From.Address = from
 	_, domainName, _ := strings.Cut(from, "@")
@@ -83,7 +141,6 @@ func (s Submitter) Submit(ctx context.Context, author Author, m Message) (Receip
 		return Receipt{}, err
 	}
 	now := s.Now().UTC()
-	id := s.NewID()
 	messageID := id + "@" + domainName
 	raw, err := Build(m, messageID, now)
 	if err != nil {

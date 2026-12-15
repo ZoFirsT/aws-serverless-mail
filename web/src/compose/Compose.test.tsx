@@ -96,6 +96,9 @@ function renderAt(path: string, api = fakeApi(routes())) {
 
 afterEach(() => window.history.replaceState(null, '', '/'))
 
+/** Each message carries one idempotency key, the same on every try. */
+const SEND_KEY = { idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/) }
+
 describe('Compose', () => {
   it('writes a new message from me and sends it', async () => {
     const user = userEvent.setup()
@@ -109,15 +112,20 @@ describe('Compose', () => {
     await user.type(await within(drawer).findByRole('textbox', { name: 'Message' }), 'Hi there')
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))
 
-    expect(api.send).toHaveBeenCalledWith('POST', '/api/send', {
-      from: { address: 'hello@example.net' },
-      to: [{ name: 'Carol', address: 'carol@example.org' }, { address: 'dave@example.org' }],
-      cc: [],
-      bcc: [],
-      subject: 'Hello',
-      text: 'Hi there',
-      html: '<p>Hi there</p>',
-    })
+    expect(api.send).toHaveBeenCalledWith(
+      'POST',
+      '/api/send',
+      {
+        from: { address: 'hello@example.net' },
+        to: [{ name: 'Carol', address: 'carol@example.org' }, { address: 'dave@example.org' }],
+        cc: [],
+        bcc: [],
+        subject: 'Hello',
+        text: 'Hi there',
+        html: '<p>Hi there</p>',
+      },
+      SEND_KEY,
+    )
     expect(await screen.findByText('Message sent')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New message' })).not.toBeInTheDocument())
   })
@@ -134,7 +142,7 @@ describe('Compose', () => {
     await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))
 
-    expect(api.send).toHaveBeenCalledWith('POST', '/api/send', expect.objectContaining({ from: { address: 'sales@example.net' } }))
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/send', expect.objectContaining({ from: { address: 'sales@example.net' } }), SEND_KEY)
   })
 
   it('replies from the alias the message came to', async () => {
@@ -157,7 +165,7 @@ describe('Compose', () => {
     await waitFor(() => expect(within(drawer).getByRole('combobox', { name: 'From' })).toHaveValue('sales@example.net'))
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))
 
-    expect(api.send).toHaveBeenCalledWith('POST', '/api/send', expect.objectContaining({ from: { address: 'sales@example.net' } }))
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/send', expect.objectContaining({ from: { address: 'sales@example.net' } }), SEND_KEY)
   })
 
   it('still sends from my own address when the list of identities cannot load', async () => {
@@ -171,7 +179,7 @@ describe('Compose', () => {
     await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))
 
-    expect(api.send).toHaveBeenCalledWith('POST', '/api/send', expect.objectContaining({ from: { address: 'hello@example.net' } }))
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/send', expect.objectContaining({ from: { address: 'hello@example.net' } }), SEND_KEY)
   })
 
   it('starts every message with my signature under it', async () => {
@@ -184,7 +192,7 @@ describe('Compose', () => {
     await user.type(await within(drawer).findByRole('textbox', { name: 'Message' }), 'Hi')
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))
 
-    expect(api.send).toHaveBeenCalledWith('POST', '/api/send', expect.objectContaining({ text: 'Hi\n\n-- \nHello\nACME' }))
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/send', expect.objectContaining({ text: 'Hi\n\n-- \nHello\nACME' }), SEND_KEY)
   })
 
   it('replies to the open message, quoting it, in its thread', async () => {
@@ -212,6 +220,7 @@ describe('Compose', () => {
         text: expect.stringMatching(/^Sounds good\n\nOn .* Alice wrote:\n> See you at noon\.$/),
         html: expect.stringContaining('<blockquote><p>See you at noon.</p></blockquote>'),
       }),
+      SEND_KEY,
     )
   })
 
@@ -248,6 +257,7 @@ describe('Compose', () => {
       'POST',
       '/api/send',
       expect.objectContaining({ text: 'Say loud', html: '<p>Say <strong>loud</strong></p>' }),
+      SEND_KEY,
     )
   })
 
@@ -278,6 +288,24 @@ describe('Compose', () => {
 
     expect(await within(drawer).findByText(/daily sending limit/)).toBeInTheDocument()
     expect(within(drawer).getByRole('textbox', { name: 'To' })).toHaveValue('carol@example.org')
+  })
+
+  it('retries a send with the same key, so a lost answer never sends twice', async () => {
+    const user = userEvent.setup()
+    const api = renderAt('/mail/inbox')
+    api.send.mockRejectedValueOnce(new ApiError(0, 'unavailable', 'Could not reach the mail service.'))
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+    await within(drawer).findByText(/Could not reach/)
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+
+    expect(await screen.findByText('Message sent')).toBeInTheDocument()
+    const keys = api.send.mock.calls.filter((call) => call[1] === '/api/send').map((call) => call[3]?.idempotencyKey)
+    expect(keys).toHaveLength(2)
+    expect(keys[0]).toBe(keys[1])
   })
 
   it('says so when the editor cannot load, instead of failing the page', async () => {
@@ -403,6 +431,7 @@ describe('Compose', () => {
       'POST',
       '/api/send',
       expect.objectContaining({ from: { address: 'sales@example.net' }, inReplyTo: '<lunch@example.org>', text: 'Half done' }),
+      SEND_KEY,
     )
     await waitFor(() => expect(api.send).toHaveBeenCalledWith('DELETE', '/api/drafts/9'))
   })

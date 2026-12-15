@@ -123,8 +123,12 @@ const MAILBOX_WRITES: readonly ScopedWrite[] = [
   { keys: ['BLOB#*'], actions: ['dynamodb:UpdateItem'] },
 ];
 
-/** The send function only counts recipients against the daily limits. */
-const SEND_WRITES: readonly ScopedWrite[] = [{ keys: ['SNDC#*'], actions: ['dynamodb:UpdateItem'] }];
+/** The send function counts recipients against the daily limits, and keeps idempotency keys. */
+const SEND_WRITES: readonly ScopedWrite[] = [
+  { keys: ['SNDC#*'], actions: ['dynamodb:UpdateItem'] },
+  // Idempotency keys of sends (#18): claimed, then marked done or released.
+  { keys: ['SNDK#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'] },
+];
 /**
  * Daily recipients one user, and one domain, may send to (#19). The domain's
  * limit stays well above the user's, so one mailbox cannot use it all.
