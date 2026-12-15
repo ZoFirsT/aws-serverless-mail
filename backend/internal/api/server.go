@@ -47,6 +47,9 @@ type Server struct {
 	Mailbox    Mailbox
 	Blobs      Blobs
 	Admin      AdminDirectory
+	// Users and Logins serve the user write routes; both must be set.
+	Users  AdminUsers
+	Logins Logins
 	// Region is the SES region, for the DNS records a domain must publish.
 	Region string
 	// ClientID and Issuer are the web app client and the user pool. The JWT

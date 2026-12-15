@@ -64,6 +64,11 @@ func (s Server) registerAdmin(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/domains/{domain}/audit", s.adminOnly(s.forDomain(s.audit)))
 	mux.HandleFunc("PUT /api/admin/domains/{domain}/aliases/{local}", s.adminOnly(s.forDomain(s.putAlias)))
 	mux.HandleFunc("DELETE /api/admin/domains/{domain}/aliases/{local}", s.adminOnly(s.forDomain(s.deleteAlias)))
+	if s.Users != nil && s.Logins != nil {
+		mux.HandleFunc("POST /api/admin/domains/{domain}/users", s.adminOnly(s.forDomain(s.createUser)))
+		mux.HandleFunc("POST /api/admin/domains/{domain}/users/{local}/invite", s.adminOnly(s.forDomain(s.inviteUser)))
+		mux.HandleFunc("PATCH /api/admin/domains/{domain}/users/{local}", s.adminOnly(s.forDomain(s.updateUser)))
+	}
 }
 
 // adminOnly lets super and domain admins through; a user gets 403 before
@@ -185,10 +190,7 @@ func (s Server) users(w http.ResponseWriter, r *http.Request, info store.DomainI
 	}
 	views := make([]userView, len(page.Users))
 	for i, u := range page.Users {
-		views[i] = userView{
-			UserID: u.UserID, Email: u.Email, Role: string(u.Role), Status: string(u.Status),
-			QuotaBytes: u.QuotaBytes, UsedBytes: u.UsedBytes, SignIn: u.SignIn,
-		}
+		views[i] = toUserView(u)
 	}
 	var meta map[string]any
 	if page.NextCursor != "" {
@@ -216,5 +218,12 @@ func toDomainView(d store.DomainInfo) domainView {
 	return domainView{
 		Name: d.Domain.Name, Status: string(d.Domain.Status), Type: string(d.Domain.Type),
 		AliasOf: d.Domain.AliasOf, CatchAll: d.Domain.CatchAll,
+	}
+}
+
+func toUserView(u store.UserSummary) userView {
+	return userView{
+		UserID: u.UserID, Email: u.Email, Role: string(u.Role), Status: string(u.Status),
+		QuotaBytes: u.QuotaBytes, UsedBytes: u.UsedBytes, SignIn: u.SignIn,
 	}
 }

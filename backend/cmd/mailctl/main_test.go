@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/cognito"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -79,7 +80,10 @@ func (f *fakeStore) Reindex(_ context.Context, scanner store.Scanner) (store.Rei
 	return f.reindexed, nil
 }
 
-func (f *fakeStore) CreateUser(_ context.Context, u store.NewUser) (store.User, error) {
+func (f *fakeStore) CreateUser(_ context.Context, by store.Actor, u store.NewUser) (store.User, error) {
+	if by != operator {
+		return store.User{}, fmt.Errorf("actor %+v, want the operator", by)
+	}
 	f.users = append(f.users, u)
 	return store.User{ID: "u1", Email: strings.ToLower(u.Email)}, nil
 }
@@ -107,7 +111,10 @@ func (f *fakeStore) GetPrincipal(_ context.Context, sub string) (*auth.Principal
 
 // LinkPrincipal mirrors the store: it never changes a status, and an empty
 // role keeps the stored one.
-func (f *fakeStore) LinkPrincipal(_ context.Context, l auth.Link) error {
+func (f *fakeStore) LinkPrincipal(_ context.Context, by store.Actor, l auth.Link) error {
+	if by != operator {
+		return fmt.Errorf("actor %+v, want the operator", by)
+	}
 	f.links = append(f.links, l)
 	if f.linkErr != nil {
 		return f.linkErr
@@ -131,12 +138,12 @@ func (f *fakeStore) LinkPrincipal(_ context.Context, l auth.Link) error {
 
 // fakeLogins stands in for Cognito.
 type fakeLogins struct {
-	result login
+	result cognito.Login
 	err    error
 	calls  [][2]string // email, domain
 }
 
-func (f *fakeLogins) CreateLogin(_ context.Context, email, domain string) (login, error) {
+func (f *fakeLogins) CreateLogin(_ context.Context, email, domain string) (cognito.Login, error) {
 	f.calls = append(f.calls, [2]string{email, domain})
 	return f.result, f.err
 }
@@ -154,7 +161,7 @@ func runWith(t *testing.T, s *fakeStore, l *fakeLogins, args ...string) (string,
 type fakeScanner struct{ store.Scanner }
 
 func newLogins() *fakeLogins {
-	return &fakeLogins{result: login{Sub: "sub-1", Created: true}}
+	return &fakeLogins{result: cognito.Login{Sub: "sub-1", Created: true}}
 }
 
 func TestRun_DomainAdd(t *testing.T) {
@@ -327,7 +334,7 @@ func TestRun_ConflictSaysHowToRecoverInsteadOfRetrying(t *testing.T) {
 func TestRun_UserInviteLinksAnExistingMailbox(t *testing.T) {
 	s := withDomains("example.com")
 	s.addresses = []routing.AddressEntry{{Email: "hello@example.com", Type: routing.AddressUser, UserID: "u7"}}
-	l := &fakeLogins{result: login{Sub: "sub-7"}}
+	l := &fakeLogins{result: cognito.Login{Sub: "sub-7"}}
 
 	out, err := runWith(t, s, l, "user", "invite", "--role", "SUPER_ADMIN", "Hello@Example.com")
 
@@ -344,7 +351,7 @@ func TestRun_UserInviteKeepsTheStoredRoleAndSuspension(t *testing.T) {
 	s := withDomains("example.com")
 	s.addresses = []routing.AddressEntry{{Email: "hello@example.com", Type: routing.AddressUser, UserID: "u7"}}
 	s.existing = map[string]*auth.Principal{"sub-7": {Sub: "sub-7", UserID: "u7", Role: auth.RoleDomainAdmin, Status: auth.StatusSuspended}}
-	l := &fakeLogins{result: login{Sub: "sub-7"}}
+	l := &fakeLogins{result: cognito.Login{Sub: "sub-7"}}
 
 	out, err := runWith(t, s, l, "user", "invite", "hello@example.com")
 

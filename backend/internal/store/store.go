@@ -104,9 +104,13 @@ type User struct {
 	Email string
 }
 
-// CreateUser claims the address and creates the user's state, directory entry
-// and system folders in one transaction. It returns ErrAddressTaken if the address exists.
-func (s *Store) CreateUser(ctx context.Context, in NewUser) (User, error) {
+// CreateUser claims the address and creates the user's state, directory entry,
+// system folders and audit entry in one transaction. It returns
+// ErrAddressTaken if the address exists.
+func (s *Store) CreateUser(ctx context.Context, by Actor, in NewUser) (User, error) {
+	if err := by.validate(); err != nil {
+		return User{}, err
+	}
 	email := strings.ToLower(strings.TrimSpace(in.Email))
 	local, domain, err := splitAddress(email)
 	if err != nil {
@@ -133,7 +137,7 @@ func (s *Store) CreateUser(ctx context.Context, in NewUser) (User, error) {
 		{ConditionCheck: s.domainHosted(domain)},
 		{Put: &types.Put{
 			TableName: aws.String(s.table),
-			Item:      map[string]types.AttributeValue{"PK": str("DOM#" + domain), "SK": str(userEntryPrefix + local), "userId": str(user.ID), "email": str(email)},
+			Item:      map[string]types.AttributeValue{"PK": str(mailboxPKPrefix + domain), "SK": str(local), "userId": str(user.ID), "email": str(email)},
 		}},
 	}
 	for _, folder := range systemFolders {
@@ -141,6 +145,8 @@ func (s *Store) CreateUser(ctx context.Context, in NewUser) (User, error) {
 			TableName: aws.String(s.table), Item: folderItem(user.ID, folder, s.now().Unix()),
 		}})
 	}
+	detail := []string{"quotaBytes=" + strconv.FormatInt(in.QuotaBytes, 10)}
+	items = append(items, types.TransactWriteItem{Put: s.auditPut(domain, by, AuditUserCreate, email, detail)})
 	_, err = s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
 	if cancellationCode(err, 0) == conditionFailed {
 		return User{}, ErrAddressTaken

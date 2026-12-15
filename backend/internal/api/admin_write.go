@@ -43,7 +43,7 @@ type aliasRequest struct {
 // putAlias creates an alias or replaces its targets. A domain admin may only
 // forward to its own domain; a super admin may forward anywhere.
 func (s Server) putAlias(w http.ResponseWriter, r *http.Request, info store.DomainInfo) {
-	email, ok := aliasAddress(r, info)
+	email, ok := localAddress(r, info)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid alias name")
 		return
@@ -66,7 +66,7 @@ func (s Server) putAlias(w http.ResponseWriter, r *http.Request, info store.Doma
 }
 
 func (s Server) deleteAlias(w http.ResponseWriter, r *http.Request, info store.DomainInfo) {
-	email, ok := aliasAddress(r, info)
+	email, ok := localAddress(r, info)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid alias")
 		return
@@ -113,9 +113,9 @@ func toAuditView(e store.AuditEntry, viewer auth.Principal, domain string) audit
 	return v
 }
 
-// aliasAddress builds the alias address from the {local} path value, which
-// must pass the store's allow-list (lowercase letters, digits and . _ + -).
-func aliasAddress(r *http.Request, info store.DomainInfo) (string, bool) {
+// localAddress builds the address of an alias or mailbox from the {local}
+// path value, which must pass the store's allow-list (lowercase letters, digits and . _ + -).
+func localAddress(r *http.Request, info store.DomainInfo) (string, bool) {
 	local := r.PathValue("local")
 	if !store.ValidLocalPart(local) {
 		return "", false

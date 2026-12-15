@@ -26,18 +26,20 @@ import (
 //
 //	DOMAINS        / {domain}      the registry of hosted domains
 //	DOM#{domain}   / #META         the domain: status, type, DNS details
-//	DOM#{domain}   / USR#{local}   a mailbox: userId, email, cognitoSub
+//	MBX#{domain}   / {local}       a mailbox: userId, email, cognitoSub
 //	ALS#{domain}   / {local}       an alias: email, targets
 //
-// Alias entries have their own partition, so the API, which writes aliases,
-// needs no write access to DOM# (domain status and mailbox entries).
+// Mailbox and alias entries have their own partitions, so the API, which
+// writes them, needs no write access to DOM# (domain status, catch-all).
 const (
 	domainRegistryPK = "DOMAINS"
 	domainMetaSK     = "#META"
-	userEntryPrefix  = "USR#"
+	mailboxPKPrefix  = "MBX#"
 	aliasPKPrefix    = "ALS#"
-	// legacyAliasPrefix is where alias entries lived before they had their
-	// own partition (DOM#{domain} / ALS#{local}); Reindex moves them.
+	// legacyUserPrefix and legacyAliasPrefix are where mailbox and alias
+	// entries lived before they had their own partitions
+	// (DOM#{domain} / USR#{local} and ALS#{local}); Reindex moves them.
+	legacyUserPrefix  = "USR#"
 	legacyAliasPrefix = "ALS#"
 	// MaxUserPage caps one page of ListUsers.
 	MaxUserPage = 100
@@ -245,12 +247,12 @@ func (s *Store) ListUsers(ctx context.Context, domain, cursor string, limit int)
 	if !validKeyPart(domain) || (cursor != "" && !validKeyPart(cursor)) || limit < 1 || limit > MaxUserPage {
 		return UserPage{}, fmt.Errorf("%w: limit %d", ErrInvalidPage, limit)
 	}
-	in := s.prefixQuery("DOM#"+domain, userEntryPrefix)
+	in := s.prefixQuery(mailboxPKPrefix+domain, "")
 	// One extra item tells whether another page exists, so a full last page
 	// is not followed by an empty one.
 	in.Limit = aws.Int32(int32(limit + 1))
 	if cursor != "" {
-		in.ExclusiveStartKey = itemKey("DOM#"+domain, userEntryPrefix+cursor)
+		in.ExclusiveStartKey = itemKey(mailboxPKPrefix+domain, cursor)
 	}
 	out, err := s.db.Query(ctx, in)
 	if err != nil {
@@ -270,7 +272,7 @@ func (s *Store) ListUsers(ctx context.Context, domain, cursor string, limit int)
 	}
 	page := UserPage{Users: users}
 	if more && len(items) > 0 {
-		page.NextCursor = strings.TrimPrefix(attrString(items[len(items)-1], "SK"), userEntryPrefix)
+		page.NextCursor = attrString(items[len(items)-1], "SK")
 	}
 	return page, nil
 }

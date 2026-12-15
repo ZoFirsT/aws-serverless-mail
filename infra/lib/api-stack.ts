@@ -58,13 +58,19 @@ const ADMIN_WRITES = [
   // The audit log is append-only: entries are never replaced or deleted.
   { keys: ['AUD#*'], actions: ['dynamodb:PutItem'] },
   { keys: ['DOM#*'], actions: ['dynamodb:ConditionCheckItem'] },
+  // Mailboxes: the directory entry, #STATE (quota, sign-in) and system folders.
+  { keys: ['MBX#*', 'USR#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'] },
+  // Principals: an admin changes a role or status; a link adds the sign-in.
+  { keys: ['SUB#*'], actions: ['dynamodb:UpdateItem'] },
 ];
 
 /**
  * The webmail API (architecture section 9): an HTTP API whose routes all need
  * a Cognito access token for the web client, in front of one Go Lambda.
  * The function reads the table and mail. It writes only the admin items it
- * changes (#15): addresses, alias entries and the append-only audit log.
+ * changes (#15): addresses, alias and mailbox entries, mailbox state,
+ * principals and the append-only audit log. It never writes DOM# (domain
+ * status, catch-all), mail or blobs. It creates and signs out Cognito users.
  */
 export class ApiStack extends Stack {
   readonly httpApi: apigw.HttpApi;
@@ -111,6 +117,13 @@ export class ApiStack extends Stack {
         }),
       );
     }
+    // Admins create mailbox sign-ins and end a suspended user's sessions.
+    fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['cognito-idp:AdminCreateUser', 'cognito-idp:AdminGetUser', 'cognito-idp:AdminUserGlobalSignOut'],
+        resources: [userPool.userPoolArn],
+      }),
+    );
     // Parsed bodies are read; raw messages are signed for download with these credentials.
     fn.addToRolePolicy(
       new iam.PolicyStatement({

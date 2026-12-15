@@ -90,10 +90,10 @@ func TestListUsers_ShowsEachMailboxWithItsSignIn(t *testing.T) {
 	s, _ := newTestStore(t)
 	ctx := context.Background()
 	alice := mustCreateUser(t, s, "alice@company-a.com", 5000)
-	mustCreateUser(t, s, "bob@company-a.com", 0)
+	bob := mustCreateUser(t, s, "bob@company-a.com", 0)
 	mustCreateUser(t, s, "carol@company-b.com", 0)
 	link := auth.Link{Sub: "sub-alice", UserID: alice.ID, Email: alice.Email, Domain: "company-a.com", Role: auth.RoleDomainAdmin}
-	if err := s.LinkPrincipal(ctx, link); err != nil {
+	if err := s.LinkPrincipal(ctx, testActor, link); err != nil {
 		t.Fatalf("LinkPrincipal: %v", err)
 	}
 
@@ -104,7 +104,7 @@ func TestListUsers_ShowsEachMailboxWithItsSignIn(t *testing.T) {
 	}
 	want := []UserSummary{
 		{UserID: alice.ID, Email: "alice@company-a.com", Role: auth.RoleDomainAdmin, Status: auth.StatusActive, QuotaBytes: 5000, SignIn: true},
-		{UserID: "id-002", Email: "bob@company-a.com"},
+		{UserID: bob.ID, Email: "bob@company-a.com"},
 	}
 	if !reflect.DeepEqual(page.Users, want) || page.NextCursor != "" {
 		t.Errorf("ListUsers() = %+v next %q\nwant %+v", page.Users, page.NextCursor, want)
@@ -158,7 +158,7 @@ func TestCreateUserAndPutAlias_NeedAHostedDomain(t *testing.T) {
 	s, _ := newTestStore(t)
 	ctx := context.Background()
 
-	_, userErr := s.CreateUser(ctx, NewUser{Email: "alice@nowhere.com"})
+	_, userErr := s.CreateUser(ctx, testActor, NewUser{Email: "alice@nowhere.com"})
 	aliasErr := s.PutAlias(ctx, testActor, "team@nowhere.com", []string{"alice@company-a.com"})
 
 	if !errors.Is(userErr, ErrNoSuchDomain) || !errors.Is(aliasErr, ErrNoSuchDomain) {
@@ -208,8 +208,9 @@ func TestReindex_IndexesDataWrittenBeforeTheIndexExisted(t *testing.T) {
 	putRaw(t, client, s.table, map[string]string{"PK": "USR#u-ann", "SK": "#STATE", "email": "ann@old.com"})
 	putRaw(t, client, s.table, map[string]string{"PK": "ADDR#info@old.com", "SK": "#", "type": "ALIAS"})
 	setTargets(t, client, s.table, "ADDR#info@old.com", "ann@old.com")
-	// An alias entry where it lived before it had its own partition.
+	// Mailbox and alias entries where they lived before they had their own partitions.
 	putRaw(t, client, s.table, map[string]string{"PK": "DOM#old.com", "SK": "ALS#info", "email": "info@old.com"})
+	putRaw(t, client, s.table, map[string]string{"PK": "DOM#old.com", "SK": "USR#ann", "email": "ann@old.com", "userId": "u-ann"})
 
 	first, err := s.Reindex(ctx, client)
 	if err != nil {
@@ -220,11 +221,13 @@ func TestReindex_IndexesDataWrittenBeforeTheIndexExisted(t *testing.T) {
 		t.Fatalf("second Reindex: %v", err)
 	}
 
-	if first != (ReindexResult{Domains: 1, Users: 1, Aliases: 1, Moved: 1}) || second != (ReindexResult{}) {
-		t.Errorf("Reindex() = %+v then %+v; want 1/1/1 and 1 moved, then nothing", first, second)
+	if first != (ReindexResult{Domains: 1, Users: 1, Aliases: 1, Moved: 2}) || second != (ReindexResult{}) {
+		t.Errorf("Reindex() = %+v then %+v; want 1/1/1 and 2 moved, then nothing", first, second)
 	}
-	if legacy := getItem(t, client, s.table, "DOM#old.com", "ALS#info"); legacy != nil {
-		t.Errorf("legacy alias entry still there: %v", legacy)
+	for _, sk := range []string{"ALS#info", "USR#ann"} {
+		if legacy := getItem(t, client, s.table, "DOM#old.com", sk); legacy != nil {
+			t.Errorf("legacy entry %s still there: %v", sk, legacy)
+		}
 	}
 	domains, _ := s.ListDomains(ctx)
 	users, _ := s.ListUsers(ctx, "old.com", "", 50)
@@ -246,7 +249,7 @@ func mustCreateUser(t *testing.T, s *Store, email string, quota int64) User {
 	t.Helper()
 	_, domain, _ := strings.Cut(email, "@")
 	host(t, s, domain)
-	u, err := s.CreateUser(context.Background(), NewUser{Email: email, QuotaBytes: quota})
+	u, err := s.CreateUser(context.Background(), testActor, NewUser{Email: email, QuotaBytes: quota})
 	if err != nil {
 		t.Fatalf("CreateUser(%s): %v", email, err)
 	}

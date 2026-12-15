@@ -1,4 +1,4 @@
-package main
+package cognito
 
 import (
 	"context"
@@ -11,16 +11,28 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider/types"
 )
 
+const testPool = "aws-serverless-mail-users"
+
 // fakeCognito serves user pools in pages of one and records AdminCreateUser.
 type fakeCognito struct {
-	pools     []types.UserPoolDescriptionType
-	listErr   error
-	listCalls int
-	createErr error
-	created   []*cip.AdminCreateUserInput
-	subs      map[string]string // username -> sub of users that already exist
-	domains   map[string]string // username -> custom:domain of those users
-	noSub     bool              // the created user comes back without a sub
+	pools      []types.UserPoolDescriptionType
+	listErr    error
+	listCalls  int
+	createErr  error
+	created    []*cip.AdminCreateUserInput
+	subs       map[string]string // username -> sub of users that already exist
+	domains    map[string]string // username -> custom:domain of those users
+	noSub      bool              // the created user comes back without a sub
+	signedOut  []string
+	signOutErr error
+}
+
+func (f *fakeCognito) AdminUserGlobalSignOut(_ context.Context, in *cip.AdminUserGlobalSignOutInput, _ ...func(*cip.Options)) (*cip.AdminUserGlobalSignOutOutput, error) {
+	if f.signOutErr != nil {
+		return nil, f.signOutErr
+	}
+	f.signedOut = append(f.signedOut, aws.ToString(in.UserPoolId)+"/"+aws.ToString(in.Username))
+	return &cip.AdminUserGlobalSignOutOutput{}, nil
 }
 
 func (f *fakeCognito) ListUserPools(_ context.Context, in *cip.ListUserPoolsInput, _ ...func(*cip.Options)) (*cip.ListUserPoolsOutput, error) {
@@ -82,15 +94,15 @@ func attributes(in *cip.AdminCreateUserInput) map[string]string {
 }
 
 func TestCreateLogin_FindsThePoolByNameAndCreatesTheUser(t *testing.T) {
-	fake := &fakeCognito{pools: []types.UserPoolDescriptionType{pool("other-app", "p0"), pool(defaultUserPool, "p1")}}
-	logins := &cognitoLogins{client: fake, poolName: defaultUserPool}
+	fake := &fakeCognito{pools: []types.UserPoolDescriptionType{pool("other-app", "p0"), pool(testPool, "p1")}}
+	logins := &Logins{Client: fake, PoolName: testPool}
 
 	got, err := logins.CreateLogin(context.Background(), "alice@example.com", "example.com")
 
 	if err != nil {
 		t.Fatalf("CreateLogin: %v", err)
 	}
-	if got != (login{Sub: "new-sub", Created: true}) {
+	if got != (Login{Sub: "new-sub", Created: true}) {
 		t.Errorf("CreateLogin = %+v", got)
 	}
 	in := fake.created[0]
@@ -111,11 +123,11 @@ func TestCreateLogin_LinksAnExistingUser(t *testing.T) {
 		subs:    map[string]string{"alice@example.com": "old-sub"},
 		domains: map[string]string{"alice@example.com": "example.com"},
 	}
-	logins := &cognitoLogins{client: fake, poolName: defaultUserPool, poolID: "p1"}
+	logins := &Logins{Client: fake, PoolName: testPool, PoolID: "p1"}
 
 	got, err := logins.CreateLogin(context.Background(), "alice@example.com", "example.com")
 
-	if err != nil || got != (login{Sub: "old-sub"}) {
+	if err != nil || got != (Login{Sub: "old-sub"}) {
 		t.Errorf("CreateLogin = %+v, %v; want the existing sub, not created", got, err)
 	}
 	if fake.listCalls != 0 {
@@ -130,13 +142,13 @@ func TestCreateLogin_Errors(t *testing.T) {
 		wantMsg string
 	}{
 		{name: "pool not deployed", fake: &fakeCognito{pools: []types.UserPoolDescriptionType{pool("other-app", "p0")}}, wantMsg: "USER_POOL_ID"},
-		{name: "two pools with the name", fake: &fakeCognito{pools: []types.UserPoolDescriptionType{pool(defaultUserPool, "p1"), pool(defaultUserPool, "p2")}}, wantMsg: "2 user pools"},
+		{name: "two pools with the name", fake: &fakeCognito{pools: []types.UserPoolDescriptionType{pool(testPool, "p1"), pool(testPool, "p2")}}, wantMsg: "2 user pools"},
 		{name: "listing fails", fake: &fakeCognito{listErr: errors.New("denied")}, wantMsg: "denied"},
-		{name: "create fails", fake: &fakeCognito{pools: []types.UserPoolDescriptionType{pool(defaultUserPool, "p1")}, createErr: errors.New("throttled")}, wantMsg: "throttled"},
+		{name: "create fails", fake: &fakeCognito{pools: []types.UserPoolDescriptionType{pool(testPool, "p1")}, createErr: errors.New("throttled")}, wantMsg: "throttled"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			logins := &cognitoLogins{client: tt.fake, poolName: defaultUserPool}
+			logins := &Logins{Client: tt.fake, PoolName: testPool}
 
 			_, err := logins.CreateLogin(context.Background(), "alice@example.com", "example.com")
 
@@ -154,11 +166,11 @@ func TestCreateLogin_RejectsAnExistingUserOfAnotherDomain(t *testing.T) {
 				subs:    map[string]string{"alice@example.com": "old-sub"},
 				domains: map[string]string{"alice@example.com": domain},
 			}
-			logins := &cognitoLogins{client: fake, poolName: defaultUserPool, poolID: "p1"}
+			logins := &Logins{Client: fake, PoolName: testPool, PoolID: "p1"}
 
 			got, err := logins.CreateLogin(context.Background(), "alice@example.com", "example.com")
 
-			if err == nil || !strings.Contains(err.Error(), "custom:domain") || got != (login{}) {
+			if err == nil || !strings.Contains(err.Error(), "custom:domain") || got != (Login{}) {
 				t.Errorf("CreateLogin = %+v, %v; want a custom:domain error and no login", got, err)
 			}
 		})
@@ -166,11 +178,11 @@ func TestCreateLogin_RejectsAnExistingUserOfAnotherDomain(t *testing.T) {
 }
 
 func TestCreateLogin_ReturnsNoLoginWithoutASub(t *testing.T) {
-	logins := &cognitoLogins{client: &fakeCognito{noSub: true}, poolName: defaultUserPool, poolID: "p1"}
+	logins := &Logins{Client: &fakeCognito{noSub: true}, PoolName: testPool, PoolID: "p1"}
 
 	got, err := logins.CreateLogin(context.Background(), "alice@example.com", "example.com")
 
-	if err == nil || got != (login{}) {
+	if err == nil || got != (Login{}) {
 		t.Errorf("CreateLogin = %+v, %v; want an error and no login", got, err)
 	}
 }
@@ -181,5 +193,30 @@ func TestSubOf(t *testing.T) {
 	}
 	if sub, err := subOf([]types.AttributeType{{Name: aws.String("sub"), Value: aws.String("s1")}}); err != nil || sub != "s1" {
 		t.Errorf("subOf = %q, %v", sub, err)
+	}
+}
+
+func TestSignOut_EndsTheUsersSessions(t *testing.T) {
+	fake := &fakeCognito{}
+	logins := &Logins{Client: fake, PoolName: testPool, PoolID: "p1"}
+
+	err := logins.SignOut(context.Background(), "alice@example.com")
+
+	if err != nil || len(fake.signedOut) != 1 || fake.signedOut[0] != "p1/alice@example.com" {
+		t.Errorf("SignOut = %v, signed out %v", err, fake.signedOut)
+	}
+}
+
+func TestSignOut_Errors(t *testing.T) {
+	tests := map[string]*fakeCognito{
+		"pool lookup fails": {listErr: errors.New("throttled")},
+		"sign-out fails":    {pools: []types.UserPoolDescriptionType{{Name: aws.String(testPool), Id: aws.String("p1")}}, signOutErr: errors.New("denied")},
+	}
+	for name, fake := range tests {
+		t.Run(name, func(t *testing.T) {
+			if err := (&Logins{Client: fake, PoolName: testPool}).SignOut(context.Background(), "alice@example.com"); err == nil {
+				t.Error("SignOut succeeded, want an error")
+			}
+		})
 	}
 }

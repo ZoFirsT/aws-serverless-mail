@@ -13,10 +13,12 @@ import (
 
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/aws/aws-sdk-go-v2/config"
+	cip "github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/api"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/cognito"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
 
@@ -54,6 +56,8 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		Principals: api.NewPrincipalCache(db, principalTTL),
 		Mailbox:    db,
 		Admin:      db,
+		Users:      db,
+		Logins:     &cognito.Logins{Client: cip.NewFromConfig(cfg), PoolID: poolID},
 		Region:     cfg.Region,
 		Blobs: api.S3Blobs{
 			Client: s3Client, Presigner: s3.NewPresignClient(s3Client), Bucket: bucket, MaxBodyBytes: maxBodyBytes,

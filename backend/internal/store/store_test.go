@@ -157,7 +157,7 @@ func TestCreateUser_CreatesAddressStateAndSystemFolders(t *testing.T) {
 	host(t, s, "company-a.com")
 	ctx := context.Background()
 
-	user, err := s.CreateUser(ctx, NewUser{Email: "Alice@Company-A.com", QuotaBytes: 5000})
+	user, err := s.CreateUser(ctx, testActor, NewUser{Email: "Alice@Company-A.com", QuotaBytes: 5000})
 
 	if err != nil {
 		t.Fatalf("CreateUser: %v", err)
@@ -174,7 +174,7 @@ func TestCreateUser_CreatesAddressStateAndSystemFolders(t *testing.T) {
 			t.Errorf("system folder %s missing", folder)
 		}
 	}
-	if _, err := s.CreateUser(ctx, NewUser{Email: "alice@company-a.com"}); !errors.Is(err, ErrAddressTaken) {
+	if _, err := s.CreateUser(ctx, testActor, NewUser{Email: "alice@company-a.com"}); !errors.Is(err, ErrAddressTaken) {
 		t.Errorf("second CreateUser error = %v, want ErrAddressTaken", err)
 	}
 }
@@ -183,7 +183,7 @@ func TestDeliver_AllocatesUIDsAndModseqAndUpdatesCounters(t *testing.T) {
 	s, client := newTestStore(t)
 	host(t, s, "company-a.com")
 	ctx := context.Background()
-	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com", QuotaBytes: 1 << 20})
+	user, _ := s.CreateUser(ctx, testActor, NewUser{Email: "bob@company-a.com", QuotaBytes: 1 << 20})
 
 	first, err := s.Deliver(ctx, delivery(user.ID, "ses-1", "m1@example.com"))
 	if err != nil {
@@ -225,7 +225,7 @@ func TestDeliver_SameSESMessageTwiceIsADuplicate(t *testing.T) {
 	s, client := newTestStore(t)
 	host(t, s, "company-a.com")
 	ctx := context.Background()
-	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com"})
+	user, _ := s.CreateUser(ctx, testActor, NewUser{Email: "bob@company-a.com"})
 
 	if _, err := s.Deliver(ctx, delivery(user.ID, "ses-1", "m1@example.com")); err != nil {
 		t.Fatalf("first Deliver: %v", err)
@@ -244,7 +244,7 @@ func TestDeliver_RejectsMessagesOverQuota(t *testing.T) {
 	s, client := newTestStore(t)
 	host(t, s, "company-a.com")
 	ctx := context.Background()
-	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com", QuotaBytes: 1500})
+	user, _ := s.CreateUser(ctx, testActor, NewUser{Email: "bob@company-a.com", QuotaBytes: 1500})
 
 	if _, err := s.Deliver(ctx, delivery(user.ID, "ses-1", "m1@example.com")); err != nil {
 		t.Fatalf("first Deliver: %v", err)
@@ -263,7 +263,7 @@ func TestDeliver_ThreadsRepliesByReferences(t *testing.T) {
 	s, _ := newTestStore(t)
 	host(t, s, "company-a.com")
 	ctx := context.Background()
-	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com"})
+	user, _ := s.CreateUser(ctx, testActor, NewUser{Email: "bob@company-a.com"})
 
 	root, _ := s.Deliver(ctx, delivery(user.ID, "ses-1", "root@example.com"))
 	reply, _ := s.Deliver(ctx, delivery(user.ID, "ses-2", "reply@example.com", "root@example.com"))
@@ -281,8 +281,8 @@ func TestDeliver_CountsBlobReferencesAcrossMailboxes(t *testing.T) {
 	s, client := newTestStore(t)
 	host(t, s, "company-a.com")
 	ctx := context.Background()
-	alice, _ := s.CreateUser(ctx, NewUser{Email: "alice@company-a.com"})
-	bob, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com"})
+	alice, _ := s.CreateUser(ctx, testActor, NewUser{Email: "alice@company-a.com"})
+	bob, _ := s.CreateUser(ctx, testActor, NewUser{Email: "bob@company-a.com"})
 
 	for _, id := range []string{alice.ID, bob.ID} {
 		if _, err := s.Deliver(ctx, delivery(id, "ses-shared", "m@example.com")); err != nil {
@@ -299,7 +299,7 @@ func TestDeliver_RecreatesAMissingSystemFolder(t *testing.T) {
 	s, client := newTestStore(t)
 	host(t, s, "company-a.com")
 	ctx := context.Background()
-	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com"})
+	user, _ := s.CreateUser(ctx, testActor, NewUser{Email: "bob@company-a.com"})
 	if _, err := client.DeleteItem(ctx, &dynamodb.DeleteItemInput{
 		TableName: aws.String(s.table),
 		Key:       map[string]types.AttributeValue{"PK": &types.AttributeValueMemberS{Value: "USR#" + user.ID}, "SK": &types.AttributeValueMemberS{Value: "FLD#junk"}},
@@ -339,7 +339,7 @@ func TestDeliver_DuplicateNearQuotaIsADuplicateNotQuotaError(t *testing.T) {
 	s, _ := newTestStore(t)
 	host(t, s, "company-a.com")
 	ctx := context.Background()
-	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com", QuotaBytes: 1500})
+	user, _ := s.CreateUser(ctx, testActor, NewUser{Email: "bob@company-a.com", QuotaBytes: 1500})
 	if _, err := s.Deliver(ctx, delivery(user.ID, "ses-1", "m1@example.com")); err != nil {
 		t.Fatalf("first Deliver: %v", err)
 	}
@@ -355,7 +355,7 @@ func TestDeliver_ConcurrentDeliveriesGetGapFreeOrderedIDs(t *testing.T) {
 	s, client := newTestStore(t)
 	host(t, s, "company-a.com")
 	ctx := context.Background()
-	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com"})
+	user, _ := s.CreateUser(ctx, testActor, NewUser{Email: "bob@company-a.com"})
 	const n = 8
 
 	var wg sync.WaitGroup
@@ -392,7 +392,7 @@ func TestDeliver_RejectsInvalidKeys(t *testing.T) {
 	s, _ := newTestStore(t)
 	host(t, s, "company-a.com")
 	ctx := context.Background()
-	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com"})
+	user, _ := s.CreateUser(ctx, testActor, NewUser{Email: "bob@company-a.com"})
 	tests := map[string]func(*Delivery){
 		"empty folder":   func(d *Delivery) { d.Folder = "" },
 		"folder with #":  func(d *Delivery) { d.Folder = "in#box" },
@@ -417,7 +417,7 @@ func TestDeliver_CapsLargeAddressLists(t *testing.T) {
 	s, client := newTestStore(t)
 	host(t, s, "company-a.com")
 	ctx := context.Background()
-	user, _ := s.CreateUser(ctx, NewUser{Email: "bob@company-a.com"})
+	user, _ := s.CreateUser(ctx, testActor, NewUser{Email: "bob@company-a.com"})
 	d := delivery(user.ID, "ses-1", "m@example.com")
 	for i := range 100 {
 		d.Message.To = append(d.Message.To, mailparse.Address{Name: fmt.Sprintf("%0500d", i), Email: fmt.Sprintf("u%d@example.com", i)})

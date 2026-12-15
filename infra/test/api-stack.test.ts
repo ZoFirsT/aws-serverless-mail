@@ -53,18 +53,22 @@ describe('ApiStack function', () => {
     });
   });
 
-  it('reads the table and the parsed and raw mail, and writes only address, alias and audit items', () => {
+  it('reads the table and mail, and writes only the admin items, each limited by partition', () => {
     const template = synth();
 
     const statements = apiStatements(template);
     const actions = [...new Set(statements.flatMap((s) => (Array.isArray(s.Action) ? s.Action : [s.Action])))].sort();
     expect(actions).toEqual([
+      'cognito-idp:AdminCreateUser',
+      'cognito-idp:AdminGetUser',
+      'cognito-idp:AdminUserGlobalSignOut',
       'dynamodb:BatchGetItem',
       'dynamodb:ConditionCheckItem',
       'dynamodb:DeleteItem',
       'dynamodb:GetItem',
       'dynamodb:PutItem',
       'dynamodb:Query',
+      'dynamodb:UpdateItem',
       's3:GetObject',
     ]);
     // Each write is limited by partition key: DOM# (domain status) is only checked,
@@ -80,9 +84,18 @@ describe('ApiStack function', () => {
       { actions: ['dynamodb:DeleteItem', 'dynamodb:PutItem'], condition: scoped(['ADDR#*', 'ALS#*']) },
       { actions: ['dynamodb:PutItem'], condition: scoped(['AUD#*']) },
       { actions: ['dynamodb:ConditionCheckItem'], condition: scoped(['DOM#*']) },
+      // Mailboxes: the directory entry, #STATE (quota, sign-in) and folders.
+      { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], condition: scoped(['MBX#*', 'USR#*']) },
+      // Principals: role and status only change, never appear or vanish.
+      { actions: ['dynamodb:UpdateItem'], condition: scoped(['SUB#*']) },
     ]);
     const unscoped = statements.filter((s) => s.Condition === undefined).flatMap((s) => [s.Action].flat());
-    expect(unscoped.filter((a) => !['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Query', 's3:GetObject'].includes(a))).toEqual([]);
+    const reads = ['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Query', 's3:GetObject'];
+    expect(unscoped.filter((a) => !reads.includes(a) && !a.startsWith('cognito-idp:'))).toEqual([]);
+    // Cognito: only the project's user pool.
+    const idp = statements.find((s) => [s.Action].flat().some((a) => a.startsWith('cognito-idp:')));
+    expect(JSON.stringify(idp?.Resource)).toMatch(/Pool[0-9A-F]+Arn/);
+    expect(idp?.Resource).not.toBe('*');
     const s3 = statements.find((s) => s.Action === 's3:GetObject');
     const resources = JSON.stringify(s3?.Resource);
     expect(resources).toContain('/parsed/*');
