@@ -41,13 +41,17 @@ func (s *Store) GetPrincipal(ctx context.Context, sub string) (*auth.Principal, 
 	}, nil
 }
 
-// LinkPrincipal links a Cognito user to a mailbox: it writes SUB#{sub} and
-// records the sub on the user's #STATE and directory entry in one transaction. It never changes
+// LinkPrincipal links a Cognito user to a mailbox: it writes SUB#{sub},
+// records the sub on the user's #STATE and directory entry, and records the
+// change in the audit log, in one transaction. It never changes
 // the status of an existing principal (a new one is ACTIVE), and an empty role
 // keeps the stored one. A mailbox has at most one Cognito user, a Cognito user
 // at most one mailbox, and the email must be the mailbox's own
 // (ErrPrincipalConflict); the mailbox must exist (ErrNoSuchUser).
-func (s *Store) LinkPrincipal(ctx context.Context, l auth.Link) error {
+func (s *Store) LinkPrincipal(ctx context.Context, by Actor, l auth.Link) error {
+	if err := by.validate(); err != nil {
+		return err
+	}
 	if err := l.Validate(); err != nil {
 		return err
 	}
@@ -67,6 +71,7 @@ func (s *Store) LinkPrincipal(ctx context.Context, l auth.Link) error {
 			ReturnValuesOnConditionCheckFailure: types.ReturnValuesOnConditionCheckFailureAllOld,
 		}},
 		{Update: s.directoryUpdate(l)},
+		{Put: s.auditPut(l.Domain, by, AuditUserLink, l.Email, []string{"role=" + linkRole(l.Role)})},
 	}})
 	return principalError(l, err)
 }
@@ -78,12 +83,20 @@ func (s *Store) directoryUpdate(l auth.Link) *types.Update {
 	local, _, _ := strings.Cut(l.Email, "@")
 	return &types.Update{
 		TableName:        aws.String(s.table),
-		Key:              itemKey("DOM#"+l.Domain, userEntryPrefix+local),
+		Key:              itemKey(mailboxPKPrefix+l.Domain, local),
 		UpdateExpression: aws.String("SET userId = :uid, email = :email, cognitoSub = :sub"),
 		ExpressionAttributeValues: map[string]types.AttributeValue{
 			":uid": str(l.UserID), ":email": str(l.Email), ":sub": str(l.Sub),
 		},
 	}
+}
+
+// linkRole names the role a link sets for the audit log.
+func linkRole(r auth.Role) string {
+	if r == "" {
+		return "unchanged"
+	}
+	return string(r)
 }
 
 // principalUpdate writes SUB#{sub}. It is an update, not a put, so the status

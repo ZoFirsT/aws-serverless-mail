@@ -21,7 +21,7 @@ func createTestUser(t *testing.T, s *Store, email string) User {
 	t.Helper()
 	_, domain, _ := strings.Cut(email, "@")
 	host(t, s, domain)
-	user, err := s.CreateUser(context.Background(), NewUser{Email: email})
+	user, err := s.CreateUser(context.Background(), testActor, NewUser{Email: email})
 	if err != nil {
 		t.Fatalf("CreateUser(%s): %v", email, err)
 	}
@@ -37,7 +37,7 @@ func stringAttr(item map[string]types.AttributeValue, attr string) string {
 
 func mustLink(t *testing.T, s *Store, link auth.Link) {
 	t.Helper()
-	if err := s.LinkPrincipal(context.Background(), link); err != nil {
+	if err := s.LinkPrincipal(context.Background(), testActor, link); err != nil {
 		t.Fatalf("LinkPrincipal(%+v): %v", link, err)
 	}
 }
@@ -117,7 +117,7 @@ func TestLinkPrincipal_RejectsAnEmailThatIsNotTheMailboxs(t *testing.T) {
 	user := createTestUser(t, s, "alice@company-a.com")
 	other := auth.Link{Sub: "sub-x", UserID: user.ID, Email: "alice@company-b.com", Domain: "company-b.com", Role: auth.RoleUser}
 
-	err := s.LinkPrincipal(ctx, other)
+	err := s.LinkPrincipal(ctx, testActor, other)
 
 	if !errors.Is(err, ErrPrincipalConflict) {
 		t.Errorf("error = %v, want ErrPrincipalConflict", err)
@@ -139,7 +139,7 @@ func TestLinkPrincipal_RejectsASecondLoginForTheSameMailbox(t *testing.T) {
 	user := createTestUser(t, s, "alice@company-a.com")
 	mustLink(t, s, linkFor(user, "sub-a", auth.RoleUser))
 
-	err := s.LinkPrincipal(ctx, linkFor(user, "sub-b", auth.RoleUser))
+	err := s.LinkPrincipal(ctx, testActor, linkFor(user, "sub-b", auth.RoleUser))
 
 	if !errors.Is(err, ErrPrincipalConflict) || !strings.Contains(err.Error(), "sub-a") {
 		t.Errorf("second login error = %v, want ErrPrincipalConflict naming sub-a", err)
@@ -155,7 +155,7 @@ func TestLinkPrincipal_RejectsASubLinkedToAnotherMailbox(t *testing.T) {
 	bob := createTestUser(t, s, "bob@company-a.com")
 	mustLink(t, s, linkFor(alice, "sub-a", auth.RoleUser))
 
-	err := s.LinkPrincipal(context.Background(), linkFor(bob, "sub-a", auth.RoleUser))
+	err := s.LinkPrincipal(context.Background(), testActor, linkFor(bob, "sub-a", auth.RoleUser))
 
 	if !errors.Is(err, ErrPrincipalConflict) {
 		t.Errorf("reused sub error = %v, want ErrPrincipalConflict", err)
@@ -170,7 +170,7 @@ func TestLinkPrincipal_UnknownMailbox(t *testing.T) {
 	ctx := context.Background()
 	ghost := User{ID: "no-such-user", Email: "ghost@company-a.com"}
 
-	err := s.LinkPrincipal(ctx, linkFor(ghost, "sub-g", auth.RoleUser))
+	err := s.LinkPrincipal(ctx, testActor, linkFor(ghost, "sub-g", auth.RoleUser))
 
 	if !errors.Is(err, ErrNoSuchUser) {
 		t.Errorf("LinkPrincipal error = %v, want ErrNoSuchUser", err)
@@ -195,7 +195,7 @@ func TestLinkPrincipal_ValidatesBeforeWriting(t *testing.T) {
 	s := New(db, "t")
 	bad := linkFor(User{ID: "u1", Email: "alice@company-a.com"}, "", auth.RoleUser)
 
-	err := s.LinkPrincipal(context.Background(), bad)
+	err := s.LinkPrincipal(context.Background(), testActor, bad)
 
 	if !errors.Is(err, auth.ErrInvalidPrincipal) || db.txCalls != 0 {
 		t.Errorf("LinkPrincipal(invalid) = %v after %d writes; want ErrInvalidPrincipal and no write", err, db.txCalls)
@@ -257,7 +257,7 @@ func TestLinkPrincipal_DoesNotAdoptAnItemWithoutAStatus(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 
-	err = s.LinkPrincipal(ctx, linkFor(user, "sub-a", auth.RoleUser))
+	err = s.LinkPrincipal(ctx, testActor, linkFor(user, "sub-a", auth.RoleUser))
 
 	if err == nil {
 		t.Error("LinkPrincipal on an item without a status returned nil, want an error")

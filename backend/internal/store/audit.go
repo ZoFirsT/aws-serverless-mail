@@ -17,6 +17,9 @@ import (
 const (
 	AuditAliasPut    = "alias.put"
 	AuditAliasDelete = "alias.delete"
+	AuditUserCreate  = "user.create"
+	AuditUserLink    = "user.link"
+	AuditUserUpdate  = "user.update"
 )
 
 const (

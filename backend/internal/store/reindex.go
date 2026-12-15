@@ -63,7 +63,7 @@ func (s *Store) Reindex(ctx context.Context, scanner Scanner) (ReindexResult, er
 	}
 	var result ReindexResult
 	for _, it := range items {
-		if strings.HasPrefix(it.PK, "DOM#") && strings.HasPrefix(it.SK, legacyAliasPrefix) {
+		if strings.HasPrefix(it.PK, "DOM#") && (strings.HasPrefix(it.SK, legacyAliasPrefix) || strings.HasPrefix(it.SK, legacyUserPrefix)) {
 			if err := s.deleteItem(ctx, it.PK, it.SK); err != nil {
 				return result, err
 			}
@@ -107,7 +107,7 @@ func (s *Store) directoryEntry(it scannedItem, subs map[string]string, result *R
 			result.Skipped++
 			return nil, nil
 		}
-		entry := map[string]types.AttributeValue{"PK": str("DOM#" + domain), "SK": str(userEntryPrefix + local), "userId": str(it.UserID), "email": str(email)}
+		entry := map[string]types.AttributeValue{"PK": str(mailboxPKPrefix + domain), "SK": str(local), "userId": str(it.UserID), "email": str(email)}
 		if sub := subs[it.UserID]; sub != "" {
 			entry["cognitoSub"] = str(sub)
 		}
@@ -128,7 +128,7 @@ func (s *Store) scanDirectory(ctx context.Context, scanner Scanner) ([]scannedIt
 	in := &dynamodb.ScanInput{
 		TableName:                aws.String(s.table),
 		ConsistentRead:           aws.Bool(true),
-		FilterExpression:         aws.String("begins_with(PK, :addr) OR (begins_with(PK, :dom) AND (SK = :meta OR begins_with(SK, :als))) OR (begins_with(PK, :usr) AND SK = :state)"),
+		FilterExpression:         aws.String("begins_with(PK, :addr) OR (begins_with(PK, :dom) AND (SK = :meta OR begins_with(SK, :als) OR begins_with(SK, :usr))) OR (begins_with(PK, :usr) AND SK = :state)"),
 		ProjectionExpression:     aws.String("PK, SK, #type, userId, targets, cognitoSub"),
 		ExpressionAttributeNames: map[string]string{"#type": "type"},
 		ExpressionAttributeValues: map[string]types.AttributeValue{

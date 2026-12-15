@@ -44,6 +44,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/cognito"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/dnsrecords"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
@@ -64,19 +65,19 @@ var errUsage = errors.New("usage: mailctl domain add | domain dns-sync | user ad
 // adminStore is the part of the store mailctl reads and writes.
 type adminStore interface {
 	CreateDomain(ctx context.Context, d routing.Domain) error
-	CreateUser(ctx context.Context, u store.NewUser) (store.User, error)
+	CreateUser(ctx context.Context, by store.Actor, u store.NewUser) (store.User, error)
 	PutAlias(ctx context.Context, by store.Actor, email string, targets []string) error
 	Reindex(ctx context.Context, scanner store.Scanner) (store.ReindexResult, error)
 	SetDomainDNS(ctx context.Context, name string, dns store.DomainDNS) error
 	GetAddress(ctx context.Context, email string) (*routing.AddressEntry, error)
 	GetDomain(ctx context.Context, name string) (*routing.Domain, error)
 	GetPrincipal(ctx context.Context, sub string) (*auth.Principal, error)
-	LinkPrincipal(ctx context.Context, l auth.Link) error
+	LinkPrincipal(ctx context.Context, by store.Actor, l auth.Link) error
 }
 
 // loginProvider creates a mailbox's sign-in (Cognito).
 type loginProvider interface {
-	CreateLogin(ctx context.Context, email, domain string) (login, error)
+	CreateLogin(ctx context.Context, email, domain string) (cognito.Login, error)
 }
 
 // identityReader reads what SES set up for a domain.
@@ -109,7 +110,7 @@ func openServices(ctx context.Context) (services, error) {
 	db := dynamodb.NewFromConfig(cfg)
 	return services{
 		store:      store.New(db, envOr("TABLE_NAME", defaultTable)),
-		logins:     &cognitoLogins{client: cip.NewFromConfig(cfg), poolName: defaultUserPool, poolID: os.Getenv("USER_POOL_ID")},
+		logins:     &cognito.Logins{Client: cip.NewFromConfig(cfg), PoolName: defaultUserPool, PoolID: os.Getenv("USER_POOL_ID")},
 		scanner:    db,
 		identities: sesIdentities{client: sesv2.NewFromConfig(cfg), region: defaultRegion},
 	}, nil
@@ -208,7 +209,7 @@ func addUser(ctx context.Context, svc services, args []string, out io.Writer) er
 	if err := requireDomain(ctx, svc, normalize(fs.Arg(0))); err != nil {
 		return err
 	}
-	user, err := svc.store.CreateUser(ctx, store.NewUser{Email: fs.Arg(0), QuotaBytes: *quotaMB * bytesPerMB})
+	user, err := svc.store.CreateUser(ctx, operator, store.NewUser{Email: fs.Arg(0), QuotaBytes: *quotaMB * bytesPerMB})
 	if err != nil {
 		return err
 	}
@@ -292,7 +293,7 @@ func invite(ctx context.Context, svc services, userID, email string, role auth.R
 	if err != nil {
 		return err
 	}
-	err = svc.store.LinkPrincipal(ctx, auth.Link{Sub: l.Sub, UserID: userID, Email: email, Domain: domain, Role: role})
+	err = svc.store.LinkPrincipal(ctx, operator, auth.Link{Sub: l.Sub, UserID: userID, Email: email, Domain: domain, Role: role})
 	if err != nil {
 		return err
 	}

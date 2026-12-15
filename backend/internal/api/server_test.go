@@ -167,6 +167,8 @@ type fixture struct {
 	mailbox *fakeMailbox
 	blobs   *fakeBlobs
 	admin   *fakeAdmin
+	users   *fakeUsers
+	logins  *fakeLogins
 	logs    *strings.Builder
 	handler http.Handler
 	now     time.Time
@@ -174,7 +176,8 @@ type fixture struct {
 
 func newFixture() *fixture {
 	f := &fixture{
-		dir: newDirectory(), mailbox: newMailbox(), admin: newAdmin(), logs: &strings.Builder{},
+		dir: newDirectory(), mailbox: newMailbox(), admin: newAdmin(), users: newUsers(), logins: &fakeLogins{},
+		logs:  &strings.Builder{},
 		blobs: &fakeBlobs{parsed: map[string]string{"parsed/ses-alice-1.json": `{"subject":"alice-1","text":"hello"}`}},
 		now:   time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC),
 	}
@@ -182,6 +185,7 @@ func newFixture() *fixture {
 	principals.now = func() time.Time { return f.now }
 	f.handler = Server{
 		Principals: principals, Mailbox: f.mailbox, Blobs: f.blobs, Admin: f.admin, Region: "ap-southeast-1",
+		Users: f.users, Logins: f.logins,
 		ClientID: testClientID, Issuer: testIssuer,
 		Log: slog.New(slog.NewJSONHandler(f.logs, nil)),
 	}.Handler()

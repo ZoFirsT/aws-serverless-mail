@@ -56,8 +56,8 @@ func TestDeleteAlias_RemovesTheAliasAndItsEntry(t *testing.T) {
 		}
 	}
 	page, _ := s.ListAudit(ctx, "company-a.com", "", 10)
-	if len(page.Entries) != 2 || page.Entries[0].Action != AuditAliasDelete {
-		t.Errorf("audit = %+v, want the delete first, then the put", page.Entries)
+	if len(page.Entries) != 3 || page.Entries[0].Action != AuditAliasDelete || page.Entries[1].Action != AuditAliasPut {
+		t.Errorf("audit = %+v, want the delete, the put, then the mailbox's creation", page.Entries)
 	}
 }
 
@@ -98,8 +98,8 @@ func TestPutAlias_FailedWriteLeavesNoAuditEntry(t *testing.T) {
 	err := s.PutAlias(ctx, testActor, "alice@company-a.com", []string{"x@company-a.com"})
 
 	page, _ := s.ListAudit(ctx, "company-a.com", "", 10)
-	if !errors.Is(err, ErrAddressTaken) || len(page.Entries) != 0 {
-		t.Errorf("PutAlias over a mailbox: err %v, audit %+v; want ErrAddressTaken and no entry", err, page.Entries)
+	if !errors.Is(err, ErrAddressTaken) || len(page.Entries) != 1 || page.Entries[0].Action != AuditUserCreate {
+		t.Errorf("PutAlias over a mailbox: err %v, audit %+v; want ErrAddressTaken and only the mailbox's creation", err, page.Entries)
 	}
 }
 

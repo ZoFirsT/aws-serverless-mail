@@ -1,4 +1,6 @@
-package main
+// Package cognito manages the sign-ins (Cognito users) of mailboxes: mailctl
+// and the admin API create them and sign them out.
+package cognito
 
 import (
 	"context"
@@ -13,36 +15,37 @@ import (
 // listPageSize is the ListUserPools maximum.
 const listPageSize = 60
 
-// cognitoAPI is the part of the Cognito user pools client mailctl uses.
-type cognitoAPI interface {
+// API is the part of the Cognito user pools client this package uses.
+type API interface {
+	AdminUserGlobalSignOut(ctx context.Context, in *cip.AdminUserGlobalSignOutInput, opts ...func(*cip.Options)) (*cip.AdminUserGlobalSignOutOutput, error)
 	ListUserPools(ctx context.Context, in *cip.ListUserPoolsInput, opts ...func(*cip.Options)) (*cip.ListUserPoolsOutput, error)
 	AdminCreateUser(ctx context.Context, in *cip.AdminCreateUserInput, opts ...func(*cip.Options)) (*cip.AdminCreateUserOutput, error)
 	AdminGetUser(ctx context.Context, in *cip.AdminGetUserInput, opts ...func(*cip.Options)) (*cip.AdminGetUserOutput, error)
 }
 
-// login is a Cognito user; Created is false when it existed already.
-type login struct {
+// Login is a Cognito user; Created is false when it existed already.
+type Login struct {
 	Sub     string
 	Created bool
 }
 
-// cognitoLogins creates sign-ins in the project's user pool. poolID, when
-// set (USER_POOL_ID), skips the lookup by poolName.
-type cognitoLogins struct {
-	client   cognitoAPI
-	poolName string
-	poolID   string
+// Logins creates sign-ins in the project's user pool. PoolID, when set
+// (USER_POOL_ID), skips the lookup by PoolName.
+type Logins struct {
+	Client   API
+	PoolName string
+	PoolID   string
 }
 
 // CreateLogin creates the Cognito user for a mailbox; Cognito emails the
 // invitation with a temporary password. If the user exists (a retried
 // invite), it returns that user's sub instead.
-func (c *cognitoLogins) CreateLogin(ctx context.Context, email, domain string) (login, error) {
+func (c *Logins) CreateLogin(ctx context.Context, email, domain string) (Login, error) {
 	poolID, err := c.userPoolID(ctx)
 	if err != nil {
-		return login{}, err
+		return Login{}, err
 	}
-	out, err := c.client.AdminCreateUser(ctx, &cip.AdminCreateUserInput{
+	out, err := c.Client.AdminCreateUser(ctx, &cip.AdminCreateUserInput{
 		UserPoolId: aws.String(poolID),
 		Username:   aws.String(email),
 		UserAttributes: []types.AttributeType{
@@ -57,49 +60,64 @@ func (c *cognitoLogins) CreateLogin(ctx context.Context, email, domain string) (
 		return c.existingLogin(ctx, poolID, email, domain)
 	}
 	if err != nil {
-		return login{}, fmt.Errorf("cognito: create user: %w", err)
+		return Login{}, fmt.Errorf("cognito: create user: %w", err)
 	}
 	if out.User == nil {
-		return login{}, errors.New("cognito: create user returned no user")
+		return Login{}, errors.New("cognito: create user returned no user")
 	}
 	sub, err := subOf(out.User.Attributes)
 	if err != nil {
-		return login{}, err
+		return Login{}, err
 	}
-	return login{Sub: sub, Created: true}, nil
+	return Login{Sub: sub, Created: true}, nil
 }
 
 // existingLogin reuses a Cognito user only if it belongs to the same domain:
 // custom:domain is immutable, and the sign-in guard denies a mismatch.
-func (c *cognitoLogins) existingLogin(ctx context.Context, poolID, email, domain string) (login, error) {
-	out, err := c.client.AdminGetUser(ctx, &cip.AdminGetUserInput{UserPoolId: aws.String(poolID), Username: aws.String(email)})
+func (c *Logins) existingLogin(ctx context.Context, poolID, email, domain string) (Login, error) {
+	out, err := c.Client.AdminGetUser(ctx, &cip.AdminGetUserInput{UserPoolId: aws.String(poolID), Username: aws.String(email)})
 	if err != nil {
-		return login{}, fmt.Errorf("cognito: get existing user: %w", err)
+		return Login{}, fmt.Errorf("cognito: get existing user: %w", err)
 	}
 	if got := attributeOf(out.UserAttributes, "custom:domain"); got != domain {
-		return login{}, fmt.Errorf("cognito: the existing user has custom:domain %q, want %q; delete that Cognito user and invite again", got, domain)
+		return Login{}, errors.New("cognito: the existing user has another custom:domain; delete that Cognito user and invite again")
 	}
 	sub, err := subOf(out.UserAttributes)
 	if err != nil {
-		return login{}, err
+		return Login{}, err
 	}
-	return login{Sub: sub}, nil
+	return Login{Sub: sub}, nil
+}
+
+// SignOut ends every session of a mailbox's Cognito user: its refresh tokens
+// stop working. An access token already issued stays valid until it expires,
+// so the API also checks the principal's status on each request.
+func (c *Logins) SignOut(ctx context.Context, email string) error {
+	poolID, err := c.userPoolID(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = c.Client.AdminUserGlobalSignOut(ctx, &cip.AdminUserGlobalSignOutInput{UserPoolId: aws.String(poolID), Username: aws.String(email)})
+	if err != nil {
+		return fmt.Errorf("cognito: sign out: %w", err)
+	}
+	return nil
 }
 
 // userPoolID finds the pool by name; the pool ID is not known before deploy.
-func (c *cognitoLogins) userPoolID(ctx context.Context) (string, error) {
-	if c.poolID != "" {
-		return c.poolID, nil
+func (c *Logins) userPoolID(ctx context.Context) (string, error) {
+	if c.PoolID != "" {
+		return c.PoolID, nil
 	}
 	var ids []string
-	pages := cip.NewListUserPoolsPaginator(c.client, &cip.ListUserPoolsInput{MaxResults: aws.Int32(listPageSize)})
+	pages := cip.NewListUserPoolsPaginator(c.Client, &cip.ListUserPoolsInput{MaxResults: aws.Int32(listPageSize)})
 	for pages.HasMorePages() {
 		page, err := pages.NextPage(ctx)
 		if err != nil {
 			return "", fmt.Errorf("cognito: list user pools: %w", err)
 		}
 		for _, p := range page.UserPools {
-			if aws.ToString(p.Name) == c.poolName {
+			if aws.ToString(p.Name) == c.PoolName {
 				ids = append(ids, aws.ToString(p.Id))
 			}
 		}
@@ -108,9 +126,9 @@ func (c *cognitoLogins) userPoolID(ctx context.Context) (string, error) {
 	case 1:
 		return ids[0], nil
 	case 0:
-		return "", fmt.Errorf("cognito: user pool %s not found; deploy the MailAuth stack or set USER_POOL_ID", c.poolName)
+		return "", fmt.Errorf("cognito: user pool %s not found; deploy the MailAuth stack or set USER_POOL_ID", c.PoolName)
 	default:
-		return "", fmt.Errorf("cognito: %d user pools are named %s; set USER_POOL_ID", len(ids), c.poolName)
+		return "", fmt.Errorf("cognito: %d user pools are named %s; set USER_POOL_ID", len(ids), c.PoolName)
 	}
 }
 

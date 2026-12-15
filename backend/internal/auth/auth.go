@@ -72,7 +72,7 @@ func (l Link) Validate() error {
 		return fmt.Errorf("%w: email is not lowercase and trimmed", ErrInvalidPrincipal)
 	case local == "" || l.Domain == "" || domain != l.Domain || strings.Contains(domain, "@"):
 		return fmt.Errorf("%w: email is not on domain %q", ErrInvalidPrincipal, l.Domain)
-	case l.Role != "" && !l.Role.valid():
+	case l.Role != "" && !l.Role.Valid():
 		return fmt.Errorf("%w: role %q", ErrInvalidPrincipal, l.Role)
 	}
 	return nil
@@ -81,13 +81,14 @@ func (l Link) Validate() error {
 // ParseRole reads a role case-insensitively; '-' may stand for '_'.
 func ParseRole(s string) (Role, error) {
 	r := Role(strings.ReplaceAll(strings.ToUpper(strings.TrimSpace(s)), "-", "_"))
-	if !r.valid() {
+	if !r.Valid() {
 		return "", fmt.Errorf("auth: unknown role %q (want USER, DOMAIN_ADMIN or SUPER_ADMIN)", s)
 	}
 	return r, nil
 }
 
-func (r Role) valid() bool {
+// Valid reports whether r is one of the three roles.
+func (r Role) Valid() bool {
 	return r == RoleSuperAdmin || r == RoleDomainAdmin || r == RoleUser
 }
 
