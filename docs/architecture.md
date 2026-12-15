@@ -222,16 +222,31 @@ sequenceDiagram
 
 **การทำงานจริง (`internal/outbound`, #19)**
 
-- **ส่งในนามใครได้:** From ต้องเป็นอีเมลของผู้ใช้เอง หรือ alias บนโดเมนเดียวกันที่มีผู้ใช้อยู่ในปลายทาง (ยังไม่มี field `sendAs` แยก) และโดเมนต้องเป็น `ACTIVE`
-- **โควตารายวัน (UTC):** นับเป็นจำนวนผู้รับ เก็บใน `SNDC#USR#{userId}` และ `SNDC#DOM#{domain}` (SK = วันที่, TTL 2 วัน) ทั้งสองตัวเพิ่มใน transaction เดียว ถ้าตัวใดเกินจะไม่นับอะไรเลย
-- **ข้อความ:** ผู้รับไม่เกิน 50, subject ไม่เกิน 998 bytes และห้ามขึ้นบรรทัด (กัน header injection), text + html ไม่เกิน 1 MiB
+- **ส่งในนามใครได้ (`MaySendAs`):** From ต้องเป็น mailbox ของผู้ใช้เอง หรือ alias ที่มีปลายทางเป็น mailbox ของผู้ใช้บนโดเมนเดียวกับ alias และโดเมนต้องเป็น `ACTIVE` สมาชิกทุกคนของ alias ที่แชร์กันส่งในนาม alias นั้นได้ ไม่ตาม alias ซ้อน alias และยังไม่มี field `sendAs` แยก ทั้ง submitter และ sender ตรวจกติกานี้ ถ้าโดเมนถูกระงับหลังเมลเข้าคิว เมลนั้นจึงไม่ถูกส่ง
+- **โควตารายวัน (UTC):**
+  - นับเป็นจำนวนผู้รับ เก็บใน `SNDC#USR#{userId}` และ `SNDC#DOM#{domain}` (SK = วันที่, TTL 2 วัน)
+  - ทั้งสองตัวเพิ่มใน transaction เดียว ถ้าตัวใดเกินจะไม่นับอะไรเลย
+  - นับหลังสร้าง MIME สำเร็จแล้ว ถ้าเข้าคิวไม่สำเร็จจะคืนยอด (`RefundSend`, best effort)
+  - ค่า limit เป็น 0 แปลว่าห้ามส่งเลย
+- **ข้อความ:**
+  - ผู้รับไม่เกิน 50 คน และที่อยู่ต้องเป็น ASCII ที่ SES รับได้ (ไม่รับ IDN, IP literal หรือ `#`; local part ไม่เกิน 64, ทั้งที่อยู่ไม่เกิน 254)
+  - subject ไม่เกิน 250 ตัวอักษร ชื่อผู้รับหรือผู้ส่งไม่เกิน 64 ตัวอักษร ห้ามมีการขึ้นบรรทัด control character หรือ bidi override และชื่อห้ามมี `=?`
+  - text + html ไม่เกิน 1 MiB
   - MIME สร้างด้วย go-message แบบ quoted-printable จึงไม่มีบรรทัดเกิน 998
+  - subject และชื่อที่ไม่ใช่ ASCII เข้ารหัสเป็น encoded word สั้นๆ เพื่อให้พับบรรทัดได้
   - Bcc อยู่ใน envelope เท่านั้น ไม่อยู่ใน header
   - Message-ID คือ `<{ulid}@{โดเมนผู้ส่ง}>`
-- **คิว:** raw MIME เก็บที่ `outbound/{id}` (เก็บถาวร เพราะสำเนาใน Sent และสำเนาที่ส่งถึงผู้รับในระบบอ้างถึง) แล้วส่ง job `{id, userId, from, recipients, submittedAt}` เข้า SQS
+- **คิว:**
+  - raw MIME เก็บที่ `outbound/{id}` และ envelope `{id, userId, from, recipients, submittedAt}` เก็บที่ `outbound/{id}.json` ใน bucket ที่ submitter เขียนได้คนเดียว
+  - SQS รับแค่ `{"id"}` คนที่ส่ง message เข้าคิวปลอมได้จึงทำได้มากสุดแค่สั่งส่งเมลที่ submit ไว้แล้วซ้ำ
+  - raw เก็บถาวร เพราะสำเนาใน Sent และสำเนาที่ส่งถึงผู้รับในระบบอ้างถึง
+  - ถ้าเก็บ object สำเร็จแต่ส่งเข้าคิวไม่สำเร็จ object นั้นจะค้างอยู่ (lifecycle สำหรับกรณีนี้เป็นงานของ PR infra)
+- **λ sender ตรวจ job ซ้ำ:** envelope เป็นของ id นี้, ผู้รับเป็นตัวพิมพ์เล็กและผ่านกติกาที่อยู่, From ใน MIME ตรงกับ envelope และ `MaySendAs` ยังผ่าน ถ้าไม่ผ่านจะทิ้ง job พร้อม log
 - **λ sender ส่งซ้ำได้อย่างปลอดภัย:**
   - ผู้รับบนโดเมนที่ host อยู่ส่งผ่าน `routing.Resolve` + `Deliver` เส้นเดียวกับ ingest (marker `DLV#{id}`)
-  - ที่เหลือส่งผ่าน SES `SendRawEmail` ครั้งเดียว (marker `SNT#{id}`)
+  - ที่เหลือส่งผ่าน SES `SendRawEmail` ครั้งเดียว (marker `SNT#{id}`, ลองเขียน marker ซ้ำได้ถึง 4 ครั้ง) ถ้า crash ระหว่างที่ SES รับเมลไปแล้วกับตอนเขียน marker SES อาจส่งซ้ำได้ (at-least-once)
+  - SES ปฏิเสธถาวร (`MessageRejected`, `MailFromDomainNotVerified`) จะไม่ retry แต่ยังเก็บสำเนาใน Sent ไว้
+  - error ของ SES เก็บแค่ error code เพราะข้อความ error มีที่อยู่อีเมล
   - สุดท้ายเก็บสำเนาที่อ่านแล้วใน Sent ของผู้ส่ง (`DLV#{id}:sent` จึงไม่ชนกับสำเนาที่ส่งหาตัวเอง)
   - ผู้รับในระบบที่ไม่มีอยู่ หรือกล่องเต็ม นับลง log ไว้ก่อน การแจ้งผู้ส่ง (DSN) เป็นงานของ #20
 

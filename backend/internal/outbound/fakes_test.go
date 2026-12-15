@@ -48,8 +48,14 @@ type countCall struct {
 }
 
 type fakeLimits struct {
-	calls []countCall
-	err   error
+	calls    []countCall
+	refunded []countCall
+	err      error
+}
+
+func (l *fakeLimits) RefundSend(_ context.Context, userID, domain string, n int) error {
+	l.refunded = append(l.refunded, countCall{userID, domain, n})
+	return nil
 }
 
 func (l *fakeLimits) CountSend(_ context.Context, userID, domain string, n int, _ store.SendLimits) error {
@@ -81,12 +87,18 @@ type fakeMailboxes struct {
 	delivered  []store.Delivery
 	sent       map[string]string
 	full       map[string]bool
+	gone       map[string]bool
 	deliverErr error
+	// markFails makes MarkSent fail this many times first.
+	markFails int
 }
 
 func (m *fakeMailboxes) Deliver(_ context.Context, d store.Delivery) (store.Delivered, error) {
 	if m.full[d.UserID] {
 		return store.Delivered{}, store.ErrQuotaExceeded
+	}
+	if m.gone[d.UserID] {
+		return store.Delivered{}, store.ErrNoSuchUser
 	}
 	if m.deliverErr != nil {
 		return store.Delivered{}, m.deliverErr
@@ -100,6 +112,10 @@ func (m *fakeMailboxes) SentAs(_ context.Context, id string) (string, error) {
 }
 
 func (m *fakeMailboxes) MarkSent(_ context.Context, id, sesID string) error {
+	if m.markFails > 0 {
+		m.markFails--
+		return errors.New("table busy")
+	}
 	if m.sent == nil {
 		m.sent = map[string]string{}
 	}

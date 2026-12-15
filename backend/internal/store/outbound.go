@@ -93,3 +93,24 @@ func (s *Store) MarkSent(ctx context.Context, id, sesMessageID string) error {
 	}
 	return nil
 }
+
+// RefundSend gives back n recipients counted for a message that could not be
+// queued. It is best effort: a lost refund only makes the limit stricter.
+func (s *Store) RefundSend(ctx context.Context, userID, domain string, n int) error {
+	if !validKeyPart(userID) || !validKeyPart(domain) || n < 1 {
+		return fmt.Errorf("store: refund send: invalid user %q, domain %q or count %d", userID, domain, n)
+	}
+	now := s.now().UTC()
+	day := now.Format(time.DateOnly)
+	// A refund just after midnight lands on the new day; it still expires.
+	values := map[string]types.AttributeValue{":minus": num(int64(-n)), ":expires": num(now.Add(sendCounterTTL).Unix())}
+	expr := "ADD #count :minus SET expiresAt = if_not_exists(expiresAt, :expires)"
+	_, err := s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
+		s.update(itemKey("SNDC#USR#"+userID, day), expr, map[string]string{"#count": "count"}, values),
+		s.update(itemKey("SNDC#DOM#"+domain, day), expr, map[string]string{"#count": "count"}, values),
+	}})
+	if err != nil {
+		return fmt.Errorf("store: refund send for user %s: %w", userID, err)
+	}
+	return nil
+}

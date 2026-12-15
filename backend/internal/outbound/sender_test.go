@@ -3,7 +3,9 @@ package outbound
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"strings"
@@ -48,6 +50,13 @@ func newSender(t *testing.T, recipients ...string) senderFixture {
 	return f
 }
 
+// send stores the fixture's envelope, as the submitter would, and sends it.
+func (f *senderFixture) send() error {
+	envelope, _ := json.Marshal(f.job)
+	f.objects.blobs[envelopeKey(f.job.ID)] = envelope
+	return f.sender.Send(context.Background(), f.job.ID)
+}
+
 func folders(list []store.Delivery) []string {
 	out := make([]string, len(list))
 	for i, d := range list {
@@ -59,7 +68,7 @@ func folders(list []store.Delivery) []string {
 func TestSend_DeliversLocallySendsTheRestThroughSESAndKeepsASentCopy(t *testing.T) {
 	f := newSender(t, "alice@example.org", "carol@company-a.com", "secret@example.org")
 
-	if err := f.sender.Send(context.Background(), f.job); err != nil {
+	if err := f.send(); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 
@@ -91,7 +100,7 @@ func TestSend_DeliversLocallySendsTheRestThroughSESAndKeepsASentCopy(t *testing.
 func TestSend_ExpandsALocalAliasAndSkipsSESWhenAllAreLocal(t *testing.T) {
 	f := newSender(t, "sales@company-a.com")
 
-	if err := f.sender.Send(context.Background(), f.job); err != nil {
+	if err := f.send(); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 
@@ -107,7 +116,7 @@ func TestSend_DoesNotSendTwiceOnARetry(t *testing.T) {
 	f := newSender(t, "alice@example.org")
 	f.mailboxes.sent = map[string]string{"01OUT": "ses-before"}
 
-	if err := f.sender.Send(context.Background(), f.job); err != nil {
+	if err := f.send(); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 
@@ -123,7 +132,7 @@ func TestSend_ReportsUnknownAndFullLocalMailboxesWithoutFailing(t *testing.T) {
 	f := newSender(t, "nobody@company-a.com", "carol@company-a.com", "boss@company-b.com")
 	f.mailboxes.full = map[string]bool{"u-carol": true}
 
-	if err := f.sender.Send(context.Background(), f.job); err != nil {
+	if err := f.send(); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 
@@ -146,7 +155,7 @@ func TestSend_KeepsTheMessageSentWhenTheSendersMailboxIsFull(t *testing.T) {
 	f := newSender(t, "alice@example.org")
 	f.mailboxes.full = map[string]bool{"u-hello": true}
 
-	if err := f.sender.Send(context.Background(), f.job); err != nil {
+	if err := f.send(); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 	if len(f.mailer.calls) != 1 || !strings.Contains(f.logs.String(), "no Sent copy") {
@@ -169,7 +178,7 @@ func TestSend_ReturnsFailuresSoTheQueueRetries(t *testing.T) {
 			f := newSender(t, "alice@example.org", "carol@company-a.com")
 			tc.setup(&f)
 
-			if err := f.sender.Send(context.Background(), f.job); err == nil {
+			if err := f.send(); err == nil {
 				t.Error("Send = nil, want an error for SQS to retry")
 			}
 		})
@@ -177,20 +186,94 @@ func TestSend_ReturnsFailuresSoTheQueueRetries(t *testing.T) {
 }
 
 func TestSend_RefusesAJobThatCannotBeTrusted(t *testing.T) {
-	for name, change := range map[string]func(*Job){
-		"no id":            func(j *Job) { j.ID = "" },
-		"an id with a key": func(j *Job) { j.ID = "../x" },
-		"no user":          func(j *Job) { j.UserID = "" },
-		"no recipients":    func(j *Job) { j.Recipients = nil },
+	for name, change := range map[string]func(*senderFixture){
+		"no user":                func(f *senderFixture) { f.job.UserID = "" },
+		"no recipients":          func(f *senderFixture) { f.job.Recipients = nil },
+		"an uppercase recipient": func(f *senderFixture) { f.job.Recipients = []string{"Alice@example.org"} },
+		"a bad recipient":        func(f *senderFixture) { f.job.Recipients = []string{"alice@[1.2.3.4]"} },
+		"a From not in the message": func(f *senderFixture) {
+			f.job.From = "sales@company-a.com"
+		},
+		"another user's address": func(f *senderFixture) { f.job.UserID = "u-carol" },
+		"a domain suspended since": func(f *senderFixture) {
+			f.mailboxes.domains["company-a.com"].Status = routing.DomainSuspended
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newSender(t, "alice@example.org")
-			change(&f.job)
+			change(&f)
 
-			if err := f.sender.Send(context.Background(), f.job); !errors.Is(err, ErrInvalidJob) {
+			if err := f.send(); !errors.Is(err, ErrInvalidJob) {
 				t.Errorf("Send = %v, want ErrInvalidJob", err)
 			}
+			if len(f.mailer.calls) != 0 || len(f.mailboxes.delivered) != 0 {
+				t.Error("an untrusted job was sent or delivered")
+			}
 		})
+	}
+}
+
+func TestSend_RefusesABadIDOrAnEnvelopeForAnotherMessage(t *testing.T) {
+	f := newSender(t, "alice@example.org")
+	if err := f.sender.Send(context.Background(), "../x"); !errors.Is(err, ErrInvalidJob) {
+		t.Errorf("Send(bad id) = %v, want ErrInvalidJob", err)
+	}
+	other, _ := json.Marshal(Job{ID: "02OUT"})
+	f.objects.blobs[envelopeKey("01OUT")] = other
+	if err := f.sender.Send(context.Background(), "01OUT"); !errors.Is(err, ErrInvalidJob) {
+		t.Errorf("Send(envelope for another id) = %v, want ErrInvalidJob", err)
+	}
+	f.objects.blobs[envelopeKey("01OUT")] = []byte("not json")
+	if err := f.sender.Send(context.Background(), "01OUT"); !errors.Is(err, ErrInvalidJob) {
+		t.Errorf("Send(junk envelope) = %v, want ErrInvalidJob", err)
+	}
+}
+
+func TestSend_KeepsTheSentCopyWhenSESRefusesForGood(t *testing.T) {
+	f := newSender(t, "alice@example.org")
+	f.mailer.err = fmt.Errorf("%w: MessageRejected", ErrRejected)
+
+	if err := f.send(); err != nil {
+		t.Fatalf("Send = %v, want no retry for a permanent refusal", err)
+	}
+	if got := folders(f.mailboxes.delivered); !reflect.DeepEqual(got, []string{"u-hello/sent"}) {
+		t.Errorf("deliveries = %v", got)
+	}
+	if !strings.Contains(f.logs.String(), `"sesError":"MessageRejected"`) {
+		t.Errorf("logs = %s", f.logs)
+	}
+}
+
+func TestSend_RetriesTheSentMarkerRatherThanSendingTwice(t *testing.T) {
+	f := newSender(t, "alice@example.org")
+	f.mailboxes.markFails = 2
+
+	if err := f.send(); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if len(f.mailer.calls) != 1 || f.mailboxes.sent["01OUT"] == "" {
+		t.Errorf("SES calls = %d, marker %v", len(f.mailer.calls), f.mailboxes.sent)
+	}
+}
+
+func TestSend_CountsAMailboxDeletedMeanwhileAsUndeliverable(t *testing.T) {
+	f := newSender(t, "carol@company-a.com", "alice@example.org")
+	f.mailboxes.gone = map[string]bool{"u-carol": true}
+
+	if err := f.send(); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if len(f.mailer.calls) != 1 || !strings.Contains(f.logs.String(), `"undeliverable":1`) {
+		t.Errorf("SES calls = %d, logs = %s", len(f.mailer.calls), f.logs)
+	}
+}
+
+func TestSend_RefusesAMessageOverTheSizeLimit(t *testing.T) {
+	f := newSender(t, "alice@example.org")
+	f.objects.blobs[OutboxPrefix+"01OUT"] = bytes.Repeat([]byte("x"), maxRawBytes+1)
+
+	if err := f.send(); !errors.Is(err, ErrInvalidJob) {
+		t.Errorf("Send = %v, want ErrInvalidJob", err)
 	}
 }
 

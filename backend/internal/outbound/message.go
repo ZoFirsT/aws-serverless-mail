@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/mail"
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	gomail "github.com/emersion/go-message/mail"
@@ -21,20 +23,38 @@ const (
 	// MaxRecipients caps To, Cc and Bcc together; one compromised mailbox
 	// must not reach thousands in one message.
 	MaxRecipients = 50
-	// MaxSubjectBytes is the longest header line SMTP allows.
+	// MaxSubjectRunes keeps the encoded subject well inside SMTP's line limit
+	// once it is folded.
+	MaxSubjectRunes = 250
+	// MaxSubjectBytes caps the subject's UTF-8 form.
 	MaxSubjectBytes = 998
 	// MaxBodyBytes caps the text and HTML together. Attachments are not sent
 	// this way.
 	MaxBodyBytes = 1 << 20
 	// maxReferences keeps the References header of a long thread bounded.
 	maxReferences = 50
-	maxNameBytes  = 256
+	maxNameRunes  = 64
+	// RFC 5321 limits: a local part, and a whole address.
+	maxLocalBytes   = 64
+	maxAddressBytes = 254
+	// encodedChunkBytes is the UTF-8 in one encoded word: 39 bytes is 52 of
+	// base64, a 64-character word with its charset. The header writer folds
+	// the first line at 76 less the field name ("Subject: "), and a longer
+	// word there makes it fall back to one line of up to 998 bytes.
+	encodedChunkBytes = 39
 )
 
 // ErrInvalidMessage means a message cannot be sent as it is.
 var ErrInvalidMessage = errors.New("outbound: invalid message")
 
-var messageIDPattern = regexp.MustCompile(`^<[^<>\s@]+@[^<>\s@]+>$`)
+var (
+	// messageIDPattern is a dot-atom ID in ASCII, of bounded length.
+	messageIDPattern = regexp.MustCompile("^<[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,200}@[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,200}>$")
+	// localPattern is the ASCII atext SES accepts, without '#', which the
+	// store's keys reserve.
+	localPattern = regexp.MustCompile("^[A-Za-z0-9!$%&'*+/=?^_`{|}~-]+(\\.[A-Za-z0-9!$%&'*+/=?^_`{|}~-]+)*$")
+	labelPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+)
 
 // Message is what a user asks to send. Message IDs keep their angle brackets.
 type Message struct {
@@ -72,7 +92,7 @@ func (m Message) Validate() error {
 	case n > MaxRecipients:
 		return invalid("%d recipients; at most %d", n, MaxRecipients)
 	}
-	if err := checkHeaderText(m.Subject, MaxSubjectBytes); err != nil {
+	if err := checkHeaderText(m.Subject, MaxSubjectBytes, MaxSubjectRunes); err != nil {
 		return invalid("subject: %v", err)
 	}
 	if len(m.Text)+len(m.HTML) > MaxBodyBytes {
@@ -99,29 +119,55 @@ func (m Message) checkThread() error {
 	return nil
 }
 
-// checkAddress accepts a plain user@domain.tld address and a one-line name.
+// checkAddress accepts an ASCII user@domain address SES can send to (no
+// IDN, no IP literal) and a short one-line name.
 func checkAddress(a mail.Address) error {
-	parsed, err := mail.ParseAddress(a.Address)
-	if err != nil || parsed.Address != a.Address {
-		return errors.New("not an address")
+	if err := checkEmail(a.Address); err != nil {
+		return err
 	}
-	_, domain, _ := strings.Cut(a.Address, "@")
-	if !strings.Contains(domain, ".") {
-		return errors.New("not an address")
+	if strings.Contains(a.Name, "=?") {
+		return errors.New("name looks encoded")
 	}
-	return checkHeaderText(a.Name, maxNameBytes)
+	return checkHeaderText(a.Name, maxNameRunes*utf8.UTFMax, maxNameRunes)
 }
 
-func checkHeaderText(s string, limit int) error {
-	switch {
-	case len(s) > limit:
-		return fmt.Errorf("over %d bytes", limit)
-	case !utf8.ValidString(s):
-		return errors.New("not UTF-8")
-	case strings.ContainsAny(s, "\r\n\x00"):
-		return errors.New("has a line break")
+func checkEmail(email string) error {
+	local, domain, ok := strings.Cut(email, "@")
+	if !ok || len(email) > maxAddressBytes || len(local) > maxLocalBytes || !localPattern.MatchString(local) {
+		return errors.New("not an address")
+	}
+	labels := strings.Split(domain, ".")
+	if len(labels) < 2 {
+		return errors.New("not an address")
+	}
+	for _, label := range labels {
+		if !labelPattern.MatchString(label) {
+			return errors.New("not an address")
+		}
 	}
 	return nil
+}
+
+// checkHeaderText refuses line breaks, which would let a value add headers,
+// and control or bidirectional-override characters, which disguise text.
+func checkHeaderText(s string, maxBytes, maxRunes int) error {
+	switch {
+	case len(s) > maxBytes || utf8.RuneCountInString(s) > maxRunes:
+		return fmt.Errorf("over %d characters", maxRunes)
+	case !utf8.ValidString(s):
+		return errors.New("not UTF-8")
+	case strings.ContainsAny(s, "\r\n"):
+		return errors.New("has a line break")
+	case strings.IndexFunc(s, hidden) >= 0:
+		return errors.New("has a control character")
+	}
+	return nil
+}
+
+// hidden reports control characters and the bidirectional overrides and
+// isolates (U+202A-U+202E, U+2066-U+2069).
+func hidden(r rune) bool {
+	return unicode.IsControl(r) || (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069)
 }
 
 // Recipients is the envelope: To, Cc and Bcc, lowercased, each once, in order.
@@ -147,10 +193,10 @@ func Build(m Message, id string, date time.Time) ([]byte, error) {
 	var h gomail.Header
 	h.SetDate(date)
 	h.SetMessageID(id)
-	h.SetAddressList("From", []*gomail.Address{&m.From})
+	setAddresses(&h, "From", []mail.Address{m.From})
 	setAddresses(&h, "To", m.To)
 	setAddresses(&h, "Cc", m.Cc)
-	h.SetSubject(m.Subject)
+	h.Set("Subject", encodeText(m.Subject))
 	if m.InReplyTo != "" {
 		h.SetMsgIDList("In-Reply-To", []string{bare(m.InReplyTo)})
 	}
@@ -168,15 +214,57 @@ func Build(m Message, id string, date time.Time) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// encodeText leaves ASCII as it is and writes anything else as short
+// base64 encoded words separated by spaces, where the header writer can fold
+// it; one long encoded word would be cut at 998 bytes and break.
+func encodeText(s string) string {
+	if isASCII(s) {
+		return s
+	}
+	var words []string
+	for len(s) > 0 {
+		n := 0
+		for n < len(s) {
+			_, size := utf8.DecodeRuneInString(s[n:])
+			if n+size > encodedChunkBytes {
+				break
+			}
+			n += size
+		}
+		words = append(words, mime.BEncoding.Encode("utf-8", s[:n]))
+		s = s[n:]
+	}
+	return strings.Join(words, " ")
+}
+
+func isASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// setAddresses writes an address list itself, so a non-ASCII name becomes
+// short encoded words the header writer can fold (net/mail's encoding makes
+// words too long for the first line).
 func setAddresses(h *gomail.Header, key string, list []mail.Address) {
 	if len(list) == 0 {
 		return
 	}
-	addrs := make([]*gomail.Address, len(list))
-	for i := range list {
-		addrs[i] = &list[i]
+	formatted := make([]string, len(list))
+	for i, a := range list {
+		formatted[i] = formatAddress(a)
 	}
-	h.SetAddressList(key, addrs)
+	h.Set(key, strings.Join(formatted, ", "))
+}
+
+func formatAddress(a mail.Address) string {
+	if isASCII(a.Name) {
+		return a.String()
+	}
+	return encodeText(a.Name) + " <" + a.Address + ">"
 }
 
 func bare(id string) string {

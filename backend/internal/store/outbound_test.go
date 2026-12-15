@@ -137,3 +137,27 @@ func TestMarkSent_RemembersTheSESMessage(t *testing.T) {
 		t.Errorf("SentAs after = %q, %v; want ses-123", id, err)
 	}
 }
+
+func TestRefundSend_GivesTheCountBack(t *testing.T) {
+	s, client := newTestStore(t)
+	ctx := context.Background()
+	limits := SendLimits{PerUser: 5, PerDomain: 8}
+	if err := s.CountSend(ctx, "u1", "company-a.com", 5, limits); err != nil {
+		t.Fatalf("CountSend: %v", err)
+	}
+
+	if err := s.RefundSend(ctx, "u1", "company-a.com", 3); err != nil {
+		t.Fatalf("RefundSend: %v", err)
+	}
+
+	day := s.now().UTC().Format(time.DateOnly)
+	if got := number(t, getItem(t, client, s.table, "SNDC#USR#u1", day), "count"); got != "2" {
+		t.Errorf("user count = %s, want 2", got)
+	}
+	if err := s.CountSend(ctx, "u1", "company-a.com", 3, limits); err != nil {
+		t.Errorf("CountSend after the refund: %v", err)
+	}
+	if err := s.RefundSend(ctx, "", "company-a.com", 1); err == nil {
+		t.Error("RefundSend accepted an empty user")
+	}
+}

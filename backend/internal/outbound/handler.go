@@ -57,9 +57,9 @@ func (h Handler) handleRecord(ctx context.Context, record events.SQSMessage) (er
 			err = fmt.Errorf("outbound: panic: %v", r)
 		}
 	}()
-	var job Job
-	if err := json.Unmarshal([]byte(record.Body), &job); err != nil {
+	var q queued
+	if err := json.Unmarshal([]byte(record.Body), &q); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidJob, err)
 	}
-	return h.Sender.Send(ctx, job)
+	return h.Sender.Send(ctx, q.ID)
 }

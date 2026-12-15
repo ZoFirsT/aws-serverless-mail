@@ -10,10 +10,11 @@ import (
 	"time"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
 
-var hello = Author{UserID: "u-hello", Email: "hello@company-a.com", Domain: "company-a.com"}
+var hello = Author{UserID: "u-hello"}
 
 func newSubmitter() (Submitter, *fakeDirectory, *fakeLimits, *fakeOutbox) {
 	dir, limits, outbox := newDirectory(), &fakeLimits{}, &fakeOutbox{}
@@ -66,6 +67,29 @@ func TestSubmit_SendsAsAnAliasThatForwardsToTheUser(t *testing.T) {
 	}
 }
 
+func TestSubmit_MatchesAliasTargetsWhateverTheirCase(t *testing.T) {
+	s, dir, _, _ := newSubmitter()
+	dir.addresses["info@company-a.com"] = &routing.AddressEntry{Type: routing.AddressAlias, Targets: []string{" Hello@Company-A.com "}}
+	m := sample()
+	m.From = mail.Address{Address: "info@company-a.com"}
+
+	if _, err := s.Submit(context.Background(), hello, m); err != nil {
+		t.Errorf("Submit as an alias with a mixed-case target: %v", err)
+	}
+}
+
+func TestSubmit_GivesTheCountBackWhenQueueingFails(t *testing.T) {
+	s, _, limits, outbox := newSubmitter()
+	outbox.err = errOutbox
+
+	if _, err := s.Submit(context.Background(), hello, sample()); !errors.Is(err, errOutbox) {
+		t.Fatalf("Submit = %v, want the outbox error", err)
+	}
+	if !reflect.DeepEqual(limits.refunded, []countCall{{"u-hello", "company-a.com", 3}}) {
+		t.Errorf("refunded = %+v, want the 3 recipients back", limits.refunded)
+	}
+}
+
 func TestSubmit_RefusesOthersAddressesAndInactiveDomains(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -77,11 +101,13 @@ func TestSubmit_RefusesOthersAddressesAndInactiveDomains(t *testing.T) {
 		{"an alias that does not forward to the user", "ops@company-a.com", hello, ErrFromNotAllowed},
 		{"an address that does not exist", "nobody@company-a.com", hello, ErrFromNotAllowed},
 		{"another domain", "boss@company-b.com", hello, ErrFromNotAllowed},
-		{"a suspended domain", "boss@company-b.com", Author{UserID: "u-boss", Email: "boss@company-b.com", Domain: "company-b.com"}, ErrDomainNotActive},
+		{"a suspended domain", "boss@company-b.com", Author{UserID: "u-boss"}, ErrDomainNotActive},
+		{"an alias whose target is the user on another domain", "team@company-b.com", hello, ErrFromNotAllowed},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			s, _, limits, outbox := newSubmitter()
+			s, dir, limits, outbox := newSubmitter()
+			dir.addresses["team@company-b.com"] = &routing.AddressEntry{Type: routing.AddressAlias, Targets: []string{"hello@company-a.com"}}
 			m := sample()
 			m.From = mail.Address{Address: tc.from}
 
