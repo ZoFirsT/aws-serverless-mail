@@ -214,7 +214,9 @@ describe('toSendRequest', () => {
     expect(toSendRequest({ ...base, text: 'Hi', html: '<p>Hi</p>' }, ME)).toEqual({
       request: expect.objectContaining({ text: 'Hi', html: '<p>Hi</p>' }),
     })
-    expect(toSendRequest({ ...base, text: '', html: '<p></p>' }, ME)).toEqual({ request: expect.not.objectContaining({ html: expect.anything() }) })
+    for (const text of ['', ' \n ']) {
+      expect(toSendRequest({ ...base, text, html: '<p></p>' }, ME)).toEqual({ request: expect.not.objectContaining({ html: expect.anything() }) })
+    }
   })
 
   it('names the problem instead of sending', () => {

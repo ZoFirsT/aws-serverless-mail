@@ -1,6 +1,23 @@
-import type { Editor } from '@tiptap/core'
+import type { Attribute, Editor } from '@tiptap/core'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
+import Link from '@tiptap/extension-link'
 import StarterKit from '@tiptap/starter-kit'
+
+/**
+ * A link keeps only its address: a pasted link's target, rel, class or
+ * title would go out as written, so every link gets the same safe ones.
+ */
+const SafeLink = Link.extend({
+  addAttributes() {
+    const inherited: Record<string, Attribute> = this.parent?.() ?? {}
+    return { href: inherited.href ?? { default: null } }
+  },
+}).configure({
+  // A link opens from the reading pane, not while writing.
+  openOnClick: false,
+  autolink: true,
+  defaultProtocol: 'https',
+})
 
 /**
  * What a message may hold: paragraphs, bold, italic, underline, strike,
@@ -15,9 +32,9 @@ export const EXTENSIONS = [
     horizontalRule: false,
     // An empty line after a closing quote would be sent as trailing text.
     trailingNode: false,
-    // A link opens from the reading pane, not while writing.
-    link: { openOnClick: false, autolink: true, defaultProtocol: 'https' },
+    link: false,
   }),
+  SafeLink,
 ]
 
 const QUOTE = /^> ?/
@@ -31,28 +48,35 @@ function paragraphs(lines: readonly string[]): string {
   return lines.map((line) => `<p>${escapeHtml(line)}</p>`).join('')
 }
 
-/**
- * A draft's plain text as editor content: a paragraph per line, and each run
- * of quoted ("> ") lines as one quote, one level taken off.
- */
-export function textToHtml(text: string): string {
+/** Each run of quoted lines becomes a quote of those lines, one level off, nested as deep as they go. */
+function linesToHtml(lines: readonly string[]): string {
   let html = ''
   let quoted: string[] = []
-  for (const line of text.split('\n')) {
+  const closeQuote = () => {
+    if (quoted.length > 0) {
+      html += `<blockquote>${linesToHtml(quoted)}</blockquote>`
+      quoted = []
+    }
+  }
+  for (const line of lines) {
     if (QUOTE.test(line)) {
       quoted.push(line.replace(QUOTE, ''))
       continue
     }
-    if (quoted.length > 0) {
-      html += `<blockquote>${paragraphs(quoted)}</blockquote>`
-      quoted = []
-    }
+    closeQuote()
     html += paragraphs([line])
   }
-  if (quoted.length > 0) {
-    html += `<blockquote>${paragraphs(quoted)}</blockquote>`
-  }
+  closeQuote()
   return html
+}
+
+/**
+ * A draft's plain text as editor content: a paragraph per line, and quoted
+ * ("> ") lines as quotes. HTML keeps no run of spaces, so a forwarded
+ * message's indentation shows only in the plain-text part.
+ */
+export function textToHtml(text: string): string {
+  return linesToHtml(text.split('\n'))
 }
 
 /** A paragraph's text; a line break inside it starts a new line. */

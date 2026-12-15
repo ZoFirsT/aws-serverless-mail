@@ -2,7 +2,7 @@ import { FluentProvider, webLightTheme } from '@fluentui/react-components'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiProvider } from '../api/ApiContext'
 import { ApiError } from '../api/client'
 import { MailPage } from '../mail/MailPage'
@@ -233,6 +233,39 @@ describe('Compose', () => {
 
     expect(await within(drawer).findByText(/daily sending limit/)).toBeInTheDocument()
     expect(within(drawer).getByRole('textbox', { name: 'To' })).toHaveValue('carol@example.org')
+  })
+
+  it('says so when the editor cannot load, instead of failing the page', async () => {
+    vi.resetModules()
+    vi.doMock('./ComposeDrawer', () => Promise.reject(new Error('chunk failed')))
+    const { ComposeProvider, useCompose } = await import('./ComposeContext')
+    const { newDraft } = await import('./draft')
+    // A fresh module graph has its own API context.
+    const { ApiProvider: FreshApiProvider } = await import('../api/ApiContext')
+    function Opener() {
+      const compose = useCompose()
+      return <button onClick={() => compose(newDraft())}>Write</button>
+    }
+    const user = userEvent.setup()
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <QueryClientProvider client={queryClient}>
+          <FreshApiProvider api={fakeApi(routes())}>
+            <ComposeProvider>
+              <Opener />
+            </ComposeProvider>
+          </FreshApiProvider>
+        </QueryClientProvider>
+      </FluentProvider>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'Write' }))
+    const alert = await screen.findByRole('alertdialog', { name: 'The editor did not load' })
+    await user.click(within(alert).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Write' })).toBeInTheDocument()
+    vi.doUnmock('./ComposeDrawer')
   })
 
   it('asks before throwing away what was written, and not when nothing was', async () => {
