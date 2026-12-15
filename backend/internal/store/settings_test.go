@@ -88,3 +88,15 @@ func TestSignature_StoreErrorsAreReturned(t *testing.T) {
 		t.Errorf("PutSignature error = %v, want the store's", err)
 	}
 }
+
+func TestSignature_RefusesAUserIDThatWouldChangeTheKey(t *testing.T) {
+	s := New(failingSettingsDB{&conflictDB{}}, "t")
+	ctx := context.Background()
+
+	if _, err := s.GetSignature(ctx, "u1#MSG"); !errors.Is(err, ErrInvalidKey) {
+		t.Errorf("GetSignature error = %v, want ErrInvalidKey", err)
+	}
+	if _, err := s.PutSignature(ctx, "", "x"); !errors.Is(err, ErrInvalidKey) {
+		t.Errorf("PutSignature error = %v, want ErrInvalidKey", err)
+	}
+}

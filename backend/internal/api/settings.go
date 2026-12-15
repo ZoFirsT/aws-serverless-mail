@@ -63,7 +63,7 @@ func (s Server) setSignature(w http.ResponseWriter, r *http.Request) {
 	text, ok := cleanSignature(req.Text)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "bad_request",
-			"a signature is plain text of at most 1000 characters on 20 lines")
+			"a signature is plain text of at most 1000 characters on 20 lines, with no hidden characters or lines starting with '>'")
 		return
 	}
 	sig, err := s.SignatureEdits.PutSignature(r.Context(), principalFrom(r.Context()).UserID, text)
@@ -75,8 +75,11 @@ func (s Server) setSignature(w http.ResponseWriter, r *http.Request) {
 }
 
 // cleanSignature makes line endings \n and drops trailing spaces and blank
-// lines. It refuses control characters other than tab and newline, and
-// bidirectional overrides, which could disguise the text around them.
+// lines. It refuses control characters other than tab and newline; format
+// characters (zero-width, bidirectional overrides), line and paragraph
+// separators and U+FFFD (what JSON makes of invalid UTF-8), which could hide
+// or disguise text; and lines starting with '>', which mail clients and the
+// editor show as quotes.
 func cleanSignature(text string) (string, bool) {
 	if !utf8.ValidString(text) {
 		return "", false
@@ -89,14 +92,21 @@ func cleanSignature(text string) (string, bool) {
 	if utf8.RuneCountInString(cleaned) > maxSignatureChars || strings.Count(cleaned, "\n") >= maxSignatureLines {
 		return "", false
 	}
-	for _, c := range cleaned {
-		if (unicode.IsControl(c) && c != '\n' && c != '\t') || isBidiControl(c) {
+	for _, line := range lines {
+		if strings.HasPrefix(line, ">") {
 			return "", false
 		}
 	}
-	return cleaned, true
+	return cleaned, !strings.ContainsFunc(cleaned, hiddenRune)
 }
 
-func isBidiControl(c rune) bool {
-	return (c >= '\u202A' && c <= '\u202E') || (c >= '\u2066' && c <= '\u2069')
+func hiddenRune(c rune) bool {
+	switch {
+	case c == '\n' || c == '\t':
+		return false
+	case unicode.IsControl(c), unicode.Is(unicode.Cf, c), unicode.In(c, unicode.Zl, unicode.Zp):
+		return true
+	default:
+		return c == utf8.RuneError
+	}
 }

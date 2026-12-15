@@ -28,6 +28,9 @@ type signatureItem struct {
 
 // GetSignature reads the user's signature; a user without one gets an empty one.
 func (s *Store) GetSignature(ctx context.Context, userID string) (Signature, error) {
+	if !validKeyPart(userID) {
+		return Signature{}, ErrInvalidKey
+	}
 	out, err := s.db.GetItem(ctx, &dynamodb.GetItemInput{
 		TableName:      aws.String(s.table),
 		Key:            itemKey("USR#"+userID, signatureSK),
@@ -52,6 +55,9 @@ func (s *Store) GetSignature(ctx context.Context, userID string) (Signature, err
 
 // PutSignature replaces the user's signature; an empty text clears it.
 func (s *Store) PutSignature(ctx context.Context, userID, text string) (Signature, error) {
+	if !validKeyPart(userID) {
+		return Signature{}, ErrInvalidKey
+	}
 	saved := Signature{Text: text, UpdatedAt: s.now().UTC()}
 	item := itemKey("USR#"+userID, signatureSK)
 	item["text"] = str(text)
