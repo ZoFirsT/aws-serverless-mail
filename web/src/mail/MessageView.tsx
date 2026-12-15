@@ -10,9 +10,18 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components'
-import { ArrowDownload20Regular, Attach16Regular, Dismiss20Regular } from '@fluentui/react-icons'
+import {
+  ArrowDownload20Regular,
+  ArrowForward20Regular,
+  ArrowReply20Regular,
+  ArrowReplyAll20Regular,
+  Attach16Regular,
+  Dismiss20Regular,
+} from '@fluentui/react-icons'
 import { useState } from 'react'
-import { useMessage, useRawLink } from '../api/queries'
+import { useMe, useMessage, useRawLink } from '../api/queries'
+import { useCompose } from '../compose/ComposeContext'
+import { forwardDraft, replyDraft } from '../compose/draft'
 import type { MessageDetail } from '../api/types'
 import { openDownload } from '../browser'
 import { ErrorState } from './ErrorState'
@@ -43,10 +52,33 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
   const styles = useStyles()
   const message = useMessage(folder, uid)
   const download = useDownload(folder, uid)
+  const compose = useCompose()
+  const me = useMe()
+  const detail = message.data
+  const canWrite = detail !== undefined && me.data !== undefined
 
   return (
     <section className={styles.view} aria-label="Reading pane">
       <Toolbar aria-label="Message actions">
+        <Button
+          appearance="subtle"
+          icon={<ArrowReply20Regular />}
+          disabled={!canWrite}
+          onClick={() => detail && me.data && compose(replyDraft(detail, me.data.email, false))}
+        >
+          Reply
+        </Button>
+        <Button
+          appearance="subtle"
+          icon={<ArrowReplyAll20Regular />}
+          disabled={!canWrite}
+          onClick={() => detail && me.data && compose(replyDraft(detail, me.data.email, true))}
+        >
+          Reply all
+        </Button>
+        <Button appearance="subtle" icon={<ArrowForward20Regular />} disabled={!detail} onClick={() => detail && compose(forwardDraft(detail))}>
+          Forward
+        </Button>
         <Button appearance="subtle" icon={<ArrowDownload20Regular />} disabled={download.busy} onClick={download.start}>
           Download original
         </Button>

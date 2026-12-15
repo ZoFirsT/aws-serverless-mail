@@ -1,0 +1,160 @@
+import {
+  Body1,
+  Button,
+  DrawerBody,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerHeaderTitle,
+  Field,
+  Input,
+  MessageBar,
+  MessageBarBody,
+  OverlayDrawer,
+  Textarea,
+  makeStyles,
+  tokens,
+} from '@fluentui/react-components'
+import { Dismiss24Regular, Send20Regular } from '@fluentui/react-icons'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useApi } from '../api/ApiContext'
+import { errorMessage } from '../api/client'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { type Draft, type SendRequest, toSendRequest } from './draft'
+
+/** The sender keeps the Sent copy a moment after the API queues the message. */
+const SENT_REFRESH_MS = 3000
+
+const useStyles = makeStyles({
+  body: { display: 'grid', gap: tokens.spacingVerticalM, alignContent: 'start' },
+  from: { color: tokens.colorNeutralForeground3 },
+  message: { minHeight: '280px' },
+  footer: { justifyContent: 'flex-start' },
+})
+
+interface SendResult {
+  readonly id: string
+  readonly messageId: string
+}
+
+function useSendMessage() {
+  const api = useApi()
+  const client = useQueryClient()
+  const refresh = () => {
+    void client.invalidateQueries({ queryKey: ['folders'] })
+    void client.invalidateQueries({ queryKey: ['messages', 'sent'] })
+  }
+  return useMutation({
+    mutationFn: async (request: SendRequest) => (await api.send<SendResult>('POST', '/api/send', request)).data,
+    onSuccess: () => {
+      refresh()
+      setTimeout(refresh, SENT_REFRESH_MS)
+    },
+  })
+}
+
+interface ComposeDrawerProps {
+  /** The draft the drawer opened with; edits are kept here until sent or discarded. */
+  readonly initial: Draft
+  readonly from: string
+  readonly onClose: () => void
+  readonly onSent: () => void
+}
+
+type DraftField = 'to' | 'cc' | 'bcc' | 'subject' | 'text'
+
+function titleOf(draft: Draft): string {
+  if (draft.inReplyTo) {
+    return 'Reply'
+  }
+  return draft.subject.startsWith('Fwd:') ? 'Forward' : 'New message'
+}
+
+/** Writes and sends one plain-text message, from the signed-in user's own address. */
+export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerProps) {
+  const styles = useStyles()
+  const send = useSendMessage()
+  const [draft, setDraft] = useState(initial)
+  const [problem, setProblem] = useState<string | undefined>()
+  const [confirming, setConfirming] = useState(false)
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial)
+
+  const set = (field: DraftField) => (_: unknown, data: { value: string }) => setDraft((d) => ({ ...d, [field]: data.value }))
+
+  function requestClose(): void {
+    if (send.isPending) {
+      return
+    }
+    if (dirty) {
+      setConfirming(true)
+    } else {
+      onClose()
+    }
+  }
+
+  function submit(): void {
+    const result = toSendRequest(draft, from)
+    if ('error' in result) {
+      setProblem(result.error)
+      return
+    }
+    setProblem(undefined)
+    send.mutate(result.request, { onSuccess: onSent })
+  }
+
+  const error = problem ?? (send.isError ? errorMessage(send.error) : undefined)
+  return (
+    <OverlayDrawer position="end" size="large" open onOpenChange={(_, data) => !data.open && requestClose()}>
+      <DrawerHeader>
+        <DrawerHeaderTitle
+          action={<Button appearance="subtle" aria-label="Close" icon={<Dismiss24Regular />} onClick={requestClose} />}
+        >
+          {titleOf(initial)}
+        </DrawerHeaderTitle>
+      </DrawerHeader>
+      <DrawerBody className={styles.body}>
+        <Body1 className={styles.from}>From: {from}</Body1>
+        <Field label="To">
+          <Input value={draft.to} onChange={set('to')} autoComplete="off" spellCheck={false} />
+        </Field>
+        <Field label="Cc">
+          <Input value={draft.cc} onChange={set('cc')} autoComplete="off" spellCheck={false} />
+        </Field>
+        <Field label="Bcc" hint="Bcc recipients are not shown to the others.">
+          <Input value={draft.bcc} onChange={set('bcc')} autoComplete="off" spellCheck={false} />
+        </Field>
+        <Field label="Subject">
+          <Input value={draft.subject} onChange={set('subject')} />
+        </Field>
+        <Field label="Message">
+          <Textarea className={styles.message} value={draft.text} onChange={set('text')} resize="vertical" />
+        </Field>
+        {error && (
+          <MessageBar intent="error">
+            <MessageBarBody>{error}</MessageBarBody>
+          </MessageBar>
+        )}
+      </DrawerBody>
+      <DrawerFooter className={styles.footer}>
+        <Button appearance="primary" icon={<Send20Regular />} disabled={send.isPending} onClick={submit}>
+          {send.isPending ? 'Sending' : 'Send'}
+        </Button>
+        <Button disabled={send.isPending} onClick={requestClose}>
+          Discard
+        </Button>
+      </DrawerFooter>
+      <ConfirmDialog
+        open={confirming}
+        title="Discard this message?"
+        confirmLabel="Discard"
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => {
+          setConfirming(false)
+          onClose()
+        }}
+      >
+        What you wrote is not saved.
+      </ConfirmDialog>
+    </OverlayDrawer>
+  )
+}

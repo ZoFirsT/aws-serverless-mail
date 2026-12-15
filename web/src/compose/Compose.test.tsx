@@ -1,0 +1,168 @@
+import { FluentProvider, webLightTheme } from '@fluentui/react-components'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it } from 'vitest'
+import { ApiProvider } from '../api/ApiContext'
+import { ApiError } from '../api/client'
+import { MailPage } from '../mail/MailPage'
+import { fakeApi } from '../test/fakes'
+
+const ME = { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }
+
+const MESSAGE = {
+  folder: 'inbox',
+  uid: 2,
+  threadId: 't2',
+  internalDate: '2026-12-13T09:30:00+07:00',
+  size: 1200,
+  subject: 'Lunch',
+  from: [{ name: 'Alice', email: 'alice@example.org' }],
+  to: [{ email: 'hello@example.net' }],
+  snippet: 'See you',
+  hasAttachments: false,
+  flags: [],
+  modseq: 2,
+}
+
+const BODY = { subject: 'Lunch', text: 'See you at noon.', messageId: 'lunch@example.org', references: [] }
+const SENT = { data: { id: '01OUT', messageId: '<01OUT@example.net>' }, meta: {} }
+
+function routes(overrides: Parameters<typeof fakeApi>[0] = {}): Parameters<typeof fakeApi>[0] {
+  return {
+    '/api/me': { data: ME, meta: {} },
+    '/api/folders': { data: [{ id: 'inbox', name: 'Inbox', role: 'inbox', total: 1, unseen: 0, sizeBytes: 1 }], meta: {} },
+    '/api/folders/inbox/messages?limit=50': { data: [MESSAGE], meta: {} },
+    '/api/messages/inbox/2': { data: { message: MESSAGE, body: BODY }, meta: {} },
+    'POST /api/send': SENT,
+    ...overrides,
+  }
+}
+
+function renderAt(path: string, api = fakeApi(routes())) {
+  window.history.replaceState(null, '', path)
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <FluentProvider theme={webLightTheme}>
+      <QueryClientProvider client={queryClient}>
+        <ApiProvider api={api}>
+          <MailPage />
+        </ApiProvider>
+      </QueryClientProvider>
+    </FluentProvider>,
+  )
+  return api
+}
+
+afterEach(() => window.history.replaceState(null, '', '/'))
+
+describe('Compose', () => {
+  it('writes a new message from me and sends it', async () => {
+    const user = userEvent.setup()
+    const api = renderAt('/mail/inbox')
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    expect(within(drawer).getByText('From: hello@example.net')).toBeInTheDocument()
+    await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'Carol <carol@example.org>, dave@example.org')
+    await user.type(within(drawer).getByRole('textbox', { name: 'Subject' }), 'Hello')
+    await user.type(within(drawer).getByRole('textbox', { name: 'Message' }), 'Hi there')
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/send', {
+      from: { address: 'hello@example.net' },
+      to: [{ name: 'Carol', address: 'carol@example.org' }, { address: 'dave@example.org' }],
+      cc: [],
+      bcc: [],
+      subject: 'Hello',
+      text: 'Hi there',
+    })
+    expect(await screen.findByText('Message sent')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New message' })).not.toBeInTheDocument())
+  })
+
+  it('replies to the open message, quoting it, in its thread', async () => {
+    const user = userEvent.setup()
+    const api = renderAt('/mail/inbox/2')
+
+    const reply = await screen.findByRole('button', { name: 'Reply' })
+    // The body shows in a sandboxed frame; the button is enabled once it has loaded.
+    await waitFor(() => expect(reply).toBeEnabled())
+    await user.click(reply)
+    const drawer = await screen.findByRole('dialog', { name: 'Reply' })
+    expect(within(drawer).getByRole('textbox', { name: 'To' })).toHaveValue('Alice <alice@example.org>')
+    expect(within(drawer).getByRole('textbox', { name: 'Subject' })).toHaveValue('Re: Lunch')
+    expect((within(drawer).getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).value).toContain('> See you at noon.')
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+
+    expect(api.send).toHaveBeenCalledWith(
+      'POST',
+      '/api/send',
+      expect.objectContaining({ inReplyTo: '<lunch@example.org>', references: ['<lunch@example.org>'] }),
+    )
+  })
+
+  it('forwards the open message with its headers', async () => {
+    const user = userEvent.setup()
+    renderAt('/mail/inbox/2')
+
+    const forward = await screen.findByRole('button', { name: 'Forward' })
+    await waitFor(() => expect(forward).toBeEnabled())
+    await user.click(forward)
+    const drawer = await screen.findByRole('dialog', { name: 'Forward' })
+
+    expect(within(drawer).getByRole('textbox', { name: 'Subject' })).toHaveValue('Fwd: Lunch')
+    expect((within(drawer).getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).value).toContain('From: Alice <alice@example.org>')
+  })
+
+  it('says what to fix before asking the API', async () => {
+    const user = userEvent.setup()
+    const api = renderAt('/mail/inbox')
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+    expect(within(drawer).getByText('Add at least one recipient.')).toBeInTheDocument()
+    await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'nobody')
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+
+    expect(within(drawer).getByText('Not an address: nobody')).toBeInTheDocument()
+    expect(api.send).not.toHaveBeenCalled()
+  })
+
+  it('shows why the API refused, and keeps what was written', async () => {
+    const user = userEvent.setup()
+    const limit = new ApiError(429, 'send_limit', 'the daily sending limit is reached; try again tomorrow')
+    renderAt('/mail/inbox', fakeApi(routes({ 'POST /api/send': limit })))
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+
+    expect(await within(drawer).findByText(/daily sending limit/)).toBeInTheDocument()
+    expect(within(drawer).getByRole('textbox', { name: 'To' })).toHaveValue('carol@example.org')
+  })
+
+  it('asks before throwing away what was written, and not when nothing was', async () => {
+    const user = userEvent.setup()
+    renderAt('/mail/inbox')
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    let drawer = await screen.findByRole('dialog', { name: 'New message' })
+    await user.click(within(drawer).getByRole('button', { name: 'Discard' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New message' })).not.toBeInTheDocument())
+
+    await user.click(screen.getByRole('button', { name: 'New message' }))
+    drawer = await screen.findByRole('dialog', { name: 'New message' })
+    await user.type(within(drawer).getByRole('textbox', { name: 'Subject' }), 'Draft')
+    await user.click(within(drawer).getByRole('button', { name: 'Discard' }))
+    const confirm = await screen.findByRole('alertdialog', { name: 'Discard this message?' })
+    await user.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    expect(within(drawer).getByRole('textbox', { name: 'Subject' })).toHaveValue('Draft')
+
+    await user.click(within(drawer).getByRole('button', { name: 'Discard' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Discard' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New message' })).not.toBeInTheDocument())
+  })
+})

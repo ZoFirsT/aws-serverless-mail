@@ -1,7 +1,7 @@
 import { Field, Input, Select } from '@fluentui/react-components'
 import { useState } from 'react'
 import { ApiError } from '../api/client'
-import { ConfirmDialog } from './ConfirmDialog'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { useCreateUser, useInviteUser, useUpdateUser } from './directoryQueries'
 import { FormDialog } from './FormDialog'
 import { gibToQuota, quotaToGib, sameQuota } from './format'

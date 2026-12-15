@@ -10,7 +10,7 @@ import {
 } from '@fluentui/react-components'
 import { useState } from 'react'
 import { CatchAllDialog } from './CatchAllDialog'
-import { ConfirmDialog } from './ConfirmDialog'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { adminErrorMessage, statusLabel, typeLabel } from './labels'
 import { useUpdateDomain } from './queries'
 import type { DomainDetail } from './types'
