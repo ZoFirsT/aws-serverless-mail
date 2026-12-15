@@ -80,8 +80,29 @@ describe('Delivery status on a sent message', () => {
     )
 
     const region = await screen.findByRole('region', { name: 'Delivery' })
-    expect(within(region).getByText(/Not sent/)).toBeInTheDocument()
-    expect(within(region).getByText(/Delayed/)).toBeInTheDocument()
+    expect(within(region).getAllByRole('listitem').map((r) => r.textContent)).toEqual([
+      expect.stringMatching(/^dave@example\.org.*Not sent.*Bad content/),
+      expect.stringMatching(/^carol@example\.org.*Delayed.*4\.4\.7 still trying/),
+    ])
+  })
+
+  it('names a state it does not know, with the problems, and sorts ties by address', async () => {
+    renderSent(
+      sentMessage({
+        'erin@example.org': { status: 'delivered', at: '2026-12-15T09:18:05Z' },
+        'dave@example.org': { status: 'suppressed', at: '2026-12-15T09:18:05Z' },
+        'carol@example.org': { status: 'delivered', at: '2026-12-15T09:18:05Z' },
+        'bob@example.org': { status: 'constructor', at: '2026-12-15T09:18:05Z' },
+      }),
+    )
+
+    const region = await screen.findByRole('region', { name: 'Delivery' })
+    expect(within(region).getAllByRole('listitem').map((r) => r.textContent)).toEqual([
+      expect.stringMatching(/^bob@example\.org.*Unknown \(constructor\)/),
+      expect.stringMatching(/^dave@example\.org.*Unknown \(suppressed\)/),
+      expect.stringMatching(/^carol@example\.org.*Delivered/),
+      expect.stringMatching(/^erin@example\.org.*Delivered/),
+    ])
   })
 
   it("shows a server's reply as text, never as markup", async () => {
@@ -96,12 +117,23 @@ describe('Delivery status on a sent message', () => {
     )
 
     const region = await screen.findByRole('region', { name: 'Delivery' })
-    expect(region.querySelector('img, a')).toBeNull()
-    expect(region.textContent).toContain('<img src=x onerror=alert(1)>')
+    expect(within(region).queryByRole('img')).toBeNull()
+    expect(within(region).queryByRole('link')).toBeNull()
+    expect(within(region).getByText('<img src=x onerror=alert(1)> <a href="https://evil.example">click</a>')).toBeInTheDocument()
   })
 
-  it('shows nothing for a message without delivery states', async () => {
-    renderSent(sentMessage())
+  it('drops the bidi controls a server could use to disguise its reply', async () => {
+    renderSent(sentMessage({ 'dave@example.org': { status: 'bounced', at: '2026-12-15T09:18:06Z', detail: 'user \u202Eknown\u202C' } }))
+
+    const region = await screen.findByRole('region', { name: 'Delivery' })
+    expect(within(region).getByText('user known')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['without delivery states', undefined],
+    ['with an empty delivery map', {}],
+  ])('shows nothing for a message %s', async (_, delivery) => {
+    renderSent(sentMessage(delivery))
 
     await screen.findByRole('heading', { name: 'Quarterly plan' })
     expect(screen.queryByRole('region', { name: 'Delivery' })).toBeNull()

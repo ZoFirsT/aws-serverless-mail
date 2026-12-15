@@ -38,9 +38,9 @@ import { useCompose } from '../compose/ComposeContext'
 import { forwardDraft, replyDraft } from '../compose/draft'
 import type { MessageDetail } from '../api/types'
 import { openDownload } from '../browser'
+import { DeliveryStatus } from './DeliveryStatus'
 import { ErrorState } from './ErrorState'
 import { formatAddresses, formatFullDate, formatSize, isFlagged, isUnread } from './format'
-import { DeliveryStatus } from './DeliveryStatus'
 import { MessageBody } from './MessageBody'
 
 const useStyles = makeStyles({
