@@ -44,3 +44,54 @@ export type AdminRole = Exclude<Role, 'USER'>
 export function isAdmin(role: string | undefined): role is AdminRole {
   return role === 'SUPER_ADMIN' || role === 'DOMAIN_ADMIN'
 }
+
+/** The roles the API may grant; SUPER_ADMIN is the operator's (mailctl). */
+export type GrantableRole = 'USER' | 'DOMAIN_ADMIN'
+
+export type UserStatus = 'ACTIVE' | 'SUSPENDED'
+
+/** A mailbox; role and status exist once it has a sign-in. */
+export interface DirectoryUser {
+  readonly userId: string
+  readonly email: string
+  readonly role?: Role
+  readonly status?: UserStatus
+  readonly quotaBytes: number
+  readonly usedBytes: number
+  readonly signIn: boolean
+}
+
+export interface NewUser {
+  readonly local: string
+  readonly role: GrantableRole
+  /** Super admins only; without it the mailbox gets the default (5 GiB). */
+  readonly quotaBytes?: number
+}
+
+export interface UserChange {
+  readonly role?: GrantableRole
+  readonly status?: UserStatus
+  readonly quotaBytes?: number
+}
+
+export interface Alias {
+  readonly email: string
+  readonly targets: readonly string[]
+}
+
+/** One audited change; byPlatform hides who, for a domain admin, when the platform made it. */
+export interface AuditEntry {
+  readonly at: string
+  readonly actorId?: string
+  readonly actorEmail?: string
+  readonly byPlatform?: boolean
+  readonly action: string
+  readonly target: string
+  readonly detail?: readonly string[]
+}
+
+/** Who is looking: their own row and the super-admin-only controls depend on it. */
+export interface Viewer {
+  readonly userId: string
+  readonly isSuperAdmin: boolean
+}

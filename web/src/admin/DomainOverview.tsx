@@ -2,12 +2,6 @@ import {
   Body1,
   Button,
   Caption1,
-  Dialog,
-  DialogActions,
-  DialogBody,
-  DialogContent,
-  DialogSurface,
-  DialogTitle,
   MessageBar,
   MessageBarBody,
   Subtitle2,
@@ -15,9 +9,9 @@ import {
   tokens,
 } from '@fluentui/react-components'
 import { useState } from 'react'
-import { errorMessage } from '../api/client'
 import { CatchAllDialog } from './CatchAllDialog'
-import { statusLabel, typeLabel } from './labels'
+import { ConfirmDialog } from './ConfirmDialog'
+import { adminErrorMessage, statusLabel, typeLabel } from './labels'
 import { useUpdateDomain } from './queries'
 import type { DomainDetail } from './types'
 
@@ -99,34 +93,21 @@ function StatusActions({ detail }: { readonly detail: DomainDetail }) {
       </div>
       {update.isError && (
         <MessageBar intent="error">
-          <MessageBarBody>{errorMessage(update.error)}</MessageBarBody>
+          <MessageBarBody>{adminErrorMessage(update.error)}</MessageBarBody>
         </MessageBar>
       )}
-      <Dialog modalType="alert" open={confirming} onOpenChange={(_, data) => setConfirming(data.open)}>
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>Suspend {name}?</DialogTitle>
-            <DialogContent>
-              Mail to the domain stops being delivered, and its admins can no longer change it. You can lift the suspension
-              later.
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={() => setConfirming(false)}>
-                Cancel
-              </Button>
-              <Button
-                appearance="primary"
-                onClick={() => {
-                  setConfirming(false)
-                  update.mutate({ status: 'SUSPENDED' })
-                }}
-              >
-                Suspend
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+      <ConfirmDialog
+        open={confirming}
+        title={`Suspend ${name}?`}
+        confirmLabel="Suspend"
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => {
+          setConfirming(false)
+          update.mutate({ status: 'SUSPENDED' })
+        }}
+      >
+        Mail to the domain stops being delivered, and its admins can no longer change it. You can lift the suspension later.
+      </ConfirmDialog>
     </>
   )
 }
