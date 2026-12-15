@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useApi } from './ApiContext'
-import type { Folder, Me, MessageBody, MessageDetail, MessageSummary } from './types'
+import type { Folder, Identity, Me, MessageBody, MessageDetail, MessageSummary } from './types'
 
 const PAGE_SIZE = '50'
 
@@ -16,6 +16,17 @@ function folderPath(folder: string): string {
 export function useMe() {
   const api = useApi()
   return useQuery({ queryKey: ['me'], queryFn: async ({ signal }) => (await api.get<Me>('/api/me', signal)).data })
+}
+
+/** The addresses I may send as: my mailbox first, then aliases that forward to it. */
+export function useIdentities() {
+  const api = useApi()
+  return useQuery({
+    queryKey: ['identities'],
+    // Aliases change rarely; a new one shows on the next sign-in or refetch.
+    staleTime: 5 * 60 * 1000,
+    queryFn: async ({ signal }) => (await api.get<Identity[]>('/api/identities', signal)).data,
+  })
 }
 
 export function useFolders() {

@@ -58,6 +58,8 @@ type Server struct {
 	Identities Identities
 	// Sends queues messages; only the send function has it (#19).
 	Sends Sends
+	// SendAs lists the aliases a webmail user may send as (#18).
+	SendAs SendAsDirectory
 	// Changes changes the user's messages; only the mailbox function has it (#21).
 	Changes Changes
 	// Region is the SES region, for the DNS records a domain must publish.
@@ -91,6 +93,9 @@ func (s Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/folders/{folder}/messages", s.messages)
 		mux.HandleFunc("GET /api/messages/{folder}/{uid}", s.message)
 		mux.HandleFunc("GET /api/messages/{folder}/{uid}/raw", s.raw)
+		if s.SendAs != nil {
+			mux.HandleFunc("GET /api/identities", s.identities)
+		}
 		if s.Admin != nil {
 			s.registerAdmin(mux)
 		}

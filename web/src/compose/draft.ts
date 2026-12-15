@@ -11,6 +11,8 @@ export interface Draft {
   readonly bcc: string
   readonly subject: string
   readonly text: string
+  /** A reply's original recipients, lower case: a reply goes out from the one that is mine. */
+  readonly receivedAs?: readonly string[]
   /** A reply's thread headers, with angle brackets. */
   readonly inReplyTo?: string
   readonly references?: readonly string[]
@@ -196,7 +198,8 @@ export function replyDraft(detail: MessageDetail, me: string, all: boolean): Dra
         .join('\n')
     : ''
   const thread = threadOf(body?.messageId, body?.references)
-  return { kind: 'reply', to, cc, bcc: '', subject: prefixed('Re:', REPLY_PREFIX, message.subject), text: quoted, ...thread }
+  const receivedAs = [...message.to, ...(body?.cc ?? [])].map((a) => a.email.toLowerCase())
+  return { kind: 'reply', to, cc, bcc: '', subject: prefixed('Re:', REPLY_PREFIX, message.subject), text: quoted, receivedAs, ...thread }
 }
 
 /** A forward: the original's headers and text below the user's own; no thread. */

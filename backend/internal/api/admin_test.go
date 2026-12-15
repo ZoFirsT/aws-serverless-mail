@@ -25,6 +25,8 @@ type fakeAdmin struct {
 	limit    int
 	writes   []aliasWrite
 	writeErr error
+	// aliases replaces the default list (team@ → bob@) when set.
+	aliases []store.Alias
 }
 
 func newAdmin() *fakeAdmin {
@@ -80,6 +82,9 @@ func (f *fakeAdmin) ListAliases(_ context.Context, domain string) ([]store.Alias
 	}
 	if domain == "example.org" {
 		return nil, nil
+	}
+	if f.aliases != nil {
+		return f.aliases, nil
 	}
 	return []store.Alias{{Email: "team@" + domain, Targets: []string{"bob@" + domain}}}, nil
 }

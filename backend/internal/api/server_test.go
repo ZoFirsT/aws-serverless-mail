@@ -194,7 +194,7 @@ func newFixture() *fixture {
 	principals.now = func() time.Time { return f.now }
 	log := slog.New(slog.NewJSONHandler(f.logs, nil))
 	f.handler = Server{
-		Principals: principals, Mailbox: f.mailbox, Blobs: f.blobs, Admin: f.admin, Region: "ap-southeast-1",
+		Principals: principals, Mailbox: f.mailbox, Blobs: f.blobs, Admin: f.admin, SendAs: f.admin, Region: "ap-southeast-1",
 		ClientID: testClientID, Issuer: testIssuer, Log: log,
 	}.Handler()
 	f.usersHandler = Server{
