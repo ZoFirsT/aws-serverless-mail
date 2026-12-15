@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useApi } from './ApiContext'
-import type { Folder, Identity, Me, MessageBody, MessageDetail, MessageSummary } from './types'
+import type { Folder, Identity, Me, MessageBody, MessageDetail, MessageSummary, Signature } from './types'
 
 const PAGE_SIZE = '50'
 
@@ -26,6 +26,18 @@ export function useIdentities() {
     // Aliases change rarely; a new one shows on the next sign-in or refetch.
     staleTime: 5 * 60 * 1000,
     queryFn: async ({ signal }) => (await api.get<Identity[]>('/api/identities', signal)).data,
+  })
+}
+
+export const SIGNATURE_KEY = ['signature'] as const
+
+/** My signature; saving it updates this query (SignaturePanel). */
+export function useSignature() {
+  const api = useApi()
+  return useQuery({
+    queryKey: SIGNATURE_KEY,
+    staleTime: 5 * 60 * 1000,
+    queryFn: async ({ signal }) => (await api.get<Signature>('/api/settings/signature', signal)).data,
   })
 }
 

@@ -11,7 +11,7 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components'
-import { Navigation20Regular, Shield20Regular, SignOut20Regular } from '@fluentui/react-icons'
+import { Navigation20Regular, Shield20Regular, Signature20Regular, SignOut20Regular } from '@fluentui/react-icons'
 import { useMe } from '../api/queries'
 import { handleInAppClick } from '../links'
 import { navigateTo } from '../navigation'
@@ -48,11 +48,12 @@ interface TopBarProps {
   readonly navOpen: boolean
   readonly onToggleNav: () => void
   readonly onOpenSecurity: () => void
+  readonly onOpenSignature: () => void
   readonly onSignOut: () => void
 }
 
 /** The dark, thin bar of a cloud console: menu, product name, account. */
-export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity, onSignOut }: TopBarProps) {
+export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity, onOpenSignature, onSignOut }: TopBarProps) {
   const styles = useStyles()
   const me = useMe()
   const email = me.data?.email ?? ''
@@ -101,6 +102,11 @@ export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity
           </MenuTrigger>
           <MenuPopover>
             <MenuList>
+              {email && (
+                <MenuItem icon={<Signature20Regular />} onClick={onOpenSignature}>
+                  Signature
+                </MenuItem>
+              )}
               {email && (
                 <MenuItem icon={<Shield20Regular />} onClick={onOpenSecurity}>
                   Security

@@ -362,7 +362,7 @@ stateDiagram-v2
 | Message | `USR#{userId}` | `MSG#{folderId}#{uid:010d}` | blobKey, threadId, internalDate, size, flags, from, to, subject, snippet, hasAttachments, modseq |
 | Thread index | `MID#{userId}#{sha1(Message-ID)}` | `#` | threadId (คำนวณจาก References/In-Reply-To) |
 | Blob refcount | `BLOB#{s3Key}` | `#` | refs, size |
-| Settings | `USR#{userId}` | `SET#{name}` | signature, vacation, forwarding, filters |
+| Settings | `USR#{userId}` | `SET#{name}` | `SET#signature`: text, updatedAt (#18); ต่อไป vacation, forwarding, filters |
 | App password | `USR#{userId}` | `APP#{id}` | name, argon2Hash, lastUsedAt |
 | Contact | `USR#{userId}` | `CON#{id}` | name, emails (autocomplete) |
 | Idempotency | `ING#{sesMessageId}` | `#` | TTL 7 วัน |
@@ -427,6 +427,7 @@ tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจ
   - `PATCH /messages/{folder}/{uid}` (`{seen?, flagged?}`) เปลี่ยน flag ของเมล
   - `POST /messages/{folder}/{uid}/move` (`{folder}`) ย้ายเมลไปโฟลเดอร์ที่มีอยู่แล้ว ซึ่งจะได้ UID ใหม่
   - `DELETE /messages/{folder}/{uid}` ย้ายเมลไป `trash` แต่ถ้าอยู่ใน `trash` แล้วจะลบถาวร (204)
+  - `PUT /settings/signature` (`{text}`) บันทึก signature ของผู้ใช้ที่ `USR#{id}` / `SET#signature` (#18) เป็นข้อความธรรมดา ไม่เกิน 1000 ตัวอักษร 20 บรรทัด ห้าม control character (ยกเว้น tab และขึ้นบรรทัด) และ bidi override ตัดช่องว่างท้ายบรรทัดกับบรรทัดว่างท้ายข้อความทิ้ง ข้อความว่างคือลบ ส่วน `GET /settings/signature` (`{text, updatedAt?}`) เสิร์ฟโดย `λ api` ผ่าน route GET เดิม หน้าเขียนเมลใส่ signature ใต้บรรทัด `-- ` เหนือข้อความที่ quote หรือ forward
   - **ทำในครั้งเดียว:** ทุกการเปลี่ยนเพิ่ม modseq ของผู้ใช้และของเมล ปรับตัวนับของโฟลเดอร์ (`total`, `unseen`, `sizeBytes`) และเขียน tombstone `TMB#{modseq}` (GSI2, TTL 30 วัน) สำหรับ delta sync ทั้งหมดใน `TransactWriteItems` เดียว โดยมีเงื่อนไขว่า modseq ยังเป็นค่าที่อ่านมา ถ้าแพ้ race จะอ่านใหม่แล้วลองอีกครั้ง
   - **flags:** ถ้าเอา flag สุดท้ายออก จะลบ attribute `flags` ทิ้งไปเลย (string set ว่างไม่ได้)
   - **ลบถาวร:** ลด `usedBytes` และ `refs` ของ `BLOB#` แต่ไม่ลบ object ใน S3 เพราะผู้รับหลายคนใช้ object เดียวกัน การลบ object เป็นงานของ janitor

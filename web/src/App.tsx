@@ -15,6 +15,7 @@ import { MailPage } from './mail/MailPage'
 import { replaceWith, usePathname } from './navigation'
 import { DEFAULT_FOLDER, formatRoute } from './routes'
 import { SecurityPanel } from './shell/SecurityPanel'
+import { SignaturePanel } from './shell/SignaturePanel'
 import { TopBar } from './shell/TopBar'
 import { appTheme } from './theme'
 
@@ -146,6 +147,7 @@ function SignedInApp({ auth, onSignOut }: { auth: AuthService; onSignOut: () => 
   const me = useMe()
   const [navOpen, setNavOpen] = useState(true)
   const [securityOpen, setSecurityOpen] = useState(false)
+  const [signatureOpen, setSignatureOpen] = useState(false)
   const role = me.data?.role
   const canAdmin = isAdmin(role)
   const wantsAdmin = isAdminPath(usePathname())
@@ -183,12 +185,14 @@ function SignedInApp({ auth, onSignOut }: { auth: AuthService; onSignOut: () => 
         navOpen={navOpen}
         onToggleNav={() => setNavOpen((open) => !open)}
         onOpenSecurity={() => setSecurityOpen(true)}
+        onOpenSignature={() => setSignatureOpen(true)}
         onSignOut={onSignOut}
       />
       {section()}
       {me.data && (
         <SecurityPanel auth={auth} email={me.data.email} open={securityOpen} onClose={() => setSecurityOpen(false)} />
       )}
+      {me.data && <SignaturePanel open={signatureOpen} onClose={() => setSignatureOpen(false)} />}
     </div>
   )
 }

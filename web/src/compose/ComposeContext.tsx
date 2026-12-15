@@ -1,8 +1,8 @@
 import { Toast, ToastTitle, Toaster, useId, useToastController } from '@fluentui/react-components'
 import { createContext, lazy, type ReactNode, Suspense, useCallback, useContext, useState } from 'react'
-import { useMe } from '../api/queries'
+import { useMe, useSignature } from '../api/queries'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
-import type { Draft } from './draft'
+import { type Draft, withSignature } from './draft'
 
 type OpenCompose = (draft: Draft) => void
 
@@ -39,7 +39,12 @@ export function ComposeProvider({ children }: { readonly children: ReactNode }) 
   const toasterId = useId('compose-toaster')
   const { dispatchToast } = useToastController(toasterId)
   // A new key starts a fresh form, even for the same draft twice.
-  const openCompose = useCallback((draft: Draft) => setOpen((o) => ({ draft, key: (o?.key ?? 0) + 1 })), [])
+  // Loaded with the page, so the first message already has it.
+  const signature = useSignature().data?.text
+  const openCompose = useCallback(
+    (draft: Draft) => setOpen((o) => ({ draft: withSignature(draft, signature), key: (o?.key ?? 0) + 1 })),
+    [signature],
+  )
 
   return (
     <ComposeContext.Provider value={openCompose}>

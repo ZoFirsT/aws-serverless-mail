@@ -302,7 +302,7 @@ describe('ApiStack mailbox function', () => {
     ]);
   });
 
-  it('serves only the message changes', () => {
+  it('serves only the message changes and the signature', () => {
     const template = synth();
 
     const routes = Object.values(template.findResources('AWS::ApiGatewayV2::Route'))
@@ -313,11 +313,12 @@ describe('ApiStack mailbox function', () => {
       'DELETE /api/messages/{folder}/{uid}',
       'PATCH /api/messages/{folder}/{uid}',
       'POST /api/messages/{folder}/{uid}/move',
+      'PUT /api/settings/signature',
     ]);
     const permissions = Object.values(template.findResources('AWS::Lambda::Permission')).filter((p) =>
       JSON.stringify(p.Properties.FunctionName).includes('MailboxFunction'),
     );
-    expect(permissions).toHaveLength(3);
+    expect(permissions).toHaveLength(4);
   });
 });
 

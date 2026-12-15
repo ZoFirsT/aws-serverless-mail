@@ -58,6 +58,17 @@ const NAMED = /^"?([^"<]*?)"?\s*<([^<>]+)>$/
 const REPLY_PREFIX = /^(?:\s*re:\s*)+/i
 const FORWARD_PREFIX = /^(?:\s*fwd?:\s*)+/i
 
+/** The line that starts a signature, so mail clients can tell it from the message (RFC 3676). */
+const SIGNATURE_DELIMITER = '-- '
+
+/** The draft with my signature under where I write, above any quoted or forwarded text. */
+export function withSignature(draft: Draft, signature: string | undefined): Draft {
+  if (!signature?.trim()) {
+    return draft
+  }
+  return { ...draft, text: `\n\n${SIGNATURE_DELIMITER}\n${signature}${draft.text}` }
+}
+
 export function newDraft(): Draft {
   return { kind: 'new', to: '', cc: '', bcc: '', subject: '', text: '' }
 }

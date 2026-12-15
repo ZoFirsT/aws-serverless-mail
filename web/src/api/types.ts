@@ -77,3 +77,10 @@ export interface Identity {
   readonly address: string
   readonly kind: 'mailbox' | 'alias'
 }
+
+/** The text added under each message I write (GET/PUT /api/settings/signature). */
+export interface Signature {
+  readonly text: string
+  /** Missing until the signature is first saved. */
+  readonly updatedAt?: string
+}
