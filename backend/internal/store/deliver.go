@@ -32,6 +32,8 @@ const (
 	maxThreadParents      = 100
 	maxThreadLookupPasses = 3
 	transactionConflict   = "TransactionConflict"
+	// flagSeen is the IMAP flag of a read message.
+	flagSeen = `\Seen`
 )
 
 // Order of the items in the delivery transaction.
@@ -41,7 +43,8 @@ const (
 	txMarker
 )
 
-// Delivery is one copy of an inbound message for one mailbox.
+// Delivery is one copy of a message for one mailbox: inbound mail, a local
+// recipient's copy of outbound mail, or the sender's Sent copy.
 type Delivery struct {
 	UserID       string
 	Folder       routing.Folder
@@ -50,6 +53,26 @@ type Delivery struct {
 	Size         int64
 	InternalDate time.Time
 	Message      *mailparse.Message
+	// Seen stores the copy as read, as the sender's Sent copy is.
+	Seen bool
+	// Copy names a second copy of one message in the same mailbox, such as
+	// the Sent copy of a message to oneself, so it is not a duplicate.
+	Copy string
+}
+
+// marker is the sort key that makes a delivery happen once per mailbox.
+func (d Delivery) marker() string {
+	if d.Copy == "" {
+		return "DLV#" + d.SESMessageID
+	}
+	return "DLV#" + d.SESMessageID + ":" + d.Copy
+}
+
+func (d Delivery) unseen() int64 {
+	if d.Seen {
+		return 0
+	}
+	return 1
 }
 
 // Delivered describes the stored copy. Duplicate means it was stored before.
@@ -104,7 +127,7 @@ func (s *Store) Deliver(ctx context.Context, d Delivery) (Delivered, error) {
 		msg = &mailparse.Message{}
 	}
 	var marker struct{}
-	duplicate, err := s.get(ctx, "USR#"+d.UserID, "DLV#"+d.SESMessageID, &marker)
+	duplicate, err := s.get(ctx, "USR#"+d.UserID, d.marker(), &marker)
 	if err != nil || duplicate {
 		return Delivered{Duplicate: duplicate}, err
 	}
@@ -179,7 +202,7 @@ func (s *Store) deliveryItems(d Delivery, msg *mailparse.Message, next Delivered
 		txFolder: s.folderWrite(d, next.UID, oldUID, folderExists),
 		txMarker: {Put: &types.Put{
 			TableName:           aws.String(s.table),
-			Item:                map[string]types.AttributeValue{"PK": str(userPK), "SK": str("DLV#" + d.SESMessageID), "expiresAt": num(s.expiresAt())},
+			Item:                map[string]types.AttributeValue{"PK": str(userPK), "SK": str(d.marker()), "expiresAt": num(s.expiresAt())},
 			ConditionExpression: aws.String("attribute_not_exists(PK)"),
 		}},
 		{Put: &types.Put{TableName: aws.String(s.table), Item: message, ConditionExpression: aws.String("attribute_not_exists(PK)")}},
@@ -200,14 +223,16 @@ func (s *Store) folderWrite(d Delivery, uid, oldUID int64, exists bool) types.Tr
 	if exists {
 		return types.TransactWriteItem{Update: &types.Update{
 			TableName: aws.String(s.table), Key: key,
-			UpdateExpression:          aws.String("SET lastUid = :uid ADD #total :one, unseen :one, sizeBytes :size"),
-			ConditionExpression:       aws.String("lastUid = :old"),
-			ExpressionAttributeNames:  map[string]string{"#total": "total"},
-			ExpressionAttributeValues: map[string]types.AttributeValue{":uid": num(uid), ":old": num(oldUID), ":one": num(1), ":size": num(d.Size)},
+			UpdateExpression:         aws.String("SET lastUid = :uid ADD #total :one, unseen :unseen, sizeBytes :size"),
+			ConditionExpression:      aws.String("lastUid = :old"),
+			ExpressionAttributeNames: map[string]string{"#total": "total"},
+			ExpressionAttributeValues: map[string]types.AttributeValue{
+				":uid": num(uid), ":old": num(oldUID), ":one": num(1), ":unseen": num(d.unseen()), ":size": num(d.Size),
+			},
 		}}
 	}
 	item := folderItem(d.UserID, d.Folder, s.now().Unix())
-	item["lastUid"], item["total"], item["unseen"], item["sizeBytes"] = num(uid), num(1), num(1), num(d.Size)
+	item["lastUid"], item["total"], item["unseen"], item["sizeBytes"] = num(uid), num(1), num(d.unseen()), num(d.Size)
 	return types.TransactWriteItem{Put: &types.Put{
 		TableName: aws.String(s.table), Item: item, ConditionExpression: aws.String("attribute_not_exists(PK)"),
 	}}
@@ -226,6 +251,9 @@ func (s *Store) messageAttributes(d Delivery, msg *mailparse.Message, next Deliv
 	})
 	if err != nil {
 		return nil, fmt.Errorf("store: encode message: %w", err)
+	}
+	if d.Seen {
+		item["flags"] = &types.AttributeValueMemberSS{Value: []string{flagSeen}}
 	}
 	return item, nil
 }
@@ -287,6 +315,8 @@ func validateDelivery(d Delivery) error {
 	switch {
 	case !validKeyPart(d.UserID), !validKeyPart(string(d.Folder)), !validKeyPart(d.SESMessageID):
 		return fmt.Errorf("%w: user, folder and SES message ID must be non-empty and contain no '#'", ErrInvalidDelivery)
+	case strings.Contains(d.Copy, "#"):
+		return fmt.Errorf("%w: copy name must contain no '#'", ErrInvalidDelivery)
 	case d.BlobKey == "" || d.Size < 0:
 		return fmt.Errorf("%w: blob key %q, size %d", ErrInvalidDelivery, d.BlobKey, d.Size)
 	default:
