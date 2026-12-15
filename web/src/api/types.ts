@@ -71,3 +71,9 @@ export interface MessageDetail {
   readonly bodyTooLarge: boolean
   readonly bodyMissing: boolean
 }
+
+/** An address the user may send as (GET /api/identities). */
+export interface Identity {
+  readonly address: string
+  readonly kind: 'mailbox' | 'alias'
+}

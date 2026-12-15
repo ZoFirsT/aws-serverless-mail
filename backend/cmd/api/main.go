@@ -54,6 +54,7 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		Principals: api.NewPrincipalCache(db, principalTTL),
 		Mailbox:    db,
 		Admin:      db,
+		SendAs:     db,
 		Region:     cfg.Region,
 		Blobs: api.S3Blobs{
 			Client: s3Client, Presigner: s3.NewPresignClient(s3Client), Bucket: bucket, MaxBodyBytes: maxBodyBytes,

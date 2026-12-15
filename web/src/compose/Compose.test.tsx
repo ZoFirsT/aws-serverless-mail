@@ -27,6 +27,13 @@ const MESSAGE = {
 
 const BODY = { subject: 'Lunch', text: 'See you at noon.', messageId: 'lunch@example.org', references: [] }
 const SENT = { data: { id: '01OUT', messageId: '<01OUT@example.net>' }, meta: {} }
+const IDENTITIES = {
+  data: [
+    { address: 'hello@example.net', kind: 'mailbox' },
+    { address: 'sales@example.net', kind: 'alias' },
+  ],
+  meta: {},
+}
 
 function routes(overrides: Parameters<typeof fakeApi>[0] = {}): Parameters<typeof fakeApi>[0] {
   return {
@@ -34,6 +41,7 @@ function routes(overrides: Parameters<typeof fakeApi>[0] = {}): Parameters<typeo
     '/api/folders': { data: [{ id: 'inbox', name: 'Inbox', role: 'inbox', total: 1, unseen: 0, sizeBytes: 1 }], meta: {} },
     '/api/folders/inbox/messages?limit=50': { data: [MESSAGE], meta: {} },
     '/api/messages/inbox/2': { data: { message: MESSAGE, body: BODY }, meta: {} },
+    '/api/identities': IDENTITIES,
     'POST /api/send': SENT,
     ...overrides,
   }
@@ -63,7 +71,7 @@ describe('Compose', () => {
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
     const drawer = await screen.findByRole('dialog', { name: 'New message' })
-    expect(within(drawer).getByText('From: hello@example.net')).toBeInTheDocument()
+    expect(within(drawer).getByRole('combobox', { name: 'From' })).toHaveValue('hello@example.net')
     await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'Carol <carol@example.org>, dave@example.org')
     await user.type(within(drawer).getByRole('textbox', { name: 'Subject' }), 'Hello')
     await user.type(within(drawer).getByRole('textbox', { name: 'Message' }), 'Hi there')
@@ -79,6 +87,57 @@ describe('Compose', () => {
     })
     expect(await screen.findByText('Message sent')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New message' })).not.toBeInTheDocument())
+  })
+
+  it('sends as an alias that forwards to me', async () => {
+    const user = userEvent.setup()
+    const api = renderAt('/mail/inbox')
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    const from = within(drawer).getByRole('combobox', { name: 'From' })
+    await within(drawer).findByRole('option', { name: 'sales@example.net' })
+    await user.selectOptions(from, 'sales@example.net')
+    await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/send', expect.objectContaining({ from: { address: 'sales@example.net' } }))
+  })
+
+  it('replies from the alias the message came to', async () => {
+    const user = userEvent.setup()
+    const toSales = { ...MESSAGE, to: [{ email: 'Sales@Example.net' }] }
+    const api = renderAt(
+      '/mail/inbox/2',
+      fakeApi(
+        routes({
+          '/api/folders/inbox/messages?limit=50': { data: [toSales], meta: {} },
+          '/api/messages/inbox/2': { data: { message: toSales, body: BODY }, meta: {} },
+        }),
+      ),
+    )
+
+    const reply = await screen.findByRole('button', { name: 'Reply' })
+    await waitFor(() => expect(reply).toBeEnabled())
+    await user.click(reply)
+    const drawer = await screen.findByRole('dialog', { name: 'Reply' })
+    await waitFor(() => expect(within(drawer).getByRole('combobox', { name: 'From' })).toHaveValue('sales@example.net'))
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/send', expect.objectContaining({ from: { address: 'sales@example.net' } }))
+  })
+
+  it('still sends from my own address when the list of identities cannot load', async () => {
+    const user = userEvent.setup()
+    const api = renderAt('/mail/inbox', fakeApi(routes({ '/api/identities': new ApiError(503, 'unavailable', 'try again later') })))
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    expect(within(drawer).getByRole('combobox', { name: 'From' })).toHaveValue('hello@example.net')
+    await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/send', expect.objectContaining({ from: { address: 'hello@example.net' } }))
   })
 
   it('replies to the open message, quoting it, in its thread', async () => {

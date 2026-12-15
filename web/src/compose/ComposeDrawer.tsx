@@ -1,5 +1,4 @@
 import {
-  Body1,
   Button,
   DrawerBody,
   DrawerFooter,
@@ -10,6 +9,7 @@ import {
   MessageBar,
   MessageBarBody,
   OverlayDrawer,
+  Select,
   Textarea,
   makeStyles,
   tokens,
@@ -19,6 +19,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useApi } from '../api/ApiContext'
 import { errorMessage } from '../api/client'
+import { useIdentities } from '../api/queries'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { type Draft, type SendRequest, toSendRequest } from './draft'
 
@@ -27,7 +28,6 @@ const SENT_REFRESH_MS = 3000
 
 const useStyles = makeStyles({
   body: { display: 'grid', gap: tokens.spacingVerticalM, alignContent: 'start' },
-  from: { color: tokens.colorNeutralForeground3 },
   message: { minHeight: '280px' },
   footer: { justifyContent: 'flex-start' },
 })
@@ -56,6 +56,7 @@ function useSendMessage() {
 interface ComposeDrawerProps {
   /** The draft the drawer opened with; edits are kept here until sent or discarded. */
   readonly initial: Draft
+  /** My mailbox address: the default sender, and the only one if the identities cannot load. */
   readonly from: string
   readonly onClose: () => void
   readonly onSent: () => void
@@ -67,10 +68,15 @@ const TITLES: Readonly<Record<Draft['kind'], string>> = { new: 'New message', re
 
 const FIELDS: readonly DraftField[] = ['to', 'cc', 'bcc', 'subject', 'text']
 
-/** Writes and sends one plain-text message, from the signed-in user's own address. */
+/** Writes and sends one plain-text message, from my mailbox or an alias that forwards to it. */
 export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerProps) {
   const styles = useStyles()
   const send = useSendMessage()
+  const identities = useIdentities()
+  const [chosenSender, setChosenSender] = useState<string | undefined>()
+  const senders = senderOptions(from, identities.data?.map((i) => i.address))
+  // A reply goes out from the address it came to, when that is mine.
+  const sender = chosenSender ?? senders.find((a) => initial.receivedAs?.includes(a)) ?? from
   const [draft, setDraft] = useState(initial)
   const [problem, setProblem] = useState<string | undefined>()
   const [confirming, setConfirming] = useState(false)
@@ -90,7 +96,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   }
 
   function submit(): void {
-    const result = toSendRequest(draft, from)
+    const result = toSendRequest(draft, sender)
     if ('error' in result) {
       setProblem(result.error)
       return
@@ -110,7 +116,15 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
         </DrawerHeaderTitle>
       </DrawerHeader>
       <DrawerBody className={styles.body}>
-        <Body1 className={styles.from}>From: {from}</Body1>
+        <Field label="From">
+          <Select value={sender} onChange={(_, data) => setChosenSender(data.value)}>
+            {senders.map((address) => (
+              <option key={address} value={address}>
+                {address}
+              </option>
+            ))}
+          </Select>
+        </Field>
         <Field label="To">
           {/* A reply is ready to address; the user starts above the quote. */}
           <Input value={draft.to} onChange={set('to')} autoComplete="off" spellCheck={false} autoFocus={initial.kind !== 'reply'} />
@@ -161,4 +175,9 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
       </ConfirmDialog>
     </OverlayDrawer>
   )
+}
+
+/** My mailbox first, then the identities the API lists, each once. */
+function senderOptions(mailbox: string, listed: readonly string[] = []): string[] {
+  return [...new Set([mailbox.toLowerCase(), ...listed.map((a) => a.toLowerCase())])]
 }
