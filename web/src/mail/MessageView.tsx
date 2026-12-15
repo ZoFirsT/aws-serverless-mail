@@ -2,6 +2,11 @@ import {
   Body1,
   Button,
   Caption1,
+  Menu,
+  MenuItem,
+  MenuList,
+  MenuPopover,
+  MenuTrigger,
   MessageBar,
   MessageBarBody,
   Spinner,
@@ -16,16 +21,25 @@ import {
   ArrowReply20Regular,
   ArrowReplyAll20Regular,
   Attach16Regular,
+  Delete20Regular,
   Dismiss20Regular,
+  Flag20Regular,
+  FlagOff20Regular,
+  FolderArrowRight20Regular,
+  MailRead20Regular,
+  MailUnread20Regular,
 } from '@fluentui/react-icons'
-import { useState } from 'react'
-import { useMe, useMessage, useRawLink } from '../api/queries'
+import { useEffect, useRef, useState } from 'react'
+import { errorMessage } from '../api/client'
+import { useFolders, useMe, useMessage, useRawLink } from '../api/queries'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { useMessageActions } from './useMessageActions'
 import { useCompose } from '../compose/ComposeContext'
 import { forwardDraft, replyDraft } from '../compose/draft'
 import type { MessageDetail } from '../api/types'
 import { openDownload } from '../browser'
 import { ErrorState } from './ErrorState'
-import { formatAddresses, formatFullDate, formatSize } from './format'
+import { formatAddresses, formatFullDate, formatSize, isUnread } from './format'
 import { MessageBody } from './MessageBody'
 
 const useStyles = makeStyles({
@@ -42,6 +56,8 @@ const useStyles = makeStyles({
   center: { padding: tokens.spacingVerticalXXL },
 })
 
+const FLAGGED = '\\Flagged'
+
 interface MessageViewProps {
   readonly folder: string
   readonly uid: number
@@ -56,6 +72,26 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
   const me = useMe()
   const detail = message.data
   const canWrite = detail !== undefined && me.data !== undefined
+  const actions = useMessageActions(folder)
+  const folders = useFolders()
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const opened = useRef<number | undefined>(undefined)
+  const unread = detail ? isUnread(detail.message.flags) : false
+  const flagged = detail?.message.flags.includes(FLAGGED) ?? false
+  const inTrash = folder === 'trash'
+  const failure = actions.setFlags.error ?? actions.move.error ?? actions.remove.error
+
+  // Opening a message reads it, once per message.
+  const { mutate: setFlags } = actions.setFlags
+  useEffect(() => {
+    if (detail && isUnread(detail.message.flags) && opened.current !== uid) {
+      opened.current = uid
+      setFlags({ uid, change: { seen: true } })
+    }
+  }, [detail, uid, setFlags])
+
+  const moveTo = (to: string) => actions.move.mutate({ uid, to }, { onSuccess: onClose })
+  const remove = () => actions.remove.mutate(uid, { onSuccess: onClose })
 
   return (
     <section className={styles.view} aria-label="Reading pane">
@@ -79,11 +115,70 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
         <Button appearance="subtle" icon={<ArrowForward20Regular />} disabled={!detail} onClick={() => detail && compose(forwardDraft(detail))}>
           Forward
         </Button>
+        <Button
+          appearance="subtle"
+          icon={unread ? <MailRead20Regular /> : <MailUnread20Regular />}
+          disabled={!detail || actions.setFlags.isPending}
+          onClick={() => actions.setFlags.mutate({ uid, change: { seen: unread } })}
+        >
+          {unread ? 'Mark read' : 'Mark unread'}
+        </Button>
+        <Button
+          appearance="subtle"
+          icon={flagged ? <FlagOff20Regular /> : <Flag20Regular />}
+          disabled={!detail || actions.setFlags.isPending}
+          onClick={() => actions.setFlags.mutate({ uid, change: { flagged: !flagged } })}
+        >
+          {flagged ? 'Unflag' : 'Flag'}
+        </Button>
+        <Menu>
+          <MenuTrigger disableButtonEnhancement>
+            <Button appearance="subtle" icon={<FolderArrowRight20Regular />} disabled={!detail || actions.move.isPending}>
+              Move to
+            </Button>
+          </MenuTrigger>
+          <MenuPopover>
+            <MenuList>
+              {folders.data
+                ?.filter((f) => f.id !== folder)
+                .map((f) => (
+                  <MenuItem key={f.id} onClick={() => moveTo(f.id)}>
+                    {f.name}
+                  </MenuItem>
+                ))}
+            </MenuList>
+          </MenuPopover>
+        </Menu>
+        <Button
+          appearance="subtle"
+          icon={<Delete20Regular />}
+          disabled={!detail || actions.remove.isPending}
+          onClick={() => (inTrash ? setConfirmingDelete(true) : remove())}
+        >
+          {inTrash ? 'Delete forever' : 'Delete'}
+        </Button>
         <Button appearance="subtle" icon={<ArrowDownload20Regular />} disabled={download.busy} onClick={download.start}>
           Download original
         </Button>
         <Button appearance="subtle" icon={<Dismiss20Regular />} aria-label="Close message" onClick={onClose} />
       </Toolbar>
+      {failure && (
+        <MessageBar intent="error">
+          <MessageBarBody>{errorMessage(failure)}</MessageBarBody>
+        </MessageBar>
+      )}
+      <ConfirmDialog
+        open={confirmingDelete}
+        title="Delete this message for good?"
+        confirmLabel="Delete forever"
+        onCancel={() => setConfirmingDelete(false)}
+        onConfirm={() => {
+          setConfirmingDelete(false)
+          remove()
+        }}
+      >
+        It cannot be brought back.
+      </ConfirmDialog>
       {download.error && (
         <MessageBar intent="error">
           <MessageBarBody>{download.error}</MessageBarBody>

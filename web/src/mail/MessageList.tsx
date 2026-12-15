@@ -1,5 +1,5 @@
 import { Body1, Body1Strong, Button, Caption1, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
-import { Attach16Regular } from '@fluentui/react-icons'
+import { Attach16Regular, Flag16Filled } from '@fluentui/react-icons'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { type ReactNode, useRef } from 'react'
 import type { MessageSummary } from '../api/types'
@@ -34,8 +34,11 @@ const useStyles = makeStyles({
   meta: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalXS, color: tokens.colorNeutralForeground3 },
   snippet: { gridColumn: '1 / -1', color: tokens.colorNeutralForeground3 },
   more: { margin: tokens.spacingVerticalM, alignSelf: 'center' },
+  flag: { color: tokens.colorPaletteRedForeground1 },
   footer: { display: 'flex', flexDirection: 'column', alignItems: 'center', padding: tokens.spacingVerticalS },
 })
+
+const FLAGGED = '\\Flagged'
 
 function describe(message: MessageSummary): string {
   const parts = [
@@ -43,6 +46,7 @@ function describe(message: MessageSummary): string {
     `From ${formatAddresses(message.from)}.`,
     `${message.subject || '(no subject)'}.`,
     message.hasAttachments ? 'Has attachments.' : '',
+    message.flags.includes(FLAGGED) ? 'Flagged.' : '',
   ]
   return parts.filter(Boolean).join(' ')
 }
@@ -105,6 +109,7 @@ export function MessageList(props: MessageListProps) {
               >
                 <Sender className={styles.ellipsis}>{formatAddresses(message.from)}</Sender>
                 <Caption1 className={styles.meta}>
+                  {message.flags.includes(FLAGGED) && <Flag16Filled aria-hidden className={styles.flag} />}
                   {message.hasAttachments && <Attach16Regular aria-hidden />}
                   {formatListDate(message.internalDate)}
                 </Caption1>
