@@ -128,7 +128,7 @@ func TestMarkSent_RemembersTheSESMessage(t *testing.T) {
 	if err != nil || id != "" {
 		t.Fatalf("SentAs before = %q, %v; want empty", id, err)
 	}
-	if err := s.MarkSent(ctx, SentRecord{ID: "out-1", SESMessageID: "ses-123", UserID: "u1", Domain: "company-a.com"}); err != nil {
+	if err := s.MarkSent(ctx, SentRecord{ID: "out-1", SESMessageID: "ses-123", UserID: "u1", Domain: "company-a.com", Recipients: []string{"a@b.co"}}); err != nil {
 		t.Fatalf("MarkSent: %v", err)
 	}
 	id, err = s.SentAs(ctx, "out-1")

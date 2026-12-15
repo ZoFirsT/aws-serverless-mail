@@ -134,7 +134,7 @@ func humanReport(r Report) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "This is the mail system at %s.\r\n\r\n", r.Domain)
 	b.WriteString("Your message could not be delivered to the recipients below.\r\n")
-	if subject := oneLine(r.Subject); subject != "" {
+	if subject := cutRunes(oneLine(r.Subject), MaxSubjectRunes); subject != "" {
 		fmt.Fprintf(&b, "\r\nSubject: %s\r\n", subject)
 	}
 	for _, f := range r.Failures {

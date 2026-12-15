@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -24,18 +25,25 @@ func sentMessage(t *testing.T) (*Store, *dynamodb.Client, string) {
 	return s, client, user
 }
 
-func TestMarkSent_RecordsWhoSentItForTheEvents(t *testing.T) {
+func TestMarkSent_RecordsWhoSentItToWhomAndWhen(t *testing.T) {
 	s, _ := newTestStore(t)
 	ctx := context.Background()
-	in := SentRecord{ID: "out1", SESMessageID: "ses-1", UserID: "u1", Domain: "company-a.com"}
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return now }
+	in := SentRecord{
+		ID: "out1", SESMessageID: "ses-1", UserID: "u1", Domain: "company-a.com",
+		Recipients: []string{"carol@example.org", "dave@example.org"},
+	}
 
 	if err := s.MarkSent(ctx, in); err != nil {
 		t.Fatalf("MarkSent: %v", err)
 	}
 	got, found, err := s.GetSent(ctx, "out1")
 
-	if err != nil || !found || got != in {
-		t.Errorf("GetSent = %+v, %v, %v; want %+v", got, found, err, in)
+	want := in
+	want.SentAt = now
+	if err != nil || !found || !reflect.DeepEqual(got, want) {
+		t.Errorf("GetSent = %+v, %v, %v; want %+v", got, found, err, want)
 	}
 	if sesID, _ := s.SentAs(ctx, "out1"); sesID != "ses-1" {
 		t.Errorf("SentAs = %q, want ses-1", sesID)
@@ -45,13 +53,23 @@ func TestMarkSent_RecordsWhoSentItForTheEvents(t *testing.T) {
 	}
 }
 
-func TestMarkSent_RejectsKeysWithAHash(t *testing.T) {
+func TestMarkSent_RejectsBadRecords(t *testing.T) {
 	s, _ := newTestStore(t)
-
-	err := s.MarkSent(context.Background(), SentRecord{ID: "a#b", SESMessageID: "ses-1", UserID: "u1", Domain: "d"})
-
-	if !errors.Is(err, ErrInvalidKey) {
-		t.Errorf("MarkSent = %v, want ErrInvalidKey", err)
+	good := SentRecord{ID: "out1", SESMessageID: "ses-1", UserID: "u1", Domain: "d", Recipients: []string{"a@b.co"}}
+	cases := map[string]func(*SentRecord){
+		"a hash in the ID":  func(r *SentRecord) { r.ID = "a#b" },
+		"no SES message ID": func(r *SentRecord) { r.SESMessageID = "" },
+		"no recipients":     func(r *SentRecord) { r.Recipients = nil },
+		"too many":          func(r *SentRecord) { r.Recipients = make([]string, maxSentRecipients+1) },
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := good
+			change(&r)
+			if err := s.MarkSent(context.Background(), r); !errors.Is(err, ErrInvalidKey) {
+				t.Errorf("MarkSent = %v, want ErrInvalidKey", err)
+			}
+		})
 	}
 }
 

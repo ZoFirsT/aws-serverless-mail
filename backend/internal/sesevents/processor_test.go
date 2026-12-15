@@ -18,9 +18,11 @@ var sentAt = time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 
 type fakeStore struct {
 	sent       map[string]store.SentRecord
+	preRecord  store.SentRecord
 	states     map[string]store.RecipientState
 	recordErr  error
 	counted    map[string]store.DomainEvents
+	days       []time.Time
 	totals     store.DomainEvents
 	domain     *routing.Domain
 	updates    []store.DomainChange
@@ -33,14 +35,22 @@ type fakeStore struct {
 func newFakeStore() *fakeStore {
 	return &fakeStore{
 		sent: map[string]store.SentRecord{
-			"01OUT": {ID: "01OUT", SESMessageID: "ses-1", UserID: "u-hello", Domain: "company-a.com"},
+			"01OUT": {
+				ID: "01OUT", SESMessageID: "ses-1", UserID: "u-hello", Domain: "company-a.com",
+				Recipients: []string{"carol@example.org", "dave@example.org"}, SentAt: sentAt,
+			},
 		},
 		counted: map[string]store.DomainEvents{},
-		domain:  &routing.Domain{Name: "company-a.com", Status: routing.DomainActive},
+		// Recorded before the sender kept recipients (#20).
+		preRecord: store.SentRecord{ID: "01PRE", SESMessageID: "ses-1", UserID: "u-hello"},
+		domain:    &routing.Domain{Name: "company-a.com", Status: routing.DomainActive},
 	}
 }
 
 func (s *fakeStore) GetSent(_ context.Context, id string) (store.SentRecord, bool, error) {
+	if id == s.preRecord.ID {
+		return s.preRecord, true, nil
+	}
 	r, ok := s.sent[id]
 	return r, ok, nil
 }
@@ -58,7 +68,8 @@ func (s *fakeStore) RecordDelivery(_ context.Context, userID, id string, states 
 	return store.Message{}, nil
 }
 
-func (s *fakeStore) CountEvent(_ context.Context, eventID, _ string, _ time.Time, c store.DomainEvents) (bool, error) {
+func (s *fakeStore) CountEvent(_ context.Context, eventID, _ string, day time.Time, c store.DomainEvents) (bool, error) {
+	s.days = append(s.days, day)
 	if _, seen := s.counted[eventID]; seen {
 		return false, nil
 	}
@@ -265,6 +276,64 @@ func TestProcess_ASameBounceTwiceIsCountedOnceAndReportedUnderOneID(t *testing.T
 	}
 }
 
+func TestProcess_CountsAndReportsARecipientOnceWhateverTheFeedbackID(t *testing.T) {
+	f := newFixture()
+	ctx := context.Background()
+	first := event(t, "Bounce", bounce("Permanent", "General"))
+	second := event(t, "Bounce", bounce("Permanent", "General"))
+	second.Detail.Bounce.FeedbackID = "fb-replayed"
+
+	for _, e := range []Envelope{first, second} {
+		if err := f.p.Process(ctx, e); err != nil {
+			t.Fatalf("Process: %v", err)
+		}
+	}
+
+	if f.store.totals.Bounced != 1 {
+		t.Errorf("bounces counted = %d, want carol once", f.store.totals.Bounced)
+	}
+	if len(f.store.delivered) != 2 || f.store.delivered[0].SESMessageID != f.store.delivered[1].SESMessageID {
+		t.Error("a second feedback ID for the same recipient made a second report")
+	}
+}
+
+func TestProcess_IgnoresRecipientsTheMessageWasNotSentTo(t *testing.T) {
+	f := newFixture()
+	b := bounce("Permanent", "General")
+	b["bounce"].(map[string]any)["bouncedRecipients"] = []map[string]string{
+		{"emailAddress": "mallory@example.net", "status": "5.1.1"},
+		{"emailAddress": "Carol@Example.org", "status": "5.1.1"},
+	}
+
+	if err := f.p.Process(context.Background(), event(t, "Bounce", b)); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+
+	if _, ok := f.store.states["u-hello/01OUT/mallory@example.net"]; ok {
+		t.Error("a recipient the message was not sent to got a state")
+	}
+	if _, ok := f.store.states["u-hello/01OUT/carol@example.org"]; !ok {
+		t.Error("carol, in another case, got no state")
+	}
+	if f.store.totals.Bounced != 1 {
+		t.Errorf("bounces counted = %d, want 1", f.store.totals.Bounced)
+	}
+}
+
+func TestProcess_CountsOnTheDayTheSenderRecorded(t *testing.T) {
+	f := newFixture()
+	e := event(t, "Send", nil)
+	e.Detail.Mail.Timestamp = sentAt.Add(30 * 24 * time.Hour)
+
+	if err := f.p.Process(context.Background(), e); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+
+	if len(f.store.days) != 1 || !f.store.days[0].Equal(sentAt) {
+		t.Errorf("counted on %v, want the recorded %v", f.store.days, sentAt)
+	}
+}
+
 func TestProcess_TransientAndSuppressedBouncesAreReportedButNotCounted(t *testing.T) {
 	for _, tc := range []struct{ bounceType, subType string }{
 		{"Transient", "MailboxFull"},
@@ -345,6 +414,11 @@ func TestProcess_DropsEventsItCannotTrust(t *testing.T) {
 			e.Detail.Mail.Tags["outbound-id"] = []string{"01OLD"}
 			e.Detail.Mail.Timestamp = sentAt.Add(-time.Hour)
 		},
+		"an unknown send from the future": func(e *Envelope) {
+			e.Detail.Mail.Tags["outbound-id"] = []string{"01NEW"}
+			e.Detail.Mail.Timestamp = sentAt.Add(24 * time.Hour)
+		},
+		"a record from before events": func(e *Envelope) { e.Detail.Mail.Tags["outbound-id"] = []string{"01PRE"} },
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -425,7 +499,7 @@ func TestProcess_SuspendsADomainOverTheBounceRateOnce(t *testing.T) {
 		t.Fatalf("domain updates = %d, want 1", len(f.store.updates))
 	}
 	u := f.store.updates[0]
-	if *u.Status != routing.DomainSuspended || u.ExpectStatus != routing.DomainActive || f.store.updatedBy != platformActor {
+	if *u.Status != routing.DomainSuspended || u.ExpectStatus != routing.DomainActive || f.store.updatedBy != platformActor() {
 		t.Errorf("update = %+v by %+v", u, f.store.updatedBy)
 	}
 	if len(f.notifier.subjects) != 1 || !strings.Contains(f.notifier.subjects[0], "company-a.com") {
