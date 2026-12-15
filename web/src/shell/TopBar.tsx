@@ -13,6 +13,9 @@ import {
 } from '@fluentui/react-components'
 import { Navigation20Regular, Shield20Regular, SignOut20Regular } from '@fluentui/react-icons'
 import { useMe } from '../api/queries'
+import { handleInAppClick } from '../links'
+import { navigateTo } from '../navigation'
+import { DEFAULT_FOLDER, formatRoute } from '../routes'
 import { headerTheme } from '../theme'
 
 const useStyles = makeStyles({
@@ -25,11 +28,23 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackground1,
     flexShrink: 0,
   },
-  product: { fontWeight: tokens.fontWeightSemibold, flexGrow: 1 },
+  product: { fontWeight: tokens.fontWeightSemibold, padding: `0 ${tokens.spacingHorizontalS}` },
+  sections: { display: 'flex', gap: tokens.spacingHorizontalXS, flexGrow: 1 },
+  current: { fontWeight: tokens.fontWeightSemibold, boxShadow: `inset 0 -2px 0 ${tokens.colorBrandStroke1}` },
   account: { color: tokens.colorNeutralForeground1 },
 })
 
+export type Section = 'mail' | 'admin'
+
+const SECTIONS: readonly { readonly section: Section; readonly label: string; readonly href: string }[] = [
+  { section: 'mail', label: 'Mail', href: formatRoute({ folder: DEFAULT_FOLDER }) },
+  { section: 'admin', label: 'Admin', href: '/admin' },
+]
+
 interface TopBarProps {
+  readonly section: Section
+  /** Admins see the mail and admin sections; everyone else only has mail. */
+  readonly canAdmin: boolean
   readonly navOpen: boolean
   readonly onToggleNav: () => void
   readonly onOpenSecurity: () => void
@@ -37,21 +52,39 @@ interface TopBarProps {
 }
 
 /** The dark, thin bar of a cloud console: menu, product name, account. */
-export function TopBar({ navOpen, onToggleNav, onOpenSecurity, onSignOut }: TopBarProps) {
+export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity, onSignOut }: TopBarProps) {
   const styles = useStyles()
   const me = useMe()
   const email = me.data?.email ?? ''
   return (
     <FluentProvider theme={headerTheme}>
       <header className={styles.bar}>
-        <Button
-          appearance="subtle"
-          icon={<Navigation20Regular />}
-          aria-label="Folders"
-          aria-expanded={navOpen}
-          onClick={onToggleNav}
-        />
+        {section === 'mail' && (
+          <Button
+            appearance="subtle"
+            icon={<Navigation20Regular />}
+            aria-label="Folders"
+            aria-expanded={navOpen}
+            onClick={onToggleNav}
+          />
+        )}
         <Text className={styles.product}>Serverless Mail</Text>
+        <nav className={styles.sections} aria-label="Sections">
+          {canAdmin &&
+            SECTIONS.map((item) => (
+              <Button
+                key={item.section}
+                as="a"
+                appearance="subtle"
+                href={item.href}
+                aria-current={item.section === section ? 'page' : undefined}
+                className={item.section === section ? styles.current : undefined}
+                onClick={(event) => handleInAppClick(event, () => navigateTo(item.href))}
+              >
+                {item.label}
+              </Button>
+            ))}
+        </nav>
         <Menu positioning="below-end">
           <MenuTrigger disableButtonEnhancement>
             <Button

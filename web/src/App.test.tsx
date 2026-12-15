@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -58,5 +58,66 @@ describe('App', () => {
     expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
     // Otherwise the stale tokens come back on reload and block the next sign-in.
     expect(auth.signOut).toHaveBeenCalledOnce()
+  })
+
+  describe('admin section', () => {
+    const DOMAINS = { data: [{ name: 'example.net', status: 'ACTIVE', type: 'PRIMARY' }], meta: {} }
+
+    function adminApi(role: string, extra: Parameters<typeof fakeApi>[0] = {}) {
+      return fakeApi({
+        '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role }, meta: {} },
+        '/api/folders': { data: [], meta: {} },
+        '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
+        '/api/admin/domains': DOMAINS,
+        ...extra,
+      })
+    }
+
+    it('lets an admin move between mail and admin', async () => {
+      window.history.replaceState(null, '', '/')
+      render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api: adminApi('DOMAIN_ADMIN') })} />)
+
+      await userEvent.click(await screen.findByRole('link', { name: 'Admin' }))
+      expect(await screen.findByRole('table', { name: 'Domains' })).toBeInTheDocument()
+      expect(window.location.pathname).toBe('/admin')
+      expect(screen.queryByRole('button', { name: 'Folders' })).not.toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole('link', { name: 'Mail' }))
+      expect(await screen.findByRole('navigation', { name: 'Folders' })).toBeInTheDocument()
+    })
+
+    it('opens the admin section from its link', async () => {
+      window.history.replaceState(null, '', '/admin')
+      render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api: adminApi('SUPER_ADMIN') })} />)
+
+      expect(await screen.findByRole('table', { name: 'Domains' })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Admin' })).toHaveAttribute('aria-current', 'page')
+    })
+
+    it('shows a user neither the admin link nor the admin section', async () => {
+      window.history.replaceState(null, '', '/admin')
+      const api = adminApi('USER')
+      render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
+
+      expect(await screen.findByRole('navigation', { name: 'Folders' })).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument()
+      expect(api.get).not.toHaveBeenCalledWith('/api/admin/domains', expect.anything())
+    })
+
+    it('returns to sign-in when a change is refused because the session ended', async () => {
+      window.history.replaceState(null, '', '/admin/domains/example.net')
+      const auth = fakeAuth()
+      const api = adminApi('SUPER_ADMIN', {
+        '/api/admin/domains/example.net': { data: { domain: DOMAINS.data[0], dns: null }, meta: { dnsPending: true } },
+        'PATCH /api/admin/domains/example.net': new ApiError(401, 'unauthorized', 'Sign in again.'),
+      })
+      render(<App boot={vi.fn().mockResolvedValue({ auth, api })} />)
+
+      await userEvent.click(await screen.findByRole('button', { name: 'Suspend' }))
+      await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Suspend' }))
+
+      expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+      expect(auth.signOut).toHaveBeenCalledOnce()
+    })
   })
 })

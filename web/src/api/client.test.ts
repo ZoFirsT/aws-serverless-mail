@@ -89,4 +89,57 @@ describe('createApiClient', () => {
     expect(error).toMatchObject({ status: 401, code: 'unauthorized' })
     expect(fetch).not.toHaveBeenCalled()
   })
+
+  describe('send', () => {
+    it('sends a JSON body with the method and returns data and meta', async () => {
+      reply(201, { data: { name: 'new.example' }, meta: {} })
+      const api = createApiClient(async () => 'token-1')
+
+      const result = await api.send('POST', '/api/admin/domains', { name: 'new.example' })
+
+      expect(result).toEqual({ data: { name: 'new.example' }, meta: {} })
+      expect(fetch).toHaveBeenCalledWith('/api/admin/domains', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer token-1', Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: '{"name":"new.example"}',
+      })
+    })
+
+    it('sends no body or content type when there is nothing to send', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
+
+      const result = await createApiClient(async () => 't').send('DELETE', '/api/admin/domains/a.example/aliases/x')
+
+      expect(result).toEqual({ data: undefined, meta: {} })
+      expect(fetch).toHaveBeenCalledWith('/api/admin/domains/a.example/aliases/x', {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer t', Accept: 'application/json' },
+      })
+    })
+
+    it('turns the error envelope into an ApiError the form can show', async () => {
+      reply(409, { error: { code: 'not_verified', message: 'SES has not verified the domain' } })
+
+      const error = await createApiClient(async () => 't').send('PATCH', '/api/admin/domains/a.example', { status: 'ACTIVE' }).catch((e: unknown) => e)
+
+      expect(error).toMatchObject({ status: 409, code: 'not_verified', message: 'SES has not verified the domain' })
+    })
+
+    it('does not call the API without a token', async () => {
+      vi.stubGlobal('fetch', vi.fn())
+
+      const error = await createApiClient(async () => undefined).send('POST', '/api/admin/domains', {}).catch((e: unknown) => e)
+
+      expect(error).toMatchObject({ status: 401 })
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it('reports a network failure as unavailable', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
+
+      const error = await createApiClient(async () => 't').send('POST', '/api/admin/domains', {}).catch((e: unknown) => e)
+
+      expect(error).toMatchObject({ status: 0, code: 'unavailable' })
+    })
+  })
 })

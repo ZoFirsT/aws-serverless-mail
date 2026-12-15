@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { openDownload } from './browser'
+import { openDownload, saveTextFile } from './browser'
 
 describe('openDownload', () => {
   afterEach(() => vi.unstubAllGlobals())
@@ -25,5 +25,33 @@ describe('openDownload', () => {
 
     expect(() => openDownload(url)).toThrow()
     expect(assign).not.toHaveBeenCalled()
+  })
+})
+
+describe('saveTextFile', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it('downloads the text under the file name, then frees the link', async () => {
+    vi.useFakeTimers()
+    const created: Blob[] = []
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      created.push(blob)
+      return 'blob:zone'
+    })
+    URL.revokeObjectURL = vi.fn()
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      expect(this.download).toBe('example.net.zone')
+      expect(this.href).toBe('blob:zone')
+    })
+
+    saveTextFile('example.net.zone', '$ORIGIN example.net.\n')
+
+    expect(click).toHaveBeenCalledOnce()
+    expect(await created[0]?.text()).toBe('$ORIGIN example.net.\n')
+    vi.runAllTimers()
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:zone')
   })
 })

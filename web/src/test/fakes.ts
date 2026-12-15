@@ -19,17 +19,26 @@ export function fakeAuth(overrides: Partial<AuthService> = {}): AuthService {
   }
 }
 
-/** Answers GET requests from a table of paths; anything else is a 404. */
-export function fakeApi(routes: Record<string, ApiResult<unknown> | Error>): ApiClient & { get: ReturnType<typeof vi.fn> } {
-  const get = vi.fn(async (path: string) => {
-    const answer = routes[path]
-    if (answer instanceof Error) {
-      throw answer
-    }
-    if (!answer) {
-      throw new ApiError(404, 'not_found', `no fake answer for ${path}`)
-    }
-    return answer
-  })
-  return { get } as ApiClient & { get: typeof get }
+type FakeAnswer = ApiResult<unknown> | Error
+type FakeApi = ApiClient & { get: ReturnType<typeof vi.fn>; send: ReturnType<typeof vi.fn> }
+
+function answer(routes: Record<string, FakeAnswer>, key: string): ApiResult<unknown> {
+  const found = routes[key]
+  if (found instanceof Error) {
+    throw found
+  }
+  if (!found) {
+    throw new ApiError(404, 'not_found', `no fake answer for ${key}`)
+  }
+  return found
+}
+
+/**
+ * Answers from a table: GET requests by path, writes by "METHOD path".
+ * Anything not in the table is a 404.
+ */
+export function fakeApi(routes: Record<string, FakeAnswer>): FakeApi {
+  const get = vi.fn(async (path: string) => answer(routes, path))
+  const send = vi.fn(async (method: string, path: string) => answer(routes, `${method} ${path}`))
+  return { get, send } as unknown as FakeApi
 }

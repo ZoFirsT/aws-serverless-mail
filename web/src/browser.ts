@@ -21,3 +21,14 @@ export function openDownload(url: string): void {
   }
   window.location.assign(url)
 }
+
+/** Saves text the page already holds (a DNS zone file, say) as a download. */
+export function saveTextFile(filename: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  // Some browsers read the link after click returns.
+  setTimeout(() => URL.revokeObjectURL(url), 0)
+}
