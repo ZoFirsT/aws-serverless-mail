@@ -96,9 +96,13 @@ func TestSignature_RefusesWhatCannotGoUnderAMessage(t *testing.T) {
 	_, _, mailbox := signatureHandlers()
 	cases := map[string]string{
 		"too long":       `{"text": "` + strings.Repeat("x", maxSignatureChars+1) + `"}`,
-		"too many lines": `{"text": "` + strings.Repeat("x\\n", maxSignatureLines) + `x"}`,
 		"control":        `{"text": "a\u0007b"}`,
 		"bidi override":  `{"text": "a\u202eb"}`,
+		"zero width":     `{"text": "a\u200bb"}`,
+		"line separator": `{"text": "a\u2028b"}`,
+		"replacement":    `{"text": "a\ufffdb"}`,
+		"21 lines":       `{"text": "` + strings.Repeat("x\\n", maxSignatureLines) + `x"}`,
+		"quoted line":    `{"text": "Alice\n> not a quote"}`,
 		"unknown field":  `{"text": "a", "html": "<b>a</b>"}`,
 	}
 	for name, body := range cases {
@@ -117,9 +121,10 @@ func TestSignature_AcceptsTabsAndTheLongestAllowed(t *testing.T) {
 
 	tab := putSignature(t, mailbox, `{"text": "a\tb"}`)
 	longest := putSignature(t, mailbox, `{"text": "`+strings.Repeat("é", maxSignatureChars)+`"}`)
+	mostLines := putSignature(t, mailbox, `{"text": "`+strings.Repeat("x\\n", maxSignatureLines-1)+`x"}`)
 
-	if tab.Code != http.StatusOK || longest.Code != http.StatusOK {
-		t.Errorf("statuses = %d, %d; want 200", tab.Code, longest.Code)
+	if tab.Code != http.StatusOK || longest.Code != http.StatusOK || mostLines.Code != http.StatusOK {
+		t.Errorf("statuses = %d, %d, %d; want 200", tab.Code, longest.Code, mostLines.Code)
 	}
 }
 

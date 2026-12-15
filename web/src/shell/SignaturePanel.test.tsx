@@ -68,7 +68,24 @@ describe('SignaturePanel', () => {
     await waitFor(() => expect(box).toBeEnabled())
     await user.type(box, 'abc')
 
-    expect(within(panel).getByText('997 characters left')).toBeInTheDocument()
+    expect(within(panel).getByText('997 characters left')).toHaveAttribute('aria-live', 'polite')
+  })
+
+  it('says what to fix before asking the API', async () => {
+    const user = userEvent.setup()
+    renderPanel(fakeApi({ '/api/settings/signature': { data: { text: '' }, meta: {} } }))
+
+    const panel = await screen.findByRole('dialog', { name: 'Signature' })
+    const box = within(panel).getByRole('textbox', { name: 'Signature' })
+    await waitFor(() => expect(box).toBeEnabled())
+    await user.type(box, '{Enter}'.repeat(20) + 'x')
+    expect(within(panel).getByText('At most 20 lines.')).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'Save' })).toBeDisabled()
+
+    await user.clear(box)
+    await user.type(box, 'Alice{Enter}> quoted')
+    expect(within(panel).getByText('A line cannot start with ">", which reads as a quote.')).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'Save' })).toBeDisabled()
   })
 
   it('cannot be edited when the signature does not load', async () => {
