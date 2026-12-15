@@ -9,8 +9,10 @@ import * as ses from 'aws-cdk-lib/aws-ses';
 import type * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
+import { DeliveryEvents } from './delivery-events';
 import { goFunction } from './go-code';
 import {
+  DSN_PREFIX,
   ENVELOPE_PREFIX,
   OUTBOUND_DLQ_NAME,
   OUTBOUND_PREFIX,
@@ -90,6 +92,7 @@ export class OutboundStack extends Stack {
       sendingEnabled: true,
     });
     this.createSender(queue, configurationSet, props);
+    new DeliveryEvents(this, 'DeliveryEvents', { configurationSet, ...props });
     this.createAlarms(queue, dlq, props.alarmTopic);
   }
 
@@ -130,7 +133,13 @@ export class OutboundStack extends Stack {
         resources: [props.bucket.arnForObjects(`${OUTBOUND_PREFIX}*`), props.bucket.arnForObjects(`${ENVELOPE_PREFIX}*`)],
       }),
     );
-    fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['s3:PutObject'], resources: [props.bucket.arnForObjects('parsed/*')] }));
+    // Parsed copies, and reports of local recipients it could not reach (#20).
+    fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['s3:PutObject'],
+        resources: [props.bucket.arnForObjects('parsed/*'), props.bucket.arnForObjects(`${DSN_PREFIX}*`)],
+      }),
+    );
     // SendRawEmail's identity resource takes no condition keys (no tags), so
     // this is every identity of the account and region, the shared account's
     // other workloads' included (ADR-012). The sender sends only as an

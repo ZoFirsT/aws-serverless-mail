@@ -19,6 +19,7 @@ import {
   ADMIN_DOMAINS_FUNCTION_NAME,
   ADMIN_USERS_FUNCTION_NAME,
   API_FUNCTION_NAME,
+  DSN_PREFIX,
   ENVELOPE_PREFIX,
   HTTP_API_NAME,
   MAILBOX_FUNCTION_NAME,
@@ -214,6 +215,8 @@ export class ApiStack extends Stack {
           bucket.arnForObjects(`${RAW_MAIL_PREFIX}*`),
           // Sent copies, and local copies of outbound mail, point at the outbox.
           bucket.arnForObjects(`${OUTBOUND_PREFIX}*`),
+          // Delivery reports the platform puts in the Inbox (#20).
+          bucket.arnForObjects(`${DSN_PREFIX}*`),
         ],
       }),
     );
