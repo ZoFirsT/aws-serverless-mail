@@ -1,12 +1,34 @@
 import { Toast, ToastTitle, Toaster, useId, useToastController } from '@fluentui/react-components'
 import { createContext, lazy, type ReactNode, Suspense, useCallback, useContext, useState } from 'react'
 import { useMe } from '../api/queries'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 import type { Draft } from './draft'
 
 type OpenCompose = (draft: Draft) => void
 
+interface DrawerProps {
+  readonly initial: Draft
+  readonly from: string
+  readonly onClose: () => void
+  readonly onSent: () => void
+}
+
+/** Shown in place of the drawer when its code could not be fetched (offline, or a release replaced it). */
+function EditorUnavailable({ onClose }: DrawerProps) {
+  return (
+    <ConfirmDialog open title="The editor did not load" confirmLabel="Reload" onCancel={onClose} onConfirm={() => window.location.reload()}>
+      Check the connection, then reload the page to write a message.
+    </ConfirmDialog>
+  )
+}
+
 // The editor is the largest library in the app; it loads with the first message written.
-const ComposeDrawer = lazy(async () => ({ default: (await import('./ComposeDrawer')).ComposeDrawer }))
+const ComposeDrawer = lazy(() =>
+  import('./ComposeDrawer').then(
+    (m) => ({ default: m.ComposeDrawer }),
+    () => ({ default: EditorUnavailable }),
+  ),
+)
 
 const ComposeContext = createContext<OpenCompose | undefined>(undefined)
 

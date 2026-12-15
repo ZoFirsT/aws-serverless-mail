@@ -1,4 +1,4 @@
-import { ToggleButton, Toolbar, makeStyles, tokens } from '@fluentui/react-components'
+import { Label, Toolbar, ToolbarToggleButton, makeStyles, tokens, useId } from '@fluentui/react-components'
 import {
   TextBold20Regular,
   TextBulletListLtr20Regular,
@@ -22,7 +22,11 @@ const useStyles = makeStyles({
   toolbar: { borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
   content: {
     padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
-    '& .ProseMirror': { outline: 'none', minHeight: '264px', whiteSpace: 'pre-wrap' },
+    '& .ProseMirror': {
+      outline: 'none',
+      minHeight: '264px',
+      whiteSpace: 'pre-wrap',
+    },
     '& p': { margin: 0 },
     '& blockquote': {
       margin: `${tokens.spacingVerticalXS} 0`,
@@ -56,9 +60,24 @@ interface Tool {
 }
 
 const TOOLS: readonly Tool[] = [
-  { name: 'bold', label: 'Bold', icon: <TextBold20Regular />, run: (e) => e.chain().focus().toggleBold().run() },
-  { name: 'italic', label: 'Italic', icon: <TextItalic20Regular />, run: (e) => e.chain().focus().toggleItalic().run() },
-  { name: 'underline', label: 'Underline', icon: <TextUnderline20Regular />, run: (e) => e.chain().focus().toggleUnderline().run() },
+  {
+    name: 'bold',
+    label: 'Bold',
+    icon: <TextBold20Regular />,
+    run: (e) => e.chain().focus().toggleBold().run(),
+  },
+  {
+    name: 'italic',
+    label: 'Italic',
+    icon: <TextItalic20Regular />,
+    run: (e) => e.chain().focus().toggleItalic().run(),
+  },
+  {
+    name: 'underline',
+    label: 'Underline',
+    icon: <TextUnderline20Regular />,
+    run: (e) => e.chain().focus().toggleUnderline().run(),
+  },
   {
     name: 'bulletList',
     label: 'Bulleted list',
@@ -71,7 +90,12 @@ const TOOLS: readonly Tool[] = [
     icon: <TextNumberListLtr20Regular />,
     run: (e) => e.chain().focus().toggleOrderedList().run(),
   },
-  { name: 'blockquote', label: 'Quote', icon: <TextQuote20Regular />, run: (e) => e.chain().focus().toggleBlockquote().run() },
+  {
+    name: 'blockquote',
+    label: 'Quote',
+    icon: <TextQuote20Regular />,
+    run: (e) => e.chain().focus().toggleBlockquote().run(),
+  },
 ]
 
 function activeFormats(editor: Editor | null): ReadonlySet<Format> {
@@ -81,6 +105,7 @@ function activeFormats(editor: Editor | null): ReadonlySet<Format> {
 /** The message body: a small formatting toolbar over a TipTap editor. */
 export function RichTextEditor({ initialText, autoFocus, onChange }: RichTextEditorProps) {
   const styles = useStyles()
+  const labelId = useId('message-label')
   const editor = useEditor({
     extensions: EXTENSIONS,
     content: textToHtml(initialText),
@@ -89,32 +114,43 @@ export function RichTextEditor({ initialText, autoFocus, onChange }: RichTextEdi
     // A reply starts above the quote.
     autofocus: autoFocus ? 'start' : false,
     editorProps: {
-      attributes: { role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Message', spellcheck: 'true' },
+      attributes: {
+        role: 'textbox',
+        'aria-multiline': 'true',
+        'aria-labelledby': labelId,
+        spellcheck: 'true',
+      },
     },
     onUpdate: ({ editor: e }) => onChange({ text: plainTextOf(e), html: e.getHTML() }),
   })
-  const active = useEditorState({ editor, selector: ({ editor: e }) => activeFormats(e) })
+  const active = useEditorState({
+    editor,
+    selector: ({ editor: e }) => activeFormats(e),
+  })
 
   return (
-    <div className={styles.frame}>
-      <Toolbar aria-label="Formatting" size="small" className={styles.toolbar}>
-        {TOOLS.map((tool) => (
-          <ToggleButton
-            key={tool.name}
-            appearance="subtle"
-            size="small"
-            aria-label={tool.label}
-            title={tool.label}
-            icon={tool.icon}
-            checked={active?.has(tool.name) ?? false}
-            disabled={!editor}
-            // A pointer leaves the caret and selection in the message.
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => editor && tool.run(editor)}
-          />
-        ))}
-      </Toolbar>
-      <EditorContent editor={editor} className={styles.content} />
+    <div>
+      <Label id={labelId}>Message</Label>
+      <div className={styles.frame}>
+        <Toolbar aria-label="Formatting" size="small" className={styles.toolbar} checkedValues={{ format: [...(active ?? [])] }}>
+          {TOOLS.map((tool) => (
+            <ToolbarToggleButton
+              key={tool.name}
+              name="format"
+              value={tool.name}
+              appearance="subtle"
+              aria-label={tool.label}
+              title={tool.label}
+              icon={tool.icon}
+              disabled={!editor}
+              // A pointer leaves the caret and selection in the message.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => editor && tool.run(editor)}
+            />
+          ))}
+        </Toolbar>
+        <EditorContent editor={editor} className={styles.content} />
+      </div>
     </div>
   )
 }
