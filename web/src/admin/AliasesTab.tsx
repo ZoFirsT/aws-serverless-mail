@@ -2,6 +2,7 @@ import {
   Body1,
   Button,
   MessageBar,
+  MessageBarActions,
   MessageBarBody,
   Spinner,
   Table,
@@ -20,11 +21,8 @@ import { useAliases, useDeleteAlias } from './directoryQueries'
 import { adminErrorMessage } from './labels'
 import { useTabStyles } from './tabStyles'
 import type { Alias, DomainSummary, Viewer } from './types'
-import { SuspendedNotice } from './UsersTab'
-
-function localOf(email: string): string {
-  return email.slice(0, email.lastIndexOf('@'))
-}
+import { localOf } from './rules'
+import { SuspendedNotice } from './SuspendedNotice'
 
 interface AliasesTabProps {
   readonly domain: DomainSummary
@@ -54,7 +52,14 @@ export function AliasesTab({ domain, viewer }: AliasesTabProps) {
       {!canWrite && <SuspendedNotice />}
       {remove.isError && (
         <MessageBar intent="error">
-          <MessageBarBody>{adminErrorMessage(remove.error)}</MessageBarBody>
+          <MessageBarBody>
+            {remove.variables}@{domain.name} was not deleted. {adminErrorMessage(remove.error)}
+          </MessageBarBody>
+          <MessageBarActions>
+            <Button size="small" onClick={() => remove.reset()}>
+              Dismiss
+            </Button>
+          </MessageBarActions>
         </MessageBar>
       )}
       {aliases.isPending && <Spinner label="Loading aliases" />}

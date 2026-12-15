@@ -140,15 +140,21 @@ describe('Users tab', () => {
     await userEvent.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'sales')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
 
-    expect(await within(dialog).findByText(/Use Invite to try again/)).toBeInTheDocument()
+    expect(await screen.findByText(/sales@example.net was created, but its sign-in could not be/)).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Add mailbox' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText(/was created, but its sign-in could not be/)).not.toBeInTheDocument()
   })
 
-  it('invites a mailbox that has no sign-in', async () => {
+  it('invites a mailbox that has no sign-in, with the role it should have', async () => {
     const api = open('users', 'DOMAIN_ADMIN', fakeApi(routes({ [`POST ${BASE}/users/newbie/invite`]: { data: user('newbie'), meta: {} } })))
 
     await userEvent.click(within(await rowOf('Mailboxes', 'newbie@example.net')).getByRole('button', { name: 'Invite newbie@example.net' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Invite newbie@example.net' })
+    await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Role' }), 'DOMAIN_ADMIN')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Send invitation' }))
 
-    expect(api.send).toHaveBeenCalledWith('POST', `${BASE}/users/newbie/invite`, {})
+    expect(api.send).toHaveBeenCalledWith('POST', `${BASE}/users/newbie/invite`, { role: 'DOMAIN_ADMIN' })
   })
 
   it('changes the role and suspends a user, sending only what changed', async () => {
@@ -160,8 +166,61 @@ describe('Users tab', () => {
     await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Role' }), 'DOMAIN_ADMIN')
     await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Status' }), 'SUSPENDED')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(api.send).not.toHaveBeenCalled()
+    const confirm = await screen.findByRole('alertdialog', { name: 'Suspend alice@example.net?' })
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Suspend' }))
 
     expect(api.send).toHaveBeenCalledWith('PATCH', `${BASE}/users/alice`, { role: 'DOMAIN_ADMIN', status: 'SUSPENDED' })
+  })
+
+  it('asks before taking admin rights away', async () => {
+    const peer = user('peer', { role: 'DOMAIN_ADMIN' })
+    const api = open(
+      'users',
+      'DOMAIN_ADMIN',
+      fakeApi(routes({ [`${BASE}/users?limit=50`]: { data: [peer], meta: {} }, [`PATCH ${BASE}/users/peer`]: { data: peer, meta: {} } })),
+    )
+
+    await userEvent.click(within(await rowOf('Mailboxes', 'peer@example.net')).getByRole('button', { name: 'Edit peer@example.net' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Edit peer@example.net' })
+    await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Role' }), 'USER')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await userEvent.click(within(await screen.findByRole('alertdialog', { name: 'Make peer@example.net a user?' })).getByRole('button', { name: 'Change role' }))
+
+    expect(api.send).toHaveBeenCalledWith('PATCH', `${BASE}/users/peer`, { role: 'USER' })
+  })
+
+  it('compares a retry with what the API now holds, after a suspension half done', async () => {
+    const table = routes({ [`PATCH ${BASE}/users/alice`]: new ApiError(502, 'signout_failed', 'not available') })
+    const api = open('users', 'DOMAIN_ADMIN', fakeApi(table))
+
+    await userEvent.click(within(await rowOf('Mailboxes', 'alice@example.net')).getByRole('button', { name: 'Edit alice@example.net' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Edit alice@example.net' })
+    await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Status' }), 'SUSPENDED')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    // The suspension was stored before the sign-out failed: the list now says so.
+    table[`${BASE}/users?limit=50`] = { data: [{ ...ALICE, status: 'SUSPENDED' }, HELLO], meta: {} }
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Suspend' }))
+    expect(await within(dialog).findByText(/Save again to finish/)).toBeInTheDocument()
+    expect(await rowOf('Mailboxes', 'alice@example.net')).toHaveTextContent('Suspended')
+
+    await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Status' }), 'ACTIVE')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    expect(api.send).toHaveBeenLastCalledWith('PATCH', `${BASE}/users/alice`, { status: 'ACTIVE' })
+  })
+
+  it('treats a quota typed differently but meaning the same as unchanged', async () => {
+    const api = open('users', 'SUPER_ADMIN')
+
+    await userEvent.click(within(await rowOf('Mailboxes', 'alice@example.net')).getByRole('button', { name: 'Edit alice@example.net' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Edit alice@example.net' })
+    const quota = within(dialog).getByRole('textbox', { name: 'Quota (GiB)' })
+    await userEvent.clear(quota)
+    await userEvent.type(quota, '5.0')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    expect(api.send).not.toHaveBeenCalled()
   })
 
   it('closes without a request when nothing changed', async () => {
@@ -281,6 +340,36 @@ describe('Aliases tab', () => {
     expect(await within(dialog).findByText('the address is already in use')).toBeInTheDocument()
   })
 
+  it('offers no alias changes on a suspended domain', async () => {
+    const suspended = { data: { domain: { ...DOMAIN, status: 'SUSPENDED' }, dns: null }, meta: { dnsPending: true } }
+    open('aliases', 'DOMAIN_ADMIN', fakeApi(routes({ [BASE]: suspended })))
+
+    expect(await screen.findByText(/Lift the suspension/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add alias' })).not.toBeInTheDocument()
+    expect(within(await rowOf('Aliases', 'sales@example.net')).queryByRole('button', { name: /Delete/ })).not.toBeInTheDocument()
+  })
+
+  it('keeps an alias when the delete is cancelled', async () => {
+    const api = open('aliases')
+
+    await userEvent.click(within(await rowOf('Aliases', 'sales@example.net')).getByRole('button', { name: 'Delete sales@example.net' }))
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }))
+
+    expect(api.send).not.toHaveBeenCalled()
+  })
+
+  it('names the alias a failed delete left, until dismissed', async () => {
+    const gone = new ApiError(404, 'not_found', 'no such alias, or the domain is not hosted or is suspended')
+    open('aliases', 'DOMAIN_ADMIN', fakeApi(routes({ [`DELETE ${BASE}/aliases/sales`]: gone })))
+
+    await userEvent.click(within(await rowOf('Aliases', 'sales@example.net')).getByRole('button', { name: 'Delete sales@example.net' }))
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
+
+    expect(await screen.findByText(/sales@example.net was not deleted. no such alias/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText(/was not deleted/)).not.toBeInTheDocument()
+  })
+
   it('deletes an alias after asking', async () => {
     const api = open('aliases', 'DOMAIN_ADMIN', fakeApi(routes({ [`DELETE ${BASE}/aliases/sales`]: { data: undefined, meta: {} } })))
 
@@ -305,5 +394,17 @@ describe('Audit tab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
 
     expect(await rowOf('Audit log', 'user.create')).toBeInTheDocument()
+  })
+
+  it('sets apart an unknown actor and shows hidden characters', async () => {
+    const entries = {
+      data: [{ at: '2026-12-15T02:00:00Z', actorId: 'abcdef123456', action: 'alias.put', target: 'evil\u202Etxt.exe@example.net' }],
+      meta: {},
+    }
+    open('audit', 'DOMAIN_ADMIN', fakeApi(routes({ [`${BASE}/audit?limit=50`]: entries })))
+
+    const row = await rowOf('Audit log', 'alias.put')
+    expect(within(row).getByText('Unknown (…123456)').tagName).toBe('EM')
+    expect(row).toHaveTextContent('evil\uFFFDtxt.exe@example.net')
   })
 })
