@@ -30,6 +30,16 @@ export interface MessageSummary {
   readonly hasAttachments: boolean
   readonly flags: readonly string[]
   readonly modseq: number
+  /** On a Sent copy: each recipient's delivery state, by address (#20). */
+  readonly delivery?: Readonly<Record<string, RecipientState>>
+}
+
+/** How far one recipient's copy got, as SES reported it. */
+export interface RecipientState {
+  readonly status: 'delayed' | 'delivered' | 'bounced' | 'rejected' | 'complained' | (string & {})
+  readonly at: string
+  /** The receiving server's reply: text from outside, never markup. */
+  readonly detail?: string
 }
 
 export interface Attachment {
