@@ -308,6 +308,25 @@ describe('Compose', () => {
     expect(keys[0]).toBe(keys[1])
   })
 
+  it('sends a message edited after a failure with a new key', async () => {
+    const user = userEvent.setup()
+    const api = renderAt('/mail/inbox')
+    api.send.mockRejectedValueOnce(new ApiError(0, 'unavailable', 'Could not reach the mail service.'))
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+    await within(drawer).findByText(/Could not reach/)
+    await user.type(within(drawer).getByRole('textbox', { name: 'Subject' }), 'Hello')
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+
+    expect(await screen.findByText('Message sent')).toBeInTheDocument()
+    const keys = api.send.mock.calls.filter((call) => call[1] === '/api/send').map((call) => call[3]?.idempotencyKey)
+    expect(keys).toHaveLength(2)
+    expect(keys[0]).not.toBe(keys[1])
+  })
+
   it('says so when the editor cannot load, instead of failing the page', async () => {
     vi.resetModules()
     vi.doMock('./ComposeDrawer', () => Promise.reject(new Error('chunk failed')))

@@ -15,6 +15,10 @@ import (
 // so a retried send queues it once (#18).
 const idempotencyKeyHeader = "Idempotency-Key"
 
+// retryInProgressSeconds is when a send still in progress is worth asking
+// about again.
+const retryInProgressSeconds = "5"
+
 // maxSendBodyBytes allows outbound.MaxBodyBytes of text and HTML with room
 // for JSON escaping and the headers.
 const maxSendBodyBytes = 3 << 20
@@ -95,7 +99,10 @@ func (s Server) failSend(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, outbound.ErrDomainNotActive):
 		writeError(w, http.StatusConflict, "domain_inactive", "the sending domain is not active")
 	case errors.Is(err, store.ErrSendInProgress):
+		w.Header().Set("Retry-After", retryInProgressSeconds)
 		writeError(w, http.StatusConflict, "in_progress", "this message is still being sent; wait a moment and check Sent")
+	case errors.Is(err, store.ErrKeyReused):
+		writeError(w, http.StatusUnprocessableEntity, "key_reused", "this send key belongs to another message; send it as a new message")
 	case errors.Is(err, store.ErrSendLimit):
 		writeError(w, http.StatusTooManyRequests, "send_limit", "the daily sending limit is reached; try again tomorrow")
 	default:

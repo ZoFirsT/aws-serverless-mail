@@ -64,12 +64,16 @@ func (l *fakeLimits) CountSend(_ context.Context, userID, domain string, n int, 
 }
 
 type fakeOutbox struct {
-	jobs []Job
-	raw  map[string][]byte
-	err  error
+	jobs  []Job
+	raw   map[string][]byte
+	err   error
+	onPut func()
 }
 
 func (o *fakeOutbox) Put(_ context.Context, job Job, raw []byte) error {
+	if o.onPut != nil {
+		o.onPut()
+	}
 	if o.err != nil {
 		return o.err
 	}

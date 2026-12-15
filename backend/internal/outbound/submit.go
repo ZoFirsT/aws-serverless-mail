@@ -2,6 +2,9 @@ package outbound
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -32,14 +35,17 @@ type Author struct {
 	IdempotencyKey string
 }
 
+// keyWriteTimeout bounds the write that ends a key's claim.
+const keyWriteTimeout = 5 * time.Second
+
 // idempotencyKeyPattern allows a UUID or any similar random token.
 var idempotencyKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 
 // SendKeys remembers which message each idempotency key sent.
 type SendKeys interface {
-	ClaimSend(ctx context.Context, userID, key, newID string) (store.SendClaim, error)
-	FinishSend(ctx context.Context, userID, key, messageID string) error
-	ReleaseSend(ctx context.Context, userID, key string) error
+	ClaimSend(ctx context.Context, userID, key, newID, fingerprint string) (store.SendClaim, error)
+	FinishSend(ctx context.Context, userID, key string, token int64, messageID string) error
+	ReleaseSend(ctx context.Context, userID, key string, token int64) error
 }
 
 // Directory answers who may send as an address.
@@ -97,32 +103,62 @@ func (s Submitter) Submit(ctx context.Context, author Author, m Message) (Receip
 	if err := m.Validate(); err != nil {
 		return Receipt{}, err
 	}
+	m.From.Address = strings.ToLower(m.From.Address)
+	// Checked before any key is claimed, so refused sends leave no keys.
+	if err := MaySendAs(ctx, s.Directory, author.UserID, m.From.Address); err != nil {
+		return Receipt{}, err
+	}
 	key := author.IdempotencyKey
 	if key == "" || s.SendKeys == nil {
-		return s.submit(ctx, author, m, s.NewID())
+		return s.queue(ctx, author, m, s.NewID())
 	}
 	if !idempotencyKeyPattern.MatchString(key) {
 		return Receipt{}, invalid("idempotency key: 16 to 64 letters, digits, '-' or '_'")
 	}
-	claim, err := s.SendKeys.ClaimSend(ctx, author.UserID, key, s.NewID())
+	return s.queueOnce(ctx, author, m, key)
+}
+
+// queueOnce queues the message under its idempotency key's claim.
+func (s Submitter) queueOnce(ctx context.Context, author Author, m Message, key string) (Receipt, error) {
+	fp, err := fingerprint(m)
+	if err != nil {
+		return Receipt{}, err
+	}
+	claim, err := s.SendKeys.ClaimSend(ctx, author.UserID, key, s.NewID(), fp)
 	if err != nil {
 		return Receipt{}, err
 	}
 	if claim.Done {
 		return Receipt{ID: claim.ID, MessageID: claim.MessageID}, nil
 	}
-	receipt, err := s.submit(ctx, author, m, claim.ID)
+	receipt, err := s.queue(ctx, author, m, claim.ID)
+	// The request may be cancelled or out of time; the claim must still end.
+	done, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyWriteTimeout)
+	defer cancel()
 	if err != nil {
-		if releaseErr := s.SendKeys.ReleaseSend(ctx, author.UserID, key); releaseErr != nil {
+		if releaseErr := s.SendKeys.ReleaseSend(done, author.UserID, key, claim.Token); releaseErr != nil {
 			err = errors.Join(err, releaseErr)
 		}
 		return Receipt{}, err
 	}
-	if err := s.SendKeys.FinishSend(ctx, author.UserID, key, receipt.MessageID); err != nil {
-		// The message is queued; a retry queues it again under the same ID.
+	if err := s.SendKeys.FinishSend(done, author.UserID, key, claim.Token, receipt.MessageID); err != nil {
+		// The message is queued: a retry within a minute is told it is in
+		// progress, a later one queues it again under the same ID (sent once,
+		// though its recipients count twice against the daily limit).
 		s.logger().WarnContext(ctx, "send key not marked done", "userId", author.UserID, "outboundId", receipt.ID, "error", err)
 	}
 	return receipt, nil
+}
+
+// fingerprint identifies a message's content, so an idempotency key is
+// never used for another message.
+func fingerprint(m Message) (string, error) {
+	data, err := json.Marshal(m)
+	if err != nil {
+		return "", fmt.Errorf("outbound: fingerprint message: %w", err)
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func (s Submitter) logger() *slog.Logger {
@@ -132,14 +168,11 @@ func (s Submitter) logger() *slog.Logger {
 	return s.Log
 }
 
-// submit queues a checked message under the outbound ID id.
-func (s Submitter) submit(ctx context.Context, author Author, m Message, id string) (Receipt, error) {
-	from := strings.ToLower(m.From.Address)
-	m.From.Address = from
+// queue builds a checked message, counts it and queues it under the
+// outbound ID id.
+func (s Submitter) queue(ctx context.Context, author Author, m Message, id string) (Receipt, error) {
+	from := m.From.Address
 	_, domainName, _ := strings.Cut(from, "@")
-	if err := MaySendAs(ctx, s.Directory, author.UserID, from); err != nil {
-		return Receipt{}, err
-	}
 	now := s.Now().UTC()
 	messageID := id + "@" + domainName
 	raw, err := Build(m, messageID, now)
@@ -152,6 +185,8 @@ func (s Submitter) submit(ctx context.Context, author Author, m Message, id stri
 	}
 	job := Job{ID: id, UserID: author.UserID, From: from, Recipients: recipients, SubmittedAt: now}
 	if err := s.Outbox.Put(ctx, job, raw); err != nil {
+		// A queue that timed out may still have taken the message; the
+		// refund then lets it go uncounted, which errs toward the user.
 		err = fmt.Errorf("outbound: queue message %s: %w", id, err)
 		if refundErr := s.Limits.RefundSend(ctx, author.UserID, domainName, len(recipients)); refundErr != nil {
 			err = errors.Join(err, refundErr)
