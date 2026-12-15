@@ -146,6 +146,14 @@ func (o *fakeObjects) Get(_ context.Context, key string) (io.ReadCloser, int64, 
 	return io.NopCloser(bytes.NewReader(b)), int64(len(b)), nil
 }
 
+func (o *fakeObjects) Put(_ context.Context, key string, body []byte, _ string) error {
+	if o.err != nil {
+		return o.err
+	}
+	o.blobs[key] = body
+	return nil
+}
+
 func (o *fakeObjects) PutJSON(_ context.Context, key string, v any) error {
 	if o.json == nil {
 		o.json = map[string]any{}

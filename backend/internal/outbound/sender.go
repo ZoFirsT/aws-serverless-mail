@@ -68,7 +68,7 @@ type Mailboxes interface {
 // Objects reads queued messages and saves their parsed form.
 type Objects interface {
 	Get(ctx context.Context, key string) (io.ReadCloser, int64, error)
-	PutJSON(ctx context.Context, key string, v any) error
+	ReportObjects
 }
 
 // Mailer hands a raw message to SES for the given envelope. id is the
@@ -97,6 +97,25 @@ var clean = routing.Verdicts{
 type outcome struct {
 	local, undeliverable, full int
 	rejected                   string
+	// failures are the local recipients the message did not reach.
+	failures []Failure
+}
+
+// RFC 3463 statuses of local recipients the sender cannot reach.
+const (
+	statusNoMailbox   = "5.1.1"
+	statusMailboxFull = "5.2.2"
+	// localReportSuffix names the one report of a message's local failures.
+	localReportSuffix = "-local"
+)
+
+func (o *outcome) fail(recipient, status, why string) {
+	for _, f := range o.failures {
+		if f.Recipient == recipient {
+			return
+		}
+	}
+	o.failures = append(o.failures, Failure{Recipient: recipient, Status: status, Diagnostic: why})
 }
 
 // Send delivers one queued message: local recipients straight to their
@@ -160,7 +179,33 @@ func (s *Sender) deliver(ctx context.Context, job Job, raw []byte, msg *mailpars
 	case err != nil:
 		return outcome{}, err
 	}
-	return res, s.keepSentCopy(ctx, job, delivery, log)
+	if err := s.keepSentCopy(ctx, job, delivery, log); err != nil {
+		return outcome{}, err
+	}
+	return res, s.reportLocal(ctx, job, msg, res.failures, log)
+}
+
+// reportLocal tells the sender, in a report in the Inbox, which local
+// recipients the message did not reach. Remote ones are reported from SES's
+// events (internal/sesevents).
+func (s *Sender) reportLocal(ctx context.Context, job Job, msg *mailparse.Message, failures []Failure, log *slog.Logger) error {
+	if len(failures) == 0 {
+		return nil
+	}
+	_, domain, _ := strings.Cut(job.From, "@")
+	r := Report{
+		ID: "dsn-" + job.ID + localReportSuffix, Domain: domain, To: job.From, Subject: msg.Subject,
+		Date: job.SubmittedAt, Failures: failures,
+	}
+	if msg.MessageID != "" {
+		r.InReplyTo = "<" + msg.MessageID + ">"
+	}
+	err := DeliverReport(ctx, s.Objects, s.Mailboxes, job.UserID, r)
+	if errors.Is(err, store.ErrQuotaExceeded) || errors.Is(err, store.ErrNoSuchUser) || errors.Is(err, ErrInvalidMessage) {
+		log.Warn("no delivery report for local recipients", "failed", len(failures))
+		return nil
+	}
+	return err
 }
 
 // envelope reads the job the submitter stored next to the message.
@@ -262,8 +307,8 @@ func (s *Sender) split(ctx context.Context, recipients []string) (local, externa
 
 // deliverLocal stores a copy per local mailbox, through the same routing as
 // inbound mail. Recipients with no mailbox here (or on an inactive domain),
-// mailboxes that are full and mailboxes deleted meanwhile are counted;
-// telling the sender is #20's (DSN).
+// mailboxes that are full and mailboxes deleted meanwhile are counted and
+// reported to the sender (reportLocal).
 func (s *Sender) deliverLocal(ctx context.Context, recipients []string, d store.Delivery) (outcome, error) {
 	if len(recipients) == 0 {
 		return outcome{}, nil
@@ -273,6 +318,9 @@ func (s *Sender) deliverLocal(ctx context.Context, recipients []string, d store.
 		return outcome{}, fmt.Errorf("outbound: route local recipients: %w", err)
 	}
 	res := outcome{undeliverable: len(decision.Bounce)}
+	for _, rcpt := range decision.Bounce {
+		res.fail(rcpt, statusNoMailbox, "no such mailbox here")
+	}
 	for _, t := range decision.Deliver {
 		target := d
 		target.UserID, target.Folder = t.UserID, t.Folder
@@ -280,8 +328,10 @@ func (s *Sender) deliverLocal(ctx context.Context, recipients []string, d store.
 		switch {
 		case errors.Is(err, store.ErrQuotaExceeded):
 			res.full++
+			res.fail(t.Recipient, statusMailboxFull, "mailbox full")
 		case errors.Is(err, store.ErrNoSuchUser):
 			res.undeliverable++
+			res.fail(t.Recipient, statusNoMailbox, "no such mailbox here")
 		case err != nil:
 			return outcome{}, fmt.Errorf("outbound: deliver to user %s: %w", t.UserID, err)
 		default:
