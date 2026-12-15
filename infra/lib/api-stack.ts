@@ -48,14 +48,23 @@ export interface ApiStackProps extends StackProps {
   readonly alarmTopic: sns.ITopic;
 }
 
-/** Partition keys the API may write: aliases, directory entries and the audit log. */
-const ADMIN_WRITE_KEYS = ['ADDR#*', 'AUD#*', 'DOM#*'];
+/**
+ * What the API may write, by partition key (#15). DOM# (domain status and
+ * mailbox entries), SUB#, USR# and mail stay read-only: a write there only
+ * appears in a transaction as a condition check.
+ */
+const ADMIN_WRITES = [
+  { keys: ['ADDR#*', 'ALS#*'], actions: ['dynamodb:PutItem', 'dynamodb:DeleteItem'] },
+  // The audit log is append-only: entries are never replaced or deleted.
+  { keys: ['AUD#*'], actions: ['dynamodb:PutItem'] },
+  { keys: ['DOM#*'], actions: ['dynamodb:ConditionCheckItem'] },
+];
 
 /**
  * The webmail API (architecture section 9): an HTTP API whose routes all need
  * a Cognito access token for the web client, in front of one Go Lambda.
  * The function reads the table and mail. It writes only the admin items it
- * changes (#15): addresses, directory entries and the audit log.
+ * changes (#15): addresses, alias entries and the append-only audit log.
  */
 export class ApiStack extends Stack {
   readonly httpApi: apigw.HttpApi;
@@ -88,15 +97,20 @@ export class ApiStack extends Stack {
         resources: [table.tableArn],
       }),
     );
-    // Admin writes (#15), limited by partition key: ADDR# (aliases), DOM# (directory
-    // entries) and AUD# (audit log). Mail, principals and user state stay read-only.
-    fn.addToRolePolicy(
-      new iam.PolicyStatement({
-        actions: ['dynamodb:PutItem', 'dynamodb:DeleteItem', 'dynamodb:ConditionCheckItem'],
-        resources: [table.tableArn],
-        conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ADMIN_WRITE_KEYS } },
-      }),
-    );
+    // Admin writes, each limited by partition key. ForAllValues passes when the key
+    // is absent, so Null requires it.
+    for (const { keys, actions } of ADMIN_WRITES) {
+      fn.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions,
+          resources: [table.tableArn],
+          conditions: {
+            'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': keys },
+            Null: { 'dynamodb:LeadingKeys': 'false' },
+          },
+        }),
+      );
+    }
     // Parsed bodies are read; raw messages are signed for download with these credentials.
     fn.addToRolePolicy(
       new iam.PolicyStatement({

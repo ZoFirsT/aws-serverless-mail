@@ -53,11 +53,11 @@ describe('ApiStack function', () => {
     });
   });
 
-  it('reads the table and the parsed and raw mail, and writes only directory, address and audit items', () => {
+  it('reads the table and the parsed and raw mail, and writes only address, alias and audit items', () => {
     const template = synth();
 
     const statements = apiStatements(template);
-    const actions = statements.flatMap((s) => (Array.isArray(s.Action) ? s.Action : [s.Action])).sort();
+    const actions = [...new Set(statements.flatMap((s) => (Array.isArray(s.Action) ? s.Action : [s.Action])))].sort();
     expect(actions).toEqual([
       'dynamodb:BatchGetItem',
       'dynamodb:ConditionCheckItem',
@@ -67,10 +67,22 @@ describe('ApiStack function', () => {
       'dynamodb:Query',
       's3:GetObject',
     ]);
-    const write = statements.find((s) => JSON.stringify(s.Action).includes('dynamodb:PutItem'));
-    expect(write?.Condition).toEqual({
-      'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['ADDR#*', 'AUD#*', 'DOM#*'] },
+    // Each write is limited by partition key: DOM# (domain status) is only checked,
+    // and the audit log is append-only.
+    const writes = statements
+      .filter((s) => s.Condition !== undefined)
+      .map((s) => ({ actions: [s.Action].flat().sort(), condition: s.Condition }));
+    const scoped = (keys: string[]) => ({
+      'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': keys },
+      Null: { 'dynamodb:LeadingKeys': 'false' },
     });
+    expect(writes).toEqual([
+      { actions: ['dynamodb:DeleteItem', 'dynamodb:PutItem'], condition: scoped(['ADDR#*', 'ALS#*']) },
+      { actions: ['dynamodb:PutItem'], condition: scoped(['AUD#*']) },
+      { actions: ['dynamodb:ConditionCheckItem'], condition: scoped(['DOM#*']) },
+    ]);
+    const unscoped = statements.filter((s) => s.Condition === undefined).flatMap((s) => [s.Action].flat());
+    expect(unscoped.filter((a) => !['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Query', 's3:GetObject'].includes(a))).toEqual([]);
     const s3 = statements.find((s) => s.Action === 's3:GetObject');
     const resources = JSON.stringify(s3?.Resource);
     expect(resources).toContain('/parsed/*');

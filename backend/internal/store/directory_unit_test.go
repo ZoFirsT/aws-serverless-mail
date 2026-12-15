@@ -91,6 +91,9 @@ func TestDirectory_RejectsBadInput(t *testing.T) {
 		{"alias in upper case", s.PutAlias(ctx, testActor, "Team@a.com", []string{"x@a.com"}), ErrInvalidAlias},
 		{"alias with too many targets", s.PutAlias(ctx, testActor, "team@a.com", manyTargets(MaxAliasTargets+1)), ErrInvalidAlias},
 		{"alias with a control character", s.PutAlias(ctx, testActor, "te\nam@a.com", []string{"x@a.com"}), ErrInvalidAlias},
+		{"alias with a quote", s.PutAlias(ctx, testActor, `"te am"@a.com`, []string{"x@a.com"}), ErrInvalidAlias},
+		{"alias with a double dot", s.PutAlias(ctx, testActor, "te..am@a.com", []string{"x@a.com"}), ErrInvalidAlias},
+		{"alias with non-ASCII", s.PutAlias(ctx, testActor, "tëam@a.com", []string{"x@a.com"}), ErrInvalidAlias},
 		{"user on a bad domain", userErr(s.CreateUser(ctx, NewUser{Email: "x@a#b.com"})), ErrInvalidEmail},
 	}
 	for _, tc := range cases {

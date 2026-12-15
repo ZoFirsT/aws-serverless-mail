@@ -49,13 +49,15 @@ func (a Actor) validate() error {
 	return nil
 }
 
-// AuditEntry is one recorded change.
+// AuditEntry is one recorded change. Detail holds what the target became,
+// such as an alias's targets.
 type AuditEntry struct {
 	At         time.Time
 	ActorID    string
 	ActorEmail string
 	Action     string
 	Target     string
+	Detail     []string
 }
 
 // AuditPage is one page of ListAudit, newest first. NextCursor is empty on
@@ -66,28 +68,37 @@ type AuditPage struct {
 }
 
 type auditItem struct {
-	SK         string `dynamodbav:"SK"`
-	ActorID    string `dynamodbav:"actorId"`
-	ActorEmail string `dynamodbav:"actorEmail"`
-	Action     string `dynamodbav:"action"`
-	Target     string `dynamodbav:"target"`
+	SK         string   `dynamodbav:"SK"`
+	ActorID    string   `dynamodbav:"actorId"`
+	ActorEmail string   `dynamodbav:"actorEmail"`
+	Action     string   `dynamodbav:"action"`
+	Target     string   `dynamodbav:"target"`
+	Detail     []string `dynamodbav:"detail"`
 }
 
-// auditPut is the transaction item that records a change. The entry expires
-// after a year (DynamoDB TTL).
-func (s *Store) auditPut(domain string, by Actor, action, target string) *types.Put {
+// auditPut is the transaction item that records a change. It never
+// replaces an entry, and the entry expires after a year (DynamoDB TTL).
+func (s *Store) auditPut(domain string, by Actor, action, target string, detail []string) *types.Put {
 	now := s.now().UTC()
-	return &types.Put{TableName: aws.String(s.table), Item: map[string]types.AttributeValue{
+	item := map[string]types.AttributeValue{
 		"PK": str("AUD#" + domain), "SK": str(now.Format(auditTimeLayout) + "#" + s.newID()),
 		"actorId": str(by.UserID), "actorEmail": str(by.Email), "action": str(action), "target": str(target),
 		"expiresAt": num(now.Add(auditTTL).Unix()),
-	}}
+	}
+	if len(detail) > 0 {
+		list := make([]types.AttributeValue, len(detail))
+		for i, d := range detail {
+			list[i] = str(d)
+		}
+		item["detail"] = &types.AttributeValueMemberL{Value: list}
+	}
+	return &types.Put{TableName: aws.String(s.table), Item: item, ConditionExpression: aws.String("attribute_not_exists(PK)")}
 }
 
 // ListAudit returns one page of a domain's audit log, newest first. cursor is
 // the NextCursor of the previous page, or empty for the first.
 func (s *Store) ListAudit(ctx context.Context, domain, cursor string, limit int) (AuditPage, error) {
-	if !validKeyPart(domain) || len(cursor) > maxCursorLength || limit < 1 || limit > MaxAuditPage {
+	if !validKeyPart(domain) || !validAuditCursor(cursor) || limit < 1 || limit > MaxAuditPage {
 		return AuditPage{}, fmt.Errorf("%w: limit %d", ErrInvalidPage, limit)
 	}
 	in := s.prefixQuery("AUD#"+domain, "")
@@ -117,10 +128,26 @@ func (s *Store) ListAudit(ctx context.Context, domain, cursor string, limit int)
 		if err != nil {
 			return AuditPage{}, fmt.Errorf("store: decode audit time: %w", err)
 		}
-		page.Entries = append(page.Entries, AuditEntry{At: at, ActorID: it.ActorID, ActorEmail: it.ActorEmail, Action: it.Action, Target: it.Target})
+		page.Entries = append(page.Entries, AuditEntry{
+			At: at, ActorID: it.ActorID, ActorEmail: it.ActorEmail, Action: it.Action, Target: it.Target, Detail: it.Detail,
+		})
 	}
 	if more && len(raw) > 0 {
 		page.NextCursor = raw[len(raw)-1].SK
 	}
 	return page, nil
+}
+
+// validAuditCursor accepts empty (the first page) or a sort key ListAudit
+// returned: a timestamp, '#' and an ID.
+func validAuditCursor(cursor string) bool {
+	if cursor == "" {
+		return true
+	}
+	stamp, id, ok := strings.Cut(cursor, "#")
+	if !ok || id == "" || len(cursor) > maxCursorLength || strings.Contains(id, "#") {
+		return false
+	}
+	_, err := time.Parse(auditTimeLayout, stamp)
+	return err == nil
 }

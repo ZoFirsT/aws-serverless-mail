@@ -208,6 +208,8 @@ func TestReindex_IndexesDataWrittenBeforeTheIndexExisted(t *testing.T) {
 	putRaw(t, client, s.table, map[string]string{"PK": "USR#u-ann", "SK": "#STATE", "email": "ann@old.com"})
 	putRaw(t, client, s.table, map[string]string{"PK": "ADDR#info@old.com", "SK": "#", "type": "ALIAS"})
 	setTargets(t, client, s.table, "ADDR#info@old.com", "ann@old.com")
+	// An alias entry where it lived before it had its own partition.
+	putRaw(t, client, s.table, map[string]string{"PK": "DOM#old.com", "SK": "ALS#info", "email": "info@old.com"})
 
 	first, err := s.Reindex(ctx, client)
 	if err != nil {
@@ -218,8 +220,11 @@ func TestReindex_IndexesDataWrittenBeforeTheIndexExisted(t *testing.T) {
 		t.Fatalf("second Reindex: %v", err)
 	}
 
-	if first != (ReindexResult{Domains: 1, Users: 1, Aliases: 1}) || second != (ReindexResult{}) {
-		t.Errorf("Reindex() = %+v then %+v; want 1/1/1 then nothing", first, second)
+	if first != (ReindexResult{Domains: 1, Users: 1, Aliases: 1, Moved: 1}) || second != (ReindexResult{}) {
+		t.Errorf("Reindex() = %+v then %+v; want 1/1/1 and 1 moved, then nothing", first, second)
+	}
+	if legacy := getItem(t, client, s.table, "DOM#old.com", "ALS#info"); legacy != nil {
+		t.Errorf("legacy alias entry still there: %v", legacy)
 	}
 	domains, _ := s.ListDomains(ctx)
 	users, _ := s.ListUsers(ctx, "old.com", "", 50)

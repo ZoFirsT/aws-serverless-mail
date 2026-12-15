@@ -28,6 +28,9 @@ type ReindexResult struct {
 	Users   int
 	Aliases int
 	Skipped int
+	// Moved counts legacy alias entries (DOM#/ALS#) removed; each alias is
+	// indexed again under ALS#{domain}.
+	Moved int
 }
 
 // scannedItem is any item Reindex reads: a domain #META, an ADDR# entry or
@@ -42,7 +45,8 @@ type scannedItem struct {
 }
 
 // Reindex adds the directory entries (domain registry, mailbox and alias
-// entries) that data written before the index existed lacks. It scans the
+// entries) that data written before the index existed lacks, and moves alias
+// entries from their old place under DOM# to ALS#. It scans the
 // whole table once, so it is an operator task, and it only creates missing
 // entries: running it again changes nothing.
 func (s *Store) Reindex(ctx context.Context, scanner Scanner) (ReindexResult, error) {
@@ -59,6 +63,13 @@ func (s *Store) Reindex(ctx context.Context, scanner Scanner) (ReindexResult, er
 	}
 	var result ReindexResult
 	for _, it := range items {
+		if strings.HasPrefix(it.PK, "DOM#") && strings.HasPrefix(it.SK, legacyAliasPrefix) {
+			if err := s.deleteItem(ctx, it.PK, it.SK); err != nil {
+				return result, err
+			}
+			result.Moved++
+			continue
+		}
 		entry, counter := s.directoryEntry(it, subs, &result)
 		if entry == nil {
 			continue
@@ -106,7 +117,7 @@ func (s *Store) directoryEntry(it scannedItem, subs map[string]string, result *R
 		for i, t := range it.Targets {
 			targets[i] = str(t)
 		}
-		return map[string]types.AttributeValue{"PK": str("DOM#" + domain), "SK": str(aliasEntryPrefix + local), "email": str(email), "targets": &types.AttributeValueMemberL{Value: targets}}, &result.Aliases
+		return map[string]types.AttributeValue{"PK": str(aliasPKPrefix + domain), "SK": str(local), "email": str(email), "targets": &types.AttributeValueMemberL{Value: targets}}, &result.Aliases
 	default:
 		result.Skipped++
 		return nil, nil
@@ -117,11 +128,12 @@ func (s *Store) scanDirectory(ctx context.Context, scanner Scanner) ([]scannedIt
 	in := &dynamodb.ScanInput{
 		TableName:                aws.String(s.table),
 		ConsistentRead:           aws.Bool(true),
-		FilterExpression:         aws.String("begins_with(PK, :addr) OR (begins_with(PK, :dom) AND SK = :meta) OR (begins_with(PK, :usr) AND SK = :state)"),
+		FilterExpression:         aws.String("begins_with(PK, :addr) OR (begins_with(PK, :dom) AND (SK = :meta OR begins_with(SK, :als))) OR (begins_with(PK, :usr) AND SK = :state)"),
 		ProjectionExpression:     aws.String("PK, SK, #type, userId, targets, cognitoSub"),
 		ExpressionAttributeNames: map[string]string{"#type": "type"},
 		ExpressionAttributeValues: map[string]types.AttributeValue{
 			":addr": str("ADDR#"), ":dom": str("DOM#"), ":meta": str(domainMetaSK), ":usr": str("USR#"), ":state": str("#STATE"),
+			":als": str(legacyAliasPrefix),
 		},
 	}
 	var items []scannedItem
@@ -140,6 +152,18 @@ func (s *Store) scanDirectory(ctx context.Context, scanner Scanner) ([]scannedIt
 		}
 		in.ExclusiveStartKey = out.LastEvaluatedKey
 	}
+}
+
+// deleteItem removes one item. The store's DB has no DeleteItem, so it is a
+// transaction of one.
+func (s *Store) deleteItem(ctx context.Context, pk, sk string) error {
+	_, err := s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
+		{Delete: &types.Delete{TableName: aws.String(s.table), Key: itemKey(pk, sk)}},
+	}})
+	if err != nil {
+		return fmt.Errorf("store: remove a legacy entry: %w", err)
+	}
+	return nil
 }
 
 // putIfAbsent writes item unless its key exists, and says whether it wrote.

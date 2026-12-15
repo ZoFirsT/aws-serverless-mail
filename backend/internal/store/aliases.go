@@ -14,7 +14,7 @@ import (
 
 // PutAlias creates an alias or replaces its targets, and records the change
 // in the domain's audit log in the same transaction. The domain must be
-// hosted (ErrNoSuchDomain), and an alias never takes over a mailbox's
+// hosted and not suspended (ErrNoSuchDomain), and an alias never takes over a mailbox's
 // address (ErrAddressTaken). Duplicate targets are dropped. Whether a target
 // may be on another domain is the caller's decision (it depends on the role).
 // Errors name no address (ADR-013).
@@ -40,7 +40,7 @@ func (s *Store) PutAlias(ctx context.Context, by Actor, email string, targets []
 		return fmt.Errorf("store: encode alias targets: %w", err)
 	}
 	address := map[string]types.AttributeValue{"PK": str("ADDR#" + email), "SK": str("#"), "type": str(string(routing.AddressAlias)), "targets": list}
-	entry := map[string]types.AttributeValue{"PK": str("DOM#" + domain), "SK": str(aliasEntryPrefix + local), "email": str(email), "targets": list}
+	entry := map[string]types.AttributeValue{"PK": str(aliasPKPrefix + domain), "SK": str(local), "email": str(email), "targets": list}
 	_, err = s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
 		{Put: &types.Put{
 			TableName: aws.String(s.table), Item: address,
@@ -50,7 +50,7 @@ func (s *Store) PutAlias(ctx context.Context, by Actor, email string, targets []
 		}},
 		{ConditionCheck: s.domainHosted(domain)},
 		{Put: &types.Put{TableName: aws.String(s.table), Item: entry}},
-		{Put: s.auditPut(domain, by, AuditAliasPut, email)},
+		{Put: s.auditPut(domain, by, AuditAliasPut, email, targets)},
 	}})
 	if cancellationCode(err, 0) == conditionFailed {
 		return fmt.Errorf("%w: the address is a mailbox", ErrAddressTaken)
@@ -69,7 +69,7 @@ func (s *Store) ListAliases(ctx context.Context, domain string) ([]Alias, error)
 	if !validKeyPart(domain) {
 		return nil, fmt.Errorf("%w: not a key-safe name", ErrInvalidDomain)
 	}
-	items, err := s.queryAll(ctx, "DOM#"+domain, aliasEntryPrefix)
+	items, err := s.queryAll(ctx, aliasPKPrefix+domain, "")
 	if err != nil {
 		return nil, err
 	}
@@ -102,8 +102,8 @@ func (s *Store) DeleteAlias(ctx context.Context, by Actor, email string) error {
 			ExpressionAttributeNames:  map[string]string{"#type": "type"},
 			ExpressionAttributeValues: map[string]types.AttributeValue{":alias": str(string(routing.AddressAlias))},
 		}},
-		{Delete: &types.Delete{TableName: aws.String(s.table), Key: itemKey("DOM#"+domain, aliasEntryPrefix+local)}},
-		{Put: s.auditPut(domain, by, AuditAliasDelete, email)},
+		{Delete: &types.Delete{TableName: aws.String(s.table), Key: itemKey(aliasPKPrefix+domain, local)}},
+		{Put: s.auditPut(domain, by, AuditAliasDelete, email, nil)},
 	}})
 	if cancellationCode(err, 0) == conditionFailed {
 		return ErrNoSuchAlias
