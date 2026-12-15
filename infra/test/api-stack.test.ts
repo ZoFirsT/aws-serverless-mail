@@ -105,7 +105,7 @@ describe('ApiStack function', () => {
     });
   });
 
-  it('reads the table and the parsed and raw mail, and nothing else without a partition limit', () => {
+  it('reads the table, the parsed and raw mail and delivery reports, and nothing else without a partition limit', () => {
     expect(unscopedActions('ApiFunction')).toEqual([...TABLE_READS, 's3:GetObject']);
     const s3 = statementsOf(synth(), 'ApiFunction').find((s) => s.Action === 's3:GetObject');
     const resources = JSON.stringify(s3?.Resource);
@@ -113,6 +113,8 @@ describe('ApiStack function', () => {
     expect(resources).toContain('/inbound/*');
     // Sent copies and local copies of outbound mail point at the outbox.
     expect(resources).toContain('/outbound/*');
+    // Delivery reports in the Inbox (#20).
+    expect(resources).toContain('/dsn/*');
     expect(resources).not.toMatch(/"\/\*"|sent\/|tmp\//);
   });
 

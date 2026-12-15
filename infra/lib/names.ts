@@ -25,6 +25,11 @@ export const MAILBOX_FUNCTION_NAME = `${PROJECT_NAME}-mailbox`;
 export const SENDER_FUNCTION_NAME = `${PROJECT_NAME}-sender`;
 export const OUTBOUND_QUEUE_NAME = `${PROJECT_NAME}-outbound`;
 export const OUTBOUND_DLQ_NAME = `${PROJECT_NAME}-outbound-dlq`;
+/** SES delivery events of the configuration set (#20): rule, queue and function. */
+export const SES_EVENTS_RULE_NAME = `${PROJECT_NAME}-ses-events`;
+export const SES_EVENTS_QUEUE_NAME = `${PROJECT_NAME}-ses-events`;
+export const SES_EVENTS_DLQ_NAME = `${PROJECT_NAME}-ses-events-dlq`;
+export const EVENTS_FUNCTION_NAME = `${PROJECT_NAME}-events`;
 /** Every message the platform sends through SES uses it (#19; events in #20). */
 export const SES_CONFIGURATION_SET_NAME = PROJECT_NAME;
 /**
@@ -44,6 +49,8 @@ export const RAW_MAIL_PREFIX = 'inbound/';
 export const OUTBOUND_PREFIX = 'outbound/';
 /** Each queued message's envelope (Bcc included), apart so readers of outbound/* never see it. */
 export const ENVELOPE_PREFIX = 'envelopes/';
+/** Delivery reports (DSNs) the platform writes for the sender's Inbox (#20). */
+export const DSN_PREFIX = 'dsn/';
 /** Tag on raw mail that no mailbox received; the bucket lifecycle expires it. */
 export const UNROUTED_TAG = { key: 'unrouted', value: 'true' } as const;
 

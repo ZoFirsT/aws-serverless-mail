@@ -45,15 +45,25 @@ describe('OutboundStack', () => {
       RedrivePolicy: Match.objectLike({ maxReceiveCount: 5 }),
     });
     template.hasResourceProperties('AWS::SQS::Queue', { QueueName: 'aws-serverless-mail-outbound-dlq', SqsManagedSseEnabled: true });
-    const tlsOnly = Object.values(template.findResources('AWS::SQS::QueuePolicy')).filter((p) =>
-      JSON.stringify(p.Properties.PolicyDocument).includes('"aws:SecureTransport":"false"'),
+    const tlsOnly = Object.values(template.findResources('AWS::SQS::QueuePolicy')).filter(
+      (p) =>
+        JSON.stringify(p.Properties.PolicyDocument).includes('"aws:SecureTransport":"false"') &&
+        JSON.stringify(p.Properties.Queues).includes('OutboundD'),
     );
-    expect(tlsOnly).toHaveLength(2);
+    expect(tlsOnly).toHaveLength(1);
+    const outboundTls = Object.values(template.findResources('AWS::SQS::QueuePolicy')).filter(
+      (p) =>
+        JSON.stringify(p.Properties.PolicyDocument).includes('"aws:SecureTransport":"false"') &&
+        JSON.stringify(p.Properties.Queues).includes('OutboundQueue'),
+    );
+    expect(outboundTls).toHaveLength(1);
   });
 
   it('alarms when mail is dead-lettered or stuck, and when the platform\'s bounce or complaint rate climbs', () => {
     const template = synth();
-    const alarms = Object.values(template.findResources('AWS::CloudWatch::Alarm')).map((a) => a.Properties);
+    const alarms = Object.values(template.findResources('AWS::CloudWatch::Alarm'))
+      .map((a) => a.Properties)
+      .filter((a) => !String(a.AlarmName).includes('ses-events'));
     const byName = Object.fromEntries(alarms.map((a) => [a.AlarmName as string, a]));
 
     expect(Object.keys(byName).sort()).toEqual([
@@ -107,14 +117,15 @@ describe('OutboundStack', () => {
     });
   });
 
-  it('lets the sender read the outbox and envelopes, save parsed messages, and nothing else in the bucket', () => {
+  it('lets the sender read the outbox and envelopes, save parsed messages and reports, and nothing else in the bucket', () => {
     const statements = senderStatements(synth());
     const s3 = statements.filter((s) => actions(s).some((a) => a.startsWith('s3:')));
 
     expect(s3.map((s) => actions(s)).sort()).toEqual([['s3:GetObject'], ['s3:PutObject']]);
     const get = JSON.stringify(s3.find((s) => actions(s)[0] === 's3:GetObject')?.Resource);
     expect([get.includes('/outbound/*'), get.includes('/envelopes/*')]).toEqual([true, true]);
-    expect(JSON.stringify(s3.find((s) => actions(s)[0] === 's3:PutObject')?.Resource)).toContain('/parsed/*');
+    const put = JSON.stringify(s3.find((s) => actions(s)[0] === 's3:PutObject')?.Resource);
+    expect([put.includes('/parsed/*'), put.includes('/dsn/*'), put.includes('/outbound/*')]).toEqual([true, true, false]);
   });
 
   it('writes only deliveries and its SES marker in the table, each limited by partition', () => {
