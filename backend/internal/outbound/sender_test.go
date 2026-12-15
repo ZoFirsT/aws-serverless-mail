@@ -146,8 +146,20 @@ func TestSend_ReportsUnknownAndFullLocalMailboxesWithoutFailing(t *testing.T) {
 	if len(f.mailer.calls) != 0 {
 		t.Error("mail for hosted domains went to SES")
 	}
-	if got := folders(f.mailboxes.delivered); !reflect.DeepEqual(got, []string{"u-hello/sent"}) {
-		t.Errorf("deliveries = %v, want only the Sent copy", got)
+	if got := folders(f.mailboxes.delivered); !reflect.DeepEqual(got, []string{"u-hello/sent", "u-hello/inbox"}) {
+		t.Fatalf("deliveries = %v, want the Sent copy, then a report in the sender's Inbox", got)
+	}
+	report := f.mailboxes.delivered[1]
+	if report.SESMessageID != "dsn-01OUT-local" || report.BlobKey != DSNPrefix+"dsn-01OUT-local" || f.objects.blobs[report.BlobKey] == nil {
+		t.Errorf("report = %+v", report)
+	}
+	for _, want := range []string{"nobody@company-a.com", "carol@company-a.com", "boss@company-b.com", "5.2.2"} {
+		if !strings.Contains(report.Message.Text, want) {
+			t.Errorf("report text has no %q:\n%s", want, report.Message.Text)
+		}
+	}
+	if len(report.Message.InReplyTo) != 1 || report.Message.InReplyTo[0] != "01OUT@company-a.com" {
+		t.Errorf("report In-Reply-To = %v, want the message", report.Message.InReplyTo)
 	}
 	logs := f.logs.String()
 	if !strings.Contains(logs, `"undeliverable":2`) || !strings.Contains(logs, `"full":1`) {
