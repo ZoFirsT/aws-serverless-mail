@@ -38,6 +38,8 @@ const API_TIMEOUT = Duration.seconds(10);
 const API_MEMORY_MB = 256;
 /** The webmail function takes attachments of up to 40 MB out of messages (#85). */
 const WEBMAIL_MEMORY_MB = 512;
+/** Time to take a large attachment out on a cold start, inside the HTTP API's 30 s. */
+const WEBMAIL_TIMEOUT = Duration.seconds(20);
 /** The send function builds messages with up to 25 MB of files (34 MB in base64). */
 const SUBMIT_MEMORY_MB = 1024;
 /** Inside the HTTP API's 30 s, with time to read and write 25 MB of files. */
@@ -220,7 +222,7 @@ export class ApiStack extends Stack {
     const fn = goFunction(this, 'ApiFunction', API_FUNCTION_NAME, 'api', {
       description: 'Webmail REST API',
       memorySize: WEBMAIL_MEMORY_MB,
-      timeout: API_TIMEOUT,
+      timeout: WEBMAIL_TIMEOUT,
       environment: {
         TABLE_NAME: table.tableName,
         BUCKET_NAME: bucket.bucketName,

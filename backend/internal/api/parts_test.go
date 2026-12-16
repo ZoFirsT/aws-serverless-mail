@@ -203,3 +203,65 @@ func TestS3Parts_AMissingPartIsNotFound(t *testing.T) {
 		t.Errorf("PresignPart = %v, want ErrNoSuchPart", err)
 	}
 }
+
+func TestPart_AFileTooLargeOrComplexIsNotWorthRetrying(t *testing.T) {
+	parts, h := partsFixture()
+	for _, err := range []error{mailparse.ErrPartsTooLarge, mailparse.ErrTooComplex} {
+		parts.err = err
+
+		rec := getPart(t, h, "/api/messages/inbox/1/parts/2", "sub-alice")
+
+		if rec.Code != http.StatusUnprocessableEntity || errorCode(t, rec) != "cannot_extract" {
+			t.Errorf("%v: status %d, body %s; want 422 cannot_extract", err, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestS3Parts_AMessageThatIsGoneIsNotFound(t *testing.T) {
+	parts := S3Parts{Client: &fakeObjects{objects: map[string]string{}}, Presigner: &recordingPresigner{}, Bucket: "mail-bucket"}
+
+	_, err := parts.PresignPart(context.Background(), "inbound/gone", mailparse.Attachment{PartPath: "2", Filename: "a", ContentType: "text/plain"})
+
+	if !errors.Is(err, mailparse.ErrNoSuchPart) {
+		t.Errorf("PresignPart = %v, want ErrNoSuchPart", err)
+	}
+}
+
+func TestS3Parts_NeverBuildsAKeyFromAStrangePath(t *testing.T) {
+	objects := &fakeObjects{objects: map[string]string{"inbound/m1": rawWithFile}}
+	parts := S3Parts{Client: objects, Presigner: &recordingPresigner{}, Bucket: "mail-bucket"}
+	for _, path := range []string{"../x", "2/../../inbound/m1", "", "2.x"} {
+		if _, err := parts.PresignPart(context.Background(), "inbound/m1", mailparse.Attachment{PartPath: path}); !errors.Is(err, mailparse.ErrNoSuchPart) {
+			t.Errorf("PresignPart(%q) = %v, want ErrNoSuchPart", path, err)
+		}
+	}
+	if len(objects.puts) != 0 {
+		t.Errorf("puts = %v, want none", objects.puts)
+	}
+}
+
+func TestAttachmentDisposition_EncodesEveryNameSafely(t *testing.T) {
+	for name, want := range map[string]string{
+		"report.pdf":        `attachment; filename="report.pdf"; filename*=UTF-8''report.pdf`,
+		"a b'(1)*;x=%.txt":  `attachment; filename="a b'(1)*;x=_.txt"; filename*=UTF-8''a%20b%27%281%29%2A%3Bx%3D%25.txt`,
+		"line\r\nbreak.txt": `attachment; filename="line__break.txt"; filename*=UTF-8''line%0D%0Abreak.txt`,
+		"ไฟล์.pdf":          `attachment; filename="____.pdf"; filename*=UTF-8''%E0%B9%84%E0%B8%9F%E0%B8%A5%E0%B9%8C.pdf`,
+		"":                  `attachment; filename="attachment"; filename*=UTF-8''attachment`,
+	} {
+		if got := attachmentDisposition(name); got != want {
+			t.Errorf("attachmentDisposition(%q) =\n %s\nwant\n %s", name, got, want)
+		}
+	}
+}
+
+func TestServedType_KeepsOnlyTypesThatCannotRun(t *testing.T) {
+	for in, want := range map[string]string{
+		"application/pdf": "application/pdf", "image/png": "image/png", "text/csv": "text/csv",
+		"text/html": genericFileType, "image/svg+xml": genericFileType, "application/vnd.foo+xml": genericFileType,
+		"video/mp4": genericFileType, "text/plain\n": genericFileType,
+	} {
+		if got := servedType(in); got != want {
+			t.Errorf("servedType(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

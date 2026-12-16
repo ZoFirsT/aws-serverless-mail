@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 
@@ -33,8 +32,14 @@ const (
 	genericFileType = "application/octet-stream"
 )
 
-// keptTypes are served as they are: none of them is a page or a script.
-var keptTypes = regexp.MustCompile(`^(application/(pdf|zip|msword|vnd\.[a-z0-9.+-]+)|image/(png|jpeg|gif|webp)|text/(plain|csv)|audio/[a-z0-9.+-]+|video/[a-z0-9.+-]+)$`)
+var (
+	// keptTypes are served as they are: none of them is a page or a script,
+	// or a format a browser parses as markup.
+	keptTypes = regexp.MustCompile(`^(application/pdf|image/(png|jpeg|gif|webp)|text/(plain|csv))$`)
+	// partPathPattern is a part path as Parse writes it; nothing else names
+	// a cached copy.
+	partPathPattern = regexp.MustCompile(`^[1-9][0-9]{0,3}(\.[1-9][0-9]{0,3}){0,9}$`)
+)
 
 // Parts serves a message's attachments for download (#85).
 type Parts interface {
@@ -58,6 +63,9 @@ type S3Parts struct {
 
 // PresignPart implements Parts.
 func (p S3Parts) PresignPart(ctx context.Context, blobKey string, part mailparse.Attachment) (string, error) {
+	if !partPathPattern.MatchString(part.PartPath) {
+		return "", mailparse.ErrNoSuchPart
+	}
 	sum := sha256.Sum256([]byte(blobKey))
 	key := partCachePrefix + hex.EncodeToString(sum[:cacheNameBytes]) + "/" + part.PartPath
 	cached, err := p.exists(ctx, key)
@@ -85,20 +93,31 @@ func (p S3Parts) PresignPart(ctx context.Context, blobKey string, part mailparse
 // missing key with 403, which means the same here.
 func (p S3Parts) exists(ctx context.Context, key string) (bool, error) {
 	_, err := p.Client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(p.Bucket), Key: aws.String(key)})
-	var notFound *types.NotFound
-	var apiErr smithy.APIError
 	switch {
 	case err == nil:
 		return true, nil
-	case errors.As(err, &notFound), errors.As(err, &apiErr) && (apiErr.ErrorCode() == "Forbidden" || apiErr.ErrorCode() == "AccessDenied"):
+	case isMissing(err):
 		return false, nil
 	default:
 		return false, fmt.Errorf("api: look for part copy: %w", err)
 	}
 }
 
+// isMissing reports S3's answers for a key that is not there; without
+// ListBucket, which this role has not, that is 403 too.
+func isMissing(err error) bool {
+	var noKey *types.NoSuchKey
+	var notFound *types.NotFound
+	var apiErr smithy.APIError
+	return errors.As(err, &noKey) || errors.As(err, &notFound) ||
+		errors.As(err, &apiErr) && (apiErr.ErrorCode() == "Forbidden" || apiErr.ErrorCode() == "AccessDenied")
+}
+
 func (p S3Parts) extract(ctx context.Context, blobKey, path, key string) error {
 	out, err := p.Client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(p.Bucket), Key: aws.String(blobKey)})
+	if isMissing(err) {
+		return mailparse.ErrNoSuchPart
+	}
 	if err != nil {
 		return fmt.Errorf("api: read message for part: %w", err)
 	}
@@ -131,12 +150,32 @@ func attachmentDisposition(filename string) string {
 		filename = "attachment"
 	}
 	ascii := strings.Map(func(r rune) rune {
-		if r < ' ' || r > '~' || r == '"' || r == '\\' {
+		// Some clients percent-decode the plain name, so % goes too.
+		if r < ' ' || r > '~' || r == '"' || r == '\\' || r == '%' {
 			return '_'
 		}
 		return r
 	}, filename)
-	return fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, ascii, url.PathEscape(filename))
+	return fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, ascii, encodeExtValue(filename))
+}
+
+// encodeExtValue percent-encodes every byte that is not an RFC 5987
+// attr-char.
+func encodeExtValue(s string) string {
+	var b strings.Builder
+	for i := range len(s) {
+		c := s[i]
+		if isAttrChar(c) {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+func isAttrChar(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("!#$&+-.^_`|~", c) >= 0
 }
 
 // part answers a link to one of the message's attachments, as raw does.
@@ -150,8 +189,13 @@ func (s Server) part(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	link, err := s.Parts.PresignPart(r.Context(), m.BlobKey, file)
-	if errors.Is(err, mailparse.ErrNoSuchPart) {
+	switch {
+	case errors.Is(err, mailparse.ErrNoSuchPart):
 		writeError(w, http.StatusNotFound, "not_found", "no such attachment")
+		return
+	case errors.Is(err, mailparse.ErrPartsTooLarge), errors.Is(err, mailparse.ErrTooComplex):
+		// The same every time: a retry would only read the message again.
+		writeError(w, http.StatusUnprocessableEntity, "cannot_extract", "this attachment cannot be taken out of the message; download the original instead")
 		return
 	}
 	if err != nil {

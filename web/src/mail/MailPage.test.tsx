@@ -171,6 +171,23 @@ describe('MailPage', () => {
     expect(openDownload).not.toHaveBeenCalled()
   })
 
+  it('points to the original when an attachment cannot be taken out of it', async () => {
+    const withFile = { ...BODY, attachments: [{ part: '2', filename: 'huge.zip', contentType: 'application/zip', size: 2048 }] }
+    renderAt(
+      '/mail/inbox/2',
+      fakeApi(
+        routes({
+          '/api/messages/inbox/2': { data: { message: message(2, 'Lunch'), body: withFile }, meta: {} },
+          '/api/messages/inbox/2/parts/2': new ApiError(422, 'cannot_extract', 'this attachment cannot be taken out of the message'),
+        }),
+      ),
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Download huge.zip, 2 KB' }))
+
+    expect(await screen.findByText('huge.zip cannot be downloaded on its own. Download the original message instead.')).toBeInTheDocument()
+  })
+
   it('switches folders from the navigation', async () => {
     renderAt('/mail/inbox')
 

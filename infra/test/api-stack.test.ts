@@ -105,8 +105,8 @@ describe('ApiStack function', () => {
     });
   });
 
-  it('has the memory to take a large attachment out of a message', () => {
-    synth().hasResourceProperties('AWS::Lambda::Function', { FunctionName: 'aws-serverless-mail-api', MemorySize: 512 });
+  it('has the memory and time to take a large attachment out of a message', () => {
+    synth().hasResourceProperties('AWS::Lambda::Function', { FunctionName: 'aws-serverless-mail-api', MemorySize: 512, Timeout: 20 });
   });
 
   it('keeps attachments it takes out of messages, and only there', () => {
