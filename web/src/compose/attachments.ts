@@ -82,10 +82,3 @@ export function mediaType(file: File): string {
   const plain = /^[a-z0-9!#$&^_.+-]{1,127}\/[a-z0-9!#$&^_.+-]{1,127}$/.test(type)
   return plain && !/^(multipart|message)\//.test(type) ? type : 'application/octet-stream'
 }
-
-export function formatFileSize(bytes: number): string {
-  if (bytes < 1024) {
-    return `${bytes} B`
-  }
-  return bytes < MB ? `${Math.round(bytes / 1024)} KB` : `${(bytes / MB).toFixed(1)} MB`
-}

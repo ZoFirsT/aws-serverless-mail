@@ -17,6 +17,7 @@ import type { Construct } from 'constructs';
 import { goFunction } from './go-code';
 import {
   ADMIN_DOMAINS_FUNCTION_NAME,
+  ATTACHMENT_COPIES_PREFIX,
   ADMIN_USERS_FUNCTION_NAME,
   API_FUNCTION_NAME,
   DRAFTS_PREFIX,
@@ -35,6 +36,8 @@ import { grantScopedWrites, type ScopedWrite, TABLE_READS } from './table-grants
 
 const API_TIMEOUT = Duration.seconds(10);
 const API_MEMORY_MB = 256;
+/** The webmail function takes attachments of up to 40 MB out of messages (#85). */
+const WEBMAIL_MEMORY_MB = 512;
 /** The send function builds messages with up to 25 MB of files (34 MB in base64). */
 const SUBMIT_MEMORY_MB = 1024;
 /** Inside the HTTP API's 30 s, with time to read and write 25 MB of files. */
@@ -216,7 +219,7 @@ export class ApiStack extends Stack {
   private createWebmailFunction({ table, bucket, userPool, userPoolClient }: ApiStackProps): lambda.Function {
     const fn = goFunction(this, 'ApiFunction', API_FUNCTION_NAME, 'api', {
       description: 'Webmail REST API',
-      memorySize: API_MEMORY_MB,
+      memorySize: WEBMAIL_MEMORY_MB,
       timeout: API_TIMEOUT,
       environment: {
         TABLE_NAME: table.tableName,
@@ -243,6 +246,13 @@ export class ApiStack extends Stack {
           // Drafts in the Drafts folder (#18).
           bucket.arnForObjects(`${DRAFTS_PREFIX}*`),
         ],
+      }),
+    );
+    // Attachments taken out of a message once, then downloaded from the copy (#85).
+    fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['s3:GetObject', 's3:PutObject'],
+        resources: [bucket.arnForObjects(`${ATTACHMENT_COPIES_PREFIX}*`)],
       }),
     );
     return fn;

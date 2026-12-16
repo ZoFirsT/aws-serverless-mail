@@ -56,6 +56,8 @@ export const DRAFTS_PREFIX = 'drafts/';
 export const PARSED_DRAFTS_PREFIX = 'parsed/draft-';
 /** Files users upload to send (#18), under their user ID; tmp/ expires after a day. */
 export const UPLOADS_PREFIX = 'tmp/uploads/';
+/** Attachments the webmail function took out of messages for download (#85); tmp/ expires after a day. */
+export const ATTACHMENT_COPIES_PREFIX = 'tmp/attachments/';
 /** Tag on raw mail that no mailbox received; the bucket lifecycle expires it. */
 export const UNROUTED_TAG = { key: 'unrouted', value: 'true' } as const;
 

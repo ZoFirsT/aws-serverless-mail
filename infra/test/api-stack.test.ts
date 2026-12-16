@@ -105,8 +105,18 @@ describe('ApiStack function', () => {
     });
   });
 
+  it('has the memory to take a large attachment out of a message', () => {
+    synth().hasResourceProperties('AWS::Lambda::Function', { FunctionName: 'aws-serverless-mail-api', MemorySize: 512 });
+  });
+
+  it('keeps attachments it takes out of messages, and only there', () => {
+    const copies = statementsOf(synth(), 'ApiFunction').find((s) => actionsOf(s).includes('s3:PutObject'));
+    expect(actionsOf(copies!).sort()).toEqual(['s3:GetObject', 's3:PutObject']);
+    expect(JSON.stringify(copies?.Resource)).toMatch(/"\/tmp\/attachments\/\*"\]\]\}$/);
+  });
+
   it('reads the table, the parsed and raw mail and delivery reports, and nothing else without a partition limit', () => {
-    expect(unscopedActions('ApiFunction')).toEqual([...TABLE_READS, 's3:GetObject']);
+    expect(unscopedActions('ApiFunction')).toEqual([...TABLE_READS, 's3:GetObject', 's3:GetObject', 's3:PutObject']);
     const s3 = statementsOf(synth(), 'ApiFunction').find((s) => s.Action === 's3:GetObject');
     const resources = JSON.stringify(s3?.Resource);
     expect(resources).toContain('/parsed/*');

@@ -20,7 +20,6 @@ import {
   ArrowForward20Regular,
   ArrowReply20Regular,
   ArrowReplyAll20Regular,
-  Attach16Regular,
   Delete20Regular,
   Dismiss20Regular,
   Edit20Regular,
@@ -41,7 +40,8 @@ import type { MessageDetail } from '../api/types'
 import { openDownload } from '../browser'
 import { DeliveryStatus } from './DeliveryStatus'
 import { ErrorState } from './ErrorState'
-import { formatAddresses, formatFullDate, formatSize, isFlagged, isUnread } from './format'
+import { AttachmentDownloads } from './AttachmentDownloads'
+import { formatAddresses, formatFullDate, isFlagged, isUnread } from './format'
 import { MessageBody } from './MessageBody'
 
 const useStyles = makeStyles({
@@ -54,7 +54,6 @@ const useStyles = makeStyles({
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
   },
   muted: { color: tokens.colorNeutralForeground3 },
-  attachments: { display: 'flex', flexWrap: 'wrap', gap: tokens.spacingHorizontalS },
   center: { padding: tokens.spacingVerticalXXL },
 })
 
@@ -254,15 +253,7 @@ function MessageContent({ detail }: { detail: MessageDetail }) {
         <Caption1 className={styles.muted}>To: {formatAddresses(message.to)}</Caption1>
         {body?.cc && body.cc.length > 0 && <Caption1 className={styles.muted}>Cc: {formatAddresses(body.cc)}</Caption1>}
         <Caption1 className={styles.muted}>{formatFullDate(message.internalDate)}</Caption1>
-        {attachments.length > 0 && (
-          <div className={styles.attachments} aria-label="Attachments">
-            {attachments.map((a) => (
-              <Caption1 key={a.part}>
-                <Attach16Regular aria-hidden /> {a.filename || a.contentType} ({formatSize(a.size)})
-              </Caption1>
-            ))}
-          </div>
-        )}
+        <AttachmentDownloads folder={message.folder} uid={message.uid} files={attachments} />
       </header>
       <DeliveryStatus delivery={message.delivery} />
       {detail.bodyTooLarge && <Notice text="This message is too large to show here. Download the original to read it." />}

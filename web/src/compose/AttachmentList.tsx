@@ -1,6 +1,7 @@
 import { Button, Caption1, ProgressBar, Text, makeStyles, tokens } from '@fluentui/react-components'
 import { ArrowClockwise16Regular, Attach16Regular, Dismiss16Regular, ErrorCircle16Regular } from '@fluentui/react-icons'
-import { type AttachedFile, formatFileSize } from './attachments'
+import { formatSize } from '../mail/format'
+import type { AttachedFile } from './attachments'
 
 const useStyles = makeStyles({
   list: { display: 'grid', gap: tokens.spacingVerticalXS, margin: 0, padding: 0, listStyleType: 'none' },
@@ -47,7 +48,7 @@ export function AttachmentList({ files, onRemove, onRetry }: AttachmentListProps
             <Text className={styles.name} title={file.filename}>
               {file.filename}
             </Text>
-            <Caption1 className={styles.muted}>{formatFileSize(file.size)}</Caption1>
+            <Caption1 className={styles.muted}>{formatSize(file.size)}</Caption1>
             {upload?.state === 'failed' ? (
               <Button
                 appearance="subtle"

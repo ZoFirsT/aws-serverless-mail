@@ -85,6 +85,13 @@ export function useMessage(folder: string, uid: number | undefined) {
 }
 
 /** Asks for a short-lived link to the original message (.eml). */
+/** A short-lived link that downloads one of a message's attachments (#85). */
+export function useAttachmentLink() {
+  const api = useApi()
+  return async (folder: string, uid: number, part: string): Promise<string> =>
+    (await api.get<{ url: string }>(`/api/messages/${folderPath(folder)}/${uid}/parts/${encodeURIComponent(part)}`)).data.url
+}
+
 export function useRawLink() {
   const api = useApi()
   return async (folder: string, uid: number): Promise<string> =>

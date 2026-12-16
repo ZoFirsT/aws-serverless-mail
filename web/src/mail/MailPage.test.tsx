@@ -136,6 +136,41 @@ describe('MailPage', () => {
     expect(openDownload).toHaveBeenCalledWith('https://s3.example/raw')
   })
 
+  it("downloads a message's attachment through a short-lived link", async () => {
+    const withFile = { ...BODY, attachments: [{ part: '2', filename: 'report.pdf', contentType: 'application/pdf', size: 2048 }] }
+    renderAt(
+      '/mail/inbox/2',
+      fakeApi(
+        routes({
+          '/api/messages/inbox/2': { data: { message: message(2, 'Lunch'), body: withFile }, meta: {} },
+          '/api/messages/inbox/2/parts/2': { data: { url: 'https://s3.example/part', expiresIn: 300 }, meta: {} },
+        }),
+      ),
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Download report.pdf, 2 KB' }))
+
+    expect(openDownload).toHaveBeenCalledWith('https://s3.example/part')
+  })
+
+  it('says so when an attachment cannot be downloaded', async () => {
+    const withFile = { ...BODY, attachments: [{ part: '2', filename: 'report.pdf', contentType: 'application/pdf', size: 2048 }] }
+    renderAt(
+      '/mail/inbox/2',
+      fakeApi(
+        routes({
+          '/api/messages/inbox/2': { data: { message: message(2, 'Lunch'), body: withFile }, meta: {} },
+          '/api/messages/inbox/2/parts/2': new ApiError(404, 'not_found', 'no such attachment'),
+        }),
+      ),
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Download report.pdf, 2 KB' }))
+
+    expect(await screen.findByText('Could not download report.pdf. Try again.')).toBeInTheDocument()
+    expect(openDownload).not.toHaveBeenCalled()
+  })
+
   it('switches folders from the navigation', async () => {
     renderAt('/mail/inbox')
 
