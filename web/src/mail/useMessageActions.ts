@@ -1,7 +1,7 @@
 import { type QueryClient, type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useApi } from '../api/ApiContext'
 import type { MessageDetail, MessageSummary } from '../api/types'
-import { updateLists } from './listCache'
+import { rememberRemoval, updateLists } from './listCache'
 
 export interface FlagChange {
   readonly seen?: boolean
@@ -23,6 +23,7 @@ function showFlags(client: QueryClient, folder: string, uid: number, flags: read
 
 /** Takes a message that moved away out of its folder's lists. */
 function dropFromList(client: QueryClient, folder: string, uid: number): void {
+  rememberRemoval(client, folder, uid)
   updateLists(client, folder, (messages) => messages.filter((m) => m.uid !== uid))
   client.removeQueries({ queryKey: ['message', folder, uid] })
 }

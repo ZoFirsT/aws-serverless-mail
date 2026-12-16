@@ -125,3 +125,13 @@ func TestChangeFeed_WithoutSinceGivesTheCurrentModseqToStartFrom(t *testing.T) {
 		t.Errorf("read changes too: %+v", changes)
 	}
 }
+
+func TestChangeFeed_CapsTheLimitAndTakesTheUserOnlyFromTheToken(t *testing.T) {
+	changes, h := changeFeedFixture()
+
+	rec := getPart(t, h, "/api/changes?since=1&limit=100000&user=u-bob", "sub-alice")
+
+	if rec.Code != http.StatusOK || changes.user != "u-alice" || changes.limit != maxPageSize {
+		t.Errorf("status %d, asked %+v; want alice and the page cap", rec.Code, changes)
+	}
+}
