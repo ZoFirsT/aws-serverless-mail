@@ -12,6 +12,7 @@ import {
   tokens,
 } from '@fluentui/react-components'
 import { Compose20Regular } from '@fluentui/react-icons'
+import { useState } from 'react'
 import { useFolders, useMe, useMessages } from '../api/queries'
 import { ComposeProvider, useCompose } from '../compose/ComposeContext'
 import { newDraft } from '../compose/draft'
@@ -22,6 +23,8 @@ import { FolderNav } from './FolderNav'
 import { FolderSearch, SearchResults } from './MailSearch'
 import { MessageList } from './MessageList'
 import { MessageView } from './MessageView'
+import { ShortcutsDialog } from './ShortcutsDialog'
+import { useShortcuts } from './useShortcuts'
 
 const useStyles = makeStyles({
   page: { display: 'flex', flexGrow: 1, minHeight: 0 },
@@ -69,6 +72,15 @@ function Mail({ navOpen }: { readonly navOpen: boolean }) {
   const [route, navigate] = useRoute()
   const folders = useFolders()
   const folderName = folders.data?.find((f) => f.id === route.folder)?.name ?? route.folder
+  const compose = useCompose()
+  const me = useMe()
+  const [helpOpen, setHelpOpen] = useState(false)
+  useShortcuts({
+    search: () => document.querySelector<HTMLInputElement>('[role="search"] input')?.focus(),
+    compose: () => me.data && compose(newDraft()),
+    goTo: (folder) => navigate({ folder }),
+    help: () => setHelpOpen(true),
+  })
 
   return (
     <div className={styles.page}>
@@ -133,6 +145,7 @@ function Mail({ navOpen }: { readonly navOpen: boolean }) {
           </div>
         </div>
       </main>
+      <ShortcutsDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
     </div>
   )
 }

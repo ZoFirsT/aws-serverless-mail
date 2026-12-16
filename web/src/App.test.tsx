@@ -64,6 +64,23 @@ describe('App', () => {
     expect(await screen.findByRole('dialog', { name: 'Signature' })).toBeInTheDocument()
   })
 
+  it('switches to dark mode from the account menu, and remembers it', async () => {
+    const api = fakeApi({
+      '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
+      '/api/folders': { data: [], meta: {} },
+      '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
+    })
+    render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
+
+    await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Appearance' }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Dark' }))
+
+    expect(document.documentElement.style.colorScheme).toBe('dark')
+    expect(localStorage.getItem('aws-serverless-mail.colorScheme')).toBe('dark')
+    localStorage.clear()
+  })
+
   it('returns to sign-in when the API no longer accepts the session', async () => {
     const expired = new ApiError(401, 'unauthorized', 'Sign in again.')
     const api = fakeApi({ '/api/me': expired, '/api/folders': expired, '/api/folders/inbox/messages?limit=50': expired })
