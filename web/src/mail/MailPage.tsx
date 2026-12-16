@@ -5,7 +5,6 @@ import {
   BreadcrumbButton,
   BreadcrumbDivider,
   BreadcrumbItem,
-  Spinner,
   Subtitle1,
   makeStyles,
   mergeClasses,
@@ -13,22 +12,20 @@ import {
 } from '@fluentui/react-components'
 import { Compose20Regular } from '@fluentui/react-icons'
 import { useState } from 'react'
-import { useFolders, useMe, useMessages } from '../api/queries'
+import { useFolders, useMe } from '../api/queries'
 import { ComposeProvider, useCompose } from '../compose/ComposeContext'
 import { newDraft } from '../compose/draft'
 import { DEFAULT_FOLDER } from '../routes'
 import { useRoute } from '../useRoute'
-import { ErrorState } from './ErrorState'
 import { FolderNav } from './FolderNav'
 import { FolderSearch, SearchResults } from './MailSearch'
-import { MessageList } from './MessageList'
 import { focusMessageList } from './listFocus'
 import { MessageView } from './MessageView'
 import { ShortcutsDialog } from './ShortcutsDialog'
 import { useShortcutsEnabled } from '../shell/useShortcutsEnabled'
 import { useShortcuts } from './useShortcuts'
 import { useChangeSync } from './useChangeSync'
-import { BulkBar } from './BulkBar'
+import { FolderMessages } from './FolderMessages'
 import { folderLabel, useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
@@ -138,6 +135,7 @@ function Mail({ navOpen }: { readonly navOpen: boolean }) {
                 label={t.mail.messagesIn(folderName)}
                 selectedUid={route.uid}
                 onOpen={(uid) => navigate({ folder: route.folder, uid })}
+                onOpenLeft={() => navigate({ folder: route.folder })}
               />
             )}
           </section>
@@ -160,70 +158,5 @@ function Mail({ navOpen }: { readonly navOpen: boolean }) {
       </main>
       <ShortcutsDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
     </div>
-  )
-}
-
-interface FolderMessagesProps {
-  readonly folder: string
-  readonly label: string
-  readonly selectedUid?: number
-  readonly onOpen: (uid: number) => void
-}
-
-function FolderMessages({ folder, label, selectedUid, onOpen }: FolderMessagesProps) {
-  const styles = useStyles()
-  const { t } = useI18n()
-  const messages = useMessages(folder)
-  const [checked, setChecked] = useState<ReadonlySet<number>>(() => new Set())
-  if (messages.isPending) {
-    return <Spinner className={styles.empty} label={t.mail.loadingMessages} />
-  }
-  if (!messages.data) {
-    return <ErrorState error={messages.error} onRetry={() => void messages.refetch()} />
-  }
-  const all = messages.data.pages.flatMap((page) => page.messages)
-  if (all.length === 0) {
-    return <Body1 className={styles.empty}>{t.mail.emptyFolder}</Body1>
-  }
-  // Only rows still in the list stay checked: moved or deleted ones leave.
-  const checkedUids = all.filter((m) => checked.has(m.uid)).map((m) => m.uid)
-  const onCheck = (uid: number, on: boolean) =>
-    setChecked((previous) => {
-      const next = new Set(previous)
-      if (on) {
-        next.add(uid)
-      } else {
-        next.delete(uid)
-      }
-      return next
-    })
-  return (
-    <>
-    {checkedUids.length > 0 && (
-      <BulkBar
-        folder={folder}
-        uids={checkedUids}
-        onSelectAll={() => setChecked(new Set(all.map((m) => m.uid)))}
-        onClear={() => setChecked(new Set())}
-      />
-    )}
-    <MessageList
-      checked={checked}
-      onCheck={onCheck}
-      label={label}
-      folder={folder}
-      footer={
-        messages.isFetchNextPageError && (
-          <ErrorState error={messages.error} onRetry={() => void messages.fetchNextPage()} />
-        )
-      }
-      messages={all}
-      selectedUid={selectedUid}
-      hasMore={messages.hasNextPage}
-      loadingMore={messages.isFetchingNextPage}
-      onOpen={onOpen}
-      onLoadMore={() => void messages.fetchNextPage()}
-    />
-    </>
   )
 }

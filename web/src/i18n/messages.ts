@@ -64,8 +64,10 @@ export const en = {
   bulk: {
     toolbar: 'Selected messages',
     selected: (n: number) => (n === 1 ? '1 selected' : `${n} selected`),
-    select: (subject: string) => `Select ${subject}`,
+    select: (subject: string, sender: string) => `Select ${subject}, from ${sender}`,
     selectAll: 'Select all shown',
+    working: 'Working…',
+    done: (n: number) => (n === 1 ? '1 message changed.' : `${n} messages changed.`),
     clear: 'Clear selection',
     failed: (n: number) => (n === 1 ? '1 message could not be changed. Try again.' : `${n} messages could not be changed. Try again.`),
     deleteForeverTitle: (n: number) => (n === 1 ? 'Delete 1 message for good?' : `Delete ${n} messages for good?`),
@@ -464,11 +466,13 @@ export const th: Messages = {
   bulk: {
     toolbar: 'เมลที่เลือก',
     selected: (n: number) => `เลือกไว้ ${n} ฉบับ`,
-    select: (subject: string) => `เลือก ${subject}`,
+    select: (subject: string, sender: string) => `เลือก ${subject} จาก ${sender}`,
     selectAll: 'เลือกทั้งหมดที่แสดง',
+    working: 'กำลังดำเนินการ…',
+    done: (n: number) => `ดำเนินการกับเมล ${n} ฉบับแล้ว`,
     clear: 'ล้างการเลือก',
-    failed: (n: number) => `เปลี่ยน ${n} ฉบับไม่สำเร็จ ลองอีกครั้ง`,
-    deleteForeverTitle: (n: number) => `ลบ ${n} ฉบับทิ้งถาวรใช่ไหม`,
+    failed: (n: number) => `ดำเนินการกับเมล ${n} ฉบับไม่สำเร็จ ลองอีกครั้ง`,
+    deleteForeverTitle: (n: number) => `ลบเมล ${n} ฉบับถาวรใช่ไหม`,
   },
   message: {
     readingPane: 'ช่องอ่านเมล',

@@ -350,7 +350,7 @@ describe('MailPage', () => {
   })
 
   describe('several messages at once (#75)', () => {
-    it('marks the selected messages read in one request', async () => {
+    it('marks the selected messages read in one request and says so', async () => {
       const user = userEvent.setup()
       const api = renderAt('/mail/inbox', fakeApi(routes({
         'POST /api/messages/inbox/bulk': {
@@ -359,38 +359,81 @@ describe('MailPage', () => {
         },
       })))
 
-      await user.click(await screen.findByRole('checkbox', { name: 'Select Lunch' }))
+      await user.click(await screen.findByRole('checkbox', { name: 'Select Lunch, from Alice' }))
       const bar = screen.getByRole('toolbar', { name: 'Selected messages' })
       expect(within(bar).getByText('1 selected')).toBeInTheDocument()
       await user.click(within(bar).getByRole('button', { name: 'Mark read' }))
 
       expect(api.send).toHaveBeenCalledWith('POST', '/api/messages/inbox/bulk', { uids: [2], action: 'flags', seen: true })
+      expect(await screen.findByRole('status')).toHaveTextContent('1 message changed.')
       const list = screen.getByRole('list', { name: 'Messages in Inbox' })
-      expect(await within(list).findByRole('link', { name: /^From Alice.*Lunch/ })).toBeInTheDocument()
+      expect(within(list).queryByRole('link', { name: /^Unread/ })).not.toBeInTheDocument()
     })
 
-    it('moves every selected message, says which failed, and puts focus back on the list', async () => {
+    it('moves every selected message and puts focus back on the list', async () => {
       const user = userEvent.setup()
       const api = renderAt('/mail/inbox', fakeApi(routes({
+        'POST /api/messages/inbox/bulk': {
+          data: { done: [{ uid: 2, message: { ...message(9, 'Lunch'), folder: 'junk', modseq: 30 } }], failed: [] },
+          meta: {},
+        },
+      })))
+
+      await user.click(await screen.findByRole('checkbox', { name: 'Select Lunch, from Alice' }))
+      await user.click(screen.getByRole('button', { name: 'Move to' }))
+      await user.click(await screen.findByRole('menuitem', { name: 'Junk' }))
+
+      expect(api.send).toHaveBeenCalledWith('POST', '/api/messages/inbox/bulk', { uids: [2], action: 'move', to: 'junk' })
+      const list = screen.getByRole('list', { name: 'Messages in Inbox' })
+      await waitFor(() => expect(within(list).queryByText('Lunch')).not.toBeInTheDocument())
+      expect(screen.queryByRole('toolbar', { name: 'Selected messages' })).not.toBeInTheDocument()
+      await waitFor(() => expect(list).toHaveFocus())
+    })
+
+    it('closes the open message when it is moved with others, and says which failed', async () => {
+      const user = userEvent.setup()
+      renderAt('/mail/inbox/2', fakeApi(routes({
         'POST /api/messages/inbox/bulk': {
           data: { done: [{ uid: 2, message: { ...message(9, 'Lunch'), folder: 'junk', modseq: 30 } }], failed: [{ uid: 1, error: 'busy' }] },
           meta: {},
         },
       })))
 
-      await user.click(await screen.findByRole('checkbox', { name: 'Select Lunch' }))
-      await user.click(screen.getByRole('button', { name: 'Select all shown' }))
-      await user.click(screen.getByRole('button', { name: 'Move to' }))
+      await user.click(await screen.findByRole('checkbox', { name: 'Select Lunch, from Alice' }))
+      const bar = screen.getByRole('toolbar', { name: 'Selected messages' })
+      await user.click(within(bar).getByRole('button', { name: 'Select all shown' }))
+      await user.click(within(bar).getByRole('button', { name: 'Move to' }))
       await user.click(await screen.findByRole('menuitem', { name: 'Junk' }))
 
-      expect(api.send).toHaveBeenCalledWith('POST', '/api/messages/inbox/bulk', { uids: [2, 1], action: 'move', to: 'junk' })
-      expect(await screen.findByText('1 message could not be changed. Try again.')).toBeInTheDocument()
-      const list = screen.getByRole('list', { name: 'Messages in Inbox' })
-      expect(within(list).queryByText('Lunch')).not.toBeInTheDocument()
-      await waitFor(() => expect(list).toHaveFocus())
+      expect(await screen.findByRole('alert')).toHaveTextContent('1 message could not be changed. Try again.')
+      await waitFor(() => expect(window.location.pathname).toBe('/mail/inbox'))
+      expect(screen.getByText('Select a message to read it.')).toBeInTheDocument()
     })
 
-    it('asks before deleting the selected messages in the trash for good', async () => {
+    it('sends more than 50 in turn and counts a failed request with what was not done', async () => {
+      const user = userEvent.setup()
+      const many = Array.from({ length: 51 }, (_, i) => message(100 - i, `Note ${100 - i}`))
+      const api = fakeApi(routes({
+        '/api/folders/inbox/messages?limit=50': { data: many, meta: {} },
+      }))
+      api.send.mockImplementation(async (_method: string, _path: string, body: { uids: number[] }) => {
+        if (body.uids.length === 50) {
+          return { data: { done: body.uids.map((uid) => ({ uid })), failed: [] }, meta: {} }
+        }
+        throw new ApiError(503, 'unavailable', 'try again later')
+      })
+      renderAt('/mail/inbox', api)
+
+      await user.click(await screen.findByRole('checkbox', { name: 'Select Note 100, from Alice' }))
+      await user.click(screen.getByRole('button', { name: 'Select all shown' }))
+      await user.click(screen.getByRole('button', { name: 'Delete' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('1 message could not be changed. Try again.')
+      expect(api.send).toHaveBeenCalledTimes(2)
+      expect(api.send.mock.calls[1]?.[2]).toEqual({ uids: [50], action: 'delete' })
+    })
+
+    it('asks before deleting the selected messages in the trash for good, then focuses the empty folder', async () => {
       const user = userEvent.setup()
       const trash = { id: 'trash', name: 'Trash', role: 'trash', total: 1, unseen: 0, sizeBytes: 1 }
       const api = renderAt('/mail/trash', fakeApi(routes({
@@ -399,15 +442,15 @@ describe('MailPage', () => {
         'POST /api/messages/trash/bulk': { data: { done: [{ uid: 4 }], failed: [] }, meta: {} },
       })))
 
-      await user.click(await screen.findByRole('checkbox', { name: 'Select Old' }))
+      await user.click(await screen.findByRole('checkbox', { name: 'Select Old, from Alice' }))
       await user.click(screen.getByRole('button', { name: 'Delete forever' }))
       const dialog = await screen.findByRole('alertdialog', { name: 'Delete 1 message for good?' })
       expect(api.send).not.toHaveBeenCalled()
       await user.click(within(dialog).getByRole('button', { name: 'Delete forever' }))
 
       expect(api.send).toHaveBeenCalledWith('POST', '/api/messages/trash/bulk', { uids: [4], action: 'delete' })
-      expect(await screen.findByText('No messages in this folder.')).toBeInTheDocument()
+      const empty = await screen.findByText('No messages in this folder.')
+      await waitFor(() => expect(empty).toHaveFocus())
     })
   })
 })
-

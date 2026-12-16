@@ -17,6 +17,9 @@ const (
 	// bulkDeadlineMargin leaves the function time to answer: what is left
 	// undone when it runs out is reported so, and the client asks again.
 	bulkDeadlineMargin = 1500 * time.Millisecond
+	// bulkBusyLimit stops a request whose mailbox stays busy: each busy change
+	// has already used all its retries, so the rest would too.
+	bulkBusyLimit = 2
 )
 
 type bulkRequest struct {
@@ -45,12 +48,13 @@ type bulkResult struct {
 // bulk marks, moves or deletes up to 50 messages of one folder, each as its
 // single-message route would, and says which were done and which failed.
 func (s Server) bulk(w http.ResponseWriter, r *http.Request) {
-	folder, okFolder := folderParam(r)
+	folder, ok := folderParam(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid folder")
+		return
+	}
 	var req bulkRequest
-	if !okFolder || !readBody(w, r, &req) {
-		if !okFolder {
-			writeError(w, http.StatusBadRequest, "bad_request", "invalid folder")
-		}
+	if !readBody(w, r, &req) {
 		return
 	}
 	uids, ok := req.validate()
@@ -59,21 +63,40 @@ func (s Server) bulk(w http.ResponseWriter, r *http.Request) {
 			"give 1 to 50 UIDs and an action: flags (seen, flagged), move (to) or delete")
 		return
 	}
+	writeJSON(w, http.StatusOK, envelope{Data: s.runBulk(r, folder, uids, req)})
+}
+
+// runBulk changes the messages in turn. Each change must finish before the
+// margin, so the answer is always written; one cut short may or may not have
+// happened (unknown), and the ones not started are not_done.
+func (s Server) runBulk(r *http.Request, folder string, uids []int64, req bulkRequest) bulkResult {
+	ctx := r.Context()
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline.Add(-bulkDeadlineMargin))
+		defer cancel()
+	}
 	userID := principalFrom(r.Context()).UserID
 	result := bulkResult{Done: []bulkDone{}, Failed: []bulkFailed{}}
+	busy := 0
 	for _, uid := range uids {
-		if outOfTime(r.Context()) {
+		if ctx.Err() != nil || busy >= bulkBusyLimit {
 			result.Failed = append(result.Failed, bulkFailed{UID: uid, Error: "not_done"})
 			continue
 		}
-		m, err := s.bulkOne(r.Context(), userID, folder, uid, req)
+		m, err := s.bulkOne(ctx, userID, folder, uid, req)
 		if err != nil {
-			result.Failed = append(result.Failed, bulkFailed{UID: uid, Error: s.bulkError(r, err)})
+			code := s.bulkError(r, folder, uid, err)
+			if code == "busy" {
+				busy++
+			}
+			result.Failed = append(result.Failed, bulkFailed{UID: uid, Error: code})
 			continue
 		}
+		busy = 0
 		result.Done = append(result.Done, bulkDone{UID: uid, Message: m})
 	}
-	writeJSON(w, http.StatusOK, envelope{Data: result})
+	return result
 }
 
 // validate returns the distinct UIDs in their order, if the request can run.
@@ -119,8 +142,8 @@ func (s Server) bulkOne(ctx context.Context, userID, folder string, uid int64, r
 }
 
 // bulkError is the code of one message's failure; an unexpected one is
-// logged and answered without its details.
-func (s Server) bulkError(r *http.Request, err error) string {
+// logged (IDs only) and answered without its details.
+func (s Server) bulkError(r *http.Request, folder string, uid int64, err error) string {
 	switch {
 	case errors.Is(err, store.ErrNoSuchMessage):
 		return "not_found"
@@ -128,13 +151,11 @@ func (s Server) bulkError(r *http.Request, err error) string {
 		return "no_such_folder"
 	case errors.Is(err, store.ErrContention):
 		return "busy"
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "unknown" // cut short: it may have been written
 	default:
-		s.Log.ErrorContext(r.Context(), "bulk change failed", "requestId", RequestIDFrom(r.Context()), "error", err)
+		s.Log.ErrorContext(r.Context(), "bulk change failed", "requestId", RequestIDFrom(r.Context()),
+			"folder", folder, "uid", uid, "error", err)
 		return "error"
 	}
-}
-
-func outOfTime(ctx context.Context) bool {
-	deadline, ok := ctx.Deadline()
-	return ctx.Err() != nil || (ok && time.Until(deadline) < bulkDeadlineMargin)
 }

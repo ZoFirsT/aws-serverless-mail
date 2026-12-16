@@ -36,9 +36,16 @@ type fakeChanges struct {
 	err   error
 	// failUID fails the change of one message, for partial failures.
 	failUID map[int64]error
+	// stall makes a change wait for its context to end, as a slow one would.
+	stall map[int64]bool
+	ctx   context.Context
 }
 
 func (f *fakeChanges) errFor(uid int64) error {
+	if f.stall[uid] && f.ctx != nil {
+		<-f.ctx.Done()
+		return f.ctx.Err()
+	}
 	if err, ok := f.failUID[uid]; ok {
 		return err
 	}
@@ -50,7 +57,8 @@ func (f *fakeChanges) SetFlags(_ context.Context, user, folder string, uid int64
 	return store.Message{Folder: folder, UID: uid, Flags: []string{`\Seen`}}, f.errFor(uid)
 }
 
-func (f *fakeChanges) MoveMessage(_ context.Context, user, from string, uid int64, to string) (store.Message, error) {
+func (f *fakeChanges) MoveMessage(ctx context.Context, user, from string, uid int64, to string) (store.Message, error) {
+	f.ctx = ctx
 	f.calls = append(f.calls, changeCall{op: "move", user: user, folder: from, uid: uid, to: to})
 	return store.Message{Folder: to, UID: 9}, f.errFor(uid)
 }
