@@ -231,7 +231,7 @@ describe('ApiStack domain-management function', () => {
       { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], keys: ['DOM#*'] },
       { actions: ['dynamodb:PutItem'], keys: ['DOMAINS'] },
       { actions: ['dynamodb:PutItem'], keys: ['AUD#*'] },
-      { actions: ['dynamodb:ConditionCheckItem'], keys: ['ADDR#*', 'SUB#*'] },
+      { actions: ['dynamodb:ConditionCheckItem'], keys: ['ADDR#*', 'DOM#*', 'SUB#*'] },
     ]);
   });
 

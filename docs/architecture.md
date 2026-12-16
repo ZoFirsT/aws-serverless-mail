@@ -334,7 +334,13 @@ stateDiagram-v2
 3. **ตัวเลือก auto-setup**: วาง Cloudflare API token (สิทธิ์ `Zone.DNS:Edit` เฉพาะ zone นั้น) ระบบสร้าง record ให้ทั้งหมด (`proxied=false`) แล้วลบ token ทิ้งได้
 4. Step Functions วนตรวจทุก 5 นาที: `GetEmailIdentity` (DKIM/MAIL FROM status) + ตรวจ MX/SPF/DMARC ผ่าน DNS-over-HTTPS ผ่านครบ → `ACTIVE` และส่งอีเมลแจ้ง admin
 5. รายละเอียด record ทั้งหมด: [dns-setup.md](dns-setup.md)
-6. โดเมนที่เพิ่มก่อนมี admin API (ด้วย `mailctl domain add`) ไม่มี DKIM token ในตาราง ใช้ `mailctl domain dns-sync <domain>` คัดลอก token ของ Easy DKIM และ label ของ MAIL FROM จาก SES (`GetEmailIdentity`, อ่านอย่างเดียว) มาเก็บใน `#META` เพื่อให้ admin API แสดงตาราง DNS ได้
+6. **Alias domain**: super admin ใช้ `PATCH /admin/domains/{d}` กับ `{"aliasOf": "<primary>"}` (`""` = กลับเป็นโดเมนปกติ) เมลถึง `name@d` จะไปที่ `name@<primary>`
+   - เปลี่ยนเป็น alias ได้เฉพาะโดเมนที่ไม่มีกล่องจดหมาย ไม่มี alias และไม่มีโดเมนอื่นชี้มาหา (409 `domain_in_use`)
+   - ปลายทางต้องเป็นโดเมนปกติที่ host อยู่ จึงซ้อนกันได้แค่ชั้นเดียว store ตรวจใน transaction เดียวกัน
+   - alias domain ไม่มี catch-all ของตัวเอง
+   - ยังต้องสร้างด้วย `POST /admin/domains` และต้องตั้ง DNS เหมือนโดเมนปกติ (SES ต้อง verify ก่อนรับเมลได้)
+   - routing ส่งเมลเฉพาะเมื่อทั้ง alias domain และปลายทางเป็น `ACTIVE`
+7. โดเมนที่เพิ่มก่อนมี admin API (ด้วย `mailctl domain add`) ไม่มี DKIM token ในตาราง ใช้ `mailctl domain dns-sync <domain>` คัดลอก token ของ Easy DKIM และ label ของ MAIL FROM จาก SES (`GetEmailIdentity`, อ่านอย่างเดียว) มาเก็บใน `#META` เพื่อให้ admin API แสดงตาราง DNS ได้
 
 ---
 
@@ -390,7 +396,7 @@ stateDiagram-v2
 
 | Entity | PK | SK | ข้อมูลหลัก |
 |---|---|---|---|
-| Domain | `DOM#{domain}` | `#META` | status, type (`PRIMARY`/`ALIAS`), dkimTokens, mailFrom, limits, catchAll |
+| Domain | `DOM#{domain}` | `#META` | status, type (`PRIMARY`/`ALIAS`), aliasOf, dkimTokens, mailFrom, limits, catchAll |
 | Domain registry | `DOMAINS` | `{domain}` | ไม่มี (มีไว้ให้ list โดเมนทั้งหมดด้วย Query เดียว เขียนใน transaction เดียวกับ `#META`) |
 | User (directory entry) | `MBX#{domain}` | `{localpart}` | userId, email, cognitoSub (role/status อ่านจาก `SUB#`, quota/used อ่านจาก `#STATE` จึงไม่มีข้อมูลซ้ำที่ต้อง sync แยก partition จาก `DOM#` เพื่อให้ API ไม่ต้องมีสิทธิ์เขียน `DOM#`) |
 | Alias (directory entry) | `ALS#{domain}` | `{localpart}` | email, targets (เขียนใน transaction เดียวกับ `ADDR#` แยก partition จาก `DOM#` เพื่อให้ API ไม่ต้องมีสิทธิ์เขียน `DOM#`) |

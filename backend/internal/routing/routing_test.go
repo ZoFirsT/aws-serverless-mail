@@ -35,6 +35,7 @@ func directory() *fakeDirectory {
 			"company-b.com": {Name: "company-b.com", Status: DomainActive, Type: DomainPrimary},
 			"a-alias.com":   {Name: "a-alias.com", Status: DomainActive, Type: DomainAlias, AliasOf: "company-a.com"},
 			"pending.com":   {Name: "pending.com", Status: DomainPendingDNS, Type: DomainPrimary},
+			"b-alias.com":   {Name: "b-alias.com", Status: DomainSuspended, Type: DomainAlias, AliasOf: "company-a.com"},
 		},
 		addresses: map[string]*AddressEntry{
 			"alice@company-a.com": {Email: "alice@company-a.com", Type: AddressUser, UserID: "u-alice"},
@@ -136,6 +137,12 @@ func TestResolve(t *testing.T) {
 			recipients: []string{"x@pending.com"},
 			verdicts:   clean,
 			want:       Decision{Bounce: []string{"x@pending.com"}},
+		},
+		{
+			name:       "an alias domain that is not active itself counts as an unknown recipient",
+			recipients: []string{"alice@b-alias.com"},
+			verdicts:   clean,
+			want:       Decision{Bounce: []string{"alice@b-alias.com"}},
 		},
 		{
 			name:       "a domain we do not host is ignored without a bounce",

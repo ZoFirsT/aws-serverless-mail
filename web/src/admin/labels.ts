@@ -46,9 +46,9 @@ export function roleLabel(role: string, words: AdminWords = en.admin): string {
  * are expected, though, and say what to do next.
  */
 export function adminErrorMessage(error: unknown, words: AdminWords = en.admin): string {
-  const retryable: Readonly<Record<string, string>> = words.retryable
-  if (error instanceof ApiError && Object.hasOwn(retryable, error.code)) {
-    return retryable[error.code] as string
+  const known: Readonly<Record<string, string>> = { ...words.retryable, ...words.refused }
+  if (error instanceof ApiError && Object.hasOwn(known, error.code)) {
+    return known[error.code] as string
   }
   return errorMessage(error)
 }

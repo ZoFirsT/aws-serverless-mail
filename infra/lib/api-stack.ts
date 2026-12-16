@@ -123,8 +123,9 @@ const DOMAIN_ADMIN_WRITES: readonly ScopedWrite[] = [
   { keys: ['DOM#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'] },
   { keys: ['DOMAINS'], actions: ['dynamodb:PutItem'] },
   { keys: ['AUD#*'], actions: ['dynamodb:PutItem'] },
-  // ADDR#: the new catch-all is an existing address. SUB#: the acting admin's role, checked again.
-  { keys: ['ADDR#*', 'SUB#*'], actions: ['dynamodb:ConditionCheckItem'] },
+  // ADDR#: the new catch-all is an existing address. DOM#: an alias domain's target is a hosted
+  // primary domain. SUB#: the acting admin's role, checked again.
+  { keys: ['ADDR#*', 'DOM#*', 'SUB#*'], actions: ['dynamodb:ConditionCheckItem'] },
 ];
 
 /**

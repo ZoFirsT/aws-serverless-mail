@@ -28,14 +28,20 @@ var (
 	// ErrNoSuchAddress means a catch-all names an address that is neither a
 	// mailbox nor an alias.
 	ErrNoSuchAddress = errors.New("store: no such address")
+	// ErrBadAliasTarget means an alias domain's target is not a hosted primary domain.
+	ErrBadAliasTarget = errors.New("store: the alias target must be a hosted primary domain")
 )
 
 // DomainChange is what UpdateDomain changes; nil leaves a field as it is.
 // CatchAll "" removes the catch-all. ExpectStatus is the status the change
 // was decided on: the write fails with ErrDomainChanged if it differs.
 type DomainChange struct {
-	Status       *routing.DomainStatus
-	CatchAll     *string
+	Status   *routing.DomainStatus
+	CatchAll *string
+	// AliasOf makes the domain an alias of a hosted primary domain, so mail
+	// to local@domain goes to local@AliasOf; "" makes it primary again. Only
+	// a super admin sets it.
+	AliasOf      *string
 	ExpectStatus routing.DomainStatus
 }
 
@@ -118,15 +124,27 @@ func (s *Store) UpdateDomain(ctx context.Context, by Actor, name string, c Domai
 		return err
 	}
 	items := []types.TransactWriteItem{{Update: s.domainUpdate(name, c)}}
-	if c.CatchAll != nil && *c.CatchAll != "" {
+	check := -1 // the item that checks the catch-all or the alias target
+	switch {
+	case c.CatchAll != nil && *c.CatchAll != "":
+		check = len(items)
 		items = append(items, types.TransactWriteItem{ConditionCheck: &types.ConditionCheck{
 			TableName: aws.String(s.table), Key: itemKey("ADDR#"+*c.CatchAll, "#"),
 			ConditionExpression: aws.String("attribute_exists(PK)"),
 		}})
+	case c.AliasOf != nil && *c.AliasOf != "":
+		// The target is hosted and primary: aliases never chain.
+		check = len(items)
+		items = append(items, types.TransactWriteItem{ConditionCheck: &types.ConditionCheck{
+			TableName: aws.String(s.table), Key: itemKey("DOM#"+*c.AliasOf, domainMetaSK),
+			ConditionExpression:       aws.String("attribute_exists(PK) AND #type <> :alias"),
+			ExpressionAttributeNames:  map[string]string{"#type": "type"},
+			ExpressionAttributeValues: map[string]types.AttributeValue{":alias": str(string(routing.DomainAlias))},
+		}})
 	}
 	items = append(items, types.TransactWriteItem{Put: s.auditPut(name, by, AuditDomainUpdate, name, c.detail())})
 	var err error
-	if c.Status != nil {
+	if c.Status != nil || c.AliasOf != nil {
 		err = s.transactSuper(ctx, by, items)
 	} else {
 		err = s.transact(ctx, by, name, items)
@@ -134,7 +152,9 @@ func (s *Store) UpdateDomain(ctx context.Context, by Actor, name string, c Domai
 	switch {
 	case cancellationCode(err, 0) == conditionFailed:
 		return ErrDomainChanged
-	case c.CatchAll != nil && *c.CatchAll != "" && cancellationCode(err, 1) == conditionFailed:
+	case check > 0 && cancellationCode(err, check) == conditionFailed && c.AliasOf != nil:
+		return ErrBadAliasTarget
+	case check > 0 && cancellationCode(err, check) == conditionFailed:
 		return fmt.Errorf("%w: the catch-all", ErrNoSuchAddress)
 	case err != nil:
 		return fmt.Errorf("store: update domain: %w", err)
@@ -151,13 +171,33 @@ func (s *Store) domainUpdate(name string, c DomainChange) *types.Update {
 		set = append(set, "#status = :status")
 		values[":status"] = str(string(*c.Status))
 	}
+	var removed []string
 	if c.CatchAll != nil {
 		if *c.CatchAll == "" {
-			remove = " REMOVE catchAll"
+			removed = append(removed, "catchAll")
 		} else {
 			set = append(set, "catchAll = :catchAll")
 			values[":catchAll"] = str(*c.CatchAll)
 		}
+	}
+	if c.AliasOf != nil {
+		names["#type"] = "type"
+		if *c.AliasOf == "" {
+			set = append(set, "#type = :type")
+			values[":type"] = str(string(routing.DomainPrimary))
+			removed = append(removed, "aliasOf")
+		} else {
+			set = append(set, "#type = :type", "aliasOf = :aliasOf")
+			values[":type"] = str(string(routing.DomainAlias))
+			values[":aliasOf"] = str(*c.AliasOf)
+			// Mail to an alias domain goes to its target's addresses: a catch-all of its own would never be used.
+			if c.CatchAll == nil {
+				removed = append(removed, "catchAll")
+			}
+		}
+	}
+	if len(removed) > 0 {
+		remove = " REMOVE " + strings.Join(removed, ", ")
 	}
 	expr := strings.TrimSpace(setClause(set) + remove)
 	return &types.Update{
@@ -180,8 +220,12 @@ func setClause(set []string) string {
 // The others belong to the onboarding checks (#16).
 func (c DomainChange) validate(domain string) error {
 	switch {
-	case c.Status == nil && c.CatchAll == nil:
+	case c.Status == nil && c.CatchAll == nil && c.AliasOf == nil:
 		return fmt.Errorf("%w: nothing to change", ErrInvalidChange)
+	case c.AliasOf != nil && *c.AliasOf != "" && (*c.AliasOf == domain || !dnsrecords.IsHostname(*c.AliasOf)):
+		return fmt.Errorf("%w: an alias of another hosted domain", ErrInvalidChange)
+	case c.AliasOf != nil && *c.AliasOf != "" && c.CatchAll != nil && *c.CatchAll != "":
+		return fmt.Errorf("%w: an alias domain has no catch-all", ErrInvalidChange)
 	case c.ExpectStatus == "":
 		return fmt.Errorf("%w: no expected status", ErrInvalidChange)
 	case c.Status != nil && *c.Status != routing.DomainActive && *c.Status != routing.DomainSuspended:
@@ -204,6 +248,9 @@ func (c DomainChange) detail() []string {
 	}
 	if c.CatchAll != nil {
 		detail = append(detail, "catchAll="+*c.CatchAll)
+	}
+	if c.AliasOf != nil {
+		detail = append(detail, "aliasOf="+*c.AliasOf)
 	}
 	return detail
 }
