@@ -106,7 +106,11 @@ func TestRewrite_TheFromNameIsSafe(t *testing.T) {
 
 	out := rewrite(t, raw)
 
-	header := string(out[:bytes.Index(out, []byte("\r\n\r\n"))])
+	head, _, found := bytes.Cut(out, []byte("\r\n\r\n"))
+	if !found {
+		t.Fatalf("no header end:\n%s", out)
+	}
+	header := string(head)
 	if strings.Contains(header, "\r\nBcc:") {
 		t.Errorf("a header was injected:\n%s", header)
 	}
