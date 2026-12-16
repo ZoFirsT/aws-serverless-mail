@@ -1,0 +1,140 @@
+import { Body1, makeStyles, MessageBar, MessageBarBody, Spinner, tokens } from '@fluentui/react-components'
+import { useState } from 'react'
+import { errorMessage } from '../api/client'
+import { useMessages } from '../api/queries'
+import { useI18n } from '../i18n/useI18n'
+import { BulkBar } from './BulkBar'
+import { ErrorState } from './ErrorState'
+import { focusMessageList, MESSAGE_LIST_ID } from './listFocus'
+import { MessageList } from './MessageList'
+import { type BulkChange, type BulkOutcome, useBulkActions } from './useBulkActions'
+
+const useStyles = makeStyles({
+  empty: { padding: tokens.spacingHorizontalL, color: tokens.colorNeutralForeground3 },
+  hidden: {
+    position: 'absolute',
+    width: '1px',
+    height: '1px',
+    overflow: 'hidden',
+    clip: 'rect(0 0 0 0)',
+    whiteSpace: 'nowrap',
+  },
+})
+
+interface FolderMessagesProps {
+  readonly folder: string
+  readonly label: string
+  readonly selectedUid?: number
+  readonly onOpen: (uid: number) => void
+  /** The open message was moved or deleted with others: close it. */
+  readonly onOpenLeft: () => void
+}
+
+/** A folder's messages, with boxes to act on several at once (#75). */
+export function FolderMessages({ folder, label, selectedUid, onOpen, onOpenLeft }: FolderMessagesProps) {
+  const styles = useStyles()
+  const { t } = useI18n()
+  const messages = useMessages(folder)
+  const bulk = useBulkActions(folder)
+  const [checked, setChecked] = useState<ReadonlySet<number>>(() => new Set())
+  const [outcome, setOutcome] = useState<BulkOutcome>()
+
+  // A new selection starts afresh: the last result no longer applies.
+  const select = (next: (previous: ReadonlySet<number>) => ReadonlySet<number>) => {
+    setOutcome(undefined)
+    setChecked(next)
+  }
+  const run = (uids: readonly number[], change: BulkChange) => {
+    setOutcome(undefined)
+    bulk.mutate(
+      { uids, change },
+      {
+        onSuccess: (result) => {
+          setOutcome(result)
+          setChecked((previous) => new Set([...previous].filter((uid) => !result.left.includes(uid))))
+          if (selectedUid !== undefined && result.left.includes(selectedUid)) {
+            onOpenLeft()
+          }
+          if (result.left.length > 0) {
+            focusMessageList()
+          }
+        },
+      },
+    )
+  }
+
+  const status = (
+    <>
+      <div role="status" className={styles.hidden}>
+        {outcome && outcome.done.length > 0 ? t.bulk.done(outcome.done.length) : ''}
+      </div>
+      {outcome && outcome.failed.length > 0 && (
+        <MessageBar intent={outcome.error ? 'error' : 'warning'}>
+          <MessageBarBody role="alert">
+            {t.bulk.failed(outcome.failed.length)}
+            {outcome.error && ` ${errorMessage(outcome.error)}`}
+          </MessageBarBody>
+        </MessageBar>
+      )}
+    </>
+  )
+
+  if (messages.isPending) {
+    return <Spinner className={styles.empty} label={t.mail.loadingMessages} />
+  }
+  if (!messages.data) {
+    return <ErrorState error={messages.error} onRetry={() => void messages.refetch()} />
+  }
+  const all = messages.data.pages.flatMap((page) => page.messages)
+  if (all.length === 0) {
+    return (
+      <>
+        {status}
+        {/* Focus lands here when the last messages are moved or deleted. */}
+        <Body1 id={MESSAGE_LIST_ID} tabIndex={-1} className={styles.empty}>
+          {t.mail.emptyFolder}
+        </Body1>
+      </>
+    )
+  }
+  // Only rows still in the list count as checked.
+  const checkedUids = all.filter((m) => checked.has(m.uid)).map((m) => m.uid)
+  const onCheck = (uid: number, on: boolean) =>
+    select((previous) => {
+      const next = new Set(previous)
+      if (on) {
+        next.add(uid)
+      } else {
+        next.delete(uid)
+      }
+      return next
+    })
+  return (
+    <>
+      {checkedUids.length > 0 && (
+        <BulkBar
+          folder={folder}
+          count={checkedUids.length}
+          busy={bulk.isPending}
+          onRun={(change) => run(checkedUids, change)}
+          onSelectAll={() => select(() => new Set(all.map((m) => m.uid)))}
+          onClear={() => select(() => new Set())}
+        />
+      )}
+      {status}
+      <MessageList
+        checked={checked}
+        onCheck={onCheck}
+        label={label}
+        folder={folder}
+        footer={messages.isFetchNextPageError && <ErrorState error={messages.error} onRetry={() => void messages.fetchNextPage()} />}
+        messages={all}
+        selectedUid={selectedUid}
+        hasMore={messages.hasNextPage}
+        loadingMore={messages.isFetchingNextPage}
+        onOpen={onOpen}
+        onLoadMore={() => void messages.fetchNextPage()}
+      />
+    </>
+  )
+}

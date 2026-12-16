@@ -7,19 +7,16 @@ import {
   MenuList,
   MenuPopover,
   MenuTrigger,
-  MessageBar,
-  MessageBarBody,
+  Spinner,
   Toolbar,
   tokens,
 } from '@fluentui/react-components'
-import { Delete20Regular, Dismiss20Regular, FolderArrowRight20Regular, MailRead20Regular, MailUnread20Regular } from '@fluentui/react-icons'
-import { useState } from 'react'
+import { Delete20Regular, Dismiss20Regular, FolderArrowRight20Regular, MailRead20Regular, MailUnread20Regular, SelectAllOn20Regular } from '@fluentui/react-icons'
+import { type ReactElement, useState } from 'react'
 import { useFolders } from '../api/queries'
 import { folderLabel, useI18n } from '../i18n/useI18n'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
-import { focusMessageList } from './listFocus'
-import { type BulkChange, useBulkActions } from './useBulkActions'
-import { errorMessage } from '../api/client'
+import type { BulkChange } from './useBulkActions'
 
 const TRASH = 'trash'
 
@@ -33,55 +30,46 @@ const useStyles = makeStyles({
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
   },
   count: { marginRight: tokens.spacingHorizontalS },
+  // On a narrow screen the buttons show their icons only; their names stay.
+  label: { '@media (max-width: 640px)': { display: 'none' } },
 })
 
 interface BulkBarProps {
   readonly folder: string
-  /** The checked messages, in list order. */
-  readonly uids: readonly number[]
+  readonly count: number
+  readonly busy: boolean
+  readonly onRun: (change: BulkChange) => void
   readonly onSelectAll: () => void
   readonly onClear: () => void
 }
 
-/** Actions on the checked messages of a folder (#75). */
-export function BulkBar({ folder, uids, onSelectAll, onClear }: BulkBarProps) {
+/** The actions on the checked messages of a folder (#75); the folder runs them. */
+export function BulkBar({ folder, count, busy, onRun, onSelectAll, onClear }: BulkBarProps) {
   const styles = useStyles()
   const { t } = useI18n()
   const folders = useFolders()
-  const bulk = useBulkActions(folder)
   const [confirming, setConfirming] = useState(false)
-  const busy = bulk.isPending
+  const inTrash = folder === TRASH
 
-  const run = (change: BulkChange) => {
-    bulk.mutate(
-      { uids, change },
-      {
-        onSuccess: () => {
-          if (change.action !== 'flags') {
-            focusMessageList()
-          }
-        },
-      },
-    )
-  }
+  const action = (label: string, icon: ReactElement, onClick: () => void) => (
+    <Button appearance="subtle" aria-label={label} icon={icon} disabledFocusable={busy} onClick={onClick}>
+      <span className={styles.label}>{label}</span>
+    </Button>
+  )
 
   return (
     <>
       <Toolbar aria-label={t.bulk.toolbar} className={styles.bar} size="small">
-        <Body1Strong className={styles.count}>{t.bulk.selected(uids.length)}</Body1Strong>
-        <Button appearance="subtle" onClick={onSelectAll} disabledFocusable={busy}>
-          {t.bulk.selectAll}
-        </Button>
-        <Button appearance="subtle" icon={<MailRead20Regular />} disabledFocusable={busy} onClick={() => run({ action: 'flags', seen: true })}>
-          {t.message.markRead}
-        </Button>
-        <Button appearance="subtle" icon={<MailUnread20Regular />} disabledFocusable={busy} onClick={() => run({ action: 'flags', seen: false })}>
-          {t.message.markUnread}
-        </Button>
+        <Body1Strong className={styles.count} aria-live="polite">
+          {t.bulk.selected(count)}
+        </Body1Strong>
+        {action(t.bulk.selectAll, <SelectAllOn20Regular />, onSelectAll)}
+        {action(t.message.markRead, <MailRead20Regular />, () => onRun({ action: 'flags', seen: true }))}
+        {action(t.message.markUnread, <MailUnread20Regular />, () => onRun({ action: 'flags', seen: false }))}
         <Menu>
           <MenuTrigger disableButtonEnhancement>
-            <Button appearance="subtle" icon={<FolderArrowRight20Regular />} disabled={!folders.data} disabledFocusable={busy}>
-              {t.message.moveTo}
+            <Button appearance="subtle" aria-label={t.message.moveTo} icon={<FolderArrowRight20Regular />} disabled={!folders.data} disabledFocusable={busy}>
+              <span className={styles.label}>{t.message.moveTo}</span>
             </Button>
           </MenuTrigger>
           <MenuPopover>
@@ -89,43 +77,27 @@ export function BulkBar({ folder, uids, onSelectAll, onClear }: BulkBarProps) {
               {folders.data
                 ?.filter((f) => f.id !== folder)
                 .map((f) => (
-                  <MenuItem key={f.id} onClick={() => run({ action: 'move', to: f.id })}>
+                  <MenuItem key={f.id} onClick={() => onRun({ action: 'move', to: f.id })}>
                     {folderLabel(t, f)}
                   </MenuItem>
                 ))}
             </MenuList>
           </MenuPopover>
         </Menu>
-        <Button
-          appearance="subtle"
-          icon={<Delete20Regular />}
-          disabledFocusable={busy}
-          onClick={() => (folder === TRASH ? setConfirming(true) : run({ action: 'delete' }))}
-        >
-          {folder === TRASH ? t.message.deleteForever : t.message.delete}
-        </Button>
-        <Button appearance="subtle" icon={<Dismiss20Regular />} onClick={onClear} disabledFocusable={busy}>
-          {t.bulk.clear}
-        </Button>
+        {action(inTrash ? t.message.deleteForever : t.message.delete, <Delete20Regular />, () =>
+          inTrash ? setConfirming(true) : onRun({ action: 'delete' }),
+        )}
+        {action(t.bulk.clear, <Dismiss20Regular />, onClear)}
+        {busy && <Spinner size="tiny" label={t.bulk.working} />}
       </Toolbar>
-      {bulk.data && bulk.data.failed.length > 0 && (
-        <MessageBar intent="warning">
-          <MessageBarBody>{t.bulk.failed(bulk.data.failed.length)}</MessageBarBody>
-        </MessageBar>
-      )}
-      {bulk.isError && (
-        <MessageBar intent="error">
-          <MessageBarBody>{errorMessage(bulk.error)}</MessageBarBody>
-        </MessageBar>
-      )}
       <ConfirmDialog
         open={confirming}
-        title={t.bulk.deleteForeverTitle(uids.length)}
+        title={t.bulk.deleteForeverTitle(count)}
         confirmLabel={t.message.deleteForever}
         onCancel={() => setConfirming(false)}
         onConfirm={() => {
           setConfirming(false)
-          run({ action: 'delete' })
+          onRun({ action: 'delete' })
         }}
       >
         {t.message.confirmDeleteBody}

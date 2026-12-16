@@ -113,7 +113,7 @@ export function MessageList(props: MessageListProps) {
               {onCheck && (
                 <Checkbox
                   className={styles.check}
-                  aria-label={t.bulk.select(message.subject || t.common.noSubject)}
+                  aria-label={t.bulk.select(message.subject || t.common.noSubject, formatAddresses(message.from, t.mail.unknownSender))}
                   checked={checked?.has(message.uid) ?? false}
                   onChange={(_, data) => onCheck(message.uid, data.checked === true)}
                 />

@@ -104,9 +104,8 @@ func (s Server) deleteMessage(w http.ResponseWriter, r *http.Request) {
 // or nil when it is gone for good.
 func (s Server) deleteOne(ctx context.Context, userID, folder string, uid int64) (*store.Message, error) {
 	if folder == string(store.DraftsFolder) && s.Drafts != nil {
-		err := s.Drafts.Discard(ctx, userID, uid)
-		if err == nil || !errors.Is(err, store.ErrNoSuchMessage) {
-			return nil, err
+		if err := s.Drafts.Discard(ctx, userID, uid); !errors.Is(err, store.ErrNoSuchMessage) {
+			return nil, err // discarded, or failed
 		}
 	}
 	if folder != trashFolder {
