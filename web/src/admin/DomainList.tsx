@@ -42,8 +42,8 @@ interface DomainListProps {
   readonly isSuperAdmin: boolean
 }
 
-export function DomainList({ isSuperAdmin }: DomainListProps) {  const { t } = useI18n()
-
+export function DomainList({ isSuperAdmin }: DomainListProps) {
+  const { t } = useI18n()
   const styles = useStyles()
   const domains = useDomains()
   const [adding, setAdding] = useState(false)

@@ -32,8 +32,8 @@ interface FormDialogProps {
 }
 
 /** A dialog around one form: the browser's own validation is off, the fields validate themselves. */
-export function FormDialog({ title, submitLabel, pendingLabel, isPending, error, onSubmit, onClose, children }: FormDialogProps) {  const { t } = useI18n()
-
+export function FormDialog({ title, submitLabel, pendingLabel, isPending, error, onSubmit, onClose, children }: FormDialogProps) {
+  const { t } = useI18n()
   const styles = useStyles()
 
   function handleSubmit(event: FormEvent): void {

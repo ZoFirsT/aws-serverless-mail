@@ -16,13 +16,13 @@ export function renderAdmin(path: string, role: AdminRole, api: ReturnType<typeo
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <I18nProvider>
-    <FluentProvider theme={webLightTheme}>
-      <QueryClientProvider client={queryClient}>
-        <ApiProvider api={api}>
-          <AdminPage role={role} userId={VIEWER_ID} />
-        </ApiProvider>
-      </QueryClientProvider>
-    </FluentProvider>
+      <FluentProvider theme={webLightTheme}>
+        <QueryClientProvider client={queryClient}>
+          <ApiProvider api={api}>
+            <AdminPage role={role} userId={VIEWER_ID} />
+          </ApiProvider>
+        </QueryClientProvider>
+      </FluentProvider>
     </I18nProvider>,
   )
   return api

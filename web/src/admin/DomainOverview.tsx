@@ -28,8 +28,8 @@ interface DomainOverviewProps {
   readonly isSuperAdmin: boolean
 }
 
-export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {  const { t } = useI18n()
-
+export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
+  const { t } = useI18n()
   const styles = useStyles()
   const { domain } = detail
   const [editingCatchAll, setEditingCatchAll] = useState(false)
@@ -65,8 +65,8 @@ export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) { 
 }
 
 /** Suspend an active domain, lift a suspension, or activate a domain SES has verified. */
-function StatusActions({ detail }: { readonly detail: DomainDetail }) {  const { t } = useI18n()
-
+function StatusActions({ detail }: { readonly detail: DomainDetail }) {
+  const { t } = useI18n()
   const styles = useStyles()
   const { name, status } = detail.domain
   const update = useUpdateDomain(name)

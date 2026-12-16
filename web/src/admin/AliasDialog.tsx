@@ -15,8 +15,8 @@ interface AliasDialogProps {
   readonly onClose: () => void
 }
 
-export function AliasDialog({ domain, viewer, alias, onClose }: AliasDialogProps) {  const { t } = useI18n()
-
+export function AliasDialog({ domain, viewer, alias, onClose }: AliasDialogProps) {
+  const { t } = useI18n()
   const put = usePutAlias(domain)
   const [local, setLocal] = useState(alias ? localOf(alias.email) : '')
   const [text, setText] = useState(alias ? alias.targets.join('\n') : '')

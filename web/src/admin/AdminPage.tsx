@@ -41,8 +41,8 @@ interface AdminPageProps {
 }
 
 /** Domain administration: the list of domains, then one domain's tabs, in a single blade. */
-export function AdminPage({ role, userId }: AdminPageProps) {  const { t } = useI18n()
-
+export function AdminPage({ role, userId }: AdminPageProps) {
+  const { t } = useI18n()
   const styles = useStyles()
   const route = parseAdminRoute(usePathname())
   const isSuperAdmin = role === 'SUPER_ADMIN'
@@ -50,7 +50,7 @@ export function AdminPage({ role, userId }: AdminPageProps) {  const { t } = use
 
   return (
     <main className={styles.page}>
-      <Breadcrumb className={styles.breadcrumb} aria-label="Location">
+      <Breadcrumb className={styles.breadcrumb} aria-label={t.admin.location}>
         <BreadcrumbItem>
           <BreadcrumbButton current={route.domain === undefined} onClick={() => navigateTo(formatAdminRoute({ tab: 'overview' }))}>
             {t.admin.domains}
@@ -65,7 +65,7 @@ export function AdminPage({ role, userId }: AdminPageProps) {  const { t } = use
           </>
         )}
       </Breadcrumb>
-      <section className={styles.blade} aria-label={route.domain ?? 'Domains'}>
+      <section className={styles.blade} aria-label={route.domain ?? t.admin.domains}>
         {route.domain === undefined ? (
           <DomainList isSuperAdmin={isSuperAdmin} />
         ) : (

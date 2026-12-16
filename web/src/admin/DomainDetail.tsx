@@ -54,13 +54,13 @@ function TabContent({ tab, detail, viewer }: { readonly tab: AdminTab; readonly 
   }
 }
 
-export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {  const { t } = useI18n()
-
+export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {
+  const { t } = useI18n()
   const styles = useStyles()
   const domain = useDomain(name)
 
   if (domain.isPending) {
-    return <Spinner className={styles.body} label="Loading the domain" />
+    return <Spinner className={styles.body} label={t.admin.loadingDomain} />
   }
   if (domain.isError) {
     return (

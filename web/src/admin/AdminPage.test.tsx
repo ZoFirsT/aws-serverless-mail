@@ -39,6 +39,7 @@ function renderAt(path: string, role: AdminRole = 'SUPER_ADMIN', api = fakeApi(r
 }
 
 afterEach(() => {
+  localStorage.removeItem('aws-serverless-mail.language')
   window.history.replaceState(null, '', '/')
   vi.restoreAllMocks()
 })
