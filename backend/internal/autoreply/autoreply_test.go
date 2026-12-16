@@ -2,9 +2,7 @@ package autoreply
 
 import (
 	"net/mail"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
@@ -20,41 +18,50 @@ func incoming() Incoming {
 		ReturnPath: "alice@example.org",
 		Verdicts:   genuine,
 		Message: &mailparse.Message{
-			MessageID: "m1@example.org",
-			Subject:   "Lunch?",
-			From:      []mailparse.Address{{Name: "Alice", Email: "alice@example.org"}},
-			To:        []mailparse.Address{{Email: "Bob@Example.net"}},
+			MessageID:  "m1@example.org",
+			References: []string{"m0@example.org", "bad id with spaces"},
+			Subject:    "Chosen by the sender",
+			From:       []mailparse.Address{{Name: "Alice", Email: "Alice@Example.org"}},
+			To:         []mailparse.Address{{Email: "Bob@Example.net"}},
 		},
 	}
 }
 
-func TestSkip_AnswersOnlyGenuineMailAddressedToTheUser(t *testing.T) {
+func TestSkip_AnswersOnlyMailItsFromDomainVouchesForAndAddressedToTheUser(t *testing.T) {
 	if why := Skip(incoming()); why != "" {
 		t.Fatalf("a plain message is skipped: %q", why)
 	}
-	cases := map[string]func(*Incoming){
-		"folder":        func(in *Incoming) { in.Folder = routing.FolderJunk },
-		"spam":          func(in *Incoming) { in.Verdicts.Spam = routing.VerdictFail },
-		"unverified":    func(in *Incoming) { in.Verdicts.SPF = routing.VerdictFail },
-		"dmarc":         func(in *Incoming) { in.Verdicts.DMARC = routing.VerdictFail },
-		"no sender":     func(in *Incoming) { in.ReturnPath = "" },
-		"noreply":       func(in *Incoming) { in.ReturnPath = "no-reply@example.org" },
-		"daemon":        func(in *Incoming) { in.ReturnPath = "MAILER-DAEMON@example.org" },
-		"bounces":       func(in *Incoming) { in.ReturnPath = "news-bounces@example.org" },
-		"list owner":    func(in *Incoming) { in.ReturnPath = "owner-news@example.org" },
-		"request":       func(in *Incoming) { in.ReturnPath = "news-request@example.org" },
-		"noreply from":  func(in *Incoming) { in.Message.From = []mailparse.Address{{Email: "noreply@example.org"}} },
-		"automated":     func(in *Incoming) { in.Message.Automated = "list" },
-		"not addressed": func(in *Incoming) { in.Message.To = []mailparse.Address{{Email: "team@example.net"}} },
-		"self":          func(in *Incoming) { in.ReturnPath = "bob@example.net" },
+	cases := []struct {
+		name   string
+		change func(*Incoming)
+		want   Outcome
+	}{
+		{"junk", func(in *Incoming) { in.Folder = routing.FolderJunk }, "folder"},
+		{"no DMARC", func(in *Incoming) { in.Verdicts.DMARC = "GRAY" }, "unverified"},
+		{"DMARC fail", func(in *Incoming) { in.Verdicts.DMARC = routing.VerdictFail }, "unverified"},
+		{"spam", func(in *Incoming) { in.Verdicts.Spam = routing.VerdictFail }, "unverified"},
+		{"virus", func(in *Incoming) { in.Verdicts.Virus = routing.VerdictFail }, "unverified"},
+		{"bounce", func(in *Incoming) { in.ReturnPath = "" }, "program"},
+		{"daemon", func(in *Incoming) { in.ReturnPath = "MAILER-DAEMON@example.org" }, "program"},
+		{"list owner", func(in *Incoming) { in.ReturnPath = "owner-news@example.org" }, "program"},
+		{"list request", func(in *Incoming) { in.ReturnPath = "news-request@example.org" }, "program"},
+		{"a bulk sender's return path", func(in *Incoming) { in.ReturnPath = "bounces+x@mailer.example.org" }, "program"},
+		{"unparsed", func(in *Incoming) { in.Message = nil }, "unparsed"},
+		{"automated", func(in *Incoming) { in.Message.Automated = "list" }, "list"},
+		{"two senders", func(in *Incoming) {
+			in.Message.From = append(in.Message.From, mailparse.Address{Email: "c@example.org"})
+		}, "from"},
+		{"noreply from", func(in *Incoming) { in.Message.From = []mailparse.Address{{Email: "noreply+x@example.org"}} }, "program"},
+		{"self", func(in *Incoming) { in.Message.From = []mailparse.Address{{Email: "BOB@example.net"}} }, "self"},
+		{"not addressed", func(in *Incoming) { in.Message.To = []mailparse.Address{{Email: "team@example.net"}} }, "not-addressed"},
 	}
-	for name, change := range cases {
+	for _, c := range cases {
 		in := incoming()
 		msg := *in.Message
 		in.Message = &msg
-		change(&in)
-		if Skip(in) == "" {
-			t.Errorf("%s: not skipped", name)
+		c.change(&in)
+		if got := Skip(in); got != c.want {
+			t.Errorf("%s: Skip = %q, want %q", c.name, got, c.want)
 		}
 	}
 	cc := incoming()
@@ -65,42 +72,33 @@ func TestSkip_AnswersOnlyGenuineMailAddressedToTheUser(t *testing.T) {
 	}
 }
 
-func TestReply_AnswersTheSenderFromTheAddressTheyWrote(t *testing.T) {
-	v := store.Vacation{Enabled: true, Text: "Away until the 3rd."}
+func TestReply_AnswersTheAuthenticatedFromWithoutEchoingTheSubject(t *testing.T) {
+	m := Reply(store.Vacation{Enabled: true, Text: "Away until the 3rd."}, incoming())
 
-	m := Reply(v, incoming(), "Bob")
-
-	if m.From != (mail.Address{Name: "Bob", Address: "bob@example.net"}) || len(m.To) != 1 || m.To[0].Address != "alice@example.org" {
+	if m.From != (mail.Address{Address: "bob@example.net"}) || len(m.To) != 1 || m.To[0].Address != "alice@example.org" {
 		t.Errorf("from %v to %v", m.From, m.To)
 	}
-	if m.Subject != "Re: Lunch?" || m.Text != "Away until the 3rd." || m.InReplyTo != "<m1@example.org>" || !m.AutoReply {
+	if m.Subject != DefaultSubject || m.Text != "Away until the 3rd." || m.InReplyTo != "<m1@example.org>" || !m.AutoReply {
 		t.Errorf("message = %+v", m)
 	}
-	if len(m.References) != 1 || m.References[0] != "<m1@example.org>" {
-		t.Errorf("references = %v", m.References)
+	if len(m.References) != 2 || m.References[0] != "<m0@example.org>" || m.References[1] != "<m1@example.org>" {
+		t.Errorf("references = %v; want the good one, then the message", m.References)
 	}
 	if err := m.Validate(); err != nil {
 		t.Errorf("Validate: %v", err)
 	}
+	if own := Reply(store.Vacation{Subject: "Out of office", Text: "x"}, incoming()); own.Subject != "Out of office" {
+		t.Errorf("subject = %q", own.Subject)
+	}
 }
 
-func TestReply_UsesTheUsersSubjectAndKeepsReOnce(t *testing.T) {
+func TestReply_IsSafeWithoutAMessage(t *testing.T) {
 	in := incoming()
-	in.Message.Subject = "RE: Lunch?"
-	if m := Reply(store.Vacation{Text: "x"}, in, ""); m.Subject != "RE: Lunch?" {
-		t.Errorf("subject = %q", m.Subject)
-	}
-	if m := Reply(store.Vacation{Subject: "Out of office", Text: "x"}, in, ""); m.Subject != "Out of office" {
-		t.Errorf("subject = %q", m.Subject)
-	}
-	in.Message.Subject = ""
-	if m := Reply(store.Vacation{Text: "x"}, in, ""); !strings.HasPrefix(m.Subject, "Re:") {
-		t.Errorf("subject = %q", m.Subject)
-	}
-}
+	in.Message = nil
 
-func TestWindow(t *testing.T) {
-	if Window != 4*24*time.Hour {
-		t.Errorf("Window = %v", Window)
+	m := Reply(store.Vacation{Text: "x"}, in)
+
+	if len(m.To) != 0 || m.Validate() == nil {
+		t.Errorf("a reply to nothing = %+v; want no recipient, refused", m)
 	}
 }

@@ -68,7 +68,7 @@ type BouncedRecipient struct {
 
 // Replies answers a delivered message for a user who is away (#23).
 type Replies interface {
-	Respond(ctx context.Context, userID string, in autoreply.Incoming) (string, error)
+	Respond(ctx context.Context, userID string, in autoreply.Incoming) (autoreply.Outcome, error)
 }
 
 // Processor handles one notification at a time. It is safe to run again for
@@ -320,6 +320,10 @@ func (p *Processor) offerReply(ctx context.Context, n Notification, t routing.Ta
 	}
 	if outcome == autoreply.Sent {
 		log.Info("automatic reply queued", "userId", t.UserID)
+	} else if outcome != autoreply.Off {
+		log.Info("no automatic reply", "userId", t.UserID, "reason", string(outcome))
+	}
+	if outcome == autoreply.Sent {
 		metrics.Emit(ctx, log, "Ingest", metrics.Count("AutoReplies", 1))
 	}
 }

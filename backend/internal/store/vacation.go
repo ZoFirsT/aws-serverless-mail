@@ -105,9 +105,8 @@ func (s *Store) ClaimAutoReply(ctx context.Context, userID, sender string, windo
 	if !validKeyPart(userID) || sender == "" {
 		return false, ErrInvalidKey
 	}
-	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(sender))))
 	now := s.now()
-	item := itemKey("VAC#"+userID, hex.EncodeToString(sum[:]))
+	item := itemKey("VAC#"+userID, senderKey(sender))
 	item["expiresAt"] = num(now.Add(window).Unix())
 	_, err := s.db.PutItem(ctx, &dynamodb.PutItemInput{
 		TableName:                 aws.String(s.table),
@@ -120,6 +119,60 @@ func (s *Store) ClaimAutoReply(ctx context.Context, userID, sender string, windo
 		return false, nil
 	case err != nil:
 		return false, fmt.Errorf("claim auto-reply: %w", err)
+	}
+	return true, nil
+}
+
+// senderKey keeps a sender as a hash, not an address.
+func senderKey(sender string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(sender))))
+	return hex.EncodeToString(sum[:])
+}
+
+// ReleaseAutoReply gives back a claim whose reply was not sent, so the sender
+// may be answered next time: the claim expires now, and TTL removes it.
+func (s *Store) ReleaseAutoReply(ctx context.Context, userID, sender string) error {
+	if !validKeyPart(userID) || sender == "" {
+		return ErrInvalidKey
+	}
+	if _, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName:                 aws.String(s.table),
+		Key:                       itemKey("VAC#"+userID, senderKey(sender)),
+		UpdateExpression:          aws.String("SET expiresAt = :gone"),
+		ConditionExpression:       aws.String("attribute_exists(PK)"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{":gone": num(0)},
+	}); err != nil && !isConditionFailed(err) {
+		return fmt.Errorf("release auto-reply: %w", err)
+	}
+	return nil
+}
+
+// autoReplyCountTTL keeps a day's count a little past the day.
+const autoReplyCountTTL = 48 * time.Hour
+
+// CountAutoReply counts one automatic reply for the user today (UTC) and
+// says whether it is within limit. It is apart from the send limits, so
+// mail that triggers replies cannot use up what the user may send (#23).
+func (s *Store) CountAutoReply(ctx context.Context, userID string, limit int) (bool, error) {
+	if !validKeyPart(userID) || limit < 1 {
+		return false, ErrInvalidKey
+	}
+	now := s.now().UTC()
+	_, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName:                aws.String(s.table),
+		Key:                      itemKey("ARC#"+userID, now.Format(time.DateOnly)),
+		UpdateExpression:         aws.String("ADD #n :one SET expiresAt = if_not_exists(expiresAt, :expires)"),
+		ConditionExpression:      aws.String("attribute_not_exists(#n) OR #n < :limit"),
+		ExpressionAttributeNames: map[string]string{"#n": "n"},
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":one": num(1), ":limit": num(int64(limit)), ":expires": num(now.Add(autoReplyCountTTL).Unix()),
+		},
+	})
+	switch {
+	case isConditionFailed(err):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("count auto-reply: %w", err)
 	}
 	return true, nil
 }

@@ -80,8 +80,8 @@ export function webBucketName(account: string, region: string): string {
 }
 
 /**
- * Daily recipients one user, and one domain, may send to (#19), mail they
- * write and automatic replies together (#23). The domain's limit stays well
- * above the user's, so one mailbox cannot use it all.
+ * Daily recipients one user, and one domain, may send to (#19). The domain's
+ * limit stays well above the user's, so one mailbox cannot use it all.
+ * Automatic replies have their own, lower limit (#23).
  */
 export const SEND_LIMITS = { perUser: 200, perDomain: 1000 };

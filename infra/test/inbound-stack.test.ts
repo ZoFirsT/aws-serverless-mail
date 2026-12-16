@@ -88,10 +88,8 @@ describe('InboundStack ingest Lambda', () => {
         Variables: Match.objectLike({
           TABLE_NAME: Match.anyValue(),
           BUCKET_NAME: Match.anyValue(),
-          // Automatic replies go through the outbox, within the send limits (#23).
+          // Automatic replies go through the outbox (#23); they have their own daily limit.
           OUTBOUND_QUEUE_URL: Match.anyValue(),
-          SEND_LIMIT_PER_USER: '200',
-          SEND_LIMIT_PER_DOMAIN: '1000',
         }),
       },
     });

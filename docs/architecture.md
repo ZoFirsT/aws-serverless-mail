@@ -177,15 +177,26 @@ sequenceDiagram
 - **Filters (Sieve-lite)**: เงื่อนไข from/to/subject/header → move/flag/forward/discard ทำงานก่อนเขียน message
 - **Auto-reply (#23)** ตาม RFC 3834 (`internal/autoreply`): หลังส่งเมลใหม่เข้า Inbox สำเร็จ (ไม่ใช่การส่งซ้ำ) ingest ถาม `Responder` ซึ่งทำตามลำดับ:
   1. อ่าน `SET#vacation` ของผู้ใช้ ต้องเปิดอยู่และอยู่ในช่วงวันที่
-  2. `Skip` ไม่ตอบเมลต่อไปนี้:
-     - เมลที่ไม่ผ่านกฎเดียวกับ bounce (`ShouldBounce`: SPF ผ่าน, DMARC ไม่ fail, ไม่ใช่สแปม) เพื่อไม่ให้เกิด backscatter
-     - Return-Path ว่าง หรือเป็นของโปรแกรม (`noreply`, `mailer-daemon`, `owner-*`, `*-request`, `*-bounces` ฯลฯ)
-     - เมลอัตโนมัติหรือเมลมวลชน (`Auto-Submitted`, `Precedence: bulk/list/junk`, `List-*`, `X-Auto-Response-Suppress`) ซึ่ง parser จดไว้ใน `Message.Automated`
+  2. `Skip` ตอบเฉพาะเมลที่ **DMARC ผ่าน** และไม่ใช่สแปมหรือไวรัส เพราะข้อความตอบกลับไปที่ From ที่โดเมนรับรองแล้ว ผู้ส่งจึงชี้ข้อความตอบกลับไปหาคนอื่นไม่ได้ (เดิมใช้ SPF ของ Return-Path ซึ่งผู้โจมตีตั้งได้เอง) และไม่ตอบเมลต่อไปนี้:
+     - Return-Path ว่าง (bounce) หรือเป็นของโปรแกรมหรือบริการส่งเมลมวลชน (`noreply`, `mailer-daemon`, `bounces+…`, `owner-*`, `*-request` ฯลฯ) และใช้กฎเดียวกันกับ From
+     - เมลอัตโนมัติ เมลมวลชน หรือรายงานการส่ง (`Auto-Submitted`, `Precedence`, `List-*`, `X-Auto-Response-Suppress`, `multipart/report`)
+     - เมลที่มี From มากกว่า 1 ที่อยู่
      - เมลที่ไม่ได้ใส่ที่อยู่ของผู้รับใน To หรือ Cc
      - เมลจากตัวผู้ใช้เอง
-  3. `ClaimAutoReply` จองผู้ส่ง (`VAC#{userId}` / sha256 ของที่อยู่ผู้ส่ง, TTL 4 วัน) ตอบผู้ส่งคนเดิมไม่เกิน 1 ครั้งต่อ 4 วัน
-  4. นับรวมในโควตาส่งรายวัน (`SNDC#`)
-  5. สร้างข้อความ `Re: …` พร้อม `Auto-Submitted: auto-replied` และ `X-Auto-Response-Suppress: All` ส่งจากที่อยู่ที่ผู้ส่งเขียนถึง ไปยัง Return-Path แล้วใส่ใน outbox (`Job.Auto`) sender ตรวจงานซ้ำเหมือนทุกงาน ไม่เก็บสำเนาใน Sent และไม่สร้างรายงานส่งไม่ถึง
+  3. สร้างข้อความตอบกลับและตรวจ (`Validate`) แล้วตรวจว่าผู้ใช้มีสิทธิ์ส่งในนามที่อยู่นั้น (`MaySendAs`) เช่น ที่อยู่แบบ catch-all ส่งไม่ได้ ทั้งหมดนี้ทำก่อนจองผู้ส่ง
+  4. `ClaimAutoReply` จองผู้ส่ง (`VAC#{userId}` / sha256 ของที่อยู่, TTL 4 วัน)
+  5. `CountAutoReply` นับในตัวนับของตัวเอง (`ARC#{userId}` / วัน) ไม่เกิน 50 ฉบับต่อวัน แยกจากโควตาส่งปกติ เพื่อไม่ให้เมลที่เข้ามากินโควตาของผู้ใช้
+  6. ใส่ใน outbox ถ้าเกินเพดานหรือใส่คิวไม่สำเร็จ จะคืนการจอง
+
+  ข้อความตอบกลับ:
+  - หัวเรื่องเป็นของผู้ใช้ หรือ "Automatic reply" **ไม่ใส่หัวเรื่องของเมลที่เข้ามา** เพราะผู้ส่งเลือกหัวเรื่องเองได้
+  - มี `In-Reply-To`/`References` เฉพาะ ID ที่รูปแบบปลอดภัย และ `Auto-Submitted: auto-replied` กับ `X-Auto-Response-Suppress: All`
+
+  sender ตรวจงาน (`Job.Auto`) ซ้ำเหมือนทุกงาน และรับเฉพาะงานที่มีผู้รับ 1 คนและมี header `Auto-Submitted` จริง ไม่เก็บสำเนาใน Sent และไม่สร้างรายงานส่งไม่ถึง
+
+  ข้อจำกัด:
+  - SES ส่งด้วย envelope sender ว่าง (null) ตามที่ RFC แนะนำไม่ได้ ข้อความตอบกลับที่ตีกลับจึงนับในชื่อเสียงผู้ส่ง เงื่อนไข DMARC และเพดานรายวันช่วยจำกัดผลกระทบ
+  - การตอบกลับยืนยันว่าที่อยู่นั้นมีอยู่จริง (ธรรมชาติของ auto-reply)
 
   ถ้าตอบกลับไม่สำเร็จ จะบันทึก log เป็นคำเตือนเท่านั้น ไม่ทำให้การรับเมลล้มเหลว ค่าตั้งอ่านผ่าน `GET /api/settings/vacation` (webmail) และบันทึกผ่าน `PUT` (mailbox function)
 - **Forwarding ไปภายนอก**: SES ส่งได้เฉพาะ From ที่ verify แล้ว จึงต้อง rewrite เป็น `"Original Sender via Mail" <forwarder@domain>` + `Reply-To` ต้นฉบับ (ข้อจำกัดที่ต้องบอกผู้ใช้)
