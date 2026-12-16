@@ -4,6 +4,7 @@ import {
   FluentProvider,
   Menu,
   MenuItem,
+  MenuItemCheckbox,
   MenuItemRadio,
   MenuList,
   MenuPopover,
@@ -12,13 +13,14 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components'
-import { DarkTheme20Regular, Navigation20Regular, Shield20Regular, Signature20Regular, SignOut20Regular } from '@fluentui/react-icons'
+import { DarkTheme20Regular, Keyboard20Regular, Navigation20Regular, Shield20Regular, Signature20Regular, SignOut20Regular } from '@fluentui/react-icons'
 import { useMe } from '../api/queries'
 import { handleInAppClick } from '../links'
 import { navigateTo } from '../navigation'
 import { DEFAULT_FOLDER, formatRoute } from '../routes'
 import { headerTheme } from '../theme'
 import { type ColorScheme, useColorSchemeChoice } from './useColorScheme'
+import { setShortcutsEnabled, useShortcutsEnabled } from './useShortcutsEnabled'
 
 const useStyles = makeStyles({
   bar: {
@@ -56,6 +58,7 @@ interface TopBarProps {
 
 /** The dark, thin bar of a cloud console: menu, product name, account. */
 export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity, onOpenSignature, onSignOut }: TopBarProps) {
+  const shortcutsOn = useShortcutsEnabled()
   const styles = useStyles()
   const me = useMe()
   const email = me.data?.email ?? ''
@@ -103,7 +106,10 @@ export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity
             </Button>
           </MenuTrigger>
           <MenuPopover>
-            <MenuList>
+            <MenuList
+              checkedValues={{ shortcuts: shortcutsOn ? ['on'] : [] }}
+              onCheckedValueChange={(_, data) => data.name === 'shortcuts' && setShortcutsEnabled(data.checkedItems.includes('on'))}
+            >
               {email && (
                 <MenuItem icon={<Signature20Regular />} onClick={onOpenSignature}>
                   Signature
@@ -115,6 +121,7 @@ export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity
                 </MenuItem>
               )}
               <AppearanceMenu />
+              <ShortcutsSwitch />
               <MenuItem icon={<SignOut20Regular />} onClick={onSignOut}>
                 Sign out
               </MenuItem>
@@ -161,5 +168,14 @@ function AppearanceMenu() {
         </MenuList>
       </MenuPopover>
     </Menu>
+  )
+}
+
+/** The keyboard shortcuts, on or off (WCAG 2.1.4); checked by its menu list. */
+function ShortcutsSwitch() {
+  return (
+    <MenuItemCheckbox name="shortcuts" value="on" icon={<Keyboard20Regular />}>
+      Keyboard shortcuts
+    </MenuItemCheckbox>
   )
 }

@@ -2,6 +2,7 @@ import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface
 
 const useStyles = makeStyles({
   table: { borderCollapse: 'collapse', width: '100%' },
+  head: { textAlign: 'start', paddingBottom: tokens.spacingVerticalXS, fontWeight: tokens.fontWeightSemibold },
   key: { padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalM} ${tokens.spacingVerticalXS} 0`, whiteSpace: 'nowrap' },
   kbd: {
     fontFamily: tokens.fontFamilyMonospace,
@@ -30,7 +31,13 @@ export function ShortcutsDialog({ open, onClose }: { readonly open: boolean; rea
         <DialogBody>
           <DialogTitle>Keyboard shortcuts</DialogTitle>
           <DialogContent>
-            <table className={styles.table}>
+            <table className={styles.table} aria-label="Shortcuts">
+              <thead>
+                <tr>
+                  <th className={styles.head}>Keys</th>
+                  <th className={styles.head}>Action</th>
+                </tr>
+              </thead>
               <tbody>
                 {SHORTCUTS.map(([keys, what]) => (
                   <tr key={what}>
@@ -47,6 +54,7 @@ export function ShortcutsDialog({ open, onClose }: { readonly open: boolean; rea
                 ))}
               </tbody>
             </table>
+            <p>You can turn the shortcuts off in your account menu.</p>
           </DialogContent>
           <DialogActions>
             <Button appearance="primary" onClick={onClose}>

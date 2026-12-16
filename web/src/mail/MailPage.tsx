@@ -24,6 +24,7 @@ import { FolderSearch, SearchResults } from './MailSearch'
 import { MessageList } from './MessageList'
 import { MessageView } from './MessageView'
 import { ShortcutsDialog } from './ShortcutsDialog'
+import { useShortcutsEnabled } from '../shell/useShortcutsEnabled'
 import { useShortcuts } from './useShortcuts'
 
 const useStyles = makeStyles({
@@ -75,12 +76,13 @@ function Mail({ navOpen }: { readonly navOpen: boolean }) {
   const compose = useCompose()
   const me = useMe()
   const [helpOpen, setHelpOpen] = useState(false)
+  const shortcutsOn = useShortcutsEnabled()
   useShortcuts({
     search: () => document.querySelector<HTMLInputElement>('[role="search"] input')?.focus(),
     compose: () => me.data && compose(newDraft()),
     goTo: (folder) => navigate({ folder }),
     help: () => setHelpOpen(true),
-  })
+  }, shortcutsOn)
 
   return (
     <div className={styles.page}>
