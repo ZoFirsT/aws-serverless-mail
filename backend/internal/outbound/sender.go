@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/metrics"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -149,6 +150,12 @@ func (s *Sender) Send(ctx context.Context, id string) error {
 		log.Warn("SES refused the message", "sesError", res.rejected)
 	}
 	log.Info("message sent", "localCopies", res.local, "undeliverable", res.undeliverable, "full", res.full)
+	rejected := 0
+	if res.rejected != "" {
+		rejected = 1
+	}
+	metrics.Emit(ctx, log, "Sender", metrics.Count("MessagesSent", 1), metrics.Count("LocalCopies", res.local),
+		metrics.Count("Undeliverable", res.undeliverable+res.full), metrics.Count("SESRejected", rejected))
 	return nil
 }
 

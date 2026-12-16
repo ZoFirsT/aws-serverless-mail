@@ -30,6 +30,8 @@ export const SES_EVENTS_RULE_NAME = `${PROJECT_NAME}-ses-events`;
 export const SES_EVENTS_QUEUE_NAME = `${PROJECT_NAME}-ses-events`;
 export const SES_EVENTS_DLQ_NAME = `${PROJECT_NAME}-ses-events-dlq`;
 export const EVENTS_FUNCTION_NAME = `${PROJECT_NAME}-events`;
+/** The one CloudWatch dashboard of the platform (#25). */
+export const DASHBOARD_NAME = PROJECT_NAME;
 /** Every message the platform sends through SES uses it (#19; events in #20). */
 export const SES_CONFIGURATION_SET_NAME = PROJECT_NAME;
 /**

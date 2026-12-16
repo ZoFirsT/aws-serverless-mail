@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/metrics"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -99,6 +100,7 @@ func (p *Processor) Process(ctx context.Context, n Notification) error {
 	if decision.Drop {
 		// The virus verdict is fixed for this message, so deleting is retry-safe.
 		log.Warn("virus detected; message dropped")
+		metrics.Emit(ctx, log, "Ingest", metrics.Count("MessagesDropped", 1))
 		if err := p.Objects.Delete(ctx, key); err != nil {
 			return fmt.Errorf("ingest: delete infected message: %w", err)
 		}
@@ -111,6 +113,7 @@ func (p *Processor) Process(ctx context.Context, n Notification) error {
 			return fmt.Errorf("ingest: tag unrouted message: %w", err)
 		}
 		log.Info("no local mailbox; raw message tagged for expiry", "bounces", len(bounces))
+		metrics.Emit(ctx, log, "Ingest", metrics.Count("MessagesUnrouted", 1), metrics.Count("Bounces", len(bounces)))
 		p.bounce(ctx, id, bounces, log)
 		return p.Mailboxes.MarkIngested(ctx, id)
 	}
@@ -126,6 +129,9 @@ func (p *Processor) Process(ctx context.Context, n Notification) error {
 	}
 	log.Info("message stored", "folder", decision.Deliver[0].Folder,
 		"mailboxes", len(decision.Deliver)-len(overQuota), "full", len(overQuota), "bounces", len(bounces))
+	metrics.Emit(ctx, log, "Ingest", metrics.Count("MessagesStored", 1),
+		metrics.Count("MailboxDeliveries", len(decision.Deliver)-len(overQuota)),
+		metrics.Count("MailboxesFull", len(overQuota)), metrics.Count("Bounces", len(bounces)))
 	p.bounce(ctx, id, bounces, log)
 	return p.Mailboxes.MarkIngested(ctx, id)
 }

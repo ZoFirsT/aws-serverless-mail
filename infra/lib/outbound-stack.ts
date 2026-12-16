@@ -9,6 +9,7 @@ import * as ses from 'aws-cdk-lib/aws-ses';
 import type * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
+import { alarmOnErrors } from './alarms';
 import { DeliveryEvents } from './delivery-events';
 import { goFunction } from './go-code';
 import {
@@ -161,6 +162,7 @@ export class OutboundStack extends Stack {
     // The queue's trigger waits for the configuration set: SES refuses a send
     // that names a set it does not have.
     fn.node.addDependency(configurationSet);
+    alarmOnErrors(this, fn, SENDER_FUNCTION_NAME, props.alarmTopic, 'outbound mail waits in the queue');
     fn.addEventSource(
       new SqsEventSource(queue, {
         batchSize: BATCH_SIZE,

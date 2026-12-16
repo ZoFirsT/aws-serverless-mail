@@ -29,6 +29,7 @@ describe('buildApp', () => {
         STACK_IDS.auth,
         STACK_IDS.api,
         STACK_IDS.web,
+        STACK_IDS.observability,
       ].sort(),
     );
     for (const stack of stacks) {
@@ -46,6 +47,19 @@ describe('buildApp', () => {
     const ids = app.node.children.filter((c): c is Stack => c instanceof Stack).map((s) => s.node.id);
 
     expect(ids).toContain(STACK_IDS.access);
+  });
+
+  it('alarms when any of the mail functions crashes or times out', () => {
+    const app = build();
+
+    const alarmNames = app.node.children
+      .filter((c): c is Stack => c instanceof Stack)
+      .flatMap((stack) => Object.values(Template.fromStack(stack).findResources('AWS::CloudWatch::Alarm')))
+      .map((alarm) => alarm.Properties.AlarmName as string);
+
+    for (const fn of ['api', 'admin-users', 'admin-domains', 'mailbox', 'submit', 'ingest', 'sender', 'events']) {
+      expect(alarmNames).toContain(`aws-serverless-mail-${fn}-errors`);
+    }
   });
 
   it('tags taggable resources with the project name', () => {

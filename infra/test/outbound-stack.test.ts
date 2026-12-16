@@ -67,8 +67,10 @@ describe('OutboundStack', () => {
     expect(Object.keys(byName).sort()).toEqual([
       'aws-serverless-mail-bounce-rate',
       'aws-serverless-mail-complaint-rate',
+      'aws-serverless-mail-events-errors',
       'aws-serverless-mail-outbound-dlq-not-empty',
       'aws-serverless-mail-outbound-stuck',
+      'aws-serverless-mail-sender-errors',
     ]);
     expect(byName['aws-serverless-mail-outbound-dlq-not-empty']).toMatchObject({ MetricName: 'ApproximateNumberOfMessagesVisible', Threshold: 1, Period: 300 });
     expect(byName['aws-serverless-mail-outbound-stuck']).toMatchObject({ MetricName: 'ApproximateAgeOfOldestMessage', Threshold: 900 });

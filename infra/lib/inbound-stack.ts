@@ -10,6 +10,7 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import * as subscriptions from 'aws-cdk-lib/aws-sns-subscriptions';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
+import { alarmOnErrors } from './alarms';
 import { goFunction } from './go-code';
 import {
   ACTIVATOR_FUNCTION_NAME,
@@ -116,6 +117,7 @@ export class InboundStack extends Stack {
         resources: [this.formatArn({ service: 'ses', resource: 'identity', resourceName: '*' })],
       }),
     );
+    alarmOnErrors(this, fn, INGEST_FUNCTION_NAME, props.alarmTopic, 'inbound mail waits in the queue');
     fn.addEventSource(
       new SqsEventSource(queue, {
         batchSize: BATCH_SIZE,

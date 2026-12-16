@@ -564,3 +564,19 @@ func TestFallbackMessage_UsesSESHeaders(t *testing.T) {
 		t.Errorf("fallbackMessage() = %+v", msg)
 	}
 }
+
+func TestProcess_CountsWhatItDidAsMetrics(t *testing.T) {
+	f := newFixture()
+	var logs strings.Builder
+	f.processor.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+
+	if err := f.processor.Process(context.Background(), clean("bob@company-a.com", "carol@company-a.com")); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+
+	for _, want := range []string{`"_aws":`, `"Service":"Ingest"`, `"MessagesStored":1`, `"MailboxDeliveries":2`} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs have no %s: %s", want, logs.String())
+		}
+	}
+}
