@@ -5,9 +5,9 @@ import { DataStack } from '../lib/data-stack';
 
 const ENV = { account: '123456789012', region: 'ap-southeast-1' };
 
-function synth(): Template {
+function synth(uploadOrigins?: readonly string[]): Template {
   const app = new App();
-  return Template.fromStack(new DataStack(app, 'TestData', { env: ENV }));
+  return Template.fromStack(new DataStack(app, 'TestData', { env: ENV, uploadOrigins }));
 }
 
 describe('DataStack table', () => {
@@ -139,5 +139,26 @@ describe('DataStack mail store bucket', () => {
     });
     expect(JSON.stringify(ses?.Resource)).toContain('/inbound/*');
     expect(JSON.stringify(ses?.Condition)).toContain(':receipt-rule-set/aws-serverless-mail-inbound:receipt-rule/*');
+  });
+});
+
+describe('DataStack uploads', () => {
+  it('lets the webmail origin, and no other, PUT files straight into the bucket', () => {
+    synth(['https://webmail.example.net']).hasResourceProperties('AWS::S3::Bucket', {
+      CorsConfiguration: {
+        CorsRules: [
+          {
+            AllowedMethods: ['PUT'],
+            AllowedOrigins: ['https://webmail.example.net'],
+            AllowedHeaders: ['content-type'],
+            MaxAge: 3600,
+          },
+        ],
+      },
+    });
+  });
+
+  it('allows no cross-origin requests without a webmail origin', () => {
+    synth().hasResourceProperties('AWS::S3::Bucket', { CorsConfiguration: Match.absent() });
   });
 });

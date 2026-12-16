@@ -229,7 +229,7 @@ sequenceDiagram
   - `λ sender`:
     - อ่าน `outbound/*` และ `envelopes/*`, เขียน `parsed/*`
     - เขียนตารางได้เฉพาะสิ่งที่การส่งถึง mailbox ต้องใช้ (`USR#*`, `MID#*`, `BLOB#*`) และ marker `SNT#*` จำกัดด้วย partition จึงแก้ข้อมูลโดเมน ที่อยู่ หรือ principal ที่ `MaySendAs` อ่านไม่ได้
-    - ใช้ `ses:SendRawEmail` บน identity ของ account กับ configuration set `aws-serverless-mail` (reputation metrics; event destination มาใน #20)
+    - ส่งด้วย SES API v2 `SendEmail` แบบ raw (ได้ถึง 40 MB; v1 `SendRawEmail` ได้แค่ 10 MB ไม่พอสำหรับไฟล์แนบ #18) role มี `ses:SendEmail` กับ `ses:SendRawEmail` บน identity ของ account กับ configuration set `aws-serverless-mail` (reputation metrics; event destination มาใน #20) `Destination` คือ envelope รวม Bcc
     - **ข้อจำกัด:** resource ประเภท identity ของ `SendRawEmail` ไม่รองรับ condition key (กรองด้วย tag ไม่ได้) role นี้จึงส่งในนาม identity ของ workload อื่นใน account เดียวกันได้ (ADR-012) สิ่งที่กันไว้คือ `MaySendAs` จากข้อมูลที่ role นี้แก้ไม่ได้ และ envelope ที่มีแต่ λ submit เขียนได้ ทางแก้ต่อไปคือย้ายไปใช้ SES v2 `SendEmail` ซึ่งกรองด้วย tag ได้ หลัง tag identity เก่าแล้ว
   - envelope (มี Bcc) อยู่ที่ `envelopes/` แยกจาก `outbound/` คนที่ดาวน์โหลด raw จึงไม่เห็นว่าใครได้รับอีก
   - `λ api` อ่าน `outbound/*` ได้ด้วย เพื่อดาวน์โหลด raw ของสำเนาใน Sent
@@ -256,7 +256,7 @@ sequenceDiagram
 - **λ sender ตรวจ job ซ้ำ:** envelope เป็นของ id นี้, ผู้รับเป็นตัวพิมพ์เล็กและผ่านกติกาที่อยู่, From ใน MIME ตรงกับ envelope และ `MaySendAs` ยังผ่าน ถ้าไม่ผ่านจะทิ้ง job พร้อม log
 - **λ sender ส่งซ้ำได้อย่างปลอดภัย:**
   - ผู้รับบนโดเมนที่ host อยู่ส่งผ่าน `routing.Resolve` + `Deliver` เส้นเดียวกับ ingest (marker `DLV#{id}`)
-  - ที่เหลือส่งผ่าน SES `SendRawEmail` ครั้งเดียว (marker `SNT#{id}`, ลองเขียน marker ซ้ำได้ถึง 4 ครั้ง) ถ้า crash ระหว่างที่ SES รับเมลไปแล้วกับตอนเขียน marker SES อาจส่งซ้ำได้ (at-least-once)
+  - ที่เหลือส่งผ่าน SES (API v2 `SendEmail` แบบ raw) ครั้งเดียว (marker `SNT#{id}`, ลองเขียน marker ซ้ำได้ถึง 4 ครั้ง) ถ้า crash ระหว่างที่ SES รับเมลไปแล้วกับตอนเขียน marker SES อาจส่งซ้ำได้ (at-least-once)
   - SES ปฏิเสธถาวร (`MessageRejected`, `MailFromDomainNotVerified`) จะไม่ retry แต่ยังเก็บสำเนาใน Sent ไว้
   - error ของ SES เก็บแค่ error code เพราะข้อความ error มีที่อยู่อีเมล
   - สุดท้ายเก็บสำเนาที่อ่านแล้วใน Sent ของผู้ส่ง (`DLV#{id}:sent` จึงไม่ชนกับสำเนาที่ส่งหาตัวเอง)
@@ -393,7 +393,7 @@ sent/{userId}/{ulid}.eml          ← เมลที่ส่งออก
 parsed/{blobId}.json              ← headers, text, sanitized HTML, รายการไฟล์แนบ (MIME part path)
 dsn/{reportId}                    ← delivery report (DSN) ที่ส่งเข้า Inbox ผู้ส่ง (#20)
 drafts/{ulid}                     ← draft ที่กำลังเขียน (MIME มี Bcc) parsed อยู่ที่ parsed/draft-{ulid}.json (#18)
-tmp/uploads/{userId}/{uuid}       ← ไฟล์แนบขาออก (lifecycle ลบหลัง 1 วัน)
+tmp/uploads/{userId}/{ulid}       ← ไฟล์แนบขาออก (lifecycle ลบหลัง 1 วัน; browser PUT ตรงผ่าน presigned URL, bucket มี CORS ให้เฉพาะ origin ของ webmail)
 tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจาก raw ตอนกดดาวน์โหลด (cache 1 วัน)
 ```
 
@@ -439,7 +439,8 @@ tmp/attachments/{blobId}/{part}   ← ไฟล์แนบที่แตกจ
   - **ลบถาวร:** ลด `usedBytes` และ `refs` ของ `BLOB#` แต่ไม่ลบ object ใน S3 เพราะผู้รับหลายคนใช้ object เดียวกัน การลบ object เป็นงานของ janitor
   - **ความปลอดภัย:** key ทุกตัวสร้างจาก userId ของผู้เรียก เมลของคนอื่นจึงเป็น 404
   - **delta sync:** ผู้อ่าน GSI2 (`/changes` ในอนาคต) จะเห็นทั้งเมลที่เปลี่ยนและ tombstone `TMB#` ปนกัน เมลที่ถูกย้ายจึงปรากฏเป็นสองรายการ คือ tombstone ของ (โฟลเดอร์เดิม, UID เดิม) และ item ใหม่ที่มี UID ใหม่ client ที่ offline นานเกิน 30 วัน (อายุของ tombstone) ต้อง sync ใหม่ทั้งหมด
-- **ส่งเมล (#19)**, เสิร์ฟโดย `λ submit`: `POST /send` (`{from: {name, address}, to, cc, bcc: [{name, address}], subject, text, html, inReplyTo, references}`, ไม่เกิน 3 MiB) ตอบ 202 `{id, messageId}` เมื่อเข้าคิวแล้ว แล้ว sender จะส่งและเก็บสำเนาใน Sent ภายในไม่กี่วินาที error: 400 (ระบุ field ที่ผิด ไม่ระบุที่อยู่), 403 ส่งในนามที่อยู่นี้ไม่ได้, 409 `domain_inactive`, 409 `in_progress`, 429 `send_limit`
+- **ส่งเมล (#19)**, เสิร์ฟโดย `λ submit`: `POST /send` (`{from: {name, address}, to, cc, bcc: [{name, address}], subject, text, html, inReplyTo, references}`, ไม่เกิน 3 MiB) ตอบ 202 `{id, messageId}` เมื่อเข้าคิวแล้ว แล้ว sender จะส่งและเก็บสำเนาใน Sent ภายในไม่กี่วินาที error: 400 (ระบุ field ที่ผิด ไม่ระบุที่อยู่), 403 ส่งในนามที่อยู่นี้ไม่ได้, 409 `domain_inactive`, 409 `in_progress`, 410 `attachment_gone`, 429 `send_limit`
+  - **ไฟล์แนบ (#18):** `POST /uploads {filename, contentType, size}` (λ submit) ตรวจชื่อ (บรรทัดเดียว ไม่มี path, นามสกุลที่ SES ไม่บล็อก) ชนิด (`type/subtype` ตัวเล็ก) และขนาด (1 byte ถึง 25 MB) แล้วตอบ 201 `{id, url, headers, expiresAt}`: presigned PUT ไป `tmp/uploads/{userId}/{ulid}` อายุ 15 นาที ลายเซ็นครอบ Content-Length และ Content-Type browser PUT ไฟล์ตรงไป S3 (CSP `connect-src` อนุญาต host ของ mail bucket) แล้ว `POST /send` ส่ง `attachments: [{uploadId, filename, contentType}]` และ/หรือ `forward: {folder, uid, parts}` (ไฟล์แนบของเมลที่ forward ตาม part path ของ parsed) λ submit อ่าน upload จาก prefix ของผู้ใช้เอง และดึง part จาก raw ของเมลเดิม (`inbound/`, `outbound/`, `dsn/`) ตรวจซ้ำ รวมกันไม่เกิน 20 ไฟล์และ 25 MB (base64 แล้วเมลทั้งฉบับยังต่ำกว่า 40 MB) แล้วสร้าง multipart/mixed ไฟล์ที่หายไป (upload หมดอายุ หรือเมลเดิมถูกลบ) ตอบ 410 `attachment_gone` fingerprint ของ idempotency key นับ upload ID และ part ไม่ใช่ตัวไฟล์ draft ยังไม่เก็บไฟล์แนบ (#86) λ submit ใช้ 1024 MB และ timeout 25 วินาที
   - header `Idempotency-Key` (16–64 ตัว `[A-Za-z0-9_-]`, ไม่บังคับ; webmail สร้าง UUID หนึ่งค่าต่อฉบับ) ทำให้ส่งซ้ำได้อย่างปลอดภัย (#18): ตรวจสิทธิ์ From ก่อนจอง key แล้ว key แรกจอง `SNDK#` ด้วย outbound ID ใหม่และ fingerprint ของเมล key ที่เข้าคิวแล้วตอบ receipt เดิมโดยไม่ส่งอีก key ที่กำลังส่งอยู่ตอบ 409 `in_progress` (`Retry-After: 5`) key ที่ใช้กับเมลเนื้อหาอื่นตอบ 422 `key_reused` ถ้าการส่งล้มเหลว key จะถูกปล่อย และ retry ของเมลเดิมจะเข้าคิวด้วย ID เดิม ส่วน claim ที่ค้างเกิน 1 นาที (λ ตาย) retry รับช่วงต่อด้วย ID เดิม เฉพาะ holder ที่ถือ token ปัจจุบันจึง finish หรือ release ได้ sender ส่งแต่ละ ID ครั้งเดียว (`SNT#`) จึงไม่ส่งซ้ำ แต่โควตาอาจถูกนับซ้ำในกรณีนี้ ฝั่ง web สร้าง key ใหม่เมื่อเนื้อหาเมลเปลี่ยนจากครั้งที่ส่งไม่สำเร็จ
 - **Admin (โดเมน, #15)**, เสิร์ฟโดย `λ admin-domains`: `POST /admin/domains` (`{"name"}`, super admin, 201 พร้อมตาราง DNS; 409 ถ้ามีอยู่แล้ว; 502 `identity_failed` ถ้า SES ล้มเหลว และไม่มีอะไรถูกบันทึก), `POST /admin/domains/{d}/identity` (super admin, ตั้ง SES ซ้ำ ไม่ทำซ้ำสิ่งที่เสร็จแล้ว) และ `PATCH /admin/domains/{d}` (`{"status"?, "catchAll"?}`) กติกา: เปลี่ยนสถานะได้แค่ super admin เป็น `ACTIVE` หรือ `SUSPENDED` ระงับได้เฉพาะโดเมน `ACTIVE` ปลดระงับกลับเป็น `ACTIVE` สถานะอื่นเป็น `ACTIVE` ได้เมื่อ SES verify แล้ว (ไม่งั้น 409 `not_verified`) domain admin ตั้ง catch-all ของโดเมนตัวเองได้ (ต้องเป็น mailbox หรือ alias ที่มีอยู่ในโดเมน, `""` = ลบ) แต่แก้โดเมนที่ถูกระงับไม่ได้ audit: `domain.create`, `domain.dns`, `domain.update` ทุกการเขียนตรวจผู้สั่งใน transaction (สร้างโดเมนและเปลี่ยนสถานะต้องเป็น super admin)
 - **IDOR**: request ระบุได้แค่ folder กับ UID ส่วน key ของ DynamoDB สร้างจาก `userId` ของ principal เสมอ mailbox ของคนอื่นจึงอ้างถึงไม่ได้ (ได้ 404)

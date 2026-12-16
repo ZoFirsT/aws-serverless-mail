@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-lambda-go/lambda"
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -23,6 +24,7 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/api"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/ingest"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -55,16 +57,24 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		return api.Server{}, fmt.Errorf("load AWS config: %w", err)
 	}
 	db := store.New(dynamodb.NewFromConfig(cfg), table)
+	// A browser's PUT carries no checksum headers, so signed uploads ask for
+	// none beyond what S3 requires.
+	s3Client := s3.NewFromConfig(cfg, func(o *s3.Options) {
+		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
+	})
+	newID := func() string { return ulid.Make().String() }
 	return api.Server{
 		Principals: api.NewPrincipalCache(db, principalTTL),
 		Sends: outbound.Submitter{
 			Directory: db, Limits: db, SendLimits: limits, SendKeys: db, Log: log,
+			Files: outbound.S3Files{Blobs: ingest.S3Objects{Client: s3Client, Bucket: bucket}, Messages: db},
 			Outbox: outbound.QueueOutbox{
-				S3: s3.NewFromConfig(cfg), Bucket: bucket, SQS: sqs.NewFromConfig(cfg), QueueURL: queueURL,
+				S3: s3Client, Bucket: bucket, SQS: sqs.NewFromConfig(cfg), QueueURL: queueURL,
 			},
 			Now:   time.Now,
-			NewID: func() string { return ulid.Make().String() },
+			NewID: newID,
 		},
+		Uploads:  api.S3Uploads{Presigner: s3.NewPresignClient(s3Client), Bucket: bucket, NewID: newID, Now: time.Now},
 		Region:   cfg.Region,
 		ClientID: clientID,
 		Issuer:   fmt.Sprintf("https://cognito-idp.%s.amazonaws.com/%s", cfg.Region, poolID),

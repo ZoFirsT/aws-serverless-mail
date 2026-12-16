@@ -13,6 +13,14 @@ const NONCURRENT_RETENTION = Duration.days(30);
 /** Raw mail that reached no mailbox here (another workload's domain, unknown recipients). */
 const UNROUTED_RETENTION = Duration.days(30);
 
+export interface DataStackProps extends StackProps {
+  /** Web origins that may PUT uploads straight into the bucket (#18); none: no CORS. */
+  readonly uploadOrigins?: readonly string[];
+}
+
+/** How long a browser keeps the bucket's CORS answer. */
+const CORS_MAX_AGE_SECONDS = 3600;
+
 /**
  * Mailbox data (architecture section 8): the DynamoDB single table and the S3
  * mail store whose raw messages are the source of truth (ADR-004, ADR-005).
@@ -22,10 +30,10 @@ export class DataStack extends Stack {
   public readonly table: dynamodb.Table;
   public readonly bucket: s3.Bucket;
 
-  constructor(scope: Construct, id: string, props?: StackProps) {
+  constructor(scope: Construct, id: string, props?: DataStackProps) {
     super(scope, id, props);
     this.table = this.createTable();
-    this.bucket = this.createBucket();
+    this.bucket = this.createBucket(props?.uploadOrigins ?? []);
   }
 
   private createTable(): dynamodb.Table {
@@ -51,8 +59,20 @@ export class DataStack extends Stack {
     return table;
   }
 
-  private createBucket(): s3.Bucket {
+  private createBucket(uploadOrigins: readonly string[]): s3.Bucket {
     const bucket = new s3.Bucket(this, 'MailStore', {
+      // Only the signed PUT of an upload; every other request stays same-origin or server-side.
+      cors:
+        uploadOrigins.length > 0
+          ? [
+              {
+                allowedMethods: [s3.HttpMethods.PUT],
+                allowedOrigins: [...uploadOrigins],
+                allowedHeaders: ['content-type'],
+                maxAge: CORS_MAX_AGE_SECONDS,
+              },
+            ]
+          : undefined,
       bucketName: mailStoreBucketName(this.account, this.region),
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED,

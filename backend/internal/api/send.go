@@ -34,15 +34,31 @@ type addressJSON struct {
 }
 
 type sendRequest struct {
-	From       addressJSON   `json:"from"`
-	To         []addressJSON `json:"to"`
-	Cc         []addressJSON `json:"cc"`
-	Bcc        []addressJSON `json:"bcc"`
-	Subject    string        `json:"subject"`
-	Text       string        `json:"text"`
-	HTML       string        `json:"html"`
-	InReplyTo  string        `json:"inReplyTo"`
-	References []string      `json:"references"`
+	From        addressJSON      `json:"from"`
+	To          []addressJSON    `json:"to"`
+	Cc          []addressJSON    `json:"cc"`
+	Bcc         []addressJSON    `json:"bcc"`
+	Subject     string           `json:"subject"`
+	Text        string           `json:"text"`
+	HTML        string           `json:"html"`
+	InReplyTo   string           `json:"inReplyTo"`
+	References  []string         `json:"references"`
+	Attachments []attachmentJSON `json:"attachments"`
+	Forward     *forwardJSON     `json:"forward"`
+}
+
+// attachmentJSON names a file the user uploaded (POST /api/uploads).
+type attachmentJSON struct {
+	UploadID    string `json:"uploadId"`
+	Filename    string `json:"filename"`
+	ContentType string `json:"contentType"`
+}
+
+// forwardJSON names the attachments of a message being forwarded.
+type forwardJSON struct {
+	Folder string   `json:"folder"`
+	UID    int64    `json:"uid"`
+	Parts  []string `json:"parts"`
 }
 
 type sendView struct {
@@ -54,6 +70,9 @@ type sendView struct {
 // messages in the outbox, which no other function may.
 func (s Server) registerSend(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/send", s.send)
+	if s.Uploads != nil {
+		mux.HandleFunc("POST /api/uploads", s.startUpload)
+	}
 }
 
 // send queues a message from the signed-in user and answers 202: the
@@ -74,10 +93,19 @@ func (s Server) send(w http.ResponseWriter, r *http.Request) {
 }
 
 func (req sendRequest) message() outbound.Message {
-	return outbound.Message{
+	m := outbound.Message{
 		From: mail.Address(req.From), To: addresses(req.To), Cc: addresses(req.Cc), Bcc: addresses(req.Bcc),
 		Subject: req.Subject, Text: req.Text, HTML: req.HTML, InReplyTo: req.InReplyTo, References: req.References,
 	}
+	for _, a := range req.Attachments {
+		m.Attachments = append(m.Attachments, outbound.Attachment{
+			Filename: a.Filename, ContentType: a.ContentType, Ref: outbound.UploadRefPrefix + a.UploadID,
+		})
+	}
+	if req.Forward != nil {
+		m.Forward = &outbound.Forward{Folder: req.Forward.Folder, UID: req.Forward.UID, Parts: req.Forward.Parts}
+	}
+	return m
 }
 
 func addresses(list []addressJSON) []mail.Address {
@@ -96,6 +124,8 @@ func (s Server) failSend(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusBadRequest, "bad_request", strings.TrimPrefix(err.Error(), "outbound: "))
 	case errors.Is(err, outbound.ErrFromNotAllowed):
 		writeError(w, http.StatusForbidden, "forbidden", "you may not send as this address")
+	case errors.Is(err, outbound.ErrAttachmentGone):
+		writeError(w, http.StatusGone, "attachment_gone", "an attachment is no longer there; attach it again")
 	case errors.Is(err, outbound.ErrDomainNotActive):
 		writeError(w, http.StatusConflict, "domain_inactive", "the sending domain is not active")
 	case errors.Is(err, store.ErrSendInProgress):

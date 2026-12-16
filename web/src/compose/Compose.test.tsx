@@ -1,12 +1,17 @@
 import { FluentProvider, webLightTheme } from '@fluentui/react-components'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiProvider } from '../api/ApiContext'
 import { ApiError } from '../api/client'
 import { MailPage } from '../mail/MailPage'
 import { fakeApi } from '../test/fakes'
+
+// Uploads go to S3 over XHR; here each one arrives at once.
+vi.mock('../api/upload', () => ({
+  putFile: vi.fn(async (_ticket: unknown, _file: File, onProgress: (fraction: number) => void) => onProgress(1)),
+}))
 
 const ME = { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }
 
@@ -481,3 +486,110 @@ describe('Compose', () => {
     await waitFor(() => expect(api.send).toHaveBeenCalledWith('DELETE', '/api/messages/drafts/9'))
   })
 })
+
+describe('Compose attachments', () => {
+  const UPLOAD_ID = '01JFQ8Z5T3E6V9W2X4Y7A1B0CD'
+  const TICKET = {
+    data: { id: UPLOAD_ID, url: 'https://bucket.example/upload', headers: { 'Content-Type': 'application/pdf' }, expiresAt: '2026-12-16T09:15:00Z' },
+    meta: {},
+  }
+  const FILES_BODY = {
+    ...BODY,
+    attachments: [
+      { part: '2', filename: 'report.pdf', contentType: 'application/pdf', size: 2048 },
+      { part: '3', filename: 'logo.png', contentType: 'image/png', size: 10, inline: true },
+      { part: '4', filename: 'notes.txt', contentType: 'text/plain', size: 5 },
+    ],
+  }
+
+  async function newMessage(api = renderAt('/mail/inbox', fakeApi(routes({ 'POST /api/uploads': TICKET })))) {
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    return { api, user, drawer }
+  }
+
+  function attach(drawer: HTMLElement, ...files: File[]) {
+    fireEvent.change(within(drawer).getByLabelText('Files to attach'), { target: { files } })
+  }
+
+  it('uploads an attached file and sends it by its upload ID', async () => {
+    const { api, user, drawer } = await newMessage()
+    await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
+
+    attach(drawer, new File(['%PDF'], 'report.pdf', { type: 'application/pdf' }))
+
+    expect(await within(drawer).findByText('report.pdf')).toBeInTheDocument()
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/uploads', { filename: 'report.pdf', contentType: 'application/pdf', size: 4 })
+    await waitFor(() => expect(within(drawer).queryByRole('progressbar')).not.toBeInTheDocument())
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+    expect(api.send).toHaveBeenCalledWith(
+      'POST',
+      '/api/send',
+      expect.objectContaining({ attachments: [{ uploadId: UPLOAD_ID, filename: 'report.pdf', contentType: 'application/pdf' }] }),
+      SEND_KEY,
+    )
+  })
+
+  it('refuses a file SES will not send, before uploading it', async () => {
+    const { api, drawer } = await newMessage()
+
+    attach(drawer, new File(['MZ'], 'setup.exe', { type: 'application/octet-stream' }))
+
+    expect(await within(drawer).findByText('Files of type .exe cannot be sent: setup.exe')).toBeInTheDocument()
+    expect(api.send).not.toHaveBeenCalledWith('POST', '/api/uploads', expect.anything())
+  })
+
+  it('says when a file could not be uploaded, and sends only once it is taken off', async () => {
+    const { user, drawer } = await newMessage(
+      renderAt('/mail/inbox', fakeApi(routes({ 'POST /api/uploads': new ApiError(400, 'bad_request', 'attachment name: has a control character') }))),
+    )
+    await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
+
+    attach(drawer, new File(['x'], 'odd.txt', { type: 'text/plain' }))
+    expect(await within(drawer).findByText('attachment name: has a control character')).toBeInTheDocument()
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+    expect(await within(drawer).findByText(/Remove the files that could not be uploaded/)).toBeInTheDocument()
+
+    await user.click(within(drawer).getByRole('button', { name: 'Remove odd.txt' }))
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText('Message sent')).toBeInTheDocument()
+  })
+
+  it("forwards the original's files, less any taken off", async () => {
+    const user = userEvent.setup()
+    const api = renderAt('/mail/inbox/2', fakeApi(routes({ '/api/messages/inbox/2': { data: { message: MESSAGE, body: FILES_BODY }, meta: {} } })))
+    const forward = await screen.findByRole('button', { name: 'Forward' })
+    await waitFor(() => expect(forward).toBeEnabled())
+    await user.click(forward)
+    const drawer = await screen.findByRole('dialog', { name: 'Forward' })
+
+    // An inline image belongs to the original's layout, not to the files sent on.
+    expect(within(drawer).getByText('report.pdf')).toBeInTheDocument()
+    expect(within(drawer).queryByText('logo.png')).not.toBeInTheDocument()
+    await user.click(within(drawer).getByRole('button', { name: 'Remove notes.txt' }))
+    await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+
+    expect(api.send).toHaveBeenCalledWith(
+      'POST',
+      '/api/send',
+      expect.objectContaining({ forward: { folder: 'inbox', uid: 2, parts: ['2'] } }),
+      SEND_KEY,
+    )
+  })
+
+  it('asks before closing a message with files, as drafts do not keep them', async () => {
+    const { user, drawer } = await newMessage()
+    attach(drawer, new File(['%PDF'], 'report.pdf', { type: 'application/pdf' }))
+    await within(drawer).findByText('report.pdf')
+
+    await user.click(within(drawer).getByRole('button', { name: 'Close' }))
+    const ask = await screen.findByRole('alertdialog', { name: 'Close this message?' })
+    expect(ask).toHaveTextContent('Drafts keep what you wrote, but not the attached files.')
+    await user.click(within(ask).getByRole('button', { name: 'Close' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New message' })).not.toBeInTheDocument())
+  })
+})
+

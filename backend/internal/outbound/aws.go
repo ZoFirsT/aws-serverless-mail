@@ -9,8 +9,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/aws/aws-sdk-go-v2/service/ses"
-	sestypes "github.com/aws/aws-sdk-go-v2/service/ses/types"
+	"github.com/aws/aws-sdk-go-v2/service/sesv2"
+	sestypes "github.com/aws/aws-sdk-go-v2/service/sesv2/types"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/aws/smithy-go"
 )
@@ -75,13 +75,15 @@ func (o QueueOutbox) put(ctx context.Context, key string, body []byte, contentTy
 // events of a message name it, so the events function finds who sent it.
 const OutboundIDTag = "outbound-id"
 
-// SESRawAPI is the part of the SES client the mailer uses.
+// SESRawAPI is the part of the SES (API v2) client the mailer uses.
 type SESRawAPI interface {
-	SendRawEmail(ctx context.Context, in *ses.SendRawEmailInput, opts ...func(*ses.Options)) (*ses.SendRawEmailOutput, error)
+	SendEmail(ctx context.Context, in *sesv2.SendEmailInput, opts ...func(*sesv2.Options)) (*sesv2.SendEmailOutput, error)
 }
 
-// SESMailer implements Mailer with SES SendRawEmail. The envelope carries
-// the Bcc recipients the message itself does not name.
+// SESMailer implements Mailer with the SES API v2's SendEmail of raw
+// content, which takes messages up to 40 MB (v1's SendRawEmail stops at
+// 10), as attachments need (#18). The destination is the envelope: it
+// carries the Bcc recipients the message itself does not name.
 type SESMailer struct {
 	Client           SESRawAPI
 	ConfigurationSet string
@@ -89,16 +91,16 @@ type SESMailer struct {
 
 // SendRaw implements Mailer.
 func (m SESMailer) SendRaw(ctx context.Context, id, from string, to []string, raw []byte) (string, error) {
-	in := &ses.SendRawEmailInput{
-		Source:       aws.String(from),
-		Destinations: to,
-		RawMessage:   &sestypes.RawMessage{Data: raw},
-		Tags:         []sestypes.MessageTag{{Name: aws.String(OutboundIDTag), Value: aws.String(id)}},
+	in := &sesv2.SendEmailInput{
+		FromEmailAddress: aws.String(from),
+		Destination:      &sestypes.Destination{ToAddresses: to},
+		Content:          &sestypes.EmailContent{Raw: &sestypes.RawMessage{Data: raw}},
+		EmailTags:        []sestypes.MessageTag{{Name: aws.String(OutboundIDTag), Value: aws.String(id)}},
 	}
 	if m.ConfigurationSet != "" {
 		in.ConfigurationSetName = aws.String(m.ConfigurationSet)
 	}
-	out, err := m.Client.SendRawEmail(ctx, in)
+	out, err := m.Client.SendEmail(ctx, in)
 	if err != nil {
 		return "", sesError(err)
 	}
@@ -106,17 +108,19 @@ func (m SESMailer) SendRaw(ctx context.Context, id, from string, to []string, ra
 }
 
 // permanentSESCodes are refusals a retry cannot fix.
-var permanentSESCodes = map[string]bool{"MessageRejected": true, "MailFromDomainNotVerified": true}
+var permanentSESCodes = map[string]bool{
+	"MessageRejected": true, "MailFromDomainNotVerifiedException": true, "BadRequestException": true,
+}
 
 // sesError keeps only SES's error code: its messages name addresses, which
 // must not reach the logs. A permanent refusal wraps ErrRejected.
 func sesError(err error) error {
 	var apiErr smithy.APIError
 	if !errors.As(err, &apiErr) {
-		return errors.New("ses send raw email: request failed")
+		return errors.New("ses send email: request failed")
 	}
 	if permanentSESCodes[apiErr.ErrorCode()] {
 		return fmt.Errorf("%w: %s", ErrRejected, apiErr.ErrorCode())
 	}
-	return fmt.Errorf("ses send raw email: %s", apiErr.ErrorCode())
+	return fmt.Errorf("ses send email: %s", apiErr.ErrorCode())
 }

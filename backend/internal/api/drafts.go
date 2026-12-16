@@ -40,6 +40,11 @@ func (s Server) saveDraft(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid draft to replace")
 		return
 	}
+	// A draft keeps its text only, for now (#86).
+	if len(req.Attachments) > 0 || req.Forward != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "drafts do not keep attachments")
+		return
+	}
 	saved, err := s.Drafts.Save(r.Context(), principalFrom(r.Context()).UserID, req.message(), req.Replaces)
 	if err != nil {
 		s.failDraft(w, r, err)

@@ -58,6 +58,8 @@ type Server struct {
 	Identities Identities
 	// Sends queues messages; only the send function has it (#19).
 	Sends Sends
+	// Uploads, served with Sends, lets users upload files to send (#18).
+	Uploads Uploads
 	// SendAs lists the aliases a webmail user may send as (#18).
 	SendAs SendAsDirectory
 	// Signatures reads the user's signature (#18), for the webmail function.

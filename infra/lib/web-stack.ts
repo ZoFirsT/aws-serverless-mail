@@ -14,6 +14,7 @@ import type { Construct } from 'constructs';
 import type { WebConfig } from './config';
 import {
   API_HEADERS_POLICY_NAME,
+  mailStoreBucketName,
   SECURITY_HEADERS_POLICY_NAME,
   SPA_FUNCTION_NAME,
   WEB_DEPLOY_FUNCTION_NAME,
@@ -41,14 +42,15 @@ const RUNTIME_CONFIG_FILE = 'config.json';
  * - img-src allows https: so a message's remote images can load once the user
  *   asks; the message iframe narrows it with its own policy (#17).
  */
-function contentSecurityPolicy(region: string): string {
+function contentSecurityPolicy(account: string, region: string): string {
   return [
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
-    `connect-src 'self' https://cognito-idp.${region}.amazonaws.com`,
+    // The mail bucket takes uploads of files to send straight from the browser (#18).
+    `connect-src 'self' https://cognito-idp.${region}.amazonaws.com https://${mailStoreBucketName(account, region)}.s3.${region}.amazonaws.com`,
     "frame-src 'self'",
     "object-src 'none'",
     "base-uri 'none'",
@@ -179,7 +181,7 @@ export class WebStack extends Stack {
         contentTypeOptions: { override: true },
         // Opening a link from a message must not tell the site where it came from.
         referrerPolicy: { referrerPolicy: cloudfront.HeadersReferrerPolicy.NO_REFERRER, override: true },
-        contentSecurityPolicy: { contentSecurityPolicy: contentSecurityPolicy(this.region), override: true },
+        contentSecurityPolicy: { contentSecurityPolicy: contentSecurityPolicy(this.account, this.region), override: true },
       },
       customHeadersBehavior: {
         customHeaders: [

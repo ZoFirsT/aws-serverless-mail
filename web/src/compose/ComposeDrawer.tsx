@@ -14,15 +14,18 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components'
-import { Dismiss24Regular, Send20Regular } from '@fluentui/react-icons'
+import { Attach20Regular, Dismiss24Regular, Send20Regular } from '@fluentui/react-icons'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { useApi } from '../api/ApiContext'
 import { errorMessage } from '../api/client'
 import { useIdentities } from '../api/queries'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { AttachmentList } from './AttachmentList'
+import { attachmentsOf } from './attachments'
 import { type Draft, type SendRequest, toDraftRequest, toSendRequest } from './draft'
 import { type MessageBody, RichTextEditor } from './RichTextEditor'
+import { useAttachments } from './useAttachments'
 import { type SaveState, useDraftSaver } from './useDraftSaver'
 
 /** The sender keeps the Sent copy a moment after the API queues the message. */
@@ -119,7 +122,11 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
     chosenSender ?? senders.find((a) => a === initial.from) ?? senders.find((a) => initial.receivedAs?.includes(a)) ?? from
   const [draft, setDraft] = useState(initial)
   const [problem, setProblem] = useState<string | undefined>()
-  const [asking, setAsking] = useState<'discard' | 'close' | undefined>()
+  const [asking, setAsking] = useState<'discard' | 'close' | 'files' | undefined>()
+  const files = useAttachments(initial.attachments)
+  const fileInput = useRef<HTMLInputElement>(null)
+  // Drafts keep the text only (#86): closing with files asks once.
+  const filesConfirmed = useRef(false)
   const [notSaved, setNotSaved] = useState('')
   const [closing, setClosing] = useState(false)
   // Escape and a click can both close; only the first one saves.
@@ -146,6 +153,10 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   /** Closing keeps what was written in Drafts, or asks when it cannot be saved. */
   async function requestClose(): Promise<void> {
     if (send.isPending || closingNow.current) {
+      return
+    }
+    if (files.files.length > 0 && !filesConfirmed.current) {
+      setAsking('files')
       return
     }
     if (!touched) {
@@ -192,8 +203,16 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
       setProblem(result.error)
       return
     }
+    if (files.uploading) {
+      setProblem('Wait until the files are uploaded.')
+      return
+    }
+    if (files.failed) {
+      setProblem('Remove the files that could not be uploaded, then attach them again.')
+      return
+    }
     setProblem(undefined)
-    send.mutate(result.request, {
+    send.mutate({ ...result.request, ...attachmentsOf(files.files, initial.forwardOf) }, {
       onSuccess: () => {
         // The message is sent; a draft left behind would only be clutter.
         saver.discard().catch(() => undefined)
@@ -202,7 +221,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
     })
   }
 
-  const error = problem ?? (send.isError ? errorMessage(send.error) : undefined)
+  const error = problem ?? files.problem ?? (send.isError ? errorMessage(send.error) : undefined)
   return (
     <OverlayDrawer position="end" size="large" open onOpenChange={(_, data) => !data.open && void requestClose()}>
       <DrawerHeader>
@@ -247,6 +266,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
           autoFocus={initial.kind === 'reply'}
           onChange={setBody}
         />
+        <AttachmentList files={files.files} onRemove={files.remove} />
         {error && (
           <MessageBar intent="error" politeness="assertive">
             <MessageBarBody>{error}</MessageBarBody>
@@ -254,9 +274,29 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
         )}
       </DrawerBody>
       <DrawerFooter className={styles.footer}>
-        <Button appearance="primary" icon={<Send20Regular />} disabled={send.isPending || identities.isPending || closing} onClick={submit}>
+        <Button
+          appearance="primary"
+          icon={<Send20Regular />}
+          disabled={send.isPending || identities.isPending || closing || files.uploading}
+          onClick={submit}
+        >
           {send.isPending ? 'Sending' : 'Send'}
         </Button>
+        <Button icon={<Attach20Regular />} disabled={send.isPending} onClick={() => fileInput.current?.click()}>
+          Attach
+        </Button>
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          hidden
+          aria-label="Files to attach"
+          onChange={(event) => {
+            files.add([...(event.target.files ?? [])])
+            // The same file can be picked again after it was taken off.
+            event.target.value = ''
+          }}
+        />
         <Button disabled={send.isPending} disabledFocusable={closing} onClick={requestDiscard}>
           Discard
         </Button>
@@ -285,6 +325,19 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
         }}
       >
         The draft could not be saved: {notSaved}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={asking === 'files'}
+        title="Close this message?"
+        confirmLabel="Close"
+        onCancel={() => setAsking(undefined)}
+        onConfirm={() => {
+          filesConfirmed.current = true
+          setAsking(undefined)
+          void requestClose()
+        }}
+      >
+        Drafts keep what you wrote, but not the attached files.
       </ConfirmDialog>
     </OverlayDrawer>
   )

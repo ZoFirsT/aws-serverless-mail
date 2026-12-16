@@ -145,11 +145,11 @@ describe('OutboundStack', () => {
     expect(unscoped.filter((a) => a.startsWith('dynamodb:')).sort()).toEqual(['dynamodb:BatchGetItem', 'dynamodb:GetItem', 'dynamodb:Query']);
   });
 
-  it('sends only through SES with SendRawEmail, on this account\'s identities and the configuration set', () => {
+  it('sends only through SES (API v2 raw sends), on this account\'s identities and the configuration set', () => {
     const ses = senderStatements(synth()).filter((s) => actions(s).some((a) => a.startsWith('ses:')));
 
     expect(ses).toHaveLength(1);
-    expect(actions(ses[0]!)).toEqual(['ses:SendRawEmail']);
+    expect(actions(ses[0]!).sort()).toEqual(['ses:SendEmail', 'ses:SendRawEmail']);
     expect(ses[0]!.Resource).toEqual([
       { 'Fn::Join': ['', ['arn:', { Ref: 'AWS::Partition' }, ':ses:ap-southeast-1:123456789012:identity/*']] },
       { 'Fn::Join': ['', ['arn:', { Ref: 'AWS::Partition' }, ':ses:ap-southeast-1:123456789012:configuration-set/aws-serverless-mail']] },

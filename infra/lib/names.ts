@@ -54,6 +54,8 @@ export const DSN_PREFIX = 'dsn/';
 /** Drafts the mailbox function keeps in the Drafts folder (#18); their parsed form is parsed/draft-*. */
 export const DRAFTS_PREFIX = 'drafts/';
 export const PARSED_DRAFTS_PREFIX = 'parsed/draft-';
+/** Files users upload to send (#18), under their user ID; tmp/ expires after a day. */
+export const UPLOADS_PREFIX = 'tmp/uploads/';
 /** Tag on raw mail that no mailbox received; the bucket lifecycle expires it. */
 export const UNROUTED_TAG = { key: 'unrouted', value: 'true' } as const;
 

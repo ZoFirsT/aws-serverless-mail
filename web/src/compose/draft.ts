@@ -1,5 +1,6 @@
 import type { MessageDetail, MessageSummary } from '../api/types'
 import { type Address, formatFullDate } from '../mail/format'
+import type { AttachedFile, AttachmentFields, ForwardOf } from './attachments'
 
 /** A draft is one saved before, opened again from the Drafts folder. */
 export type DraftKind = 'new' | 'reply' | 'forward' | 'draft'
@@ -23,6 +24,9 @@ export interface Draft {
   readonly savedUid?: number
   /** A saved draft's sender, chosen when it was written. */
   readonly from?: string
+  /** A forward's files: the original's attachments, which the user may take off (#18). */
+  readonly attachments?: readonly AttachedFile[]
+  readonly forwardOf?: ForwardOf
 }
 
 export interface SendAddress {
@@ -31,7 +35,7 @@ export interface SendAddress {
 }
 
 /** The body of POST /api/send (backend/internal/api/send.go). */
-export interface SendRequest {
+export interface SendRequest extends AttachmentFields {
   readonly from: SendAddress
   readonly to: readonly SendAddress[]
   readonly cc: readonly SendAddress[]
@@ -236,6 +240,7 @@ export function forwardDraft(detail: MessageDetail): Draft {
     `Subject: ${cleanSubject(message.subject)}`,
     `To: ${message.to.map(formatAddress).join(', ')}`,
   ].join('\n')
+  const files = (body?.attachments ?? []).filter((a) => !a.inline)
   return {
     kind: 'forward',
     to: '',
@@ -243,6 +248,18 @@ export function forwardDraft(detail: MessageDetail): Draft {
     bcc: '',
     subject: prefixed('Fwd:', FORWARD_PREFIX, message.subject),
     text: `\n\n${header}\n\n${lines(body?.text ?? '')}`,
+    ...(files.length > 0
+      ? {
+          attachments: files.map((a) => ({
+            key: `part-${a.part}`,
+            filename: a.filename || 'attachment',
+            contentType: a.contentType,
+            size: a.size,
+            source: { kind: 'forward', part: a.part } as const,
+          })),
+          forwardOf: { folder: message.folder, uid: message.uid },
+        }
+      : {}),
   }
 }
 
