@@ -317,5 +317,36 @@ describe('MailPage', () => {
 
     expect(await screen.findByText('No messages in Inbox match “lunch”.')).toBeInTheDocument()
   })
+
+  it('moves around with the keyboard: / searches, g then a folder key goes there', async () => {
+    const user = userEvent.setup()
+    renderAt('/mail/inbox', fakeApi(routes({ '/api/folders/sent/messages?limit=50': { data: [], meta: {} } })))
+    await screen.findByRole('list', { name: 'Messages in Inbox' })
+
+    await user.keyboard('/')
+    expect(screen.getByRole('searchbox', { name: 'Search Inbox' })).toHaveFocus()
+
+    // Typed into the box, the keys are text, not shortcuts.
+    await user.keyboard('gs')
+    expect(screen.getByRole('searchbox', { name: 'Search Inbox' })).toHaveValue('gs')
+    expect(window.location.pathname).toBe('/mail/inbox')
+
+    await user.click(screen.getByRole('heading', { name: 'Inbox' }))
+    await user.keyboard('gs')
+    expect(window.location.pathname).toBe('/mail/sent')
+  })
+
+  it('lists the shortcuts on ?', async () => {
+    const user = userEvent.setup()
+    renderAt('/mail/inbox')
+    await screen.findByRole('list', { name: 'Messages in Inbox' })
+
+    await user.keyboard('?')
+
+    const help = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })
+    expect(within(help).getByText('Search this folder')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).not.toBeInTheDocument()
+  })
 })
 

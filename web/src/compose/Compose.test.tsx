@@ -332,6 +332,17 @@ describe('Compose', () => {
     expect(keys[0]).not.toBe(keys[1])
   })
 
+  it('starts a new message on c', async () => {
+    const user = userEvent.setup()
+    renderAt('/mail/inbox')
+    await screen.findByRole('button', { name: 'New message' })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'New message' })).toBeEnabled())
+
+    await user.keyboard('c')
+
+    expect(await screen.findByRole('dialog', { name: 'New message' })).toBeInTheDocument()
+  })
+
   it('says so when the editor cannot load, instead of failing the page', async () => {
     vi.resetModules()
     vi.doMock('./ComposeDrawer', () => Promise.reject(new Error('chunk failed')))

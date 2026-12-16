@@ -29,7 +29,8 @@ const SANITIZE_OPTIONS = {
 }
 
 const BASE_STYLE =
-  'body{margin:0;padding:16px;font-family:system-ui,"Segoe UI","Noto Sans Thai",sans-serif;font-size:14px;' +
+  // Mail is shown as its sender made it, on white, in dark mode too (as Outlook and Gmail do).
+  ':root{color-scheme:light}body{margin:0;padding:16px;color:#000;background:#fff;font-family:system-ui,"Segoe UI","Noto Sans Thai",sans-serif;font-size:14px;' +
   'line-height:1.5;word-wrap:break-word}pre{white-space:pre-wrap;font:inherit;margin:0}img{max-width:100%;height:auto}'
 
 function sanitize(html: string): string {

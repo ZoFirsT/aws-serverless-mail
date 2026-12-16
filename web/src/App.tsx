@@ -17,7 +17,8 @@ import { DEFAULT_FOLDER, formatRoute } from './routes'
 import { SecurityPanel } from './shell/SecurityPanel'
 import { SignaturePanel } from './shell/SignaturePanel'
 import { TopBar } from './shell/TopBar'
-import { appTheme } from './theme'
+import { appDarkTheme, appTheme } from './theme'
+import { ColorSchemeContext, useColorScheme } from './shell/useColorScheme'
 
 const useStyles = makeStyles({
   app: { height: '100vh', display: 'flex', flexDirection: 'column' },
@@ -53,6 +54,7 @@ function sessionClient(onUnauthorized: () => void): QueryClient {
 
 export default function App({ boot }: { boot: () => Promise<Services> }) {
   const styles = useStyles()
+  const colorScheme = useColorScheme()
   const [state, setState] = useState<State>({ kind: 'starting' })
   const session = useRef<QueryClient | undefined>(undefined)
 
@@ -114,7 +116,11 @@ export default function App({ boot }: { boot: () => Promise<Services> }) {
     }
   }, [boot, signedIn, signedOut])
 
-  return <FluentProvider theme={appTheme}>{render()}</FluentProvider>
+  return (
+    <ColorSchemeContext.Provider value={colorScheme}>
+      <FluentProvider theme={colorScheme.dark ? appDarkTheme : appTheme}>{render()}</FluentProvider>
+    </ColorSchemeContext.Provider>
+  )
 
   function render() {
     switch (state.kind) {

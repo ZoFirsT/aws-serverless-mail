@@ -4,6 +4,7 @@ import {
   FluentProvider,
   Menu,
   MenuItem,
+  MenuItemRadio,
   MenuList,
   MenuPopover,
   MenuTrigger,
@@ -11,12 +12,13 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components'
-import { Navigation20Regular, Shield20Regular, Signature20Regular, SignOut20Regular } from '@fluentui/react-icons'
+import { DarkTheme20Regular, Navigation20Regular, Shield20Regular, Signature20Regular, SignOut20Regular } from '@fluentui/react-icons'
 import { useMe } from '../api/queries'
 import { handleInAppClick } from '../links'
 import { navigateTo } from '../navigation'
 import { DEFAULT_FOLDER, formatRoute } from '../routes'
 import { headerTheme } from '../theme'
+import { type ColorScheme, useColorSchemeChoice } from './useColorScheme'
 
 const useStyles = makeStyles({
   bar: {
@@ -112,6 +114,7 @@ export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity
                   Security
                 </MenuItem>
               )}
+              <AppearanceMenu />
               <MenuItem icon={<SignOut20Regular />} onClick={onSignOut}>
                 Sign out
               </MenuItem>
@@ -120,5 +123,43 @@ export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity
         </Menu>
       </header>
     </FluentProvider>
+  )
+}
+
+const SCHEME_LABELS: readonly [ColorScheme, string][] = [
+  ['system', 'Match system'],
+  ['light', 'Light'],
+  ['dark', 'Dark'],
+]
+
+/** Light, dark, or as the system is (#23). */
+function AppearanceMenu() {
+  const choice = useColorSchemeChoice()
+  if (!choice) {
+    return null
+  }
+  return (
+    <Menu
+      checkedValues={{ colorScheme: [choice.preference] }}
+      onCheckedValueChange={(_, data) => {
+        const next = SCHEME_LABELS.find(([value]) => value === data.checkedItems[0])
+        if (next) {
+          choice.setPreference(next[0])
+        }
+      }}
+    >
+      <MenuTrigger disableButtonEnhancement>
+        <MenuItem icon={<DarkTheme20Regular />}>Appearance</MenuItem>
+      </MenuTrigger>
+      <MenuPopover>
+        <MenuList>
+          {SCHEME_LABELS.map(([value, label]) => (
+            <MenuItemRadio key={value} name="colorScheme" value={value}>
+              {label}
+            </MenuItemRadio>
+          ))}
+        </MenuList>
+      </MenuPopover>
+    </Menu>
   )
 }
