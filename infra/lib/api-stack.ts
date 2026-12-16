@@ -135,6 +135,8 @@ const DOMAIN_ADMIN_WRITES: readonly ScopedWrite[] = [
 const MAILBOX_WRITES: readonly ScopedWrite[] = [
   { keys: ['USR#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'] },
   { keys: ['BLOB#*'], actions: ['dynamodb:UpdateItem'] },
+  // The daily count of forwarding confirmation codes (#23).
+  { keys: ['FWS#*'], actions: ['dynamodb:UpdateItem'] },
 ];
 
 /** The send function counts recipients against the daily limits, and keeps idempotency keys. */
@@ -175,6 +177,10 @@ const MAILBOX_ROUTES: readonly Route[] = [
   { path: '/api/messages/{folder}/bulk', method: apigw.HttpMethod.POST },
   { path: '/api/settings/signature', method: apigw.HttpMethod.PUT },
   { path: '/api/settings/vacation', method: apigw.HttpMethod.PUT },
+  // Forwarding to a verified outside address (#23).
+  { path: '/api/settings/forwarding', method: apigw.HttpMethod.PUT },
+  { path: '/api/settings/forwarding/verify', method: apigw.HttpMethod.POST },
+  { path: '/api/settings/forwarding', method: apigw.HttpMethod.DELETE },
   { path: '/api/drafts', method: apigw.HttpMethod.POST },
   { path: '/api/drafts/{uid}', method: apigw.HttpMethod.DELETE },
 ];
@@ -336,9 +342,9 @@ export class ApiStack extends Stack {
     return fn;
   }
 
-  private createMailboxFunction({ table, bucket, userPool, userPoolClient }: ApiStackProps): lambda.Function {
+  private createMailboxFunction({ table, bucket, userPool, userPoolClient, outboundQueue }: ApiStackProps): lambda.Function {
     const fn = goFunction(this, 'MailboxFunction', MAILBOX_FUNCTION_NAME, 'mailbox', {
-      description: 'Mailbox API: mark, move and delete messages; signature and drafts',
+      description: 'Mailbox API: mark, move and delete messages; signature, drafts, automatic reply and forwarding',
       memorySize: API_MEMORY_MB,
       timeout: API_TIMEOUT,
       environment: {
@@ -346,10 +352,19 @@ export class ApiStack extends Stack {
         USER_POOL_ID: userPool.userPoolId,
         CLIENT_ID: userPoolClient.userPoolClientId,
         BUCKET_NAME: bucket.bucketName,
+        OUTBOUND_QUEUE_URL: outboundQueue.queueUrl,
       },
     });
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: TABLE_READS, resources: [table.tableArn] }));
     grantScopedWrites(fn, table, MAILBOX_WRITES);
+    // Forwarding confirmation codes (#23) go out through the outbox; the sender checks every job again.
+    fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['s3:PutObject'],
+        resources: [bucket.arnForObjects(`${OUTBOUND_PREFIX}*`), bucket.arnForObjects(`${ENVELOPE_PREFIX}*`)],
+      }),
+    );
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['sqs:SendMessage'], resources: [outboundQueue.queueArn] }));
     // A draft's MIME and parsed form, written at each save and deleted when
     // replaced or discarded; the parsed form of other mail stays out of reach.
     fn.addToRolePolicy(

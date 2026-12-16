@@ -78,6 +78,12 @@ type Server struct {
 	Vacations VacationReader
 	// VacationEdits saves it; the mailbox function has it.
 	VacationEdits VacationWriter
+	// Forwardings reads where the user forwards (#23), for the webmail
+	// function; the mailbox function has it too, to answer a verification.
+	Forwardings ForwardingReader
+	// ForwardingEdits and Codes set and verify forwarding; the mailbox function has them.
+	ForwardingEdits ForwardingEditor
+	Codes           CodeSender
 	// Drafts saves and discards the user's drafts; the mailbox function has it.
 	Drafts Drafts
 	// Region is the SES region, for the DNS records a domain must publish.
@@ -128,6 +134,9 @@ func (s Server) Handler() http.Handler {
 		}
 		if s.Vacations != nil {
 			mux.HandleFunc("GET /api/settings/vacation", s.vacation)
+		}
+		if s.Forwardings != nil {
+			mux.HandleFunc("GET /api/settings/forwarding", s.forwarding)
 		}
 		if s.Admin != nil {
 			s.registerAdmin(mux)

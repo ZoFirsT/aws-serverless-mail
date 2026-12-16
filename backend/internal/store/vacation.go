@@ -102,11 +102,30 @@ func (s *Store) PutVacation(ctx context.Context, userID string, v Vacation) (Vac
 // The sender is kept only as a hash. A claim whose window has passed is
 // taken over before TTL removes it.
 func (s *Store) ClaimAutoReply(ctx context.Context, userID, sender string, window time.Duration) (bool, error) {
-	if !validKeyPart(userID) || sender == "" {
+	return s.claimOnce(ctx, "VAC#", userID, sender, window)
+}
+
+// ClaimForward says whether the user's copy of a message (by its
+// Message-ID) may be forwarded: once per window, so a copy that comes back
+// with the loop marker stripped is not forwarded again (#23).
+func (s *Store) ClaimForward(ctx context.Context, userID, messageKey string, window time.Duration) (bool, error) {
+	return s.claimOnce(ctx, "FWD#", userID, messageKey, window)
+}
+
+// ReleaseForward gives back a claim whose copy was not queued.
+func (s *Store) ReleaseForward(ctx context.Context, userID, messageKey string) error {
+	return s.releaseOnce(ctx, "FWD#", userID, messageKey)
+}
+
+// claimOnce takes a once-per-window claim of a kind (its key prefix) on a
+// value, kept as a hash. A claim whose window has passed is taken over
+// before TTL removes it.
+func (s *Store) claimOnce(ctx context.Context, prefix, userID, value string, window time.Duration) (bool, error) {
+	if !validKeyPart(userID) || value == "" {
 		return false, ErrInvalidKey
 	}
 	now := s.now()
-	item := itemKey("VAC#"+userID, senderKey(sender))
+	item := itemKey(prefix+userID, senderKey(value))
 	item["expiresAt"] = num(now.Add(window).Unix())
 	_, err := s.db.PutItem(ctx, &dynamodb.PutItemInput{
 		TableName:                 aws.String(s.table),
@@ -118,7 +137,7 @@ func (s *Store) ClaimAutoReply(ctx context.Context, userID, sender string, windo
 	case isConditionFailed(err):
 		return false, nil
 	case err != nil:
-		return false, fmt.Errorf("claim auto-reply: %w", err)
+		return false, fmt.Errorf("claim %s: %w", strings.TrimSuffix(prefix, "#"), err)
 	}
 	return true, nil
 }
@@ -132,17 +151,21 @@ func senderKey(sender string) string {
 // ReleaseAutoReply gives back a claim whose reply was not sent, so the sender
 // may be answered next time: the claim expires now, and TTL removes it.
 func (s *Store) ReleaseAutoReply(ctx context.Context, userID, sender string) error {
-	if !validKeyPart(userID) || sender == "" {
+	return s.releaseOnce(ctx, "VAC#", userID, sender)
+}
+
+func (s *Store) releaseOnce(ctx context.Context, prefix, userID, value string) error {
+	if !validKeyPart(userID) || value == "" {
 		return ErrInvalidKey
 	}
 	if _, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
 		TableName:                 aws.String(s.table),
-		Key:                       itemKey("VAC#"+userID, senderKey(sender)),
+		Key:                       itemKey(prefix+userID, senderKey(value)),
 		UpdateExpression:          aws.String("SET expiresAt = :gone"),
 		ConditionExpression:       aws.String("attribute_exists(PK)"),
 		ExpressionAttributeValues: map[string]types.AttributeValue{":gone": num(0)},
 	}); err != nil && !isConditionFailed(err) {
-		return fmt.Errorf("release auto-reply: %w", err)
+		return fmt.Errorf("release %s: %w", strings.TrimSuffix(prefix, "#"), err)
 	}
 	return nil
 }

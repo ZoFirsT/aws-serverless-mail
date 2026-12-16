@@ -42,11 +42,13 @@ func newHandler(ctx context.Context, log *slog.Logger) (outbound.Handler, error)
 	if err != nil {
 		return outbound.Handler{}, fmt.Errorf("load AWS config: %w", err)
 	}
+	db := store.New(dynamodb.NewFromConfig(cfg), table)
 	sender := &outbound.Sender{
-		Mailboxes: store.New(dynamodb.NewFromConfig(cfg), table),
-		Objects:   ingest.S3Objects{Client: s3.NewFromConfig(cfg), Bucket: bucket},
-		Mailer:    outbound.SESMailer{Client: sesv2.NewFromConfig(cfg), ConfigurationSet: configSet},
-		Log:       log,
+		Mailboxes:   db,
+		Forwardings: db,
+		Objects:     ingest.S3Objects{Client: s3.NewFromConfig(cfg), Bucket: bucket},
+		Mailer:      outbound.SESMailer{Client: sesv2.NewFromConfig(cfg), ConfigurationSet: configSet},
+		Log:         log,
 	}
 	return outbound.Handler{Sender: sender, Log: log}, nil
 }

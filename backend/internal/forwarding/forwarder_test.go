@@ -1,0 +1,199 @@
+package forwarding
+
+import (
+	"context"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
+)
+
+type fakeSettings struct {
+	fwd      store.Forwarding
+	claimed  map[string]bool
+	released []string
+	counted  int
+	limit    int
+	err      error
+}
+
+func (f *fakeSettings) GetForwarding(context.Context, string) (store.Forwarding, error) {
+	return f.fwd, f.err
+}
+
+func (f *fakeSettings) ClaimForward(_ context.Context, userID, key string, window time.Duration) (bool, error) {
+	if window != DedupeWindow {
+		return false, errors.New("wrong window")
+	}
+	if f.claimed[userID+"|"+key] {
+		return false, nil
+	}
+	f.claimed[userID+"|"+key] = true
+	return true, nil
+}
+
+func (f *fakeSettings) ReleaseForward(_ context.Context, userID, key string) error {
+	delete(f.claimed, userID+"|"+key)
+	f.released = append(f.released, key)
+	return nil
+}
+
+func (f *fakeSettings) CountForward(_ context.Context, _ string, limit int) (bool, error) {
+	if limit != DailyLimit {
+		return false, errors.New("wrong limit")
+	}
+	f.counted++
+	return f.limit == 0 || f.counted <= f.limit, nil
+}
+
+type fakeObjects struct{ raw string }
+
+func (f fakeObjects) Get(_ context.Context, key string) (io.ReadCloser, int64, error) {
+	if key != "inbound/ses1" {
+		return nil, 0, errors.New("no such object")
+	}
+	return io.NopCloser(strings.NewReader(f.raw)), int64(len(f.raw)), nil
+}
+
+type fakeOutbox struct {
+	jobs []outbound.Job
+	raw  [][]byte
+	err  error
+}
+
+func (f *fakeOutbox) Put(_ context.Context, job outbound.Job, raw []byte) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.jobs, f.raw = append(f.jobs, job), append(f.raw, raw)
+	return nil
+}
+
+var (
+	now      = time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	verified = store.Forwarding{Address: "me@elsewhere.org", Verified: true}
+	genuine  = routing.Verdicts{SPF: "PASS", DKIM: "PASS", DMARC: "PASS", Spam: "PASS", Virus: "PASS"}
+)
+
+func incoming() Incoming {
+	return Incoming{
+		Mailbox: "bob@example.net", Folder: routing.FolderInbox, Verdicts: genuine, RawKey: "inbound/ses1", SESMessageID: "ses1",
+		Message: &mailparse.Message{MessageID: "m1@example.org", Subject: "Lunch?"},
+	}
+}
+
+func forwarder(fwd store.Forwarding) (Forwarder, *fakeSettings, *fakeOutbox) {
+	settings := &fakeSettings{fwd: fwd, claimed: map[string]bool{}}
+	outbox := &fakeOutbox{}
+	return Forwarder{
+		Settings: settings, Objects: fakeObjects{raw: original}, Outbox: outbox,
+		Now: func() time.Time { return now }, NewID: func() string { return "01FWD" },
+	}, settings, outbox
+}
+
+func TestForward_QueuesTheRewrittenCopyForTheVerifiedAddressOnce(t *testing.T) {
+	f, settings, outbox := forwarder(verified)
+
+	first, err := f.Forward(context.Background(), "u1", incoming())
+	again, _ := f.Forward(context.Background(), "u1", incoming())
+
+	if err != nil || first != Sent || again != Duplicate {
+		t.Fatalf("outcomes %q then %q, err %v", first, again, err)
+	}
+	if len(outbox.jobs) != 1 || settings.counted != 1 {
+		t.Fatalf("queued %d, counted %d", len(outbox.jobs), settings.counted)
+	}
+	job := outbox.jobs[0]
+	if job.ID != "01FWD" || job.UserID != "u1" || job.From != "bob@example.net" || !job.Forward || job.Auto ||
+		len(job.Recipients) != 1 || job.Recipients[0] != "me@elsewhere.org" {
+		t.Errorf("job = %+v", job)
+	}
+	msg, err := mailparse.Parse(strings.NewReader(string(outbox.raw[0])))
+	if err != nil || len(msg.From) != 1 || msg.From[0].Email != "bob@example.net" || !strings.HasSuffix(msg.From[0].Name, " via example.net") ||
+		len(msg.Forwarded) != 1 || msg.Forwarded[0] != Marker("u1") {
+		t.Errorf("copy = %+v, %v", msg, err)
+	}
+}
+
+func TestForward_SkipsWhatItMustNotSend(t *testing.T) {
+	cases := []struct {
+		name   string
+		fwd    store.Forwarding
+		change func(*Incoming)
+		want   Outcome
+	}{
+		{"off", store.Forwarding{}, nil, Off},
+		{"not verified", store.Forwarding{Address: "me@elsewhere.org", Pending: true}, nil, Off},
+		{"junk", verified, func(in *Incoming) { in.Folder = routing.FolderJunk }, "folder"},
+		{"spam", verified, func(in *Incoming) { in.Verdicts.Spam = "FAIL" }, "unverified"},
+		{"DMARC fail", verified, func(in *Incoming) { in.Verdicts.DMARC = "FAIL" }, "unverified"},
+		{"unparsed", verified, func(in *Incoming) { in.Message = nil }, "unparsed"},
+		{"its own copy back", verified, func(in *Incoming) { in.Message.Forwarded = []string{"zz", Marker("u1")} }, "loop"},
+	}
+	for _, c := range cases {
+		f, settings, outbox := forwarder(c.fwd)
+		in := incoming()
+		msg := *in.Message
+		in.Message = &msg
+		if c.change != nil {
+			c.change(&in)
+		}
+
+		got, err := f.Forward(context.Background(), "u1", in)
+
+		if err != nil || got != c.want || len(outbox.jobs) != 0 || len(settings.claimed) != 0 {
+			t.Errorf("%s: %q, %v, queued %d, claimed %v; want %q", c.name, got, err, len(outbox.jobs), settings.claimed, c.want)
+		}
+	}
+	// Another user's marker is not a loop for this one.
+	f, _, _ := forwarder(verified)
+	in := incoming()
+	in.Message.Forwarded = []string{Marker("u2")}
+	if got, _ := f.Forward(context.Background(), "u1", in); got != Sent {
+		t.Errorf("another forwarder's copy: %q", got)
+	}
+}
+
+func TestForward_GivesTheClaimBackWhenTheCopyIsNotQueued(t *testing.T) {
+	f, settings, _ := forwarder(verified)
+	settings.limit = 1
+	settings.counted = 1
+	if got, err := f.Forward(context.Background(), "u1", incoming()); got != Limit || err != nil {
+		t.Errorf("over the daily limit: %q, %v", got, err)
+	}
+	if len(settings.claimed) != 0 {
+		t.Errorf("claimed %v after the limit", settings.claimed)
+	}
+
+	f, _, _ = forwarder(verified)
+	f.Objects = fakeObjects{raw: "Subject: no From\r\n\r\nbody"}
+	if got, err := f.Forward(context.Background(), "u1", incoming()); got != Unforwardable || err != nil {
+		t.Errorf("a message that cannot be rewritten: %q, %v", got, err)
+	}
+
+	f, settings, outbox := forwarder(verified)
+	outbox.err = errors.New("queue down")
+	if _, err := f.Forward(context.Background(), "u1", incoming()); err == nil || len(settings.claimed) != 0 {
+		t.Errorf("a queue failure: err %v, claimed %v", err, settings.claimed)
+	}
+
+	f, settings, _ = forwarder(verified)
+	in := incoming()
+	in.Message.MessageID = ""
+	if got, _ := f.Forward(context.Background(), "u1", in); got != Sent || !settings.claimed["u1|ses:ses1"] {
+		t.Errorf("no Message-ID: %q, claimed %v; want the SES ID as the key", got, settings.claimed)
+	}
+}
+
+func TestMarker_IsStableAndPerUser(t *testing.T) {
+	first, again := Marker("u1"), Marker("u1")
+	if first != again || first == Marker("u2") || !markerPattern.MatchString(first) {
+		t.Errorf("markers %q, %q", Marker("u1"), Marker("u2"))
+	}
+}

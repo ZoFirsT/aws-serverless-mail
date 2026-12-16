@@ -27,7 +27,7 @@ func TestNewHandler_WiresTheProcessor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newHandler() error: %v", err)
 	}
-	if h.Processor == nil || h.Processor.Mailboxes == nil || h.Processor.Objects == nil || h.Processor.Bouncer == nil || h.Processor.Replies == nil {
+	if h.Processor == nil || h.Processor.Mailboxes == nil || h.Processor.Objects == nil || h.Processor.Bouncer == nil || h.Processor.Replies == nil || h.Processor.Forwards == nil {
 		t.Errorf("handler not fully wired: %+v", h.Processor)
 	}
 }

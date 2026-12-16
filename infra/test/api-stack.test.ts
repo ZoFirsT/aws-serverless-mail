@@ -350,20 +350,25 @@ describe('ApiStack mailbox function', () => {
     });
   });
 
-  it('reads the table, and puts and deletes only the objects of drafts', () => {
-    expect(unscopedActions('MailboxFunction')).toEqual([...TABLE_READS, 's3:DeleteObject', 's3:PutObject']);
-    const drafts = statementsOf(synth(), 'MailboxFunction').find((s) => actionsOf(s).includes('s3:PutObject'));
+  it('reads the table, puts and deletes only the objects of drafts, and queues only confirmation codes', () => {
+    expect(unscopedActions('MailboxFunction')).toEqual([...TABLE_READS, 's3:DeleteObject', 's3:PutObject', 's3:PutObject', 'sqs:SendMessage'].sort());
+    const drafts = statementsOf(synth(), 'MailboxFunction').find((s) => actionsOf(s).includes('s3:DeleteObject'));
     expect(actionsOf(drafts!).sort()).toEqual(['s3:DeleteObject', 's3:PutObject']);
     const resources = JSON.stringify(drafts?.Resource);
     expect([resources.includes('/drafts/*'), resources.includes('/parsed/draft-*')]).toEqual([true, true]);
     // Never the parsed form of received or sent mail, nor any other prefix.
     expect(resources).not.toMatch(/parsed\/\*|inbound|outbound|"\/\*"/);
+    // Forwarding confirmation codes (#23) go out through the outbox: put only.
+    const outbox = statementsOf(synth(), 'MailboxFunction').find((s) => s.Action === 's3:PutObject');
+    expect(JSON.stringify(outbox?.Resource)).toMatch(/outbound\/\*.*envelopes\/\*/);
   });
 
   it('changes only the users\' mailboxes and the shared blobs\' reference counts', () => {
     expectScopedWrites('MailboxFunction', [
       { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'], keys: ['USR#*'] },
       { actions: ['dynamodb:UpdateItem'], keys: ['BLOB#*'] },
+      // The daily count of forwarding confirmation codes (#23).
+      { actions: ['dynamodb:UpdateItem'], keys: ['FWS#*'] },
     ]);
   });
 
@@ -381,13 +386,16 @@ describe('ApiStack mailbox function', () => {
       'POST /api/drafts',
       'POST /api/messages/{folder}/bulk',
       'POST /api/messages/{folder}/{uid}/move',
+      'DELETE /api/settings/forwarding',
+      'POST /api/settings/forwarding/verify',
+      'PUT /api/settings/forwarding',
       'PUT /api/settings/signature',
       'PUT /api/settings/vacation',
-    ]);
+    ].sort());
     const permissions = Object.values(template.findResources('AWS::Lambda::Permission')).filter((p) =>
       JSON.stringify(p.Properties.FunctionName).includes('MailboxFunction'),
     );
-    expect(permissions).toHaveLength(8);
+    expect(permissions).toHaveLength(11);
   });
 });
 

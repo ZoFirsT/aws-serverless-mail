@@ -15,13 +15,14 @@ func setEnv(t *testing.T) {
 	t.Setenv("USER_POOL_ID", "ap-southeast-1_pool")
 	t.Setenv("CLIENT_ID", "web-client")
 	t.Setenv("BUCKET_NAME", "aws-serverless-mail-store")
+	t.Setenv("OUTBOUND_QUEUE_URL", "https://sqs.ap-southeast-1.amazonaws.com/111122223333/q")
 	t.Setenv("AWS_REGION", "ap-southeast-1")
 }
 
 func discardLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 func TestNewServer_RequiresItsSettings(t *testing.T) {
-	for _, name := range []string{"TABLE_NAME", "USER_POOL_ID", "CLIENT_ID", "BUCKET_NAME"} {
+	for _, name := range []string{"TABLE_NAME", "USER_POOL_ID", "CLIENT_ID", "BUCKET_NAME", "OUTBOUND_QUEUE_URL"} {
 		t.Run(name, func(t *testing.T) {
 			setEnv(t)
 			t.Setenv(name, "")

@@ -51,15 +51,16 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 	db := store.New(dynamodb.NewFromConfig(cfg), table)
 	s3Client := s3.NewFromConfig(cfg)
 	return api.Server{
-		Principals: api.NewPrincipalCache(db, principalTTL),
-		Mailbox:    db,
-		Search:     db,
-		Feed:       db,
-		Vacations:  db,
-		Admin:      db,
-		SendAs:     db,
-		Signatures: db,
-		Region:     cfg.Region,
+		Principals:  api.NewPrincipalCache(db, principalTTL),
+		Mailbox:     db,
+		Search:      db,
+		Feed:        db,
+		Vacations:   db,
+		Forwardings: db,
+		Admin:       db,
+		SendAs:      db,
+		Signatures:  db,
+		Region:      cfg.Region,
 		Blobs: api.S3Blobs{
 			Client: s3Client, Presigner: s3.NewPresignClient(s3Client), Bucket: bucket, MaxBodyBytes: maxBodyBytes,
 		},

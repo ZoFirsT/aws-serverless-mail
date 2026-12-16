@@ -162,3 +162,24 @@ func TestCountForwardingStart_BoundsTheCodesSent(t *testing.T) {
 		t.Error("a start over the limit was counted")
 	}
 }
+
+func TestClaimForward_OncePerMessageAndBackAfterARelease(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+
+	if ok, err := s.ClaimForward(ctx, "u1", "m1@example.org", time.Hour); err != nil || !ok {
+		t.Fatalf("first claim = %v, %v", ok, err)
+	}
+	if ok, _ := s.ClaimForward(ctx, "u1", "m1@example.org", time.Hour); ok {
+		t.Error("the same message claimed twice")
+	}
+	if ok, _ := s.ClaimAutoReply(ctx, "u1", "m1@example.org", time.Hour); !ok {
+		t.Error("a forward claim blocked an automatic reply")
+	}
+	if err := s.ReleaseForward(ctx, "u1", "m1@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := s.ClaimForward(ctx, "u1", "m1@example.org", time.Hour); !ok {
+		t.Error("a released claim could not be taken again")
+	}
+}

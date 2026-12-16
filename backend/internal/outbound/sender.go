@@ -86,7 +86,15 @@ type Sender struct {
 	Mailboxes Mailboxes
 	Objects   Objects
 	Mailer    Mailer
-	Log       *slog.Logger
+	// Forwardings, when set, checks a forward job against the user's
+	// verified address; without it, forward jobs are refused.
+	Forwardings Forwardings
+	Log         *slog.Logger
+}
+
+// Forwardings reads where a user forwards their mail (#23).
+type Forwardings interface {
+	GetForwarding(ctx context.Context, userID string) (store.Forwarding, error)
 }
 
 // clean are the verdicts of mail we built ourselves.
@@ -192,9 +200,9 @@ func (s *Sender) deliver(ctx context.Context, job Job, raw []byte, msg *mailpars
 	case err != nil:
 		return outcome{}, err
 	}
-	if job.Auto {
-		// Nobody wrote an automatic reply: no Sent copy, and no report a
-		// reply to it would only add to (#23).
+	if job.Auto || job.Forward {
+		// Nobody wrote an automatic reply or a forwarded copy: no Sent copy,
+		// and no report a reply to it would only add to (#23).
 		return res, nil
 	}
 	if err := s.keepSentCopy(ctx, job, delivery, log); err != nil {
@@ -260,11 +268,32 @@ func (s *Sender) trust(ctx context.Context, job Job, msg *mailparse.Message) err
 	if job.Auto && (len(job.Recipients) != 1 || msg.Automated != "auto-submitted") {
 		return fmt.Errorf("%w: not an automatic reply", ErrInvalidJob)
 	}
+	if job.Forward {
+		if err := s.trustForward(ctx, job); err != nil {
+			return err
+		}
+	}
 	err := MaySendAs(ctx, s.Mailboxes, job.UserID, job.From)
 	if errors.Is(err, ErrFromNotAllowed) || errors.Is(err, ErrDomainNotActive) {
 		return fmt.Errorf("%w: %w", ErrInvalidJob, err)
 	}
 	return err
+}
+
+// trustForward allows a forward only to the user's own verified address,
+// and to nobody else: the envelope, not the header, is where SES sends.
+func (s *Sender) trustForward(ctx context.Context, job Job) error {
+	if s.Forwardings == nil || len(job.Recipients) != 1 {
+		return fmt.Errorf("%w: not a forward", ErrInvalidJob)
+	}
+	fwd, err := s.Forwardings.GetForwarding(ctx, job.UserID)
+	if err != nil {
+		return fmt.Errorf("outbound: read forwarding: %w", err)
+	}
+	if !fwd.Verified || fwd.Address == "" || !strings.EqualFold(job.Recipients[0], fwd.Address) {
+		return fmt.Errorf("%w: not the user's verified forwarding address", ErrInvalidJob)
+	}
+	return nil
 }
 
 func (j Job) check() error {
