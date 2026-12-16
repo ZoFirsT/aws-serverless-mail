@@ -89,12 +89,13 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     outboundQueue: outbound.queue,
   });
 
-  new ObservabilityStack(app, STACK_IDS.observability, {
+  const observability = new ObservabilityStack(app, STACK_IDS.observability, {
     env,
     description: 'Dashboard and account-wide alarms for aws-serverless-mail',
     alarmTopic: foundation.alarmTopic,
-    httpApiId: api.httpApi.apiId,
   });
+  // It reads the API ID MailApi writes to Parameter Store.
+  observability.addDependency(api);
 
   new WebStack(app, STACK_IDS.web, {
     env,

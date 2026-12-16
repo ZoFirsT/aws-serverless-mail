@@ -2,6 +2,7 @@ import { Duration, Stack, type StackProps } from 'aws-cdk-lib';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as cloudwatchActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import type * as sns from 'aws-cdk-lib/aws-sns';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 import { PROJECT_NAME } from './config';
 import {
@@ -10,6 +11,7 @@ import {
   API_FUNCTION_NAME,
   DASHBOARD_NAME,
   EVENTS_FUNCTION_NAME,
+  HTTP_API_ID_PARAMETER,
   INBOUND_DLQ_NAME,
   INBOUND_QUEUE_NAME,
   INGEST_FUNCTION_NAME,
@@ -26,8 +28,6 @@ import {
 
 export interface ObservabilityStackProps extends StackProps {
   readonly alarmTopic: sns.ITopic;
-  /** The webmail HTTP API, whose requests and errors the dashboard shows. */
-  readonly httpApiId: string;
 }
 
 /** The namespace the Go functions write their EMF metrics to (backend/internal/metrics). */
@@ -93,7 +93,8 @@ function queueMetric(metricName: string, queueName: string): cloudwatch.Metric {
 export class ObservabilityStack extends Stack {
   constructor(scope: Construct, id: string, props: ObservabilityStackProps) {
     super(scope, id, props);
-    this.createDashboard(props.httpApiId);
+    // Read at deploy time from the parameter MailApi writes: no export ties the stacks.
+    this.createDashboard(ssm.StringParameter.valueForStringParameter(this, HTTP_API_ID_PARAMETER));
     this.createThrottleAlarm(props.alarmTopic);
   }
 

@@ -12,6 +12,7 @@ import type * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import type * as s3 from 'aws-cdk-lib/aws-s3';
 import type * as sns from 'aws-cdk-lib/aws-sns';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 import { alarmOnErrors } from './alarms';
@@ -24,6 +25,7 @@ import {
   DRAFTS_PREFIX,
   DSN_PREFIX,
   ENVELOPE_PREFIX,
+  HTTP_API_ID_PARAMETER,
   HTTP_API_NAME,
   MAILBOX_FUNCTION_NAME,
   OUTBOUND_PREFIX,
@@ -227,6 +229,11 @@ export class ApiStack extends Stack {
       alarmOnErrors(this, fn, name, props.alarmTopic, what);
     }
     new CfnOutput(this, 'ApiUrl', { value: this.httpApi.apiEndpoint });
+    new ssm.StringParameter(this, 'HttpApiIdParameter', {
+      parameterName: HTTP_API_ID_PARAMETER,
+      description: 'The webmail HTTP API ID, for the dashboard (MailObservability)',
+      stringValue: this.httpApi.apiId,
+    });
   }
 
   private createWebmailFunction({ table, bucket, userPool, userPoolClient }: ApiStackProps): lambda.Function {
