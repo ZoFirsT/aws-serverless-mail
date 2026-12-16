@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useApi } from './ApiContext'
-import type { Folder, Identity, Me, MessageBody, MessageDetail, MessageSummary, Signature } from './types'
+import type { Folder, Identity, Me, MessageBody, MessageDetail, MessageSummary, Signature, Vacation } from './types'
 
 const PAGE_SIZE = '50'
 const SEARCH_STALE_MS = 5 * 60 * 1000
@@ -39,6 +39,18 @@ export function useSignature() {
     queryKey: SIGNATURE_KEY,
     staleTime: 5 * 60 * 1000,
     queryFn: async ({ signal }) => (await api.get<Signature>('/api/settings/signature', signal)).data,
+  })
+}
+
+export const VACATION_KEY = ['vacation'] as const
+
+/** My automatic reply; saving it updates this query (VacationPanel). */
+export function useVacation() {
+  const api = useApi()
+  return useQuery({
+    queryKey: VACATION_KEY,
+    staleTime: 5 * 60 * 1000,
+    queryFn: async ({ signal }) => (await api.get<Vacation>('/api/settings/vacation', signal)).data,
   })
 }
 

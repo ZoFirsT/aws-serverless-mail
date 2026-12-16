@@ -16,6 +16,7 @@ import { replaceWith, usePathname } from './navigation'
 import { DEFAULT_FOLDER, formatRoute } from './routes'
 import { SecurityPanel } from './shell/SecurityPanel'
 import { SignaturePanel } from './shell/SignaturePanel'
+import { VacationPanel } from './shell/VacationPanel'
 import { TopBar } from './shell/TopBar'
 import { appDarkTheme, appTheme } from './theme'
 import { ColorSchemeContext, useColorScheme } from './shell/useColorScheme'
@@ -159,6 +160,7 @@ function SignedInApp({ auth, onSignOut }: { auth: AuthService; onSignOut: () => 
   const [navOpen, setNavOpen] = useState(true)
   const [securityOpen, setSecurityOpen] = useState(false)
   const [signatureOpen, setSignatureOpen] = useState(false)
+  const [vacationOpen, setVacationOpen] = useState(false)
   const role = me.data?.role
   const canAdmin = isAdmin(role)
   const wantsAdmin = isAdminPath(usePathname())
@@ -197,6 +199,7 @@ function SignedInApp({ auth, onSignOut }: { auth: AuthService; onSignOut: () => 
         onToggleNav={() => setNavOpen((open) => !open)}
         onOpenSecurity={() => setSecurityOpen(true)}
         onOpenSignature={() => setSignatureOpen(true)}
+        onOpenVacation={() => setVacationOpen(true)}
         onSignOut={onSignOut}
       />
       {section()}
@@ -204,6 +207,7 @@ function SignedInApp({ auth, onSignOut }: { auth: AuthService; onSignOut: () => 
         <SecurityPanel auth={auth} email={me.data.email} open={securityOpen} onClose={() => setSecurityOpen(false)} />
       )}
       {me.data && <SignaturePanel open={signatureOpen} onClose={() => setSignatureOpen(false)} />}
+      {me.data && <VacationPanel open={vacationOpen} onClose={() => setVacationOpen(false)} />}
     </div>
   )
 }

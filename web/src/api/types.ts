@@ -84,6 +84,16 @@ export interface Identity {
 }
 
 /** The text added under each message I write (GET/PUT /api/settings/signature). */
+/** My automatic reply while away (#23). Dates are ISO times; missing means no bound. */
+export interface Vacation {
+  readonly enabled: boolean
+  readonly subject: string
+  readonly text: string
+  readonly start?: string
+  readonly end?: string
+  readonly updatedAt?: string
+}
+
 export interface Signature {
   readonly text: string
   /** Missing until the signature is first saved. */
