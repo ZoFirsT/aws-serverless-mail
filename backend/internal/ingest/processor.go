@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/autoreply"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/forwarding"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/metrics"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
@@ -71,6 +72,12 @@ type Replies interface {
 	Respond(ctx context.Context, userID string, in autoreply.Incoming) (autoreply.Outcome, error)
 }
 
+// Forwards sends a copy of a delivered message to the user's verified
+// outside address (#23).
+type Forwards interface {
+	Forward(ctx context.Context, userID string, in forwarding.Incoming) (forwarding.Outcome, error)
+}
+
 // Processor handles one notification at a time. It is safe to run again for
 // the same message: delivery is idempotent per mailbox and a bounce is claimed
 // once. Bucket and Prefix pin which objects a notification may refer to.
@@ -80,9 +87,11 @@ type Processor struct {
 	Bouncer   Bouncer
 	// Replies, when set, is offered each new Inbox delivery.
 	Replies Replies
-	Log     *slog.Logger
-	Bucket  string
-	Prefix  string
+	// Forwards, when set, is offered each new Inbox delivery too.
+	Forwards Forwards
+	Log      *slog.Logger
+	Bucket   string
+	Prefix   string
 }
 
 // Process routes, stores and bounces one received message. Errors that may be
@@ -188,6 +197,7 @@ func (p *Processor) deliver(ctx context.Context, n Notification, targets []routi
 			log.Info("already delivered", "userId", t.UserID)
 		default:
 			p.offerReply(ctx, n, t, msg, log)
+			p.offerForward(ctx, n, t, msg, log)
 		}
 	}
 	return overQuota, nil
@@ -325,6 +335,27 @@ func (p *Processor) offerReply(ctx context.Context, n Notification, t routing.Ta
 	}
 	if outcome == autoreply.Sent {
 		metrics.Emit(ctx, log, "Ingest", metrics.Count("AutoReplies", 1))
+	}
+}
+
+// offerForward asks for a copy of a new Inbox delivery for the user's
+// outside address. As with a reply, a failure is only logged.
+func (p *Processor) offerForward(ctx context.Context, n Notification, t routing.Target, msg *mailparse.Message, log *slog.Logger) {
+	if p.Forwards == nil || t.Folder != routing.FolderInbox {
+		return
+	}
+	outcome, err := p.Forwards.Forward(ctx, t.UserID, forwarding.Incoming{
+		Mailbox: t.Email, Folder: t.Folder, Verdicts: n.Verdicts(), Message: msg,
+		RawKey: n.Receipt.Action.ObjectKey, SESMessageID: n.Mail.MessageID,
+	})
+	switch {
+	case err != nil:
+		log.Warn("forwarding failed", "userId", t.UserID, "error", err.Error())
+	case outcome == forwarding.Sent:
+		log.Info("copy queued for forwarding", "userId", t.UserID)
+		metrics.Emit(ctx, log, "Ingest", metrics.Count("Forwards", 1))
+	case outcome != forwarding.Off:
+		log.Info("not forwarded", "userId", t.UserID, "reason", string(outcome))
 	}
 }
 

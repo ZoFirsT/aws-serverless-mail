@@ -1,0 +1,171 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
+)
+
+type fakeForwardings struct {
+	byUser  map[string]store.Forwarding
+	codes   map[string]string
+	starts  int
+	limit   int
+	stopped bool
+	hosted  map[string]bool
+}
+
+func (f *fakeForwardings) GetForwarding(_ context.Context, userID string) (store.Forwarding, error) {
+	return f.byUser[userID], nil
+}
+
+func (f *fakeForwardings) StartForwarding(_ context.Context, userID, address, code string) (store.Forwarding, error) {
+	f.codes[userID] = code
+	fwd := store.Forwarding{Address: address, Pending: true}
+	f.byUser[userID] = fwd
+	return fwd, nil
+}
+
+func (f *fakeForwardings) VerifyForwarding(_ context.Context, userID, code string) (bool, error) {
+	if f.codes[userID] == "" || f.codes[userID] != code {
+		return false, nil
+	}
+	f.byUser[userID] = store.Forwarding{Address: f.byUser[userID].Address, Verified: true}
+	return true, nil
+}
+
+func (f *fakeForwardings) StopForwarding(_ context.Context, userID string) error {
+	f.stopped = true
+	f.byUser[userID] = store.Forwarding{}
+	return nil
+}
+
+func (f *fakeForwardings) CountForwardingStart(_ context.Context, _ string, limit int) (bool, error) {
+	if limit != maxForwardingStarts {
+		return false, errors.New("wrong limit")
+	}
+	f.starts++
+	return f.limit == 0 || f.starts <= f.limit, nil
+}
+
+func (f *fakeForwardings) GetDomain(_ context.Context, name string) (*routing.Domain, error) {
+	if f.hosted[name] {
+		return &routing.Domain{Name: name, Status: routing.DomainActive}, nil
+	}
+	return nil, nil
+}
+
+type fakeCodeOutbox struct {
+	jobs []outbound.Job
+	raw  [][]byte
+}
+
+func (f *fakeCodeOutbox) Put(_ context.Context, job outbound.Job, raw []byte) error {
+	f.jobs, f.raw = append(f.jobs, job), append(f.raw, raw)
+	return nil
+}
+
+func forwardingHandlers() (*fakeForwardings, *fakeCodeOutbox, http.Handler, http.Handler) {
+	f := newFixture()
+	fwd := &fakeForwardings{byUser: map[string]store.Forwarding{}, codes: map[string]string{}, hosted: map[string]bool{"example.net": true}}
+	outbox := &fakeCodeOutbox{}
+	log := slog.New(slog.NewJSONHandler(f.logs, nil))
+	principals := NewPrincipalCache(f.dir, time.Minute)
+	webmail := Server{
+		Principals: principals, Mailbox: f.mailbox, Blobs: f.blobs, Forwardings: fwd,
+		ClientID: testClientID, Issuer: testIssuer, Log: log,
+	}.Handler()
+	mailbox := Server{
+		Principals: principals, Changes: &fakeChanges{}, ForwardingEdits: fwd, Forwardings: fwd,
+		Codes:    CodeSender{Outbox: outbox, NewID: func() string { return "01CODE" }, Now: time.Now},
+		ClientID: testClientID, Issuer: testIssuer, Log: log,
+	}.Handler()
+	return fwd, outbox, webmail, mailbox
+}
+
+var sixDigits = regexp.MustCompile(`\b\d{6}\b`)
+
+func TestForwarding_SendsACodeThenForwardsOnlyOnceItIsEntered(t *testing.T) {
+	fwd, outbox, webmail, mailbox := forwardingHandlers()
+
+	started := change(t, mailbox, http.MethodPut, "/api/settings/forwarding", `{"address": "  Me@Elsewhere.org "}`)
+
+	if started.Code != http.StatusOK {
+		t.Fatalf("start: %d %s", started.Code, started.Body)
+	}
+	if len(outbox.jobs) != 1 {
+		t.Fatalf("codes sent: %d", len(outbox.jobs))
+	}
+	job := outbox.jobs[0]
+	if job.From != "alice@example.com" || len(job.Recipients) != 1 || job.Recipients[0] != "me@elsewhere.org" || !job.Auto || job.UserID != "u-alice" {
+		t.Errorf("job = %+v", job)
+	}
+	msg, err := mailparse.Parse(strings.NewReader(string(outbox.raw[0])))
+	code := fwd.codes["u-alice"]
+	if err != nil || msg.Automated != "auto-submitted" || !strings.Contains(msg.Text, code) || len(sixDigits.FindString(code)) != 6 {
+		t.Errorf("code mail = %+v, %v; code %q", msg, err, code)
+	}
+	if data, _ := decode(t, getPart(t, webmail, "/api/settings/forwarding", "sub-alice"))["data"].(map[string]any); data["pending"] != true || data["verified"] != false {
+		t.Errorf("pending view = %v", data)
+	}
+
+	if rec := change(t, mailbox, http.MethodPost, "/api/settings/forwarding/verify", `{"code": "000000"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("a wrong code: %d", rec.Code)
+	}
+	if rec := change(t, mailbox, http.MethodPost, "/api/settings/forwarding/verify", `{"code": "`+code+`"}`); rec.Code != http.StatusOK {
+		t.Fatalf("the right code: %d %s", rec.Code, rec.Body)
+	}
+	data, _ := decode(t, getPart(t, webmail, "/api/settings/forwarding", "sub-alice"))["data"].(map[string]any)
+	if data["address"] != "me@elsewhere.org" || data["verified"] != true {
+		t.Errorf("verified view = %v", data)
+	}
+
+	if rec := change(t, mailbox, http.MethodDelete, "/api/settings/forwarding", ""); rec.Code != http.StatusNoContent || !fwd.stopped {
+		t.Errorf("stop: %d, stopped %v", rec.Code, fwd.stopped)
+	}
+}
+
+func TestForwarding_RefusesAddressesItMustNotForwardTo(t *testing.T) {
+	fwd, outbox, _, mailbox := forwardingHandlers()
+	for _, body := range []string{
+		`{"address": ""}`,
+		`{"address": "not an address"}`,
+		`{"address": "Name <me@elsewhere.org>"}`,
+		`{"address": "a@elsewhere.org, b@elsewhere.org"}`,
+		`{"address": "bob@example.net"}`,
+	} {
+		if rec := change(t, mailbox, http.MethodPut, "/api/settings/forwarding", body); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d, want 400", body, rec.Code)
+		}
+	}
+	for _, code := range []string{`""`, `"12345"`, `"1234567"`, `"abcdef"`} {
+		if rec := change(t, mailbox, http.MethodPost, "/api/settings/forwarding/verify", `{"code": `+code+`}`); rec.Code != http.StatusBadRequest {
+			t.Errorf("code %s: %d, want 400", code, rec.Code)
+		}
+	}
+	if len(outbox.jobs) != 0 || fwd.starts != 0 {
+		t.Errorf("sent %d codes, counted %d starts", len(outbox.jobs), fwd.starts)
+	}
+}
+
+func TestForwarding_LimitsTheCodesSent(t *testing.T) {
+	fwd, outbox, _, mailbox := forwardingHandlers()
+	fwd.limit = 1
+
+	first := change(t, mailbox, http.MethodPut, "/api/settings/forwarding", `{"address": "me@elsewhere.org"}`)
+	second := change(t, mailbox, http.MethodPut, "/api/settings/forwarding", `{"address": "me@elsewhere.org"}`)
+
+	if first.Code != http.StatusOK || second.Code != http.StatusTooManyRequests || len(outbox.jobs) != 1 {
+		t.Errorf("statuses %d, %d; codes sent %d", first.Code, second.Code, len(outbox.jobs))
+	}
+}

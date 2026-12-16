@@ -1,0 +1,158 @@
+package forwarding
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"time"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
+)
+
+const (
+	// DailyLimit bounds one user's forwarded copies a day, apart from what
+	// they may send: a loop or a flood stops here at worst.
+	DailyLimit = 200
+	// DedupeWindow is how long a message (by its Message-ID) is not
+	// forwarded again, should a copy come back without its loop marker.
+	DedupeWindow = 7 * 24 * time.Hour
+)
+
+// Outcome says what became of a message offered for forwarding. It never
+// names an address, so it can be logged.
+type Outcome string
+
+// The outcomes, besides the reasons a message is skipped.
+const (
+	Sent          Outcome = "sent"
+	Off           Outcome = "off"
+	Duplicate     Outcome = "duplicate"
+	Limit         Outcome = "limit"
+	Unforwardable Outcome = "unforwardable"
+)
+
+// Settings reads the user's forwarding, and claims and counts copies.
+type Settings interface {
+	GetForwarding(ctx context.Context, userID string) (store.Forwarding, error)
+	ClaimForward(ctx context.Context, userID, messageKey string, window time.Duration) (bool, error)
+	ReleaseForward(ctx context.Context, userID, messageKey string) error
+	CountForward(ctx context.Context, userID string, limit int) (bool, error)
+}
+
+// Objects reads the raw message from the mail store.
+type Objects interface {
+	Get(ctx context.Context, key string) (io.ReadCloser, int64, error)
+}
+
+// Incoming is a message just delivered to one mailbox.
+type Incoming struct {
+	// Mailbox is the user's own address, which the copy goes out from.
+	Mailbox      string
+	Folder       routing.Folder
+	Verdicts     routing.Verdicts
+	Message      *mailparse.Message
+	RawKey       string
+	SESMessageID string
+}
+
+// Forwarder sends a copy of a user's new mail to their verified outside
+// address, through the outbox.
+type Forwarder struct {
+	Settings Settings
+	Objects  Objects
+	Outbox   outbound.Outbox
+	Now      func() time.Time
+	NewID    func() string
+}
+
+// Marker is the user's loop marker: stable, and naming no address.
+func Marker(userID string) string {
+	sum := sha256.Sum256([]byte("forward:" + userID))
+	return hex.EncodeToString(sum[:8])
+}
+
+// skip says why a message is not forwarded, or "": only Inbox mail that is
+// not spam, a virus or forged (on the receipt's verdicts, not on headers a
+// sender could write), and not the user's own copy come back.
+func skip(userID string, in Incoming) Outcome {
+	v := in.Verdicts
+	switch {
+	case in.Folder != routing.FolderInbox:
+		return "folder"
+	case v.Spam == routing.VerdictFail || v.Virus == routing.VerdictFail || v.DMARC == routing.VerdictFail:
+		return "unverified"
+	case in.Message == nil:
+		return "unparsed"
+	case slices.Contains(in.Message.Forwarded, Marker(userID)):
+		return "loop"
+	}
+	return ""
+}
+
+// Forward queues a copy of in for the user, if they forward and in may go.
+// A claim on the message is given back if the copy is not queued. An error
+// means the copy was not queued.
+func (f Forwarder) Forward(ctx context.Context, userID string, in Incoming) (Outcome, error) {
+	fwd, err := f.Settings.GetForwarding(ctx, userID)
+	if err != nil {
+		return "", fmt.Errorf("forwarding: read settings: %w", err)
+	}
+	if !fwd.Verified || fwd.Address == "" {
+		return Off, nil
+	}
+	if why := skip(userID, in); why != "" {
+		return why, nil
+	}
+	key := in.Message.MessageID
+	if key == "" {
+		key = "ses:" + in.SESMessageID
+	}
+	first, err := f.Settings.ClaimForward(ctx, userID, key, DedupeWindow)
+	if err != nil {
+		return "", fmt.Errorf("forwarding: claim: %w", err)
+	}
+	if !first {
+		return Duplicate, nil
+	}
+	outcome, err := f.queue(ctx, userID, fwd.Address, in)
+	if outcome != Sent {
+		if releaseErr := f.Settings.ReleaseForward(ctx, userID, key); releaseErr != nil {
+			err = errors.Join(err, fmt.Errorf("forwarding: release: %w", releaseErr))
+		}
+	}
+	return outcome, err
+}
+
+func (f Forwarder) queue(ctx context.Context, userID, to string, in Incoming) (Outcome, error) {
+	ok, err := f.Settings.CountForward(ctx, userID, DailyLimit)
+	if err != nil {
+		return "", fmt.Errorf("forwarding: count: %w", err)
+	}
+	if !ok {
+		return Limit, nil
+	}
+	body, _, err := f.Objects.Get(ctx, in.RawKey)
+	if err != nil {
+		return "", fmt.Errorf("forwarding: read message: %w", err)
+	}
+	defer func() { _ = body.Close() }()
+	raw, err := Rewrite(body, Options{From: in.Mailbox, Marker: Marker(userID)})
+	switch {
+	case errors.Is(err, ErrNotForwardable):
+		return Unforwardable, nil
+	case err != nil:
+		return "", err
+	}
+	job := outbound.Job{ID: f.NewID(), UserID: userID, From: in.Mailbox, Recipients: []string{to}, SubmittedAt: f.Now().UTC(), Forward: true}
+	if err := f.Outbox.Put(ctx, job, raw); err != nil {
+		return "", fmt.Errorf("forwarding: queue: %w", err)
+	}
+	return Sent, nil
+}

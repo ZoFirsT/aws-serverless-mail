@@ -20,11 +20,13 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/oklog/ulid/v2"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/api"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/drafts"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/ingest"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
 
@@ -43,25 +45,35 @@ func main() {
 
 func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 	table, poolID, clientID := os.Getenv("TABLE_NAME"), os.Getenv("USER_POOL_ID"), os.Getenv("CLIENT_ID")
-	bucket := os.Getenv("BUCKET_NAME")
-	if table == "" || poolID == "" || clientID == "" || bucket == "" {
-		return api.Server{}, errors.New("TABLE_NAME, USER_POOL_ID, CLIENT_ID and BUCKET_NAME must be set")
+	bucket, queueURL := os.Getenv("BUCKET_NAME"), os.Getenv("OUTBOUND_QUEUE_URL")
+	if table == "" || poolID == "" || clientID == "" || bucket == "" || queueURL == "" {
+		return api.Server{}, errors.New("TABLE_NAME, USER_POOL_ID, CLIENT_ID, BUCKET_NAME and OUTBOUND_QUEUE_URL must be set")
 	}
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
 		return api.Server{}, fmt.Errorf("load AWS config: %w", err)
 	}
 	db := store.New(dynamodb.NewFromConfig(cfg), table)
+	s3Client := s3.NewFromConfig(cfg)
+	newID := func() string { return ulid.Make().String() }
 	return api.Server{
 		Principals:     api.NewPrincipalCache(db, principalTTL),
 		Changes:        db,
 		SignatureEdits: db,
 		VacationEdits:  db,
+		// Forwarding (#23): the code goes out through the outbox, from the user's address.
+		Forwardings:     db,
+		ForwardingEdits: db,
+		Codes: api.CodeSender{
+			Outbox: outbound.QueueOutbox{S3: s3Client, Bucket: bucket, SQS: sqs.NewFromConfig(cfg), QueueURL: queueURL},
+			NewID:  newID,
+			Now:    time.Now,
+		},
 		Drafts: drafts.Service{
 			Directory: db, Mailboxes: db,
-			Objects: ingest.S3Objects{Client: s3.NewFromConfig(cfg), Bucket: bucket},
+			Objects: ingest.S3Objects{Client: s3Client, Bucket: bucket},
 			Now:     time.Now,
-			NewID:   func() string { return ulid.Make().String() },
+			NewID:   newID,
 			Log:     log,
 		},
 		Region:   cfg.Region,

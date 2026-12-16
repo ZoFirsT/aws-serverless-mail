@@ -20,6 +20,7 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/autoreply"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/forwarding"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/ingest"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
@@ -49,6 +50,7 @@ func newHandler(ctx context.Context, log *slog.Logger) (ingest.Handler, error) {
 	}
 	db := store.New(dynamodb.NewFromConfig(cfg), table)
 	s3Client := s3.NewFromConfig(cfg)
+	sqsClient := sqs.NewFromConfig(cfg)
 	processor := &ingest.Processor{
 		Mailboxes: db,
 		Objects:   ingest.S3Objects{Client: s3Client, Bucket: bucket},
@@ -56,9 +58,17 @@ func newHandler(ctx context.Context, log *slog.Logger) (ingest.Handler, error) {
 		// Automatic replies go through the outbox, as mail the user writes (#23).
 		Replies: autoreply.Responder{
 			Settings: db, Directory: db,
-			Outbox: outbound.QueueOutbox{S3: s3Client, Bucket: bucket, SQS: sqs.NewFromConfig(cfg), QueueURL: queueURL},
+			Outbox: outbound.QueueOutbox{S3: s3Client, Bucket: bucket, SQS: sqsClient, QueueURL: queueURL},
 			Now:    time.Now,
 			NewID:  func() string { return ulid.Make().String() },
+		},
+		// And copies to a verified outside address (#23), the same way.
+		Forwards: forwarding.Forwarder{
+			Settings: db,
+			Objects:  ingest.S3Objects{Client: s3Client, Bucket: bucket},
+			Outbox:   outbound.QueueOutbox{S3: s3Client, Bucket: bucket, SQS: sqsClient, QueueURL: queueURL},
+			Now:      time.Now,
+			NewID:    func() string { return ulid.Make().String() },
 		},
 		Log:    log,
 		Bucket: bucket,

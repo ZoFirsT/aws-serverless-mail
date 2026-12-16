@@ -37,6 +37,11 @@ func (s Server) registerChanges(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/messages/{folder}/{uid}/move", s.moveMessage)
 	mux.HandleFunc("DELETE /api/messages/{folder}/{uid}", s.deleteMessage)
 	mux.HandleFunc("POST /api/messages/{folder}/bulk", s.bulk)
+	if s.ForwardingEdits != nil && s.Forwardings != nil && s.Codes.Outbox != nil {
+		mux.HandleFunc("PUT /api/settings/forwarding", s.startForwarding)
+		mux.HandleFunc("POST /api/settings/forwarding/verify", s.verifyForwarding)
+		mux.HandleFunc("DELETE /api/settings/forwarding", s.stopForwarding)
+	}
 	if s.VacationEdits != nil {
 		mux.HandleFunc("PUT /api/settings/vacation", s.setVacation)
 	}

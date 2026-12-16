@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/autoreply"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/forwarding"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 )
 
@@ -86,5 +87,55 @@ func TestProcess_AFailedReplyDoesNotFailTheDelivery(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "automatic reply failed") || strings.Contains(logs.String(), "@") {
 		t.Errorf("logs = %s; want a warning that names no address", logs)
+	}
+}
+
+type fakeForwards struct {
+	calls []forwarding.Incoming
+	users []string
+	err   error
+}
+
+func (f *fakeForwards) Forward(_ context.Context, userID string, in forwarding.Incoming) (forwarding.Outcome, error) {
+	f.calls, f.users = append(f.calls, in), append(f.users, userID)
+	return forwarding.Sent, f.err
+}
+
+func TestProcess_OffersEachInboxDeliveryForForwarding(t *testing.T) {
+	f := newFixture()
+	forwards := &fakeForwards{}
+	f.processor.Forwards = forwards
+
+	if err := f.processor.Process(context.Background(), clean("bob@company-a.com")); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+
+	if len(forwards.calls) != 1 {
+		t.Fatalf("offered %d, want 1", len(forwards.calls))
+	}
+	in := forwards.calls[0]
+	if forwards.users[0] != "u-bob" || in.Mailbox != "bob@company-a.com" || in.RawKey != "inbound/ses1" || in.SESMessageID != "ses1" ||
+		in.Folder != routing.FolderInbox || in.Message == nil {
+		t.Errorf("offered %+v", in)
+	}
+}
+
+func TestProcess_AFailedForwardDoesNotFailTheDelivery(t *testing.T) {
+	f := newFixture()
+	logs := &bytes.Buffer{}
+	f.processor.Log = slog.New(slog.NewJSONHandler(logs, nil))
+	f.processor.Forwards = &fakeForwards{err: errors.New("queue down")}
+
+	err := f.processor.Process(context.Background(), clean("bob@company-a.com"))
+
+	if err != nil || !f.mailboxes.ingested["ses1"] || !strings.Contains(logs.String(), "forwarding failed") || strings.Contains(logs.String(), "@") {
+		t.Errorf("Process = %v, logs %s", err, logs)
+	}
+	spam := newFixture()
+	forwards := &fakeForwards{}
+	spam.processor.Forwards = forwards
+	_ = spam.processor.Process(context.Background(), notification([]string{"bob@company-a.com"}, "PASS", "PASS", "FAIL", "PASS"))
+	if len(forwards.calls) != 0 {
+		t.Errorf("Junk was offered for forwarding")
 	}
 }
