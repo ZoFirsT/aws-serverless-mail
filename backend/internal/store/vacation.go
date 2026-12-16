@@ -147,32 +147,38 @@ func (s *Store) ReleaseAutoReply(ctx context.Context, userID, sender string) err
 	return nil
 }
 
-// autoReplyCountTTL keeps a day's count a little past the day.
-const autoReplyCountTTL = 48 * time.Hour
+// dailyCountTTL keeps a day's count a little past the day.
+const dailyCountTTL = 48 * time.Hour
 
 // CountAutoReply counts one automatic reply for the user today (UTC) and
 // says whether it is within limit. It is apart from the send limits, so
 // mail that triggers replies cannot use up what the user may send (#23).
 func (s *Store) CountAutoReply(ctx context.Context, userID string, limit int) (bool, error) {
+	return s.countDaily(ctx, "ARC#", userID, limit)
+}
+
+// countDaily counts one event of a kind (its key prefix) for the user today
+// (UTC) and says whether it is within limit.
+func (s *Store) countDaily(ctx context.Context, prefix, userID string, limit int) (bool, error) {
 	if !validKeyPart(userID) || limit < 1 {
 		return false, ErrInvalidKey
 	}
 	now := s.now().UTC()
 	_, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
 		TableName:                aws.String(s.table),
-		Key:                      itemKey("ARC#"+userID, now.Format(time.DateOnly)),
+		Key:                      itemKey(prefix+userID, now.Format(time.DateOnly)),
 		UpdateExpression:         aws.String("ADD #n :one SET expiresAt = if_not_exists(expiresAt, :expires)"),
 		ConditionExpression:      aws.String("attribute_not_exists(#n) OR #n < :limit"),
 		ExpressionAttributeNames: map[string]string{"#n": "n"},
 		ExpressionAttributeValues: map[string]types.AttributeValue{
-			":one": num(1), ":limit": num(int64(limit)), ":expires": num(now.Add(autoReplyCountTTL).Unix()),
+			":one": num(1), ":limit": num(int64(limit)), ":expires": num(now.Add(dailyCountTTL).Unix()),
 		},
 	})
 	switch {
 	case isConditionFailed(err):
 		return false, nil
 	case err != nil:
-		return false, fmt.Errorf("count auto-reply: %w", err)
+		return false, fmt.Errorf("count %s: %w", strings.TrimSuffix(prefix, "#"), err)
 	}
 	return true, nil
 }
