@@ -66,11 +66,12 @@ function useSaveSignature(onSaved: () => void) {
 /** A side panel for the signature added under each new message, reply and forward. */
 export function SignaturePanel({ open, onClose }: SignaturePanelProps) {
   const signature = useSignature()
+  const { t } = useI18n()
   return (
     <OverlayDrawer position="end" open={open} onOpenChange={(_, data) => !data.open && onClose()}>
       <DrawerHeader>
-        <DrawerHeaderTitle action={<Button appearance="subtle" aria-label="Close" icon={<Dismiss24Regular />} onClick={onClose} />}>
-          Signature
+        <DrawerHeaderTitle action={<Button appearance="subtle" aria-label={t.common.close} icon={<Dismiss24Regular />} onClick={onClose} />}>
+          {t.signature.title}
         </DrawerHeaderTitle>
       </DrawerHeader>
       {/* A fresh form each time the panel opens, starting from the saved text. */}

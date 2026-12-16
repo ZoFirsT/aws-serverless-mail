@@ -74,7 +74,7 @@ export function SecurityPanel({ auth, email, open, onClose }: SecurityPanelProps
       await action(isCurrent)
     } catch (e) {
       if (isCurrent()) {
-        setError(describeSetupError(e))
+        setError(describeSetupError(e, t.auth))
       }
     } finally {
       if (isCurrent()) {

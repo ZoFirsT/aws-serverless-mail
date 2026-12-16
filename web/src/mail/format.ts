@@ -7,9 +7,9 @@ const SEEN_FLAG = '\\Seen'
 const KIB = 1024
 const MIB = KIB * KIB
 
-export function formatAddresses(addresses: readonly Address[]): string {
+export function formatAddresses(addresses: readonly Address[], unknown = '(unknown sender)'): string {
   if (addresses.length === 0) {
-    return '(unknown sender)'
+    return unknown
   }
   return addresses.map((a) => a.name || a.email).join(', ')
 }

@@ -253,14 +253,14 @@ function MessageContent({ detail }: { detail: MessageDetail }) {
       <header className={styles.header}>
         <Title3 as="h2">{message.subject || t.common.noSubject}</Title3>
         <Body1>
-          {t.message.from}: {formatAddresses(message.from)}
+          {t.message.from}: {formatAddresses(message.from, t.mail.unknownSender)}
         </Body1>
         <Caption1 className={styles.muted}>
-          {t.message.to}: {formatAddresses(message.to)}
+          {t.message.to}: {formatAddresses(message.to, t.mail.unknownSender)}
         </Caption1>
         {body?.cc && body.cc.length > 0 && (
           <Caption1 className={styles.muted}>
-            {t.message.cc}: {formatAddresses(body.cc)}
+            {t.message.cc}: {formatAddresses(body.cc, t.mail.unknownSender)}
           </Caption1>
         )}
         <Caption1 className={styles.muted}>{formatFullDate(message.internalDate, locale)}</Caption1>
