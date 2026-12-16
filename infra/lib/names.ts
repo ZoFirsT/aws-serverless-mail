@@ -32,6 +32,11 @@ export const SES_EVENTS_DLQ_NAME = `${PROJECT_NAME}-ses-events-dlq`;
 export const EVENTS_FUNCTION_NAME = `${PROJECT_NAME}-events`;
 /** The one CloudWatch dashboard of the platform (#25). */
 export const DASHBOARD_NAME = PROJECT_NAME;
+/**
+ * The webmail HTTP API's ID, kept for the dashboard: a parameter, not a
+ * stack export, so the API can still be replaced (#25).
+ */
+export const HTTP_API_ID_PARAMETER = `/${PROJECT_NAME}/http-api-id`;
 /** Every message the platform sends through SES uses it (#19; events in #20). */
 export const SES_CONFIGURATION_SET_NAME = PROJECT_NAME;
 /**

@@ -554,7 +554,7 @@ tmp/attachments/{sha256(blobKey)[:32 hex]}/{part}   ← ไฟล์แนบท
   - `Ingest`: `MessagesStored`, `MailboxDeliveries`, `MailboxesFull`, `MessagesUnrouted`, `MessagesDropped`, `Bounces`
   - `Submit`: `MessagesQueued`, `Recipients`, `AttachmentBytes`
   - `Sender`: `MessagesSent`, `LocalCopies`, `Undeliverable`, `SESRejected`
-- Dashboard `aws-serverless-mail` (stack `MailObservability`, อ้างชื่อ resource จาก `names.ts`): mail flow จาก EMF, SES reputation, อายุข้อความเก่าสุดของทุกคิว, จำนวนใน DLQ, webmail API (count/4xx/5xx/p95), Lambda errors และ duration p95 ทุกฟังก์ชัน, concurrency และ throttle ของทั้ง account
+- Dashboard `aws-serverless-mail` (stack `MailObservability`, อ้างชื่อ resource จาก `names.ts`; API ID อ่านจาก SSM `/aws-serverless-mail/http-api-id` ที่ MailApi เขียน ไม่ใช้ stack export เพื่อให้ยังเปลี่ยน API ได้): mail flow จาก EMF, SES reputation, อายุข้อความเก่าสุดของทุกคิว, จำนวนใน DLQ, webmail API (count/4xx/5xx/p95), Lambda errors และ duration p95 ทุกฟังก์ชัน, concurrency และ throttle ของทั้ง account
 - Alarms → SNS email:
   - DLQ > 0 ทุกคิว, คิวขาออกค้าง 15 นาที, API 5xx, sign-in guard
   - Lambda errors (crash/timeout ≥ 3 ใน 5 นาที) ทุกฟังก์ชันหลัก: api, admin-users, admin-domains, mailbox, submit, ingest, sender, events

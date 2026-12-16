@@ -580,3 +580,18 @@ func TestProcess_CountsWhatItDidAsMetrics(t *testing.T) {
 		}
 	}
 }
+
+func TestProcess_CountsAMessageOnlyOnceItIsDone(t *testing.T) {
+	f := newFixture()
+	var logs strings.Builder
+	f.processor.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+	f.mailboxes.markErr = errors.New("table down")
+
+	if err := f.processor.Process(context.Background(), clean("bob@company-a.com")); err == nil {
+		t.Fatal("Process succeeded, want the mark error")
+	}
+
+	if strings.Contains(logs.String(), `"_aws":`) {
+		t.Errorf("counted a message that will be retried: %s", logs.String())
+	}
+}

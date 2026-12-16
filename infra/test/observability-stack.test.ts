@@ -10,7 +10,7 @@ function synth(): Template {
   const app = new App();
   const deps = new Stack(app, 'Deps', { env: ENV });
   const alarmTopic = new sns.Topic(deps, 'Topic');
-  return Template.fromStack(new ObservabilityStack(app, 'TestObservability', { env: ENV, alarmTopic, httpApiId: 'api123' }));
+  return Template.fromStack(new ObservabilityStack(app, 'TestObservability', { env: ENV, alarmTopic }));
 }
 
 describe('ObservabilityStack', () => {
@@ -26,13 +26,18 @@ describe('ObservabilityStack', () => {
       'Reputation.BounceRate',
       'ApproximateAgeOfOldestMessage',
       'aws-serverless-mail-outbound-dlq',
-      'api123',
       'aws-serverless-mail-ingest',
       'ConcurrentExecutions',
     ]) {
       expect(body).toContain(want);
     }
     template.hasResourceProperties('AWS::CloudWatch::Dashboard', { DashboardName: 'aws-serverless-mail' });
+    // The API's ID comes from Parameter Store at deploy time, not from a stack export.
+    const parameters = template.toJSON().Parameters as Record<string, { Default?: string }>;
+    const apiId = Object.entries(parameters).find(([, p]) => p.Default === '/aws-serverless-mail/http-api-id')?.[0];
+    expect(apiId).toBeDefined();
+    expect(body).toContain(`{"Ref":"${apiId}"}`);
+    expect(body).not.toContain('Fn::ImportValue');
   });
 
   it('alarms when the account throttles any function, as the concurrency quota is shared (#3)', () => {

@@ -86,6 +86,16 @@ function unscopedActions(fn: FunctionId): string[] {
     .sort();
 }
 
+describe('ApiStack parameters', () => {
+  it('keeps the HTTP API ID in Parameter Store for the dashboard', () => {
+    synth().hasResourceProperties('AWS::SSM::Parameter', {
+      Name: '/aws-serverless-mail/http-api-id',
+      Type: 'String',
+      Value: { Ref: Match.stringLikeRegexp('^HttpApi') },
+    });
+  });
+});
+
 describe('ApiStack function', () => {
   it('is an arm64 Go function that knows its table, bucket, pool and client', () => {
     const template = synth();
