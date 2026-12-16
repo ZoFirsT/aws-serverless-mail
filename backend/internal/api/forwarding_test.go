@@ -93,7 +93,7 @@ func forwardingHandlers() (*fakeForwardings, *fakeCodeOutbox, http.Handler, http
 	return fwd, outbox, webmail, mailbox
 }
 
-var sixDigits = regexp.MustCompile(`\b\d{6}\b`)
+var eightDigits = regexp.MustCompile(`^\d{8}$`)
 
 func TestForwarding_SendsACodeThenForwardsOnlyOnceItIsEntered(t *testing.T) {
 	fwd, outbox, webmail, mailbox := forwardingHandlers()
@@ -107,19 +107,19 @@ func TestForwarding_SendsACodeThenForwardsOnlyOnceItIsEntered(t *testing.T) {
 		t.Fatalf("codes sent: %d", len(outbox.jobs))
 	}
 	job := outbox.jobs[0]
-	if job.From != "alice@example.com" || len(job.Recipients) != 1 || job.Recipients[0] != "me@elsewhere.org" || !job.Auto || job.UserID != "u-alice" {
+	if job.From != "alice@example.com" || len(job.Recipients) != 1 || job.Recipients[0] != "me@elsewhere.org" || !job.Confirm || job.Auto || job.UserID != "u-alice" {
 		t.Errorf("job = %+v", job)
 	}
 	msg, err := mailparse.Parse(strings.NewReader(string(outbox.raw[0])))
 	code := fwd.codes["u-alice"]
-	if err != nil || msg.Automated != "auto-submitted" || !strings.Contains(msg.Text, code) || len(sixDigits.FindString(code)) != 6 {
+	if err != nil || msg.Automated != "auto-submitted" || !strings.Contains(msg.Text, code) || !eightDigits.MatchString(code) {
 		t.Errorf("code mail = %+v, %v; code %q", msg, err, code)
 	}
 	if data, _ := decode(t, getPart(t, webmail, "/api/settings/forwarding", "sub-alice"))["data"].(map[string]any); data["pending"] != true || data["verified"] != false {
 		t.Errorf("pending view = %v", data)
 	}
 
-	if rec := change(t, mailbox, http.MethodPost, "/api/settings/forwarding/verify", `{"code": "000000"}`); rec.Code != http.StatusBadRequest {
+	if rec := change(t, mailbox, http.MethodPost, "/api/settings/forwarding/verify", `{"code": "00000000"}`); rec.Code != http.StatusBadRequest {
 		t.Errorf("a wrong code: %d", rec.Code)
 	}
 	if rec := change(t, mailbox, http.MethodPost, "/api/settings/forwarding/verify", `{"code": "`+code+`"}`); rec.Code != http.StatusOK {
@@ -143,12 +143,13 @@ func TestForwarding_RefusesAddressesItMustNotForwardTo(t *testing.T) {
 		`{"address": "Name <me@elsewhere.org>"}`,
 		`{"address": "a@elsewhere.org, b@elsewhere.org"}`,
 		`{"address": "bob@example.net"}`,
+		`{"address": "me@[192.0.2.1]"}`,
 	} {
 		if rec := change(t, mailbox, http.MethodPut, "/api/settings/forwarding", body); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d, want 400", body, rec.Code)
 		}
 	}
-	for _, code := range []string{`""`, `"12345"`, `"1234567"`, `"abcdef"`} {
+	for _, code := range []string{`""`, `"123456"`, `"123456789"`, `"abcdefgh"`} {
 		if rec := change(t, mailbox, http.MethodPost, "/api/settings/forwarding/verify", `{"code": `+code+`}`); rec.Code != http.StatusBadRequest {
 			t.Errorf("code %s: %d, want 400", code, rec.Code)
 		}

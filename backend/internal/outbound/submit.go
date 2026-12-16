@@ -87,6 +87,9 @@ type Job struct {
 	// Forward is a copy of received mail for the user's verified outside
 	// address (#23): no Sent copy and no report either.
 	Forward bool `json:"forward,omitempty"`
+	// Confirm is a forwarding confirmation code (#23), sent only to the
+	// address waiting for it.
+	Confirm bool `json:"confirm,omitempty"`
 }
 
 // Receipt tells the user what was queued.

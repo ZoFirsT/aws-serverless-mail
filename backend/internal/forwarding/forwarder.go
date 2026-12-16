@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
@@ -20,8 +21,8 @@ const (
 	// DailyLimit bounds one user's forwarded copies a day, apart from what
 	// they may send: a loop or a flood stops here at worst.
 	DailyLimit = 200
-	// DedupeWindow is how long a message (by its Message-ID) is not
-	// forwarded again, should a copy come back without its loop marker.
+	// DedupeWindow is how long one received message (by its SES ID, which
+	// a sender cannot choose) is not forwarded again, should ingest run twice.
 	DedupeWindow = 7 * 24 * time.Hour
 )
 
@@ -78,20 +79,28 @@ func Marker(userID string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// skip says why a message is not forwarded, or "": only Inbox mail that is
-// not spam, a virus or forged (on the receipt's verdicts, not on headers a
-// sender could write), and not the user's own copy come back.
+// skip says why a message is not forwarded, or "". The copy goes out under
+// the user's domain, so only Inbox mail whose From domain vouches for it
+// (DMARC pass) and that SES found clean is forwarded, on the receipt's
+// verdicts, not on headers a sender could write. A copy coming back is
+// caught twice: by the user's loop marker, and by its From, which a copy
+// always has as the user's own address, even if a target strips the marker.
 func skip(userID string, in Incoming) Outcome {
 	v := in.Verdicts
 	switch {
 	case in.Folder != routing.FolderInbox:
 		return "folder"
-	case v.Spam == routing.VerdictFail || v.Virus == routing.VerdictFail || v.DMARC == routing.VerdictFail:
+	case v.DMARC != routing.VerdictPass || v.Spam != routing.VerdictPass || v.Virus == routing.VerdictFail:
 		return "unverified"
 	case in.Message == nil:
 		return "unparsed"
 	case slices.Contains(in.Message.Forwarded, Marker(userID)):
 		return "loop"
+	}
+	for _, from := range in.Message.From {
+		if strings.EqualFold(from.Email, in.Mailbox) {
+			return "loop"
+		}
 	}
 	return ""
 }
@@ -110,10 +119,7 @@ func (f Forwarder) Forward(ctx context.Context, userID string, in Incoming) (Out
 	if why := skip(userID, in); why != "" {
 		return why, nil
 	}
-	key := in.Message.MessageID
-	if key == "" {
-		key = "ses:" + in.SESMessageID
-	}
+	key := "ses:" + in.SESMessageID
 	first, err := f.Settings.ClaimForward(ctx, userID, key, DedupeWindow)
 	if err != nil {
 		return "", fmt.Errorf("forwarding: claim: %w", err)
@@ -130,14 +136,9 @@ func (f Forwarder) Forward(ctx context.Context, userID string, in Incoming) (Out
 	return outcome, err
 }
 
+// queue rewrites the message, then counts it, so mail that cannot be
+// forwarded does not use up the day's copies, and puts it in the outbox.
 func (f Forwarder) queue(ctx context.Context, userID, to string, in Incoming) (Outcome, error) {
-	ok, err := f.Settings.CountForward(ctx, userID, DailyLimit)
-	if err != nil {
-		return "", fmt.Errorf("forwarding: count: %w", err)
-	}
-	if !ok {
-		return Limit, nil
-	}
 	body, _, err := f.Objects.Get(ctx, in.RawKey)
 	if err != nil {
 		return "", fmt.Errorf("forwarding: read message: %w", err)
@@ -149,6 +150,13 @@ func (f Forwarder) queue(ctx context.Context, userID, to string, in Incoming) (O
 		return Unforwardable, nil
 	case err != nil:
 		return "", err
+	}
+	ok, err := f.Settings.CountForward(ctx, userID, DailyLimit)
+	if err != nil {
+		return "", fmt.Errorf("forwarding: count: %w", err)
+	}
+	if !ok {
+		return Limit, nil
 	}
 	job := outbound.Job{ID: f.NewID(), UserID: userID, From: in.Mailbox, Recipients: []string{to}, SubmittedAt: f.Now().UTC(), Forward: true}
 	if err := f.Outbox.Put(ctx, job, raw); err != nil {
