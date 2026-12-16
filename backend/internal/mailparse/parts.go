@@ -81,8 +81,20 @@ func parseHeaders(h mail.Header) *Message {
 		msg.Date = date.UTC()
 	}
 	msg.Automated = automated(h)
+	for _, marker := range h.Values(LoopHeader) {
+		if m := strings.TrimSpace(marker); m != "" && len(msg.Forwarded) < maxForwardMarkers {
+			msg.Forwarded = append(msg.Forwarded, m)
+		}
+	}
 	return msg
 }
+
+// LoopHeader marks a copy a user's forwarding sent out (#23), with the
+// forwarder's marker; package forwarding writes it.
+const LoopHeader = "X-Mailbox-Forwarded"
+
+// maxForwardMarkers bounds the loop markers read from one message.
+const maxForwardMarkers = 20
 
 // listHeaders mark mail sent to a list (RFC 2369, RFC 2919).
 var listHeaders = []string{"List-Id", "List-Unsubscribe", "List-Post", "List-Help", "List-Subscribe", "List-Owner", "List-Archive"}

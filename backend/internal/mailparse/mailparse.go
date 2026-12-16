@@ -89,6 +89,10 @@ type Message struct {
 	// (RFC 3834 and common practice), or is empty: an auto-reply must not
 	// answer it. It is not kept with the parsed message.
 	Automated string `json:"-"`
+	// Forwarded are the markers of the forwarders this message has passed
+	// (LoopHeader), so a copy that comes back is not forwarded
+	// again. They are not kept with the parsed message.
+	Forwarded []string `json:"-"`
 }
 
 // Parse reads one raw message. Bad header values, unknown charsets, corrupt
