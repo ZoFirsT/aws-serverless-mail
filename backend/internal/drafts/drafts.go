@@ -44,6 +44,9 @@ type Mailboxes interface {
 // Service saves and discards drafts.
 type Service struct {
 	Directory outbound.Directory
+	// Files reads the draft's uploads and the files it takes from another
+	// message, its own previous draft among them (#86).
+	Files     outbound.Files
 	Objects   Objects
 	Mailboxes Mailboxes
 	Now       func() time.Time
@@ -62,6 +65,9 @@ func (s Service) Save(ctx context.Context, userID string, m outbound.Message, re
 	m.From.Address = strings.ToLower(m.From.Address)
 	err := outbound.MaySendAs(ctx, s.Directory, userID, m.From.Address)
 	if err != nil && !errors.Is(err, outbound.ErrDomainNotActive) {
+		return store.SavedDraft{}, err
+	}
+	if m, err = outbound.LoadFiles(ctx, s.Files, userID, m); err != nil {
 		return store.SavedDraft{}, err
 	}
 	now := s.Now().UTC()
@@ -90,6 +96,7 @@ func (s Service) Save(ctx context.Context, userID string, m outbound.Message, re
 	if saved.Replaced != nil {
 		s.deleteDraftObjects(ctx, *saved.Replaced)
 	}
+	saved.Attachments = msg.Attachments
 	return saved, nil
 }
 

@@ -72,9 +72,12 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		Drafts: drafts.Service{
 			Directory: db, Mailboxes: db,
 			Objects: ingest.S3Objects{Client: s3Client, Bucket: bucket},
-			Now:     time.Now,
-			NewID:   newID,
-			Log:     log,
+			// A draft keeps its files: uploads, and parts of another message
+			// or of its own previous draft (#86).
+			Files: outbound.S3Files{Blobs: ingest.S3Objects{Client: s3Client, Bucket: bucket}, Messages: db},
+			Now:   time.Now,
+			NewID: newID,
+			Log:   log,
 		},
 		Region:   cfg.Region,
 		ClientID: clientID,

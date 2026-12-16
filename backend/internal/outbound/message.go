@@ -89,10 +89,7 @@ func (m Message) Validate() error {
 	if len(m.Recipients()) == 0 {
 		return invalid("no recipients")
 	}
-	if err := m.ValidateDraft(); err != nil {
-		return err
-	}
-	return m.checkAttachmentRefs()
+	return m.ValidateDraft()
 }
 
 // ValidateDraft checks a message being written (#18): as Validate, except
@@ -120,7 +117,10 @@ func (m Message) ValidateDraft() error {
 	if !utf8.ValidString(m.Text) || !utf8.ValidString(m.HTML) {
 		return invalid("body is not UTF-8")
 	}
-	return m.checkThread()
+	if err := m.checkThread(); err != nil {
+		return err
+	}
+	return m.checkAttachmentRefs()
 }
 
 func (m Message) checkThread() error {
@@ -214,8 +214,8 @@ func Build(m Message, id string, date time.Time) ([]byte, error) {
 }
 
 // BuildDraft writes a draft as Build does, keeping the Bcc header, as mail
-// clients keep it in a draft: the draft is never sent as it is (#18). A
-// draft keeps no attachments.
+// clients keep it in a draft: the draft is never sent as it is (#18). It
+// keeps the attachments, loaded first (#86).
 func BuildDraft(m Message, id string, date time.Time) ([]byte, error) {
 	return build(m, id, date, true)
 }
@@ -250,7 +250,7 @@ func build(m Message, id string, date time.Time, keepBcc bool) ([]byte, error) {
 		h.SetMsgIDList("References", refs)
 	}
 	var buf bytes.Buffer
-	if !keepBcc && len(m.Attachments) > 0 {
+	if len(m.Attachments) > 0 {
 		err := writeWithAttachments(&buf, h, m)
 		if err != nil {
 			return nil, fmt.Errorf("outbound: build message: %w", err)

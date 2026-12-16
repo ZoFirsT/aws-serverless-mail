@@ -228,38 +228,45 @@ func (s Submitter) queue(ctx context.Context, author Author, m Message, id strin
 // load reads the message's files, the forwarded ones first, and checks
 // them together.
 func (s Submitter) load(ctx context.Context, userID string, m Message) (Message, error) {
+	return LoadFiles(ctx, s.Files, userID, m)
+}
+
+// LoadFiles reads a message's files, the forwarded ones first, into its
+// attachments and checks them together: for a message to send, and for a
+// draft, which keeps them (#86). Reading stops at the size limit, so twenty
+// large uploads never all come into memory.
+func LoadFiles(ctx context.Context, files Files, userID string, m Message) (Message, error) {
 	if len(m.Attachments) == 0 && m.Forward == nil {
 		return m, nil
 	}
-	if s.Files == nil {
+	if files == nil {
 		return Message{}, invalid("attachments cannot be sent")
 	}
-	var files []Attachment
-	// Reading stops at the limit, so twenty large uploads never all come into memory.
+	var loaded []Attachment
 	budget := int64(MaxAttachmentBytes)
 	if m.Forward != nil {
-		forwarded, err := s.Files.Forwarded(ctx, userID, *m.Forward, budget)
+		forwarded, err := files.Forwarded(ctx, userID, *m.Forward, budget)
 		if err != nil {
 			return Message{}, err
 		}
 		for _, f := range forwarded {
 			budget -= int64(len(f.Data))
 		}
-		files = append(files, forwarded...)
+		loaded = append(loaded, forwarded...)
 	}
 	for _, a := range m.Attachments {
 		id, ok := strings.CutPrefix(a.Ref, UploadRefPrefix)
 		if !ok {
 			return Message{}, invalid("attachment is not an upload")
 		}
-		data, err := s.Files.Upload(ctx, userID, id, budget)
+		data, err := files.Upload(ctx, userID, id, budget)
 		if err != nil {
 			return Message{}, err
 		}
 		budget -= int64(len(data))
-		files = append(files, Attachment{Filename: a.Filename, ContentType: a.ContentType, Ref: a.Ref, Data: data})
+		loaded = append(loaded, Attachment{Filename: a.Filename, ContentType: a.ContentType, Ref: a.Ref, Data: data})
 	}
-	m.Attachments, m.Forward = files, nil
+	m.Attachments, m.Forward = loaded, nil
 	return m, m.CheckLoaded()
 }
 

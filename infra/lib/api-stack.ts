@@ -46,8 +46,11 @@ const WEBMAIL_MEMORY_MB = 512;
 const WEBMAIL_TIMEOUT = Duration.seconds(20);
 /** The send function builds messages with up to 25 MB of files (34 MB in base64). */
 const SUBMIT_MEMORY_MB = 1024;
+/** The mailbox function reads and writes a draft of up to 25 MB of files whole (#86), as the send function does. */
+const MAILBOX_MEMORY_MB = SUBMIT_MEMORY_MB;
 /** Inside the HTTP API's 30 s, with time to read and write 25 MB of files. */
 const SUBMIT_TIMEOUT = Duration.seconds(25);
+const MAILBOX_TIMEOUT = SUBMIT_TIMEOUT;
 /** The account's Lambda concurrency quota is 10 until raised (#3). */
 const THROTTLE = { rateLimit: 10, burstLimit: 20 };
 const ACCESS_LOG_RETENTION = logs.RetentionDays.THREE_MONTHS;
@@ -345,8 +348,8 @@ export class ApiStack extends Stack {
   private createMailboxFunction({ table, bucket, userPool, userPoolClient, outboundQueue }: ApiStackProps): lambda.Function {
     const fn = goFunction(this, 'MailboxFunction', MAILBOX_FUNCTION_NAME, 'mailbox', {
       description: 'Mailbox API: mark, move and delete messages; signature, drafts, automatic reply and forwarding',
-      memorySize: API_MEMORY_MB,
-      timeout: API_TIMEOUT,
+      memorySize: MAILBOX_MEMORY_MB,
+      timeout: MAILBOX_TIMEOUT,
       environment: {
         TABLE_NAME: table.tableName,
         USER_POOL_ID: userPool.userPoolId,
@@ -357,6 +360,14 @@ export class ApiStack extends Stack {
     });
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: TABLE_READS, resources: [table.tableArn] }));
     grantScopedWrites(fn, table, MAILBOX_WRITES);
+    // A draft's files (#86): the user's uploads, the received or sent mail it
+    // takes attachments from, and its own previous draft.
+    fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['s3:GetObject'],
+        resources: [UPLOADS_PREFIX, RAW_MAIL_PREFIX, OUTBOUND_PREFIX, DRAFTS_PREFIX].map((p) => bucket.arnForObjects(`${p}*`)),
+      }),
+    );
     // Forwarding confirmation codes (#23) go out through the outbox; the sender checks every job again.
     fn.addToRolePolicy(
       new iam.PolicyStatement({
@@ -405,12 +416,13 @@ export class ApiStack extends Stack {
         ],
       }),
     );
-    // Files to send: uploads, and the raw mail a forward takes attachments
-    // from (received and sent; reports carry none worth forwarding).
+    // Files to send: uploads, the raw mail a forward takes attachments from
+    // (received and sent; reports carry none worth forwarding), and a
+    // draft's own files (#86).
     fn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['s3:GetObject'],
-        resources: [UPLOADS_PREFIX, RAW_MAIL_PREFIX, OUTBOUND_PREFIX].map((p) => bucket.arnForObjects(`${p}*`)),
+        resources: [UPLOADS_PREFIX, RAW_MAIL_PREFIX, OUTBOUND_PREFIX, DRAFTS_PREFIX].map((p) => bucket.arnForObjects(`${p}*`)),
       }),
     );
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['sqs:SendMessage'], resources: [outboundQueue.queueArn] }));

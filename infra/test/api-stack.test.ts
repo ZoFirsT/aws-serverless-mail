@@ -303,11 +303,12 @@ describe('ApiStack send function', () => {
     const putResources = JSON.stringify(put?.Resource);
     expect(['/outbound/*', '/envelopes/*', '/tmp/uploads/*'].map((p) => putResources.includes(p))).toEqual([true, true, true]);
     expect(putResources).not.toMatch(/inbound|parsed|"\/\*"/);
-    // Files to send: the user's uploads, and the mail a forward takes attachments from.
+    // Files to send: the user's uploads, the mail a forward takes attachments
+    // from, and a draft's own files (#86).
     const get = statements.find((s) => actionsOf(s).includes('s3:GetObject'));
     const getResources = JSON.stringify(get?.Resource);
-    expect(['/tmp/uploads/*', '/inbound/*', '/outbound/*'].map((p) => getResources.includes(p))).toEqual([true, true, true]);
-    expect(getResources).not.toMatch(/parsed|envelopes|drafts|dsn|"\/\*"/);
+    expect(['/tmp/uploads/*', '/inbound/*', '/outbound/*', '/drafts/*'].map((p) => getResources.includes(p))).toEqual([true, true, true, true]);
+    expect(getResources).not.toMatch(/parsed|envelopes|dsn|"\/\*"/);
     const queue = statements.find((s) => actionsOf(s).includes('sqs:SendMessage'));
     // The queue comes from the outbound stack, as a cross-stack import of its ARN.
     expect(JSON.stringify(queue?.Resource)).toMatch(/Fn::ImportValue.*Outbound.*Arn/);
@@ -339,6 +340,9 @@ describe('ApiStack mailbox function', () => {
     synth().hasResourceProperties('AWS::Lambda::Function', {
       FunctionName: 'aws-serverless-mail-mailbox',
       Architectures: ['arm64'],
+      // A draft of up to 25 MB of files is read and written whole (#86).
+      MemorySize: 1024,
+      Timeout: 25,
       Environment: {
         Variables: {
           TABLE_NAME: Match.anyValue(),
@@ -351,7 +355,12 @@ describe('ApiStack mailbox function', () => {
   });
 
   it('reads the table, puts and deletes only the objects of drafts, and queues only confirmation codes', () => {
-    expect(unscopedActions('MailboxFunction')).toEqual([...TABLE_READS, 's3:DeleteObject', 's3:PutObject', 's3:PutObject', 'sqs:SendMessage'].sort());
+    expect(unscopedActions('MailboxFunction')).toEqual([...TABLE_READS, 's3:DeleteObject', 's3:GetObject', 's3:PutObject', 's3:PutObject', 'sqs:SendMessage'].sort());
+    // A draft's files (#86): uploads, the mail it takes attachments from, and its previous draft.
+    const get = statementsOf(synth(), 'MailboxFunction').find((s) => s.Action === 's3:GetObject');
+    const getResources = JSON.stringify(get?.Resource);
+    expect(['/tmp/uploads/*', '/inbound/*', '/outbound/*', '/drafts/*'].map((p) => getResources.includes(p))).toEqual([true, true, true, true]);
+    expect(getResources).not.toMatch(/parsed|envelopes|dsn|"\/\*"/);
     const drafts = statementsOf(synth(), 'MailboxFunction').find((s) => actionsOf(s).includes('s3:DeleteObject'));
     expect(actionsOf(drafts!).sort()).toEqual(['s3:DeleteObject', 's3:PutObject']);
     const resources = JSON.stringify(drafts?.Resource);

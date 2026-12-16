@@ -31,6 +31,9 @@ type SavedDraft struct {
 	UID      int64
 	ModSeq   int64
 	Replaced *Message
+	// Attachments are the draft's files as parts of it, for the next save
+	// to name (#86); the store leaves them to its caller.
+	Attachments []mailparse.Attachment
 }
 
 // SaveDraft stores a draft in the Drafts folder, read and marked \Draft. A
