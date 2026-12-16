@@ -43,12 +43,12 @@ const useStyles = makeStyles({
 function describe(message: MessageSummary, t: Messages): string {
   const parts = [
     isUnread(message.flags) ? t.mail.rowUnread : '',
-    t.mail.rowFrom(formatAddresses(message.from)),
+    t.mail.rowFrom(formatAddresses(message.from, t.mail.unknownSender)),
     `${message.subject || t.common.noSubject}.`,
     message.hasAttachments ? t.mail.rowAttachments : '',
     isFlagged(message.flags) ? t.mail.rowFlagged : '',
   ]
-  return parts.filter(Boolean).join(' ')
+  return parts.filter(Boolean).join(t.mail.rowSeparator)
 }
 
 interface MessageListProps {
@@ -110,7 +110,7 @@ export function MessageList(props: MessageListProps) {
                 className={mergeClasses(styles.row, unread && styles.unread, selected && styles.selected)}
                 onClick={(event) => handleInAppClick(event, () => onOpen(message.uid))}
               >
-                <Sender className={styles.ellipsis}>{formatAddresses(message.from)}</Sender>
+                <Sender className={styles.ellipsis}>{formatAddresses(message.from, t.mail.unknownSender)}</Sender>
                 <Caption1 className={styles.meta}>
                   {isFlagged(message.flags) && <Flag16Filled aria-hidden className={styles.flag} />}
                   {message.hasAttachments && <Attach16Regular aria-hidden />}

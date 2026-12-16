@@ -1,46 +1,48 @@
-const WRONG_CREDENTIALS = 'Incorrect email or password.'
-const TOO_MANY = 'Too many attempts. Wait a few minutes and try again.'
-const GENERIC = 'Sign-in failed. Try again.'
+import { en, type Messages } from '../i18n/messages'
 
-const MESSAGES: Readonly<Record<string, string>> = {
-  NotAuthorizedException: WRONG_CREDENTIALS,
-  UserNotFoundException: WRONG_CREDENTIALS,
-  CodeMismatchException: 'That code is not correct. Try the newest code from your app.',
+type AuthWord = keyof Messages['auth']
+
+/** Cognito's errors, by name, as words the user reads. */
+const WORDS: Readonly<Record<string, AuthWord>> = {
+  NotAuthorizedException: 'wrongCredentials',
+  UserNotFoundException: 'wrongCredentials',
+  CodeMismatchException: 'wrongCode',
   // Cognito's name for a wrong first code while turning TOTP on.
-  EnableSoftwareTokenMFAException: 'That code is not correct. Try the newest code from your app.',
-  ExpiredCodeException: 'That code has expired. Try the newest code from your app.',
-  LimitExceededException: TOO_MANY,
-  TooManyRequestsException: TOO_MANY,
-  TooManyFailedAttemptsException: TOO_MANY,
-  PasswordResetRequiredException: 'Your password must be reset. Contact your administrator.',
+  EnableSoftwareTokenMFAException: 'wrongCode',
+  ExpiredCodeException: 'expiredCode',
+  LimitExceededException: 'tooMany',
+  TooManyRequestsException: 'tooMany',
+  TooManyFailedAttemptsException: 'tooMany',
+  PasswordResetRequiredException: 'resetRequired',
   // The sign-in guard (pre token generation) refused; the reason stays on the server.
-  UserLambdaValidationException: 'This account cannot sign in. Contact your administrator.',
+  UserLambdaValidationException: 'cannotSignIn',
 }
 
 /** A message for the user; Cognito's own text is shown only where it says what to fix. */
-export function describeAuthError(error: unknown): string {
+export function describeAuthError(error: unknown, words: Messages['auth'] = en.auth): string {
   if (!(error instanceof Error)) {
-    return GENERIC
+    return words.signInFailed
   }
   if (error.name === 'InvalidPasswordException' && error.message) {
     return error.message
   }
-  return MESSAGES[error.name] ?? GENERIC
+  const word = WORDS[error.name]
+  return word ? words[word] : words.signInFailed
 }
 
-const SETUP_MESSAGES: Readonly<Record<string, string>> = {
+const SETUP_WORDS: Readonly<Record<string, AuthWord>> = {
   // While signed in this means the session, not the password.
-  NotAuthorizedException: 'Your session has expired. Sign out and sign in again.',
-  TotpNotOnError: 'Two-step verification did not turn on. Try again.',
+  NotAuthorizedException: 'sessionExpired',
+  TotpNotOnError: 'totpNotOn',
 }
 
 /** Messages for setting up two-step verification while signed in. */
-export function describeSetupError(error: unknown): string {
+export function describeSetupError(error: unknown, words: Messages['auth'] = en.auth): string {
   if (error instanceof Error) {
-    const message = SETUP_MESSAGES[error.name] ?? MESSAGES[error.name]
-    if (message) {
-      return message
+    const word = SETUP_WORDS[error.name] ?? WORDS[error.name]
+    if (word) {
+      return words[word]
     }
   }
-  return 'Could not turn on two-step verification. Try again.'
+  return words.setupFailed
 }

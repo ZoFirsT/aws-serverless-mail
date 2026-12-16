@@ -31,14 +31,15 @@ export interface I18n {
 
 export const I18nContext = createContext<I18n | undefined>(undefined)
 
+const ENGLISH: I18n = { t: MESSAGES.en, lang: 'en', locale: LOCALES.en, setLang: () => undefined }
+
 /** The words of the chosen language; English outside a provider, as in a component's own test. */
 export function useI18n(): I18n {
-  return useContext(I18nContext) ?? { t: MESSAGES.en, lang: 'en', locale: LOCALES.en, setLang: () => undefined }
+  return useContext(I18nContext) ?? ENGLISH
 }
 
-/** A system folder's name in the chosen language; a folder the user made keeps its own. */
+/** A system folder's name in the chosen language; a folder the user made, or a role this app does not know, keeps its own. */
 export function folderLabel(t: Messages, folder: { readonly name: string; readonly role?: string }): string {
-  const role = folder.role as keyof Messages['folders'] | undefined
-  const label = role && role !== 'loading' && role !== 'unread' ? t.folders[role] : undefined
-  return typeof label === 'string' ? label : folder.name
+  const roles: Readonly<Record<string, string>> = t.folders.roles
+  return folder.role && Object.hasOwn(roles, folder.role) ? roles[folder.role]! : folder.name
 }

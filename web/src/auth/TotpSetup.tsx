@@ -2,6 +2,7 @@ import { Body1, Button, Caption1, Field, Input, Spinner, makeStyles, tokens } fr
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { formatSecret, qrDataUrl } from './totp'
 import type { TotpSetupInfo } from './types'
+import { useI18n } from '../i18n/useI18n'
 
 const QR_SIZE = 180
 const WHITESPACE = /\s/g
@@ -52,6 +53,7 @@ export function TotpSetup({ setup, busy, onVerify }: TotpSetupProps) {
   useEffect(() => codeInput.current?.focus(), [])
 
   const drawing = qr?.uri === setup.uri ? qr : undefined
+  const { t } = useI18n()
 
   function submit(event: FormEvent): void {
     event.preventDefault()
@@ -59,20 +61,18 @@ export function TotpSetup({ setup, busy, onVerify }: TotpSetupProps) {
   }
 
   return (
-    <form className={styles.form} onSubmit={submit} aria-label="Set up two-step verification">
-      <Body1>
-        Scan this code with an authenticator app, such as Google Authenticator, Microsoft Authenticator or 1Password.
-      </Body1>
-      {drawing?.url && <img className={styles.qr} src={drawing.url} alt="QR code for your authenticator app" />}
-      {drawing?.failed && <Body1>The QR code could not be drawn. Enter the key below instead.</Body1>}
+    <form className={styles.form} onSubmit={submit} aria-label={t.auth.setupForm}>
+      <Body1>{t.auth.scan}</Body1>
+      {drawing?.url && <img className={styles.qr} src={drawing.url} alt={t.auth.qrAlt} />}
+      {drawing?.failed && <Body1>{t.auth.drawFailed}</Body1>}
       {!drawing && (
         <div className={styles.qrSpace}>
-          <Spinner size="small" label="Drawing QR code" />
+          <Spinner size="small" label={t.auth.drawing} />
         </div>
       )}
-      <Caption1>Cannot scan? Enter this key in the app instead:</Caption1>
+      <Caption1>{t.auth.cannotScan}</Caption1>
       <code className={styles.secret}>{formatSecret(setup.secret)}</code>
-      <Field label="Code from your authenticator app">
+      <Field label={t.auth.code}>
         <Input
           ref={codeInput}
           autoComplete="one-time-code"
@@ -84,7 +84,7 @@ export function TotpSetup({ setup, busy, onVerify }: TotpSetupProps) {
         />
       </Field>
       <Button appearance="primary" type="submit" disabled={busy}>
-        Turn on
+        {t.auth.turnOn}
       </Button>
     </form>
   )
