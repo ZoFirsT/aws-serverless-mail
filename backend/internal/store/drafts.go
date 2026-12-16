@@ -34,6 +34,10 @@ type SavedDraft struct {
 	// Attachments are the draft's files as parts of it, for the next save
 	// to name (#86); the store leaves them to its caller.
 	Attachments []mailparse.Attachment
+	// Sources says where each of Attachments came from, by its ref
+	// ("upload:<id>" or "part:<folder>/<uid>/<path>"), so the client matches
+	// its files exactly; empty when they cannot be told apart.
+	Sources []string
 }
 
 // SaveDraft stores a draft in the Drafts folder, read and marked \Draft. A

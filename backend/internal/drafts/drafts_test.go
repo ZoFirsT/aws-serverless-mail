@@ -337,6 +337,9 @@ func TestSave_KeepsTheAttachmentsInTheDraftAndListsThem(t *testing.T) {
 	if len(saved.Attachments) != 2 || saved.Attachments[0].PartPath == "" || saved.Attachments[1].Filename != "report.pdf" {
 		t.Errorf("saved.Attachments = %+v; want the draft's parts", saved.Attachments)
 	}
+	if len(saved.Sources) != 2 || saved.Sources[0] != "part:drafts/5/2" || saved.Sources[1] != outbound.UploadRefPrefix+"up1" {
+		t.Errorf("saved.Sources = %v; want each part's ref, in the draft's order", saved.Sources)
+	}
 	if boxes.saved[0].Size != int64(len(objs.objects["drafts/01DRAFT"])) {
 		t.Errorf("the draft's size does not count its attachments")
 	}

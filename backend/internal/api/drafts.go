@@ -30,8 +30,24 @@ type draftView struct {
 	UID    int64 `json:"uid"`
 	ModSeq int64 `json:"modseq"`
 	// Attachments are the saved draft's files as its parts, which the next
-	// save names in forward (#86).
-	Attachments []mailparse.Attachment `json:"attachments"`
+	// save names in forward (#86), each with the ref it came from.
+	Attachments []savedPart `json:"attachments"`
+}
+
+type savedPart struct {
+	mailparse.Attachment
+	From string `json:"from,omitempty"`
+}
+
+func savedParts(saved store.SavedDraft) []savedPart {
+	parts := make([]savedPart, len(saved.Attachments))
+	for i, a := range saved.Attachments {
+		parts[i] = savedPart{Attachment: a}
+		if len(saved.Sources) == len(saved.Attachments) {
+			parts[i].From = saved.Sources[i]
+		}
+	}
+	return parts
 }
 
 // saveDraft stores a draft in the Drafts folder and answers 201 with its UID,
@@ -50,7 +66,7 @@ func (s Server) saveDraft(w http.ResponseWriter, r *http.Request) {
 		s.failDraft(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, envelope{Data: draftView{UID: saved.UID, ModSeq: saved.ModSeq, Attachments: nonNil(saved.Attachments)}})
+	writeJSON(w, http.StatusCreated, envelope{Data: draftView{UID: saved.UID, ModSeq: saved.ModSeq, Attachments: savedParts(saved)}})
 }
 
 // discardDraft deletes a draft for good (204), as once it has been sent.

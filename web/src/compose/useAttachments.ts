@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useApi } from '../api/ApiContext'
 import { errorMessage } from '../api/client'
 import { putFile, type UploadTicket } from '../api/upload'
-import { type AttachedFile, checkNewFiles, mediaType, type ForwardOf, rebaseFiles, type SavedPart } from './attachments'
+import { type AttachedFile, checkNewFiles, mediaType, type ForwardOf, rebaseFiles, type SavedPart, type AttachmentFields } from './attachments'
 import { useI18n } from '../i18n/useI18n'
 import type { Messages } from '../i18n/messages'
 
@@ -11,10 +11,12 @@ export interface Attachments {
   /** The message the forwarded files are parts of: the original, or the last saved draft (#86). */
   readonly forwardOf: ForwardOf | undefined
   /**
-   * After a draft save, makes the files it kept parts of the new draft; says
-   * the files as they now are, or undefined when the draft did not match.
+   * After a draft save, makes the files the posted request kept parts of the
+   * new draft; says whether it could, as the answer matched the request.
    */
-  readonly rebase: (uid: number, saved: readonly SavedPart[]) => { files: readonly AttachedFile[]; forwardOf: ForwardOf | undefined } | undefined
+  readonly rebase: (uid: number, posted: AttachmentFields, saved: readonly SavedPart[]) => boolean
+  /** The files and their source as they are now, between renders: what a send must name. */
+  readonly latest: () => { files: readonly AttachedFile[]; forwardOf: ForwardOf | undefined }
   /** Checks the files, then uploads each; a file that cannot go says why in problem. */
   readonly add: (files: readonly File[]) => void
   /** Takes a file off the message, stopping its upload. */
@@ -126,17 +128,19 @@ export function useAttachments(initial: readonly AttachedFile[] = [], initialFor
     }
   }
 
-  function rebase(uid: number, saved: readonly SavedPart[]) {
-    const rebased = rebaseFiles(current.current, currentForwardOf.current, uid, saved)
+  function rebase(uid: number, posted: AttachmentFields, saved: readonly SavedPart[]): boolean {
+    const rebased = rebaseFiles(current.current, currentForwardOf.current, posted, uid, saved)
     if (rebased) {
       current.current = rebased.files
       currentForwardOf.current = rebased.forwardOf
       setFiles(rebased.files)
       setForwardOf(rebased.forwardOf)
     }
-    return rebased
+    return rebased !== undefined
   }
 
+  const latest = () => ({ files: current.current, forwardOf: currentForwardOf.current })
+
   const state = (s: string) => files.some((f) => f.source.kind === 'upload' && f.source.state === s)
-  return { files, forwardOf, rebase, add, remove, retry, uploading: state('uploading'), failed: state('failed'), problem }
+  return { files, forwardOf, rebase, latest, add, remove, retry, uploading: state('uploading'), failed: state('failed'), problem }
 }

@@ -89,54 +89,66 @@ export function mediaType(file: File): string {
   return plain && !/^(multipart|message)\//.test(type) ? type : 'application/octet-stream'
 }
 
-/** A file of a saved draft, as POST /api/drafts answers it (#86). */
+/** A file of a saved draft, as POST /api/drafts answers it (#86), with the ref it came from. */
 export interface SavedPart {
   readonly part: string
   readonly filename?: string
   readonly contentType: string
   readonly size: number
+  /** "upload:<id>" or "part:<folder>/<uid>/<path>", as the request named it. */
+  readonly from?: string
 }
 
 /** The folder of saved drafts, which a draft's own files are parts of. */
 const DRAFTS_FOLDER = 'drafts'
 
+/** The ref the API gives a file of a request, to match it to the saved part it became. */
+function refOf(file: AttachedFile, posted: AttachmentFields): string | undefined {
+  if (file.source.kind === 'upload') {
+    return file.source.uploadId ? `upload:${file.source.uploadId}` : undefined
+  }
+  const forward = posted.forward
+  return forward ? `part:${forward.folder}/${forward.uid}/${file.source.part}` : undefined
+}
+
 /**
- * After a save, the files it kept are parts of the new draft: the next save
- * and the send name them so, instead of uploading them again (#86). A file
- * still uploading stays as it is. Files are matched by name and size, then
- * by name alone (a forwarded text file may change size as UTF-8); undefined
- * when a saved file is not in the draft.
+ * After a save, the files the posted request kept are parts of the new draft:
+ * the next save and the send name them so, instead of uploading them again
+ * (#86). Files are matched exactly, by the ref each saved part came from; a
+ * file added or finished uploading since the request was posted stays as it
+ * is, and one removed since is simply not there. Undefined when the answer
+ * cannot be matched: the list is then left alone.
  */
 export function rebaseFiles(
   files: readonly AttachedFile[],
   forwardOf: ForwardOf | undefined,
+  posted: AttachmentFields,
   uid: number,
   saved: readonly SavedPart[],
 ): { files: readonly AttachedFile[]; forwardOf: ForwardOf | undefined } | undefined {
-  const kept = files.filter((f) => f.source.kind === 'forward' || f.source.uploadId !== undefined)
-  if (kept.length === 0) {
-    return { files, forwardOf }
+  if (saved.length === 0) {
+    // The draft holds no files: none of the request's parts are left to name.
+    return files.some((f) => f.source.kind === 'forward') ? undefined : { files, forwardOf }
   }
-  const left = [...saved]
   const parts = new Map<string, string>()
-  for (const file of kept) {
-    const named = (s: SavedPart) => (s.filename || 'attachment') === file.filename
-    let at = left.findIndex((s) => named(s) && s.size === file.size)
-    if (at < 0) {
-      at = left.findIndex(named)
-    }
-    const found = left[at]
-    if (!found) {
+  for (const s of saved) {
+    if (!s.from || parts.has(s.from)) {
       return undefined
     }
-    parts.set(file.key, found.part)
-    left.splice(at, 1)
+    parts.set(s.from, s.part)
   }
-  return {
-    files: files.map((f) => {
-      const part = parts.get(f.key)
-      return part === undefined ? f : { ...f, source: { kind: 'forward', part } }
-    }),
-    forwardOf: { folder: DRAFTS_FOLDER, uid },
-  }
+  const rebased = files.map((f) => {
+    const ref = refOf(f, posted)
+    const part = ref === undefined ? undefined : parts.get(ref)
+    return part === undefined ? f : { ...f, source: { kind: 'forward', part } as const }
+  })
+  // Every forwarded file must now be a part of the new draft: the old source is gone.
+  const stale = rebased.some((f, i) => f.source.kind === 'forward' && f === files[i])
+  return stale ? undefined : { files: rebased, forwardOf: { folder: DRAFTS_FOLDER, uid } }
+}
+
+/** The request a save now stands for: the posted one, its files as the new draft's parts. */
+export function savedRequestOf<T extends AttachmentFields>(posted: T, uid: number, saved: readonly SavedPart[]): T {
+  const { attachments: _uploads, forward: _parts, ...rest } = posted
+  return (saved.length > 0 ? { ...rest, forward: { folder: DRAFTS_FOLDER, uid, parts: saved.map((s) => s.part) } } : rest) as T
 }

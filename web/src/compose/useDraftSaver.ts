@@ -27,6 +27,32 @@ export interface DraftSaver {
   readonly flush: () => Promise<string | undefined>
   /** Stops saving, and deletes the saved draft, as once it is sent or thrown away. */
   readonly discard: () => Promise<void>
+  /** Pauses saving, once the save under way is done, as while the message is sent. */
+  readonly hold: () => Promise<void>
+  /** Saves again after hold, as when the send failed. */
+  readonly release: () => void
+}
+
+/**
+ * A request's key: its JSON with object keys sorted, and its files in any
+ * order, so the same request is always the same key, however it was built.
+ */
+export function requestKey(request: SendRequest): string {
+  const canonical = (value: unknown): unknown => {
+    if (Array.isArray(value)) {
+      return value.map(canonical)
+    }
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.keys(value).sort().map((k) => [k, canonical((value as Record<string, unknown>)[k])]))
+    }
+    return value
+  }
+  const sorted = {
+    ...request,
+    ...(request.attachments ? { attachments: [...request.attachments].sort((a, b) => a.uploadId.localeCompare(b.uploadId)) } : {}),
+    ...(request.forward ? { forward: { ...request.forward, parts: [...request.forward.parts].sort() } } : {}),
+  }
+  return JSON.stringify(canonical(sorted))
 }
 
 /** What the drawer would save: nothing until the user changed something, or why it cannot be saved yet. */
@@ -81,7 +107,11 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
   const postedKey = useRef<string | undefined>(undefined)
   const chain = useRef<Promise<string | undefined>>(Promise.resolve(undefined))
   const closed = useRef(false)
-  const key = pending && 'request' in pending ? JSON.stringify(pending.request) : undefined
+  const key = pending && 'request' in pending ? requestKey(pending.request) : undefined
+  // The request each key stands for, as the form built it: posted as it is.
+  const requests = useRef(new Map<string, SendRequest>())
+  const pendingRequest = pending && 'request' in pending ? pending.request : undefined
+  const held = useRef(false)
   const problem = pending && 'error' in pending ? pending.error : undefined
   const latestKey = useRef(key)
 
@@ -96,8 +126,10 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
       try {
         return await saveAs(replaces ?? 0)
       } catch (error) {
-        // The draft was sent or deleted elsewhere: this one is saved as new.
-        if (replaces && error instanceof ApiError && error.status === NOT_FOUND) {
+        // The draft was sent or deleted elsewhere: this one is saved as new,
+        // unless its files were parts of that draft, which are gone with it.
+        const ownFiles = request.forward?.folder === 'drafts' && request.forward.uid === replaces
+        if (replaces && !ownFiles && error instanceof ApiError && error.status === NOT_FOUND) {
           return saveAs(0)
         }
         throw error
@@ -107,19 +139,20 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
   )
 
   const save = useCallback(
-    (requestKey: string): Promise<string | undefined> => {
+    (thisKey: string): Promise<string | undefined> => {
       const run = async (): Promise<string | undefined> => {
-        if (closed.current || requestKey === savedKey.current || requestKey === postedKey.current) {
+        const request = requests.current.get(thisKey)
+        if (closed.current || held.current || !request || thisKey === savedKey.current || thisKey === postedKey.current) {
           return undefined
         }
         setState({ kind: 'saving' })
         try {
-          const request = JSON.parse(requestKey) as SendRequest
           const view = await post(request, uid.current)
           uid.current = view.uid
           const same = onSaved.current?.(view, request)
-          savedKey.current = same ? JSON.stringify(same) : requestKey
-          postedKey.current = requestKey
+          savedKey.current = same ? requestKey(same) : thisKey
+          // The request as posted: the form may go before it shows the files as parts of the new draft.
+          postedKey.current = thisKey
           setState({ kind: 'saved' })
           refresh()
           return undefined
@@ -137,12 +170,15 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
 
   useEffect(() => {
     latestKey.current = key
-    if (key === undefined) {
+    if (key === undefined || pendingRequest === undefined) {
       return undefined
+    }
+    if (!requests.current.has(key)) {
+      requests.current = new Map([[key, pendingRequest]])
     }
     const timer = setTimeout(() => void save(key), delay)
     return () => clearTimeout(timer)
-  }, [key, save, delay])
+  }, [key, pendingRequest, save, delay])
 
   // Changes still waiting for their timer are saved when the form goes away.
   useEffect(
@@ -181,6 +217,14 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
     refresh()
   }, [api, refresh])
 
+  const hold = useCallback(async (): Promise<void> => {
+    held.current = true
+    await chain.current
+  }, [])
+  const release = useCallback(() => {
+    held.current = false
+  }, [])
+
   const shown: SaveState = problem !== undefined ? { kind: 'waiting', reason: problem } : state
-  return { state: shown, flush, discard }
+  return { state: shown, flush, discard, hold, release }
 }

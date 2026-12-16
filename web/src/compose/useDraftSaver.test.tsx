@@ -6,7 +6,7 @@ import { ApiProvider } from '../api/ApiContext'
 import { ApiError } from '../api/client'
 import { fakeApi } from '../test/fakes'
 import type { SendRequest } from './draft'
-import { AUTOSAVE_MS, useDraftSaver } from './useDraftSaver'
+import { AUTOSAVE_MS, requestKey, useDraftSaver } from './useDraftSaver'
 
 type Pending = { request: SendRequest } | { error: string } | undefined
 
@@ -217,6 +217,43 @@ describe('useDraftSaver', () => {
     })
 
     expect(api.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('saves nothing while held for a send, and again once released', async () => {
+    const { api, hook } = setup()
+
+    hook.rerender({ pending: request('A') })
+    await act(async () => {
+      await hook.result.current.hold()
+    })
+    await wait(AUTOSAVE_MS * 2)
+    expect(api.send).not.toHaveBeenCalled()
+
+    act(() => hook.result.current.release())
+    hook.rerender({ pending: request('AB') })
+    await wait(AUTOSAVE_MS)
+    expect(api.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not save as new when its files were parts of the draft that is gone (#86)', async () => {
+    const api = fakeApi({ 'POST /api/drafts': new ApiError(404, 'not_found', 'gone') })
+    const { hook } = setup(api, 9)
+    const own = { request: { ...request('A').request, forward: { folder: 'drafts', uid: 9, parts: ['2'] } } }
+
+    hook.rerender({ pending: own })
+    await wait(AUTOSAVE_MS)
+
+    expect(api.send).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.state.kind).toBe('failed')
+  })
+})
+
+describe('requestKey', () => {
+  it('is the same for the same request, whatever the order of its keys and files', () => {
+    const a = { ...request('A').request, forward: { folder: 'drafts', uid: 5, parts: ['3', '2'] } }
+    const b = { forward: { parts: ['2', '3'], uid: 5, folder: 'drafts' }, ...request('A').request }
+
+    expect(requestKey(a)).toBe(requestKey(b))
   })
 })
 
