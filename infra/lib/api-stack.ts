@@ -29,11 +29,16 @@ import {
   RAW_MAIL_PREFIX,
   SES_IDENTITY_TAG,
   SUBMIT_FUNCTION_NAME,
+  UPLOADS_PREFIX,
 } from './names';
 import { grantScopedWrites, type ScopedWrite, TABLE_READS } from './table-grants';
 
 const API_TIMEOUT = Duration.seconds(10);
 const API_MEMORY_MB = 256;
+/** The send function builds messages with up to 25 MB of files (34 MB in base64). */
+const SUBMIT_MEMORY_MB = 1024;
+/** Inside the HTTP API's 30 s, with time to read and write 25 MB of files. */
+const SUBMIT_TIMEOUT = Duration.seconds(25);
 /** The account's Lambda concurrency quota is 10 until raised (#3). */
 const THROTTLE = { rateLimit: 10, burstLimit: 20 };
 const ACCESS_LOG_RETENTION = logs.RetentionDays.THREE_MONTHS;
@@ -168,7 +173,11 @@ const MAILBOX_ROUTES: readonly Route[] = [
 ];
 
 /** The route the send function serves. */
-const SEND_ROUTES: readonly Route[] = [{ path: '/api/send', method: apigw.HttpMethod.POST }];
+const SEND_ROUTES: readonly Route[] = [
+  { path: '/api/send', method: apigw.HttpMethod.POST },
+  // Signs the upload of a file to send (#18).
+  { path: '/api/uploads', method: apigw.HttpMethod.POST },
+];
 
 /** The routes the domain-management function serves. */
 const DOMAIN_ROUTES: readonly Route[] = [
@@ -324,8 +333,8 @@ export class ApiStack extends Stack {
   private createSendFunction({ table, bucket, userPool, userPoolClient, outboundQueue }: ApiStackProps): lambda.Function {
     const fn = goFunction(this, 'SubmitFunction', SUBMIT_FUNCTION_NAME, 'submit', {
       description: 'Send API: checks a message and puts it in the outbox',
-      memorySize: API_MEMORY_MB,
-      timeout: API_TIMEOUT,
+      memorySize: SUBMIT_MEMORY_MB,
+      timeout: SUBMIT_TIMEOUT,
       environment: {
         TABLE_NAME: table.tableName,
         USER_POOL_ID: userPool.userPoolId,
@@ -342,7 +351,19 @@ export class ApiStack extends Stack {
     fn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['s3:PutObject'],
-        resources: [bucket.arnForObjects(`${OUTBOUND_PREFIX}*`), bucket.arnForObjects(`${ENVELOPE_PREFIX}*`)],
+        resources: [
+          bucket.arnForObjects(`${OUTBOUND_PREFIX}*`),
+          bucket.arnForObjects(`${ENVELOPE_PREFIX}*`),
+          // Signs users' uploads; the signature, not this role, carries the user's prefix.
+          bucket.arnForObjects(`${UPLOADS_PREFIX}*`),
+        ],
+      }),
+    );
+    // Files to send: uploads, and the raw mail a forward takes attachments from.
+    fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['s3:GetObject'],
+        resources: [UPLOADS_PREFIX, RAW_MAIL_PREFIX, OUTBOUND_PREFIX, DSN_PREFIX].map((p) => bucket.arnForObjects(`${p}*`)),
       }),
     );
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['sqs:SendMessage'], resources: [outboundQueue.queueArn] }));

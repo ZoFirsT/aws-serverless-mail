@@ -49,6 +49,7 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     env,
     description: 'Mailbox table and S3 mail store for aws-serverless-mail',
     terminationProtection: true,
+    uploadOrigins: config.web ? [`https://${config.web.domain}`] : [],
   });
 
   new InboundStack(app, STACK_IDS.inbound, {

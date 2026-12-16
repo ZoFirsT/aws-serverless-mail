@@ -195,3 +195,35 @@ func TestSend_AKeyUsedForAnotherMessageIsRefused(t *testing.T) {
 		t.Errorf("status = %d, body = %s; want 422 key_reused", rec.Code, rec.Body)
 	}
 }
+
+func TestSend_PassesFilesAndTheForwardedMessageOn(t *testing.T) {
+	_, sends, h := sendFixture()
+	body := strings.Replace(goodSend, `"text": "Hi",`, `"text": "Hi",
+		"attachments": [{"uploadId": "01JFQ8Z5T3E6V9W2X4Y7A1B0CD", "filename": "a.pdf", "contentType": "application/pdf"}],
+		"forward": {"folder": "inbox", "uid": 7, "parts": ["2", "3"]},`, 1)
+
+	rec := postSend(t, h, body)
+
+	if rec.Code != http.StatusAccepted || len(sends.messages) != 1 {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
+	}
+	m := sends.messages[0]
+	if len(m.Attachments) != 1 || m.Attachments[0].Ref != outbound.UploadRefPrefix+"01JFQ8Z5T3E6V9W2X4Y7A1B0CD" ||
+		m.Attachments[0].Filename != "a.pdf" || m.Attachments[0].ContentType != "application/pdf" {
+		t.Errorf("attachments = %+v", m.Attachments)
+	}
+	if m.Forward == nil || m.Forward.Folder != "inbox" || m.Forward.UID != 7 || strings.Join(m.Forward.Parts, ",") != "2,3" {
+		t.Errorf("forward = %+v", m.Forward)
+	}
+}
+
+func TestSend_AFileThatIsGoneIsSaidSo(t *testing.T) {
+	_, sends, h := sendFixture()
+	sends.err = outbound.ErrAttachmentGone
+
+	rec := postSend(t, h, goodSend)
+
+	if rec.Code != http.StatusGone || errorCode(t, rec) != "attachment_gone" {
+		t.Errorf("status = %d, body = %s; want 410 attachment_gone", rec.Code, rec.Body)
+	}
+}

@@ -67,6 +67,10 @@ type Message struct {
 	HTML       string
 	InReplyTo  string
 	References []string
+	// Attachments are the files sent with the message; Forward adds the
+	// attachments of a message being forwarded (#18).
+	Attachments []Attachment
+	Forward     *Forward
 }
 
 func invalid(format string, args ...any) error {
@@ -79,7 +83,10 @@ func (m Message) Validate() error {
 	if len(m.Recipients()) == 0 {
 		return invalid("no recipients")
 	}
-	return m.ValidateDraft()
+	if err := m.ValidateDraft(); err != nil {
+		return err
+	}
+	return m.checkAttachmentRefs()
 }
 
 // ValidateDraft checks a message being written (#18): as Validate, except
@@ -193,14 +200,16 @@ func (m Message) Recipients() []string {
 }
 
 // Build writes the message as MIME: text, HTML or both as alternatives,
-// quoted-printable so no line passes SMTP's limit. Bcc is left out; it goes
-// only in the envelope. id is the Message-ID without angle brackets.
+// quoted-printable so no line passes SMTP's limit, then any attachments in
+// base64. Bcc is left out; it goes only in the envelope. id is the
+// Message-ID without angle brackets.
 func Build(m Message, id string, date time.Time) ([]byte, error) {
 	return build(m, id, date, false)
 }
 
 // BuildDraft writes a draft as Build does, keeping the Bcc header, as mail
-// clients keep it in a draft: the draft is never sent as it is (#18).
+// clients keep it in a draft: the draft is never sent as it is (#18). A
+// draft keeps no attachments.
 func BuildDraft(m Message, id string, date time.Time) ([]byte, error) {
 	return build(m, id, date, true)
 }
@@ -227,6 +236,13 @@ func build(m Message, id string, date time.Time, keepBcc bool) ([]byte, error) {
 		h.SetMsgIDList("References", refs)
 	}
 	var buf bytes.Buffer
+	if !keepBcc && len(m.Attachments) > 0 {
+		err := writeWithAttachments(&buf, h, m)
+		if err != nil {
+			return nil, fmt.Errorf("outbound: build message: %w", err)
+		}
+		return buf.Bytes(), nil
+	}
 	if err := writeBody(&buf, h, m); err != nil {
 		return nil, fmt.Errorf("outbound: build message: %w", err)
 	}
@@ -347,4 +363,58 @@ func writeAndClose(w io.WriteCloser, body string) error {
 		return err
 	}
 	return w.Close()
+}
+
+// writeWithAttachments writes multipart/mixed: the text first, as Build
+// writes it alone, then each file.
+func writeWithAttachments(w io.Writer, h gomail.Header, m Message) error {
+	mixed, err := gomail.CreateWriter(w, h)
+	if err != nil {
+		return err
+	}
+	if err := writeText(mixed, m); err != nil {
+		return err
+	}
+	for _, a := range m.Attachments {
+		var ah gomail.AttachmentHeader
+		ah.SetContentType(a.ContentType, nil)
+		ah.SetFilename(a.Filename)
+		body, err := mixed.CreateAttachment(ah)
+		if err != nil {
+			return err
+		}
+		if _, err := body.Write(a.Data); err != nil {
+			return err
+		}
+		if err := body.Close(); err != nil {
+			return err
+		}
+	}
+	return mixed.Close()
+}
+
+// writeText writes the text part or parts of a multipart/mixed message.
+func writeText(mixed *gomail.Writer, m Message) error {
+	parts := m.parts()
+	if len(parts) == 1 {
+		body, err := mixed.CreateSingleInline(inlineHeader(parts[0].mediaType))
+		if err != nil {
+			return err
+		}
+		return writeAndClose(body, parts[0].body)
+	}
+	alt, err := mixed.CreateInline()
+	if err != nil {
+		return err
+	}
+	for _, p := range parts {
+		body, err := alt.CreatePart(inlineHeader(p.mediaType))
+		if err != nil {
+			return err
+		}
+		if err := writeAndClose(body, p.body); err != nil {
+			return err
+		}
+	}
+	return alt.Close()
 }

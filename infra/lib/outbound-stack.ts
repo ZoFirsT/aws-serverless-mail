@@ -140,7 +140,9 @@ export class OutboundStack extends Stack {
         resources: [props.bucket.arnForObjects('parsed/*'), props.bucket.arnForObjects(`${DSN_PREFIX}*`)],
       }),
     );
-    // SendRawEmail's identity resource takes no condition keys (no tags), so
+    // The sender sends raw MIME with the API v2's SendEmail, up to 40 MB with
+    // attachments (#18); IAM names it SendEmail, with SendRawEmail for raw
+    // content. Their identity resource takes no condition keys (no tags), so
     // this is every identity of the account and region, the shared account's
     // other workloads' included (ADR-012). The sender sends only as an
     // address the user may use on a hosted, active domain (MaySendAs), from
@@ -149,7 +151,7 @@ export class OutboundStack extends Stack {
     // require that.
     fn.addToRolePolicy(
       new iam.PolicyStatement({
-        actions: ['ses:SendRawEmail'],
+        actions: ['ses:SendEmail', 'ses:SendRawEmail'],
         resources: [
           this.formatArn({ service: 'ses', resource: 'identity', resourceName: '*' }),
           this.formatArn({ service: 'ses', resource: 'configuration-set', resourceName: SES_CONFIGURATION_SET_NAME }),

@@ -171,7 +171,12 @@ describe('WebStack security headers', () => {
     expect(csp['default-src']).toEqual(["'self'"]);
     expect(csp['script-src']).toEqual(["'self'"]);
     expect(csp['style-src']).toEqual(["'self'", "'unsafe-inline'"]);
-    expect(csp['connect-src']).toEqual(["'self'", 'https://cognito-idp.ap-southeast-1.amazonaws.com']);
+    // The mail bucket takes uploads of files to send straight from the browser (#18).
+    expect(csp['connect-src']).toEqual([
+      "'self'",
+      'https://cognito-idp.ap-southeast-1.amazonaws.com',
+      'https://aws-serverless-mail-store-123456789012-ap-southeast-1.s3.ap-southeast-1.amazonaws.com',
+    ]);
     expect(csp['object-src']).toEqual(["'none'"]);
     expect(csp['frame-ancestors']).toEqual(["'none'"]);
     expect(csp['base-uri']).toEqual(["'none'"]);

@@ -14,7 +14,7 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/aws/aws-sdk-go-v2/service/ses"
+	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/aws/smithy-go"
 )
@@ -85,18 +85,19 @@ func TestQueueOutbox_QueuesNothingWithoutTheMessage(t *testing.T) {
 }
 
 type fakeSES struct {
-	in  *ses.SendRawEmailInput
+	in  *sesv2.SendEmailInput
 	err error
 }
 
-func (f *fakeSES) SendRawEmail(_ context.Context, in *ses.SendRawEmailInput, _ ...func(*ses.Options)) (*ses.SendRawEmailOutput, error) {
+func (f *fakeSES) SendEmail(_ context.Context, in *sesv2.SendEmailInput, _ ...func(*sesv2.Options)) (*sesv2.SendEmailOutput, error) {
 	f.in = in
 	if f.err != nil {
 		return nil, f.err
 	}
-	return &ses.SendRawEmailOutput{MessageId: aws.String("ses-1")}, nil
+	return &sesv2.SendEmailOutput{MessageId: aws.String("ses-1")}, nil
 }
 
+// The API v2 sends raw messages up to 40 MB; v1's SendRawEmail stops at 10.
 func TestSESMailer_SendsTheRawMessageToTheEnvelopeWithTheConfigurationSet(t *testing.T) {
 	client := &fakeSES{}
 	mailer := SESMailer{Client: client, ConfigurationSet: "aws-serverless-mail"}
@@ -107,12 +108,13 @@ func TestSESMailer_SendsTheRawMessageToTheEnvelopeWithTheConfigurationSet(t *tes
 		t.Fatalf("SendRaw = %q, %v", id, err)
 	}
 	in := client.in
-	if aws.ToString(in.Source) != "a@b.co" || strings.Join(in.Destinations, ",") != "c@d.co,bcc@e.co" ||
-		string(in.RawMessage.Data) != "raw" || aws.ToString(in.ConfigurationSetName) != "aws-serverless-mail" {
-		t.Errorf("SendRawEmail input = %+v", in)
+	if aws.ToString(in.FromEmailAddress) != "a@b.co" || in.Destination == nil ||
+		strings.Join(in.Destination.ToAddresses, ",") != "c@d.co,bcc@e.co" || in.Content == nil || in.Content.Raw == nil ||
+		string(in.Content.Raw.Data) != "raw" || aws.ToString(in.ConfigurationSetName) != "aws-serverless-mail" {
+		t.Errorf("SendEmail input = %+v", in)
 	}
-	if len(in.Tags) != 1 || aws.ToString(in.Tags[0].Name) != OutboundIDTag || aws.ToString(in.Tags[0].Value) != "01OUT" {
-		t.Errorf("tags = %+v, want the outbound ID, which the events find the message by", in.Tags)
+	if len(in.EmailTags) != 1 || aws.ToString(in.EmailTags[0].Name) != OutboundIDTag || aws.ToString(in.EmailTags[0].Value) != "01OUT" {
+		t.Errorf("tags = %+v, want the outbound ID, which the events find the message by", in.EmailTags)
 	}
 }
 
@@ -123,7 +125,8 @@ func TestSESMailer_KeepsOnlyTheErrorCodeAndMarksRefusals(t *testing.T) {
 		permanent bool
 	}{
 		{&smithy.GenericAPIError{Code: "MessageRejected", Message: "Email address is not verified: x@y.z"}, "MessageRejected", true},
-		{&smithy.GenericAPIError{Code: "MailFromDomainNotVerified", Message: "x@y.z"}, "MailFromDomainNotVerified", true},
+		{&smithy.GenericAPIError{Code: "MailFromDomainNotVerifiedException", Message: "x@y.z"}, "MailFromDomainNotVerifiedException", true},
+		{&smithy.GenericAPIError{Code: "BadRequestException", Message: "x@y.z"}, "BadRequestException", true},
 		{&smithy.GenericAPIError{Code: "Throttling", Message: "slow down for x@y.z"}, "Throttling", false},
 		{errors.New("dial tcp: x@y.z"), "request failed", false},
 	}

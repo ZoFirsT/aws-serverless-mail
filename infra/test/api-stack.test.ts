@@ -254,13 +254,26 @@ describe('ApiStack send function', () => {
     });
   });
 
-  it('reads the table, puts only the outbox and envelopes, and queues only to the outbound queue', () => {
-    expect(unscopedActions('SubmitFunction')).toEqual([...TABLE_READS, 's3:PutObject', 'sqs:SendMessage']);
+  it('has the memory and time to build a message with 25 MB of files', () => {
+    synth().hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: 'aws-serverless-mail-submit',
+      MemorySize: 1024,
+      Timeout: 25,
+    });
+  });
+
+  it('reads the table, puts only the outbox, envelopes and uploads, and queues only to the outbound queue', () => {
+    expect(unscopedActions('SubmitFunction')).toEqual([...TABLE_READS, 's3:GetObject', 's3:PutObject', 'sqs:SendMessage']);
     const statements = statementsOf(synth(), 'SubmitFunction');
     const put = statements.find((s) => actionsOf(s).includes('s3:PutObject'));
     const putResources = JSON.stringify(put?.Resource);
-    expect([putResources.includes('/outbound/*'), putResources.includes('/envelopes/*')]).toEqual([true, true]);
+    expect(['/outbound/*', '/envelopes/*', '/tmp/uploads/*'].map((p) => putResources.includes(p))).toEqual([true, true, true]);
     expect(putResources).not.toMatch(/inbound|parsed|"\/\*"/);
+    // Files to send: the user's uploads, and the mail a forward takes attachments from.
+    const get = statements.find((s) => actionsOf(s).includes('s3:GetObject'));
+    const getResources = JSON.stringify(get?.Resource);
+    expect(['/tmp/uploads/*', '/inbound/*', '/outbound/*', '/dsn/*'].map((p) => getResources.includes(p))).toEqual([true, true, true, true]);
+    expect(getResources).not.toMatch(/parsed|envelopes|drafts|"\/\*"/);
     const queue = statements.find((s) => actionsOf(s).includes('sqs:SendMessage'));
     // The queue comes from the outbound stack, as a cross-stack import of its ARN.
     expect(JSON.stringify(queue?.Resource)).toMatch(/Fn::ImportValue.*Outbound.*Arn/);
@@ -273,17 +286,17 @@ describe('ApiStack send function', () => {
     ]);
   });
 
-  it('serves only POST /api/send', () => {
+  it('serves only POST /api/send and POST /api/uploads', () => {
     const template = synth();
 
     const routes = Object.values(template.findResources('AWS::ApiGatewayV2::Route'))
       .filter((r) => JSON.stringify(r.Properties.Target).includes('SendIntegration'))
       .map((r) => r.Properties.RouteKey as string);
-    expect(routes).toEqual(['POST /api/send']);
+    expect(routes.sort()).toEqual(['POST /api/send', 'POST /api/uploads']);
     const permissions = Object.values(template.findResources('AWS::Lambda::Permission')).filter((p) =>
       JSON.stringify(p.Properties.FunctionName).includes('SubmitFunction'),
     );
-    expect(permissions).toHaveLength(1);
+    expect(permissions).toHaveLength(2);
   });
 });
 

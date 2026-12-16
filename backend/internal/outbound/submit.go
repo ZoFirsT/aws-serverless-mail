@@ -41,6 +41,12 @@ const keyWriteTimeout = 5 * time.Second
 // idempotencyKeyPattern allows a UUID or any similar random token.
 var idempotencyKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 
+// Files reads the files a message sends (#18).
+type Files interface {
+	Upload(ctx context.Context, userID, id string) ([]byte, error)
+	Forwarded(ctx context.Context, userID string, f Forward) ([]Attachment, error)
+}
+
 // SendKeys remembers which message each idempotency key sent.
 type SendKeys interface {
 	ClaimSend(ctx context.Context, userID, key, newID, fingerprint string) (store.SendClaim, error)
@@ -89,9 +95,11 @@ type Submitter struct {
 	SendLimits store.SendLimits
 	// SendKeys is optional: without it, idempotency keys are ignored.
 	SendKeys SendKeys
-	Now      func() time.Time
-	NewID    func() string
-	Log      *slog.Logger
+	// Files reads attachments; without it, a message with files is refused.
+	Files Files
+	Now   func() time.Time
+	NewID func() string
+	Log   *slog.Logger
 }
 
 // Submit checks that the author may send the message, builds it, counts it
@@ -171,6 +179,10 @@ func (s Submitter) logger() *slog.Logger {
 // queue builds a checked message, counts it and queues it under the
 // outbound ID id.
 func (s Submitter) queue(ctx context.Context, author Author, m Message, id string) (Receipt, error) {
+	m, err := s.load(ctx, author.UserID, m)
+	if err != nil {
+		return Receipt{}, err
+	}
 	from := m.From.Address
 	_, domainName, _ := strings.Cut(from, "@")
 	now := s.Now().UTC()
@@ -194,6 +206,38 @@ func (s Submitter) queue(ctx context.Context, author Author, m Message, id strin
 		return Receipt{}, err
 	}
 	return Receipt{ID: id, MessageID: "<" + messageID + ">"}, nil
+}
+
+// load reads the message's files, the forwarded ones first, and checks
+// them together.
+func (s Submitter) load(ctx context.Context, userID string, m Message) (Message, error) {
+	if len(m.Attachments) == 0 && m.Forward == nil {
+		return m, nil
+	}
+	if s.Files == nil {
+		return Message{}, invalid("attachments cannot be sent")
+	}
+	var files []Attachment
+	if m.Forward != nil {
+		forwarded, err := s.Files.Forwarded(ctx, userID, *m.Forward)
+		if err != nil {
+			return Message{}, err
+		}
+		files = append(files, forwarded...)
+	}
+	for _, a := range m.Attachments {
+		id, ok := strings.CutPrefix(a.Ref, UploadRefPrefix)
+		if !ok {
+			return Message{}, invalid("attachment is not an upload")
+		}
+		data, err := s.Files.Upload(ctx, userID, id)
+		if err != nil {
+			return Message{}, err
+		}
+		files = append(files, Attachment{Filename: a.Filename, ContentType: a.ContentType, Ref: a.Ref, Data: data})
+	}
+	m.Attachments, m.Forward = files, nil
+	return m, m.CheckLoaded()
 }
 
 // MaySendAs allows a user to send as their own mailbox, or as an alias

@@ -16,7 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/aws/aws-sdk-go-v2/service/ses"
+	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/ingest"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
@@ -45,7 +45,7 @@ func newHandler(ctx context.Context, log *slog.Logger) (outbound.Handler, error)
 	sender := &outbound.Sender{
 		Mailboxes: store.New(dynamodb.NewFromConfig(cfg), table),
 		Objects:   ingest.S3Objects{Client: s3.NewFromConfig(cfg), Bucket: bucket},
-		Mailer:    outbound.SESMailer{Client: ses.NewFromConfig(cfg), ConfigurationSet: configSet},
+		Mailer:    outbound.SESMailer{Client: sesv2.NewFromConfig(cfg), ConfigurationSet: configSet},
 		Log:       log,
 	}
 	return outbound.Handler{Sender: sender, Log: log}, nil

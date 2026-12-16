@@ -96,7 +96,9 @@ func TestSaveDraft_TellsTheUserWhatWentWrong(t *testing.T) {
 func TestSaveDraft_RefusesABadRequest(t *testing.T) {
 	cases := map[string]string{
 		"negative replaces": `{"from":{"address":"bob@company-a.com"},"replaces":-1}`,
-		"unknown field":     `{"from":{"address":"bob@company-a.com"},"attachments":[]}`,
+		"unknown field":     `{"from":{"address":"bob@company-a.com"},"nonsense":[]}`,
+		"attachments":       `{"from":{"address":"bob@company-a.com"},"attachments":[{"uploadId":"01JFQ8Z5T3E6V9W2X4Y7A1B0CD"}]}`,
+		"forward":           `{"from":{"address":"bob@company-a.com"},"forward":{"folder":"inbox","uid":1,"parts":["2"]}}`,
 		"too large":         `{"text":"` + strings.Repeat("x", maxSendBodyBytes) + `"}`,
 	}
 	for name, body := range cases {

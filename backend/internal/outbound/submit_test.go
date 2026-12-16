@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/mail"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -348,5 +349,66 @@ func TestSubmit_EndsTheClaimEvenWhenTheRequestIsCancelled(t *testing.T) {
 	}
 	if !reflect.DeepEqual(keys.endedLive, []bool{true}) {
 		t.Errorf("endedLive = %v, want the release on a live context", keys.endedLive)
+	}
+}
+
+func withFiles() (Submitter, *fakeLimits, *fakeOutbox) {
+	s, _, limits, outbox := newSubmitter()
+	s.Files = newFiles()
+	return s, limits, outbox
+}
+
+func TestSubmit_SendsTheForwardedAndUploadedFiles(t *testing.T) {
+	s, _, outbox := withFiles()
+	m := sample()
+	m.Attachments = []Attachment{{Filename: "notes.txt", ContentType: "text/plain", Ref: UploadRefPrefix + uploadID}}
+	m.Forward = &Forward{Folder: "inbox", UID: 7, Parts: []string{"2"}}
+
+	if _, err := s.Submit(context.Background(), hello, m); err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+
+	msg, err := mailparse.Parse(bytes.NewReader(outbox.raw["01OUT"]))
+	if err != nil || len(msg.Attachments) != 2 {
+		t.Fatalf("queued message attachments = %+v, %v", msg, err)
+	}
+	if msg.Attachments[0].Filename != "report.pdf" || msg.Attachments[1].Filename != "notes.txt" {
+		t.Errorf("attachments = %+v, want the forwarded file, then the upload", msg.Attachments)
+	}
+}
+
+func TestSubmit_QueuesNothingWhenAFileIsGone(t *testing.T) {
+	s, limits, outbox := withFiles()
+	m := sample()
+	m.Attachments = []Attachment{{Filename: "notes.txt", ContentType: "text/plain", Ref: UploadRefPrefix + "01JFQ8Z5T3E6V9W2X4Y7A1B0CE"}}
+
+	_, err := s.Submit(context.Background(), hello, m)
+
+	if !errors.Is(err, ErrAttachmentGone) || len(outbox.jobs) != 0 || len(limits.calls) != 0 {
+		t.Errorf("Submit = %v, queued %d, counted %d; want ErrAttachmentGone and nothing done", err, len(outbox.jobs), len(limits.calls))
+	}
+}
+
+func TestSubmit_RefusesAForwardedFileSESWouldRefuse(t *testing.T) {
+	s, _, outbox := withFiles()
+	s.Files = S3Files{
+		Blobs:    fakeBlobs{"inbound/m1": strings.Replace(forwarded, "report.pdf", "setup.exe", 1)},
+		Messages: fakeMessages{"u-hello/inbox/7": {BlobKey: "inbound/m1"}},
+	}
+	m := sample()
+	m.Forward = &Forward{Folder: "inbox", UID: 7, Parts: []string{"2"}}
+
+	if _, err := s.Submit(context.Background(), hello, m); !errors.Is(err, ErrInvalidMessage) || len(outbox.jobs) != 0 {
+		t.Errorf("Submit = %v, queued %d; want ErrInvalidMessage", err, len(outbox.jobs))
+	}
+}
+
+func TestSubmit_RefusesFilesWhereNoneCanBeRead(t *testing.T) {
+	s, _, _, _ := newSubmitter()
+	m := sample()
+	m.Attachments = []Attachment{{Filename: "notes.txt", ContentType: "text/plain", Ref: UploadRefPrefix + uploadID}}
+
+	if _, err := s.Submit(context.Background(), hello, m); !errors.Is(err, ErrInvalidMessage) {
+		t.Errorf("Submit = %v, want ErrInvalidMessage", err)
 	}
 }
