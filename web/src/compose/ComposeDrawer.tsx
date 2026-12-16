@@ -22,7 +22,7 @@ import { errorMessage } from '../api/client'
 import { useIdentities } from '../api/queries'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { AttachmentList } from './AttachmentList'
-import { attachmentsOf } from './attachments'
+import { attachmentsOf, savedRequestOf } from './attachments'
 import { type Draft, type SendRequest, toDraftRequest, toSendRequest } from './draft'
 import { type MessageBody, RichTextEditor } from './RichTextEditor'
 import { useAttachments } from './useAttachments'
@@ -142,12 +142,8 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   const saver = useDraftSaver(pending, initial.savedUid, {
     delayMs: files.files.length > 0 ? AUTOSAVE_WITH_FILES_MS : AUTOSAVE_MS,
     onSaved: (view, request) => {
-      const rebased = files.rebase(view.uid, view.attachments ?? [])
-      if (!rebased) {
-        return undefined
-      }
-      const { attachments: _uploads, forward: _parts, ...rest } = request
-      return { ...rest, ...attachmentsOf(rebased.files, rebased.forwardOf) }
+      const saved = view.attachments ?? []
+      return files.rebase(view.uid, request, saved) ? savedRequestOf(request, view.uid, saved) : undefined
     },
   })
   const failed = saver.state.kind === 'failed' ? saver.state.reason : undefined
@@ -208,7 +204,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
     }
   }
 
-  function submit(): void {
+  async function submit(): Promise<void> {
     const result = toSendRequest(draft, sender, words)
     if ('error' in result) {
       setProblem(result.error)
@@ -223,7 +219,12 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
       return
     }
     setProblem(undefined)
-    send.mutate({ ...result.request, ...attachmentsOf(files.files, files.forwardOf) }, {
+    // A save under way may replace the draft whose parts the files are: wait
+    // for it, stop the next, and name the files as they are then.
+    await saver.hold()
+    const { files: now, forwardOf } = files.latest()
+    send.mutate({ ...result.request, ...attachmentsOf(now, forwardOf) }, {
+      onError: () => saver.release(),
       onSuccess: () => {
         // The message is sent; a draft left behind would only be clutter.
         saver.discard().catch(() => undefined)
@@ -298,7 +299,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
           appearance="primary"
           icon={<Send20Regular />}
           disabled={send.isPending || identities.isPending || closing || files.uploading}
-          onClick={submit}
+          onClick={() => void submit()}
         >
           {send.isPending ? words.sending : words.send}
         </Button>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attachmentsOf, checkNewFiles, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, mediaType, type AttachedFile, rebaseFiles } from './attachments'
+import { attachmentsOf, checkNewFiles, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, mediaType, type AttachedFile, rebaseFiles, savedRequestOf } from './attachments'
 
 function file(name: string, size = 10, type = 'text/plain'): File {
   const f = new File(['x'], name, { type })
@@ -63,22 +63,20 @@ describe('mediaType', () => {
 })
 
 describe('rebaseFiles', () => {
-  const upload = (key: string, name: string, size: number, uploadId?: string): AttachedFile => ({
-    key, filename: name, contentType: 'application/pdf', size,
+  const upload = (key: string, name: string, uploadId?: string): AttachedFile => ({
+    key, filename: name, contentType: 'application/pdf', size: 4,
     source: { kind: 'upload', state: uploadId ? 'ready' : 'uploading', progress: uploadId ? 1 : 0.5, uploadId },
   })
-  const part = (key: string, name: string, size: number, p: string): AttachedFile => ({
-    key, filename: name, contentType: 'image/jpeg', size, source: { kind: 'forward', part: p },
+  const part = (key: string, name: string, p: string): AttachedFile => ({
+    key, filename: name, contentType: 'image/jpeg', size: 4, source: { kind: 'forward', part: p },
   })
+  const saved = (p: string, from: string) => ({ part: p, filename: 'x', contentType: 'image/jpeg', size: 4, from })
 
-  it('turns the saved files into parts of the new draft, matching by name and size', () => {
-    const files = [part('p', 'photo.jpg', 4, '2'), upload('u1', 'report.pdf', 15, 'up1'), upload('u2', 'later.pdf', 9)]
-    const saved = [
-      { part: '3', filename: 'report.pdf', contentType: 'application/pdf', size: 15 },
-      { part: '2', filename: 'photo.jpg', contentType: 'image/jpeg', size: 4 },
-    ]
+  it('turns each posted file into the part it became, by the ref it came from', () => {
+    const files = [part('p', 'a.jpg', '2'), upload('u1', 'a.jpg', 'up1'), upload('u2', 'later.pdf')]
+    const posted = { attachments: [{ uploadId: 'up1', filename: 'a.jpg', contentType: 'image/jpeg' }], forward: { folder: 'inbox', uid: 4, parts: ['2'] } }
 
-    const rebased = rebaseFiles(files, { folder: 'inbox', uid: 4 }, 12, saved)
+    const rebased = rebaseFiles(files, { folder: 'inbox', uid: 4 }, posted, 12, [saved('3', 'upload:up1'), saved('2', 'part:inbox/4/2')])
 
     expect(rebased?.forwardOf).toEqual({ folder: 'drafts', uid: 12 })
     expect(rebased?.files.map((f) => [f.key, f.source])).toEqual([
@@ -88,15 +86,38 @@ describe('rebaseFiles', () => {
     ])
   })
 
-  it('gives up when a saved file cannot be found in the draft', () => {
-    const files = [upload('u1', 'report.pdf', 15, 'up1')]
+  it('leaves an upload that finished after the save as an upload, and forgets one removed meanwhile', () => {
+    const files = [upload('u1', 'a.pdf', 'up1'), upload('u3', 'c.pdf', 'up3')]
+    const posted = { attachments: [{ uploadId: 'up1', filename: 'a.pdf', contentType: 'application/pdf' }, { uploadId: 'up2', filename: 'b.pdf', contentType: 'application/pdf' }] }
 
-    expect(rebaseFiles(files, undefined, 12, [{ part: '2', filename: 'other.pdf', contentType: 'application/pdf', size: 15 }])).toBeUndefined()
+    const rebased = rebaseFiles(files, undefined, posted, 12, [saved('2', 'upload:up1'), saved('3', 'upload:up2')])
+
+    expect(rebased?.files.map((f) => f.source.kind)).toEqual(['forward', 'upload'])
   })
 
-  it('leaves a list with nothing saved as it is', () => {
-    const files = [upload('u2', 'later.pdf', 9)]
+  it('gives up when the answer cannot be matched exactly', () => {
+    const files = [part('p', 'a.jpg', '2')]
+    const posted = { forward: { folder: 'drafts', uid: 9, parts: ['2'] } }
 
-    expect(rebaseFiles(files, undefined, 12, [])).toEqual({ files, forwardOf: undefined })
+    expect(rebaseFiles(files, { folder: 'drafts', uid: 9 }, posted, 12, [{ part: '2', contentType: 'image/jpeg', size: 4 }])).toBeUndefined()
+    expect(rebaseFiles(files, { folder: 'drafts', uid: 9 }, posted, 12, [saved('2', 'part:drafts/9/7')])).toBeUndefined()
+    expect(rebaseFiles(files, { folder: 'drafts', uid: 9 }, posted, 12, [])).toBeUndefined()
+  })
+
+  it('leaves a list with nothing saved and nothing forwarded as it is', () => {
+    const files = [upload('u2', 'later.pdf')]
+
+    expect(rebaseFiles(files, undefined, {}, 12, [])).toEqual({ files, forwardOf: undefined })
+  })
+})
+
+describe('savedRequestOf', () => {
+  it('stands for the posted request with all its files as parts of the new draft', () => {
+    const posted = { subject: 'x', attachments: [{ uploadId: 'up1', filename: 'a', contentType: 'b' }], forward: { folder: 'inbox', uid: 4, parts: ['2'] } }
+
+    expect(savedRequestOf(posted, 12, [{ part: '2', contentType: 'b', size: 1 }, { part: '3', contentType: 'b', size: 1 }])).toEqual({
+      subject: 'x',
+      forward: { folder: 'drafts', uid: 12, parts: ['2', '3'] },
+    })
   })
 })

@@ -24,11 +24,12 @@ type fakeDrafts struct {
 	err      error
 	// attachments are the parts the saved draft has.
 	attachments []mailparse.Attachment
+	sources     []string
 }
 
 func (d *fakeDrafts) Save(_ context.Context, userID string, m outbound.Message, replaces int64) (store.SavedDraft, error) {
 	d.userID, d.message, d.replaces = userID, m, replaces
-	return store.SavedDraft{UID: 12, ModSeq: 99, Attachments: d.attachments}, d.err
+	return store.SavedDraft{UID: 12, ModSeq: 99, Attachments: d.attachments, Sources: d.sources}, d.err
 }
 
 func (d *fakeDrafts) Discard(_ context.Context, userID string, uid int64) error {
@@ -179,6 +180,7 @@ func TestDeleteMessage_MovesMailThatIsNotADraftToTheTrash(t *testing.T) {
 func TestSaveDraft_KeepsAttachmentsAndListsTheDraftsParts(t *testing.T) {
 	drafts, h := draftsFixture()
 	drafts.attachments = []mailparse.Attachment{{PartPath: "2", Filename: "report.pdf", ContentType: "application/pdf", Size: 15}}
+	drafts.sources = []string{"upload:01JFQ8Z5T3E6V9W2X4Y7A1B0CD"}
 	body := `{"from":{"address":"bob@company-a.com"},"attachments":[{"uploadId":"01JFQ8Z5T3E6V9W2X4Y7A1B0CD","filename":"report.pdf","contentType":"application/pdf"}],` +
 		`"forward":{"folder":"drafts","uid":4,"parts":["3"]},"replaces":4}`
 
@@ -193,10 +195,13 @@ func TestSaveDraft_KeepsAttachmentsAndListsTheDraftsParts(t *testing.T) {
 	}
 	var got struct {
 		Data struct {
-			Attachments []mailparse.Attachment `json:"attachments"`
+			Attachments []struct {
+				Part string `json:"part"`
+				From string `json:"from"`
+			} `json:"attachments"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || len(got.Data.Attachments) != 1 || got.Data.Attachments[0].PartPath != "2" {
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || len(got.Data.Attachments) != 1 || got.Data.Attachments[0].Part != "2" || got.Data.Attachments[0].From != "upload:01JFQ8Z5T3E6V9W2X4Y7A1B0CD" {
 		t.Errorf("body = %s (%v)", rec.Body, err)
 	}
 }

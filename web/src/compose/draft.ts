@@ -305,6 +305,7 @@ export function savedDraft(detail: MessageDetail): Draft {
 
 /** A saved draft's files, as parts of it: the next save and the send name them so (#86). */
 function draftFiles(folder: string, uid: number, attachments: readonly Attachment[]): Pick<Draft, 'attachments' | 'forwardOf'> {
+  // Inline images are left out: the editor does not write them, so a draft saved here has none.
   const files = attachments.filter((a) => !a.inline)
   if (files.length === 0) {
     return {}

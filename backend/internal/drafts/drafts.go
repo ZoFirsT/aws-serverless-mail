@@ -106,6 +106,13 @@ func (s Service) Save(ctx context.Context, userID string, m outbound.Message, re
 		s.deleteDraftObjects(ctx, *saved.Replaced)
 	}
 	saved.Attachments = msg.Attachments
+	// The draft holds the files in the order they were loaded, so each part
+	// is the file in the same place.
+	if len(m.Attachments) == len(msg.Attachments) {
+		for _, a := range m.Attachments {
+			saved.Sources = append(saved.Sources, a.Ref)
+		}
+	}
 	return saved, nil
 }
 
