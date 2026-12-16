@@ -38,7 +38,8 @@ export interface DomainDetail {
  * ("" makes it primary), both super admins only, or the catch-all ("" removes it).
  */
 export interface DomainChange {
-  readonly status?: 'ACTIVE' | 'SUSPENDED'
+  /** VERIFYING checks a FAILED domain again (#16). */
+  readonly status?: 'ACTIVE' | 'SUSPENDED' | 'VERIFYING'
   readonly catchAll?: string
   readonly aliasOf?: string
 }

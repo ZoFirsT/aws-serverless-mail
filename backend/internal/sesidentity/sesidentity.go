@@ -107,6 +107,26 @@ func (i Identities) Verified(ctx context.Context, domain string) (bool, error) {
 	return out.DkimAttributes != nil && out.DkimAttributes.Status == types.DkimStatusSuccess, nil
 }
 
+// Status is what SES has found of a domain's own records (#16): its Easy
+// DKIM CNAMEs, and the MX and SPF of its custom MAIL FROM domain.
+type Status struct {
+	DKIM     bool
+	MailFrom bool
+}
+
+// Status reads what SES has found of the domain's records. Like Verified,
+// it reads the identity's own DKIM status, never VerifiedForSendingStatus.
+func (i Identities) Status(ctx context.Context, domain string) (Status, error) {
+	out, err := i.managed(ctx, domain)
+	if err != nil {
+		return Status{}, err
+	}
+	return Status{
+		DKIM:     out.DkimAttributes != nil && out.DkimAttributes.Status == types.DkimStatusSuccess,
+		MailFrom: out.MailFromAttributes != nil && out.MailFromAttributes.MailFromDomainStatus == types.MailFromDomainStatusSuccess,
+	}, nil
+}
+
 // managed reads the identity if it carries the project's tag. The role may
 // read no other identity, so IAM's refusal means the same as a missing tag;
 // the cause stays wrapped, to tell a misconfigured role apart in the logs.

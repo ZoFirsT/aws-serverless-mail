@@ -10,7 +10,7 @@ import { ApiStack } from '../lib/api-stack';
 
 const ENV = { account: '123456789012', region: 'ap-southeast-1' };
 
-function synth(): Template {
+function synth(noticeFrom: string | null = 'noreply@example.net'): Template {
   // Skip Go bundling in unit tests; `cdk synth` bundles for real.
   const app = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
   const support = new Stack(app, 'Support', { env: ENV });
@@ -24,12 +24,12 @@ function synth(): Template {
   const alarmTopic = new sns.Topic(support, 'Alarms');
   const outboundQueue = new sqs.Queue(support, 'Outbound', { queueName: 'aws-serverless-mail-outbound' });
   return Template.fromStack(
-    new ApiStack(app, 'TestApi', { env: ENV, table, bucket, userPool, userPoolClient, alarmTopic, outboundQueue }),
+    new ApiStack(app, 'TestApi', { env: ENV, table, bucket, userPool, userPoolClient, alarmTopic, outboundQueue, noticeFrom: noticeFrom ?? undefined }),
   );
 }
 
 type Statement = { Effect: string; Action: string | string[]; Resource: unknown; Condition?: unknown };
-type FunctionId = 'ApiFunction' | 'AdminUsersFunction' | 'AdminDomainsFunction' | 'SubmitFunction' | 'MailboxFunction';
+type FunctionId = 'ApiFunction' | 'AdminUsersFunction' | 'AdminDomainsFunction' | 'SubmitFunction' | 'MailboxFunction' | 'DomainCheckerFunction';
 
 function statementsOf(template: Template, fn: FunctionId): Statement[] {
   return Object.values(template.findResources('AWS::IAM::Policy'))
@@ -538,5 +538,55 @@ describe('ApiStack HTTP API', () => {
 
   it('exports the API URL', () => {
     synth().hasOutput('ApiUrl', {});
+  });
+});
+
+describe('domain checker (#16)', () => {
+  const fnOf = (template: Template) =>
+    Object.values(template.findResources('AWS::Lambda::Function')).find(
+      (f) => f.Properties.FunctionName === 'aws-serverless-mail-domain-checker',
+    );
+
+  it('runs every five minutes, with the table and the platform sender', () => {
+    const template = synth();
+    const fn = fnOf(template);
+
+    expect(fn?.Properties.Environment.Variables).toEqual({ TABLE_NAME: expect.anything(), NOTICE_FROM: 'noreply@example.net' });
+    template.hasResourceProperties('AWS::Events::Rule', {
+      ScheduleExpression: 'rate(5 minutes)',
+      State: 'ENABLED',
+      Targets: Match.arrayWith([Match.objectLike({ Arn: Match.anyValue() })]),
+    });
+  });
+
+  it('reads the table and writes only domains and the audit log', () => {
+    expect(unscopedActions('DomainCheckerFunction')).toEqual(TABLE_READS);
+    expectScopedWrites('DomainCheckerFunction', [
+      { actions: ['dynamodb:UpdateItem'], keys: ['DOM#*'] },
+      { actions: ['dynamodb:PutItem'], keys: ['AUD#*'] },
+    ]);
+  });
+
+  it("reads only the project's identities, and sends only from the platform address", () => {
+    const ses = statementsOf(synth(), 'DomainCheckerFunction').filter((s) => actionsOf(s).some((a) => a.startsWith('ses:')));
+
+    expect(ses.map(actionsOf)).toEqual([['ses:GetEmailIdentity'], ['ses:SendEmail']]);
+    expect(ses[0]?.Condition).toEqual({ StringEquals: { 'aws:ResourceTag/managed-by': 'aws-serverless-mail' } });
+    expect(ses[1]?.Condition).toEqual({ StringEquals: { 'ses:FromAddress': 'noreply@example.net' } });
+  });
+
+  it('tells nobody, and may send nothing, without a platform sender', () => {
+    const template = synth(null);
+    const ses = statementsOf(template, 'DomainCheckerFunction').filter((s) => actionsOf(s).includes('ses:SendEmail'));
+
+    expect(ses).toEqual([]);
+    expect(fnOf(template)?.Properties.Environment.Variables.NOTICE_FROM).toBeUndefined();
+  });
+
+  it('raises an alarm when a round fails', () => {
+    synth().hasResourceProperties('AWS::CloudWatch::Alarm', {
+      Dimensions: [{ Name: 'FunctionName', Value: Match.anyValue() }],
+      AlarmDescription: Match.stringLikeRegexp('domain-checker'),
+    });
   });
 });

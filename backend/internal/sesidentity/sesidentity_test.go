@@ -211,3 +211,29 @@ func TestDNS_ReadsTokensAndLabel(t *testing.T) {
 		t.Errorf("DNS = %+v, %v", got, err)
 	}
 }
+
+func TestStatus_SaysWhatSESHasFound(t *testing.T) {
+	ses := newFake()
+	mailFrom := func(status types.MailFromDomainStatus) *types.MailFromAttributes {
+		return &types.MailFromAttributes{MailFromDomain: aws.String("bounce.ours.com"), MailFromDomainStatus: status}
+	}
+	ses.identities["ours.com"] = &sesv2.GetEmailIdentityOutput{
+		DkimAttributes: &types.DkimAttributes{Status: types.DkimStatusSuccess}, MailFromAttributes: mailFrom(types.MailFromDomainStatusSuccess), Tags: ours(),
+	}
+	ses.identities["half.com"] = &sesv2.GetEmailIdentityOutput{
+		DkimAttributes: &types.DkimAttributes{Status: types.DkimStatusPending}, MailFromAttributes: mailFrom(types.MailFromDomainStatusPending), Tags: ours(),
+	}
+	ses.identities["bare.com"] = &sesv2.GetEmailIdentityOutput{Tags: ours()}
+	ids := Identities{Client: ses}
+
+	cases := map[string]Status{"ours.com": {DKIM: true, MailFrom: true}, "half.com": {}, "bare.com": {}}
+	for domain, want := range cases {
+		got, err := ids.Status(context.Background(), domain)
+		if err != nil || got != want {
+			t.Errorf("Status(%s) = %+v, %v; want %+v", domain, got, err, want)
+		}
+	}
+	if _, err := ids.Status(context.Background(), "missing.com"); !errors.Is(err, ErrNoIdentity) {
+		t.Errorf("Status(missing) = %v, want ErrNoIdentity", err)
+	}
+}

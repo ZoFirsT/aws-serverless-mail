@@ -16,6 +16,7 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 import { alarmOnErrors } from './alarms';
+import { createDomainChecker } from './domain-checker';
 import { goFunction } from './go-code';
 import {
   ADMIN_DOMAINS_FUNCTION_NAME,
@@ -81,6 +82,11 @@ export interface ApiStackProps extends StackProps {
   readonly alarmTopic: sns.ITopic;
   /** The send function queues message IDs here (#19). */
   readonly outboundQueue: sqs.IQueue;
+  /**
+   * The platform address (Cognito's invitation sender) the domain checker
+   * tells admins from (#16); unset, nobody is told.
+   */
+  readonly noticeFrom?: string;
 }
 
 /**
@@ -221,6 +227,7 @@ export class ApiStack extends Stack {
     const domains = this.createDomainAdminFunction(props);
     const send = this.createSendFunction(props);
     const mailbox = this.createMailboxFunction(props);
+    createDomainChecker(this, props);
     this.httpApi = this.createHttpApi(webmail, props.userPool, props.userPoolClient);
     addRoutes(this.httpApi, 'UsersIntegration', users, USER_ROUTES);
     addRoutes(this.httpApi, 'DomainsIntegration', domains, DOMAIN_ROUTES);

@@ -2,7 +2,7 @@
 
 Multi-domain, serverless mail platform on AWS (SES, S3, SQS, Lambda in Go, DynamoDB single table, CDK in TypeScript, React webmail). Portfolio project, owned by one person.
 
-- **Design**: `docs/architecture.md`, decisions in `docs/decisions.md` (ADR-001 … ADR-014), plan in `docs/roadmap.md`.
+- **Design**: `docs/architecture.md`, decisions in `docs/decisions.md` (ADR-001 … ADR-015), plan in `docs/roadmap.md`.
 - **Status**: GitHub milestones and issues (`gh issue list --milestone "Phase 1: MVP webmail"`) are the source of truth, not the roadmap file.
 - **Handoff**: if `.claude/handoffs/NEXT.md` exists (local only, not in git), read it first. It holds the live environment and the next steps.
 
@@ -15,7 +15,7 @@ Multi-domain, serverless mail platform on AWS (SES, S3, SQS, Lambda in Go, Dynam
 
 | Path | What |
 |---|---|
-| `backend/` | Go module. `internal/` has `api` (webmail HTTP handlers), `auth`, `dnsrecords`, `mailparse`, `routing`, `store` (DynamoDB), `ingest` and `rulesets`. `cmd/` holds Lambdas (`api`, `ingest`, `ruleset-activator`, `signin-guard`) and `mailctl` (operator CLI) |
+| `backend/` | Go module. `internal/` has `api` (webmail HTTP handlers), `auth`, `dnsrecords`, `mailparse`, `routing`, `store` (DynamoDB), `ingest` and `rulesets`. `cmd/` holds Lambdas (`api`, `ingest`, `ruleset-activator`, `signin-guard`, `domain-checker` and others) and `mailctl` (operator CLI) |
 | `infra/` | CDK app. Stacks: `MailGithubOidc`, `MailFoundation`, `MailData`, `MailInbound`, `MailOutbound`, `MailAuth`, `MailApi`, `MailWeb` (CloudFront; `cdk synth` needs `web/dist`), and `MailAccess` (manual deploy only). Physical names live in `lib/names.ts`; Go Lambdas are built by `lib/go-code.ts` |
 | `web/` | React + Vite webmail (a placeholder until #17) |
 
