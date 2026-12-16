@@ -1,6 +1,7 @@
 import { Button, MessageBar, MessageBarBody, makeStyles, tokens } from '@fluentui/react-components'
 import { ArrowDownload16Regular } from '@fluentui/react-icons'
 import { useState } from 'react'
+import { ApiError } from '../api/client'
 import { useAttachmentLink } from '../api/queries'
 import type { Attachment } from '../api/types'
 import { openDownload } from '../browser'
@@ -32,8 +33,11 @@ export function AttachmentDownloads({ folder, uid, files }: AttachmentDownloadsP
     setError(undefined)
     try {
       openDownload(await attachmentLink(folder, uid, file.part))
-    } catch {
-      setError(`Could not download ${name}. Try again.`)
+    } catch (failure) {
+      const unreadable = failure instanceof ApiError && failure.code === 'cannot_extract'
+      setError(
+        unreadable ? `${name} cannot be downloaded on its own. Download the original message instead.` : `Could not download ${name}. Try again.`,
+      )
     } finally {
       setBusy(undefined)
     }
