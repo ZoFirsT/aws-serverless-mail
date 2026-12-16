@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { FluentProvider, webLightTheme } from '@fluentui/react-components'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiProvider } from '../api/ApiContext'
@@ -347,6 +347,67 @@ describe('MailPage', () => {
     expect(within(help).getByText('Search this folder')).toBeInTheDocument()
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).not.toBeInTheDocument()
+  })
+
+  describe('several messages at once (#75)', () => {
+    it('marks the selected messages read in one request', async () => {
+      const user = userEvent.setup()
+      const api = renderAt('/mail/inbox', fakeApi(routes({
+        'POST /api/messages/inbox/bulk': {
+          data: { done: [{ uid: 2, message: { ...message(2, 'Lunch', ['\\Seen']), modseq: 20 } }], failed: [] },
+          meta: {},
+        },
+      })))
+
+      await user.click(await screen.findByRole('checkbox', { name: 'Select Lunch' }))
+      const bar = screen.getByRole('toolbar', { name: 'Selected messages' })
+      expect(within(bar).getByText('1 selected')).toBeInTheDocument()
+      await user.click(within(bar).getByRole('button', { name: 'Mark read' }))
+
+      expect(api.send).toHaveBeenCalledWith('POST', '/api/messages/inbox/bulk', { uids: [2], action: 'flags', seen: true })
+      const list = screen.getByRole('list', { name: 'Messages in Inbox' })
+      expect(await within(list).findByRole('link', { name: /^From Alice.*Lunch/ })).toBeInTheDocument()
+    })
+
+    it('moves every selected message, says which failed, and puts focus back on the list', async () => {
+      const user = userEvent.setup()
+      const api = renderAt('/mail/inbox', fakeApi(routes({
+        'POST /api/messages/inbox/bulk': {
+          data: { done: [{ uid: 2, message: { ...message(9, 'Lunch'), folder: 'junk', modseq: 30 } }], failed: [{ uid: 1, error: 'busy' }] },
+          meta: {},
+        },
+      })))
+
+      await user.click(await screen.findByRole('checkbox', { name: 'Select Lunch' }))
+      await user.click(screen.getByRole('button', { name: 'Select all shown' }))
+      await user.click(screen.getByRole('button', { name: 'Move to' }))
+      await user.click(await screen.findByRole('menuitem', { name: 'Junk' }))
+
+      expect(api.send).toHaveBeenCalledWith('POST', '/api/messages/inbox/bulk', { uids: [2, 1], action: 'move', to: 'junk' })
+      expect(await screen.findByText('1 message could not be changed. Try again.')).toBeInTheDocument()
+      const list = screen.getByRole('list', { name: 'Messages in Inbox' })
+      expect(within(list).queryByText('Lunch')).not.toBeInTheDocument()
+      await waitFor(() => expect(list).toHaveFocus())
+    })
+
+    it('asks before deleting the selected messages in the trash for good', async () => {
+      const user = userEvent.setup()
+      const trash = { id: 'trash', name: 'Trash', role: 'trash', total: 1, unseen: 0, sizeBytes: 1 }
+      const api = renderAt('/mail/trash', fakeApi(routes({
+        '/api/folders': { data: [...FOLDERS.data, trash], meta: {} },
+        '/api/folders/trash/messages?limit=50': { data: [{ ...message(4, 'Old'), folder: 'trash' }], meta: {} },
+        'POST /api/messages/trash/bulk': { data: { done: [{ uid: 4 }], failed: [] }, meta: {} },
+      })))
+
+      await user.click(await screen.findByRole('checkbox', { name: 'Select Old' }))
+      await user.click(screen.getByRole('button', { name: 'Delete forever' }))
+      const dialog = await screen.findByRole('alertdialog', { name: 'Delete 1 message for good?' })
+      expect(api.send).not.toHaveBeenCalled()
+      await user.click(within(dialog).getByRole('button', { name: 'Delete forever' }))
+
+      expect(api.send).toHaveBeenCalledWith('POST', '/api/messages/trash/bulk', { uids: [4], action: 'delete' })
+      expect(await screen.findByText('No messages in this folder.')).toBeInTheDocument()
+    })
   })
 })
 

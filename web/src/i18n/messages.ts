@@ -61,6 +61,15 @@ export const en = {
     rowSeparator: ' ',
     unknownSender: '(unknown sender)',
   },
+  bulk: {
+    toolbar: 'Selected messages',
+    selected: (n: number) => (n === 1 ? '1 selected' : `${n} selected`),
+    select: (subject: string) => `Select ${subject}`,
+    selectAll: 'Select all shown',
+    clear: 'Clear selection',
+    failed: (n: number) => (n === 1 ? '1 message could not be changed. Try again.' : `${n} messages could not be changed. Try again.`),
+    deleteForeverTitle: (n: number) => (n === 1 ? 'Delete 1 message for good?' : `Delete ${n} messages for good?`),
+  },
   message: {
     readingPane: 'Reading pane',
     actions: 'Message actions',
@@ -451,6 +460,15 @@ export const th: Messages = {
     rowFlagged: 'ติดธงไว้',
     rowSeparator: ', ',
     unknownSender: '(ไม่ทราบผู้ส่ง)',
+  },
+  bulk: {
+    toolbar: 'เมลที่เลือก',
+    selected: (n: number) => `เลือกไว้ ${n} ฉบับ`,
+    select: (subject: string) => `เลือก ${subject}`,
+    selectAll: 'เลือกทั้งหมดที่แสดง',
+    clear: 'ล้างการเลือก',
+    failed: (n: number) => `เปลี่ยน ${n} ฉบับไม่สำเร็จ ลองอีกครั้ง`,
+    deleteForeverTitle: (n: number) => `ลบ ${n} ฉบับทิ้งถาวรใช่ไหม`,
   },
   message: {
     readingPane: 'ช่องอ่านเมล',

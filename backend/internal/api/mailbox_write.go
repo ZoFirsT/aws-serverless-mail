@@ -36,6 +36,7 @@ func (s Server) registerChanges(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/messages/{folder}/{uid}", s.setFlags)
 	mux.HandleFunc("POST /api/messages/{folder}/{uid}/move", s.moveMessage)
 	mux.HandleFunc("DELETE /api/messages/{folder}/{uid}", s.deleteMessage)
+	mux.HandleFunc("POST /api/messages/{folder}/bulk", s.bulk)
 	if s.SignatureEdits != nil {
 		mux.HandleFunc("PUT /api/settings/signature", s.setSignature)
 	}
@@ -88,28 +89,34 @@ func (s Server) deleteMessage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	userID := principalFrom(r.Context()).UserID
+	m, err := s.deleteOne(r.Context(), principalFrom(r.Context()).UserID, folder, uid)
+	switch {
+	case err != nil:
+		s.failChange(w, r, err)
+	case m == nil:
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		writeJSON(w, http.StatusOK, envelope{Data: *m})
+	}
+}
+
+// deleteOne deletes one message as DELETE does: the message in the trash,
+// or nil when it is gone for good.
+func (s Server) deleteOne(ctx context.Context, userID, folder string, uid int64) (*store.Message, error) {
 	if folder == string(store.DraftsFolder) && s.Drafts != nil {
-		err := s.Drafts.Discard(r.Context(), userID, uid)
-		if err == nil {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		if !errors.Is(err, store.ErrNoSuchMessage) {
-			s.failChange(w, r, err)
-			return
+		err := s.Drafts.Discard(ctx, userID, uid)
+		if err == nil || !errors.Is(err, store.ErrNoSuchMessage) {
+			return nil, err
 		}
 	}
 	if folder != trashFolder {
-		m, err := s.Changes.MoveMessage(r.Context(), userID, folder, uid, trashFolder)
-		s.answerChange(w, r, m, err)
-		return
+		m, err := s.Changes.MoveMessage(ctx, userID, folder, uid, trashFolder)
+		if err != nil {
+			return nil, err
+		}
+		return &m, nil
 	}
-	if err := s.Changes.ExpungeMessage(r.Context(), userID, folder, uid); err != nil {
-		s.failChange(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	return nil, s.Changes.ExpungeMessage(ctx, userID, folder, uid)
 }
 
 func (s Server) answerChange(w http.ResponseWriter, r *http.Request, m store.Message, err error) {
