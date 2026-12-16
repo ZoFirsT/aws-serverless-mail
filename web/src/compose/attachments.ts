@@ -88,3 +88,55 @@ export function mediaType(file: File): string {
   const plain = /^[a-z0-9!#$&^_.+-]{1,127}\/[a-z0-9!#$&^_.+-]{1,127}$/.test(type)
   return plain && !/^(multipart|message)\//.test(type) ? type : 'application/octet-stream'
 }
+
+/** A file of a saved draft, as POST /api/drafts answers it (#86). */
+export interface SavedPart {
+  readonly part: string
+  readonly filename?: string
+  readonly contentType: string
+  readonly size: number
+}
+
+/** The folder of saved drafts, which a draft's own files are parts of. */
+const DRAFTS_FOLDER = 'drafts'
+
+/**
+ * After a save, the files it kept are parts of the new draft: the next save
+ * and the send name them so, instead of uploading them again (#86). A file
+ * still uploading stays as it is. Files are matched by name and size, then
+ * by name alone (a forwarded text file may change size as UTF-8); undefined
+ * when a saved file is not in the draft.
+ */
+export function rebaseFiles(
+  files: readonly AttachedFile[],
+  forwardOf: ForwardOf | undefined,
+  uid: number,
+  saved: readonly SavedPart[],
+): { files: readonly AttachedFile[]; forwardOf: ForwardOf | undefined } | undefined {
+  const kept = files.filter((f) => f.source.kind === 'forward' || f.source.uploadId !== undefined)
+  if (kept.length === 0) {
+    return { files, forwardOf }
+  }
+  const left = [...saved]
+  const parts = new Map<string, string>()
+  for (const file of kept) {
+    const named = (s: SavedPart) => (s.filename || 'attachment') === file.filename
+    let at = left.findIndex((s) => named(s) && s.size === file.size)
+    if (at < 0) {
+      at = left.findIndex(named)
+    }
+    const found = left[at]
+    if (!found) {
+      return undefined
+    }
+    parts.set(file.key, found.part)
+    left.splice(at, 1)
+  }
+  return {
+    files: files.map((f) => {
+      const part = parts.get(f.key)
+      return part === undefined ? f : { ...f, source: { kind: 'forward', part } }
+    }),
+    forwardOf: { folder: DRAFTS_FOLDER, uid },
+  }
+}

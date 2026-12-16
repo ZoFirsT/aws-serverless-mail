@@ -3,10 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useApi } from '../api/ApiContext'
 import { ApiError, errorMessage } from '../api/client'
 import type { SendRequest } from './draft'
+import type { SavedPart } from './attachments'
 import { useI18n } from '../i18n/useI18n'
 
 /** How long after the last change a draft is saved. */
 export const AUTOSAVE_MS = 2000
+/** With files, a save rewrites them all (#86): it waits longer. */
+export const AUTOSAVE_WITH_FILES_MS = 8000
 
 const NOT_FOUND = 404
 
@@ -29,8 +32,21 @@ export interface DraftSaver {
 /** What the drawer would save: nothing until the user changed something, or why it cannot be saved yet. */
 export type PendingDraft = { readonly request: SendRequest } | { readonly error: string } | undefined
 
-interface SavedView {
+/** POST /api/drafts's answer: the new draft and its files as its parts (#86). */
+export interface SavedView {
   readonly uid: number
+  readonly attachments?: readonly SavedPart[]
+}
+
+export interface DraftSaverOptions {
+  /** How long after the last change to save. */
+  readonly delayMs?: number
+  /**
+   * After a save, the request that now says the same, as the files became
+   * parts of the new draft; it then counts as saved, so the change of
+   * references alone does not save again.
+   */
+  readonly onSaved?: (view: SavedView, request: SendRequest) => SendRequest | undefined
 }
 
 function failure(error: unknown, mailboxFull: string): string {
@@ -43,7 +59,13 @@ function failure(error: unknown, mailboxFull: string): string {
  * draft saved before it, so the folder holds one copy; saves run one at a
  * time, so each knows the draft it replaces.
  */
-export function useDraftSaver(pending: PendingDraft, savedUid: number | undefined): DraftSaver {
+export function useDraftSaver(pending: PendingDraft, savedUid: number | undefined, options: DraftSaverOptions = {}): DraftSaver {
+  const delay = options.delayMs ?? AUTOSAVE_MS
+  // Read after each save; a new function each render must not remake save.
+  const onSaved = useRef(options.onSaved)
+  useEffect(() => {
+    onSaved.current = options.onSaved
+  })
   const api = useApi()
   const client = useQueryClient()
   const { t } = useI18n()
@@ -55,6 +77,8 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
   const [state, setState] = useState<SaveState>({ kind: 'idle' })
   const uid = useRef(savedUid)
   const savedKey = useRef<string | undefined>(undefined)
+  // The request last posted, as it was: the form may go before it shows the files as parts of the new draft.
+  const postedKey = useRef<string | undefined>(undefined)
   const chain = useRef<Promise<string | undefined>>(Promise.resolve(undefined))
   const closed = useRef(false)
   const key = pending && 'request' in pending ? JSON.stringify(pending.request) : undefined
@@ -67,8 +91,8 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
   }, [client])
 
   const post = useCallback(
-    async (request: SendRequest, replaces: number | undefined): Promise<number> => {
-      const saveAs = async (old: number) => (await api.send<SavedView>('POST', '/api/drafts', { ...request, replaces: old })).data.uid
+    async (request: SendRequest, replaces: number | undefined): Promise<SavedView> => {
+      const saveAs = async (old: number) => (await api.send<SavedView>('POST', '/api/drafts', { ...request, replaces: old })).data
       try {
         return await saveAs(replaces ?? 0)
       } catch (error) {
@@ -85,13 +109,17 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
   const save = useCallback(
     (requestKey: string): Promise<string | undefined> => {
       const run = async (): Promise<string | undefined> => {
-        if (closed.current || requestKey === savedKey.current) {
+        if (closed.current || requestKey === savedKey.current || requestKey === postedKey.current) {
           return undefined
         }
         setState({ kind: 'saving' })
         try {
-          uid.current = await post(JSON.parse(requestKey) as SendRequest, uid.current)
-          savedKey.current = requestKey
+          const request = JSON.parse(requestKey) as SendRequest
+          const view = await post(request, uid.current)
+          uid.current = view.uid
+          const same = onSaved.current?.(view, request)
+          savedKey.current = same ? JSON.stringify(same) : requestKey
+          postedKey.current = requestKey
           setState({ kind: 'saved' })
           refresh()
           return undefined
@@ -112,9 +140,9 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
     if (key === undefined) {
       return undefined
     }
-    const timer = setTimeout(() => void save(key), AUTOSAVE_MS)
+    const timer = setTimeout(() => void save(key), delay)
     return () => clearTimeout(timer)
-  }, [key, save])
+  }, [key, save, delay])
 
   // Changes still waiting for their timer are saved when the form goes away.
   useEffect(

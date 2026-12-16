@@ -26,7 +26,7 @@ import { attachmentsOf } from './attachments'
 import { type Draft, type SendRequest, toDraftRequest, toSendRequest } from './draft'
 import { type MessageBody, RichTextEditor } from './RichTextEditor'
 import { useAttachments } from './useAttachments'
-import { type SaveState, useDraftSaver } from './useDraftSaver'
+import { AUTOSAVE_MS, AUTOSAVE_WITH_FILES_MS, type SaveState, useDraftSaver } from './useDraftSaver'
 import { useI18n } from '../i18n/useI18n'
 import type { Messages } from '../i18n/messages'
 
@@ -125,12 +125,10 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
     chosenSender ?? senders.find((a) => a === initial.from) ?? senders.find((a) => initial.receivedAs?.includes(a)) ?? from
   const [draft, setDraft] = useState(initial)
   const [problem, setProblem] = useState<string | undefined>()
-  const [asking, setAsking] = useState<'discard' | 'close' | 'files' | undefined>()
-  const files = useAttachments(initial.attachments)
+  const [asking, setAsking] = useState<'discard' | 'close' | undefined>()
+  const files = useAttachments(initial.attachments, initial.forwardOf)
   const fileInput = useRef<HTMLInputElement>(null)
   const attachButton = useRef<HTMLButtonElement>(null)
-  // Drafts keep the text only (#86): closing with files asks once.
-  const filesConfirmed = useRef(false)
   const [notSaved, setNotSaved] = useState('')
   const [closing, setClosing] = useState(false)
   // Escape and a click can both close; only the first one saves.
@@ -138,7 +136,20 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   // Any change, even one undone later, is saved: an earlier save may hold what was undone.
   // The editor tidies the opening text, so only a change made in it counts.
   const [touched, setTouched] = useState(false)
-  const saver = useDraftSaver(touched ? toDraftRequest(draft, sender, words) : undefined, initial.savedUid)
+  // A draft keeps its files (#86): the uploads done, and the parts it takes from another message or its last save.
+  const asDraft = touched ? toDraftRequest(draft, sender, words) : undefined
+  const pending = asDraft && 'request' in asDraft ? { request: { ...asDraft.request, ...attachmentsOf(files.files, files.forwardOf) } } : asDraft
+  const saver = useDraftSaver(pending, initial.savedUid, {
+    delayMs: files.files.length > 0 ? AUTOSAVE_WITH_FILES_MS : AUTOSAVE_MS,
+    onSaved: (view, request) => {
+      const rebased = files.rebase(view.uid, view.attachments ?? [])
+      if (!rebased) {
+        return undefined
+      }
+      const { attachments: _uploads, forward: _parts, ...rest } = request
+      return { ...rest, ...attachmentsOf(rebased.files, rebased.forwardOf) }
+    },
+  })
   const failed = saver.state.kind === 'failed' ? saver.state.reason : undefined
 
   const set = (field: DraftField) => (_: unknown, data: { value: string }) => {
@@ -157,10 +168,6 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   /** Closing keeps what was written in Drafts, or asks when it cannot be saved. */
   async function requestClose(): Promise<void> {
     if (send.isPending || closingNow.current) {
-      return
-    }
-    if (files.files.length > 0 && !filesConfirmed.current) {
-      setAsking('files')
       return
     }
     if (!touched) {
@@ -216,7 +223,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
       return
     }
     setProblem(undefined)
-    send.mutate({ ...result.request, ...attachmentsOf(files.files, initial.forwardOf) }, {
+    send.mutate({ ...result.request, ...attachmentsOf(files.files, files.forwardOf) }, {
       onSuccess: () => {
         // The message is sent; a draft left behind would only be clutter.
         saver.discard().catch(() => undefined)
@@ -344,19 +351,6 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
         }}
       >
         {words.closeUnsavedBody(notSaved)}
-      </ConfirmDialog>
-      <ConfirmDialog
-        open={asking === 'files'}
-        title={words.closeFilesTitle}
-        confirmLabel={t.common.close}
-        onCancel={() => setAsking(undefined)}
-        onConfirm={() => {
-          filesConfirmed.current = true
-          setAsking(undefined)
-          void requestClose()
-        }}
-      >
-        {words.closeFilesBody}
       </ConfirmDialog>
     </OverlayDrawer>
   )
