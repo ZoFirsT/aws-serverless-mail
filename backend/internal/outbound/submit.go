@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/metrics"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -206,6 +207,12 @@ func (s Submitter) queue(ctx context.Context, author Author, m Message, id strin
 		}
 		return Receipt{}, err
 	}
+	var fileBytes int64
+	for _, f := range m.Attachments {
+		fileBytes += int64(len(f.Data))
+	}
+	metrics.Emit(ctx, s.Log, "Submit", metrics.Count("MessagesQueued", 1), metrics.Count("Recipients", len(recipients)),
+		metrics.Bytes("AttachmentBytes", fileBytes))
 	return Receipt{ID: id, MessageID: "<" + messageID + ">"}, nil
 }
 

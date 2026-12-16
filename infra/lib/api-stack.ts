@@ -14,6 +14,7 @@ import type * as s3 from 'aws-cdk-lib/aws-s3';
 import type * as sns from 'aws-cdk-lib/aws-sns';
 import type * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
+import { alarmOnErrors } from './alarms';
 import { goFunction } from './go-code';
 import {
   ADMIN_DOMAINS_FUNCTION_NAME,
@@ -215,6 +216,16 @@ export class ApiStack extends Stack {
     addRoutes(this.httpApi, 'SendIntegration', send, SEND_ROUTES);
     addRoutes(this.httpApi, 'MailboxIntegration', mailbox, MAILBOX_ROUTES);
     this.createAlarm(this.httpApi, props.alarmTopic);
+    const crashes: readonly [lambda.IFunction, string, string][] = [
+      [webmail, API_FUNCTION_NAME, 'webmail reads fail'],
+      [users, ADMIN_USERS_FUNCTION_NAME, 'mailbox administration fails'],
+      [domains, ADMIN_DOMAINS_FUNCTION_NAME, 'domain administration fails'],
+      [send, SUBMIT_FUNCTION_NAME, 'users cannot send'],
+      [mailbox, MAILBOX_FUNCTION_NAME, 'message changes and drafts fail'],
+    ];
+    for (const [fn, name, what] of crashes) {
+      alarmOnErrors(this, fn, name, props.alarmTopic, what);
+    }
     new CfnOutput(this, 'ApiUrl', { value: this.httpApi.apiEndpoint });
   }
 

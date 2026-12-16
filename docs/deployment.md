@@ -177,6 +177,16 @@ aws sqs list-message-move-tasks --source-arn "$DLQ_ARN"
 - ต้องใส่ `--destination-arn` เสมอ ข้อความที่ถูกส่งเข้า DLQ โดยตรง (ไม่ได้ย้ายมาจากคิวหลักเพราะรับเกินจำนวนครั้ง) ไม่มีข้อมูลว่ามาจากคิวไหน ถ้าไม่ระบุ การย้ายจะล้มด้วย `CouldNotDetermineMessageSource`
 - ingest ทำงานแบบ idempotent (`ING#` / `DLV#`) จึง redrive ซ้ำได้โดยเมลไม่ซ้ำ
 
+## ตรวจ deliverability (#25)
+
+ทำหลังเปลี่ยน DNS, SES identity หรือตัวส่งเมล และอย่างน้อยเดือนละครั้ง
+
+1. เปิด [mail-tester.com](https://www.mail-tester.com) แล้วคัดลอกที่อยู่ทดสอบที่ได้ (ใช้ได้ครั้งเดียว)
+2. จาก webmail ส่งเมลจริง (มีหัวเรื่องและเนื้อความเป็นประโยค ไม่ใช่ข้อความทดสอบสั้นๆ) ไปที่อยู่นั้น
+3. กลับไปที่ mail-tester กด "Then check your score" เป้าหมายคือ **10/10** ถ้าไม่ถึง ดูหัวข้อที่หักคะแนน (SPF, DKIM, DMARC, reverse DNS, blacklist, เนื้อหา)
+4. ส่งอีกฉบับไป Gmail ของตัวเอง เปิดเมลแล้วเลือก "Show original" ต้องเห็น `SPF: PASS`, `DKIM: PASS` และ `DMARC: PASS` สำหรับโดเมนผู้ส่ง
+5. ดู dashboard `aws-serverless-mail` ใน CloudWatch: `Sender MessagesSent` เพิ่มขึ้น และ reputation ไม่ขยับ
+
 ## ลบทุกอย่าง
 
 ```bash

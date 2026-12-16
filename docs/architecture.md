@@ -549,9 +549,18 @@ tmp/attachments/{sha256(blobKey)[:32 hex]}/{part}   ← ไฟล์แนบท
 
 ## 15. Observability & cost guardrails
 
-- Log แบบ JSON (structured) พร้อม `requestId`, `domain`, `userId` (ไม่ log เนื้อหาเมล), retention 14 วัน
-- Metrics (EMF): inbound/outbound count, ingest latency, unknown-recipient drops, bounce/complaint rate ต่อโดเมน
-- Alarms → SNS email: DLQ > 0, Lambda errors, SES bounce rate > 2% / complaint rate > 0.05%, gateway instance unhealthy
+- Log แบบ JSON (structured) พร้อม `requestId`, `domain`, `userId` (ไม่ log เนื้อหาเมล), retention 14 วัน (`goFunction`)
+- Metrics (EMF, #25): `internal/metrics` เขียน log event รูปแบบ Embedded Metric Format ลง CloudWatch Logs แล้ว CloudWatch แปลงเป็น metric เอง (ไม่ต้องเรียก API ไม่ต้องมีสิทธิ์เพิ่ม) namespace `aws-serverless-mail` มิติเดียวคือ `Service`
+  - `Ingest`: `MessagesStored`, `MailboxDeliveries`, `MailboxesFull`, `MessagesUnrouted`, `MessagesDropped`, `Bounces`
+  - `Submit`: `MessagesQueued`, `Recipients`, `AttachmentBytes`
+  - `Sender`: `MessagesSent`, `LocalCopies`, `Undeliverable`, `SESRejected`
+- Dashboard `aws-serverless-mail` (stack `MailObservability`, อ้างชื่อ resource จาก `names.ts`): mail flow จาก EMF, SES reputation, อายุข้อความเก่าสุดของทุกคิว, จำนวนใน DLQ, webmail API (count/4xx/5xx/p95), Lambda errors และ duration p95 ทุกฟังก์ชัน, concurrency และ throttle ของทั้ง account
+- Alarms → SNS email:
+  - DLQ > 0 ทุกคิว, คิวขาออกค้าง 15 นาที, API 5xx, sign-in guard
+  - Lambda errors (crash/timeout ≥ 3 ใน 5 นาที) ทุกฟังก์ชันหลัก: api, admin-users, admin-domains, mailbox, submit, ingest, sender, events
+  - Lambda throttle ใดก็ได้ใน account ≥ 1 (quota concurrency ใช้ร่วมกัน, #3)
+  - SES bounce rate ≥ 4% / complaint rate ≥ 0.08% ของ configuration set (ต่ำกว่าจุดที่ SES เริ่ม review คือ 5% / 0.1%; ปริมาณเมลยังน้อย เกณฑ์ 2% / 0.05% จะดังเพราะ bounce ครั้งเดียว)
+- Deliverability: ทดสอบด้วยมือตาม `docs/deployment.md` (mail-tester.com และ header ใน Gmail)
 - AWS Budgets แจ้งที่ $10 และ $25 + Cost Anomaly Detection, tag ทุก resource `Project=aws-serverless-mail`
 
 ---

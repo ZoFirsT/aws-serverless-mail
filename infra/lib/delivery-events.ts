@@ -11,6 +11,7 @@ import * as ses from 'aws-cdk-lib/aws-ses';
 import type * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { Construct } from 'constructs';
+import { alarmOnErrors } from './alarms';
 import { goFunction } from './go-code';
 import {
   DSN_PREFIX,
@@ -178,6 +179,7 @@ export class DeliveryEvents extends Construct {
       }),
     );
     alarmTopic.grantPublish(fn);
+    alarmOnErrors(this, fn, EVENTS_FUNCTION_NAME, alarmTopic, 'delivery reports and suspensions wait');
     fn.addEventSource(
       new SqsEventSource(queue, {
         batchSize: BATCH_SIZE,

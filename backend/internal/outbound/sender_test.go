@@ -347,3 +347,17 @@ func TestSend_RefusesAMessageOverTheSizeLimit(t *testing.T) {
 }
 
 var _ routing.Directory = (*fakeMailboxes)(nil)
+
+func TestSend_CountsWhatItSentAsMetrics(t *testing.T) {
+	f := newSender(t, "alice@example.org", "carol@company-a.com")
+
+	if err := f.send(); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	for _, want := range []string{`"Service":"Sender"`, `"MessagesSent":1`, `"LocalCopies":1`} {
+		if !strings.Contains(f.logs.String(), want) {
+			t.Errorf("logs have no %s: %s", want, f.logs.String())
+		}
+	}
+}

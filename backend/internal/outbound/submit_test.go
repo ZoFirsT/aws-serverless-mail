@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/mail"
 	"reflect"
 	"strings"
@@ -410,5 +411,23 @@ func TestSubmit_RefusesFilesWhereNoneCanBeRead(t *testing.T) {
 
 	if _, err := s.Submit(context.Background(), hello, m); !errors.Is(err, ErrInvalidMessage) {
 		t.Errorf("Submit = %v, want ErrInvalidMessage", err)
+	}
+}
+
+func TestSubmit_CountsWhatItQueuedAsMetrics(t *testing.T) {
+	s, _, _ := withFiles()
+	var logs bytes.Buffer
+	s.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+	m := sample()
+	m.Attachments = []Attachment{{Filename: "notes.txt", ContentType: "text/plain", Ref: UploadRefPrefix + uploadID}}
+
+	if _, err := s.Submit(context.Background(), hello, m); err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+
+	for _, want := range []string{`"Service":"Submit"`, `"MessagesQueued":1`, `"Recipients":3`, `"AttachmentBytes":10`} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs have no %s: %s", want, logs.String())
+		}
 	}
 }

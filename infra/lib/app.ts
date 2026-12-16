@@ -9,6 +9,7 @@ import { GithubOidcStack } from './github-oidc-stack';
 import { InboundStack } from './inbound-stack';
 import { OutboundStack } from './outbound-stack';
 import { WEB_DIST_DIR, WebStack } from './web-stack';
+import { ObservabilityStack } from './observability-stack';
 
 export const STACK_IDS = {
   githubOidc: 'MailGithubOidc',
@@ -20,6 +21,7 @@ export const STACK_IDS = {
   auth: 'MailAuth',
   api: 'MailApi',
   web: 'MailWeb',
+  observability: 'MailObservability',
 } as const;
 
 export interface BuildOptions {
@@ -85,6 +87,13 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     userPoolClient: auth.userPoolClient,
     alarmTopic: foundation.alarmTopic,
     outboundQueue: outbound.queue,
+  });
+
+  new ObservabilityStack(app, STACK_IDS.observability, {
+    env,
+    description: 'Dashboard and account-wide alarms for aws-serverless-mail',
+    alarmTopic: foundation.alarmTopic,
+    httpApiId: api.httpApi.apiId,
   });
 
   new WebStack(app, STACK_IDS.web, {
