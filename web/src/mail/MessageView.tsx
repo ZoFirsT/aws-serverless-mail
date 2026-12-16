@@ -66,7 +66,7 @@ interface MessageViewProps {
 
 export function MessageView({ folder, uid, onClose }: MessageViewProps) {
   const styles = useStyles()
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const message = useMessage(folder, uid)
   const download = useDownload(folder, uid)
   const compose = useCompose()
@@ -141,7 +141,7 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
               appearance="subtle"
               icon={<ArrowReply20Regular />}
               disabled={!canWrite}
-              onClick={() => detail && me.data && compose(replyDraft(detail, mine, false))}
+              onClick={() => detail && me.data && compose(replyDraft(detail, mine, false, t.compose, locale))}
             >
               {t.message.reply}
             </Button>
@@ -149,7 +149,7 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
               appearance="subtle"
               icon={<ArrowReplyAll20Regular />}
               disabled={!canWrite}
-              onClick={() => detail && me.data && compose(replyDraft(detail, mine, true))}
+              onClick={() => detail && me.data && compose(replyDraft(detail, mine, true, t.compose, locale))}
             >
               {t.message.replyAll}
             </Button>
@@ -157,7 +157,7 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
               appearance="subtle"
               icon={<ArrowForward20Regular />}
               disabled={!detail}
-              onClick={() => detail && compose(forwardDraft(detail))}
+              onClick={() => detail && compose(forwardDraft(detail, t.compose, locale))}
             >
               {t.message.forward}
             </Button>

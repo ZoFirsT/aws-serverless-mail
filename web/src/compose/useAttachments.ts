@@ -3,6 +3,8 @@ import { useApi } from '../api/ApiContext'
 import { errorMessage } from '../api/client'
 import { putFile, type UploadTicket } from '../api/upload'
 import { type AttachedFile, checkNewFiles, mediaType } from './attachments'
+import { useI18n } from '../i18n/useI18n'
+import type { Messages } from '../i18n/messages'
 
 export interface Attachments {
   readonly files: readonly AttachedFile[]
@@ -17,6 +19,17 @@ export interface Attachments {
   readonly problem: string | undefined
 }
 
+const UPLOAD_WORDS = { UploadRefused: 'uploadRefused', UploadOffline: 'uploadOffline', UploadSlow: 'uploadSlow' } as const
+
+/** Why a file did not upload, in the reader's language where the app knows why. */
+function uploadFailure(error: unknown, words: Messages['compose']): string {
+  const name = error instanceof Error ? error.name : ''
+  if (Object.hasOwn(UPLOAD_WORDS, name)) {
+    return words[UPLOAD_WORDS[name as keyof typeof UPLOAD_WORDS]]
+  }
+  return error instanceof Error ? error.message : errorMessage(error)
+}
+
 type UploadChange =
   | { state: 'ready'; uploadId: string }
   | { state: 'failed'; error: string }
@@ -26,6 +39,7 @@ type UploadChange =
 /** The files of the message being written (#18); a forward starts with the original's. */
 export function useAttachments(initial: readonly AttachedFile[] = []): Attachments {
   const api = useApi()
+  const { t } = useI18n()
   const [files, setFiles] = useState<readonly AttachedFile[]>(initial)
   const [problem, setProblem] = useState<string | undefined>()
   const uploads = useRef(new Map<string, AbortController>())
@@ -61,7 +75,7 @@ export function useAttachments(initial: readonly AttachedFile[] = []): Attachmen
       picked.current.delete(key)
     } catch (error) {
       if (!controller.signal.aborted) {
-        change(key, { state: 'failed', error: error instanceof Error ? error.message : errorMessage(error) })
+        change(key, { state: 'failed', error: uploadFailure(error, t.compose) })
       }
     } finally {
       uploads.current.delete(key)
@@ -69,7 +83,7 @@ export function useAttachments(initial: readonly AttachedFile[] = []): Attachmen
   }
 
   function add(list: readonly File[]): void {
-    const { error } = checkNewFiles(current.current, list)
+    const { error } = checkNewFiles(current.current, list, t.compose)
     setProblem(error)
     if (error) {
       return

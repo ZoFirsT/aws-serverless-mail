@@ -15,6 +15,7 @@ import { type FormEvent, type ReactNode, useState } from 'react'
 import { describeAuthError } from './errors'
 import { TotpSetup } from './TotpSetup'
 import type { AuthService, SignInStep } from './types'
+import { useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
   page: {
@@ -30,7 +31,6 @@ const useStyles = makeStyles({
 
 type Stage = { readonly kind: 'credentials' } | Exclude<SignInStep, { kind: 'done' } | { kind: 'unsupported' }>
 
-const UNSUPPORTED = 'This sign-in step is not supported yet. Contact your administrator.'
 
 interface SignInPageProps {
   readonly auth: AuthService
@@ -40,6 +40,7 @@ interface SignInPageProps {
 /** Email and password, then whatever Cognito asks next: a new password or a TOTP code. */
 export function SignInPage({ auth, onSignedIn }: SignInPageProps) {
   const styles = useStyles()
+  const { t } = useI18n()
   const [stage, setStage] = useState<Stage>({ kind: 'credentials' })
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
@@ -52,7 +53,7 @@ export function SignInPage({ auth, onSignedIn }: SignInPageProps) {
       if (step.kind === 'done') {
         onSignedIn()
       } else if (step.kind === 'unsupported') {
-        setError(UNSUPPORTED)
+        setError(t.signIn.unsupported)
       } else {
         setStage(step)
       }
@@ -62,7 +63,7 @@ export function SignInPage({ auth, onSignedIn }: SignInPageProps) {
         setStage({ kind: 'credentials' })
         setError('The sign-in took too long. Sign in again.')
       } else {
-        setError(describeAuthError(e))
+        setError(describeAuthError(e, t.auth))
       }
     } finally {
       setBusy(false)
@@ -116,12 +117,13 @@ function Form({ title, onSubmit, children }: { title: string; onSubmit: () => vo
 function CredentialsForm({ busy, onSubmit }: { busy: boolean; onSubmit: (email: string, password: string) => void }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const { t } = useI18n()
   return (
-    <Form title="Sign in" onSubmit={() => onSubmit(email, password)}>
-      <Field label="Email">
+    <Form title={t.signIn.title} onSubmit={() => onSubmit(email, password)}>
+      <Field label={t.signIn.email}>
         <Input type="email" autoComplete="username" required value={email} onChange={(_, d) => setEmail(d.value)} />
       </Field>
-      <Field label="Password">
+      <Field label={t.signIn.password}>
         <Input
           type="password"
           autoComplete="current-password"
@@ -131,7 +133,7 @@ function CredentialsForm({ busy, onSubmit }: { busy: boolean; onSubmit: (email: 
         />
       </Field>
       <Button appearance="primary" type="submit" disabled={busy}>
-        Sign in
+        {t.signIn.submit}
       </Button>
     </Form>
   )
@@ -146,20 +148,21 @@ interface NewPasswordFormProps {
 function NewPasswordForm({ busy, onMismatch, onSubmit }: NewPasswordFormProps) {
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
+  const { t } = useI18n()
   function submit(): void {
     if (password !== confirmation) {
-      onMismatch('The passwords do not match.')
+      onMismatch(t.signIn.mismatch)
       return
     }
     onSubmit(password)
   }
   return (
-    <Form title="Choose a new password" onSubmit={submit}>
+    <Form title={t.signIn.newPasswordTitle} onSubmit={submit}>
       <Text>At least 12 characters, with upper and lower case letters and a number.</Text>
-      <Field label="New password">
+      <Field label={t.signIn.newPassword}>
         <Input type="password" autoComplete="new-password" required value={password} onChange={(_, d) => setPassword(d.value)} />
       </Field>
-      <Field label="Confirm new password">
+      <Field label={t.signIn.confirmPassword}>
         <Input
           type="password"
           autoComplete="new-password"
@@ -169,7 +172,7 @@ function NewPasswordForm({ busy, onMismatch, onSubmit }: NewPasswordFormProps) {
         />
       </Field>
       <Button appearance="primary" type="submit" disabled={busy}>
-        Set password
+        {t.signIn.setPassword}
       </Button>
     </Form>
   )
@@ -177,9 +180,10 @@ function NewPasswordForm({ busy, onMismatch, onSubmit }: NewPasswordFormProps) {
 
 function TotpForm({ busy, onSubmit }: { busy: boolean; onSubmit: (code: string) => void }) {
   const [code, setCode] = useState('')
+  const { t } = useI18n()
   return (
-    <Form title="Two-step verification" onSubmit={() => onSubmit(code.trim())}>
-      <Field label="Code from your authenticator app">
+    <Form title={t.signIn.totpTitle} onSubmit={() => onSubmit(code.trim())}>
+      <Field label={t.auth.code}>
         <Input
           autoComplete="one-time-code"
           inputMode="numeric"
@@ -191,7 +195,7 @@ function TotpForm({ busy, onSubmit }: { busy: boolean; onSubmit: (code: string) 
         />
       </Field>
       <Button appearance="primary" type="submit" disabled={busy}>
-        Verify
+        {t.signIn.verify}
       </Button>
     </Form>
   )

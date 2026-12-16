@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useApi } from '../api/ApiContext'
 import { ApiError, errorMessage } from '../api/client'
 import type { SendRequest } from './draft'
+import { useI18n } from '../i18n/useI18n'
 
 /** How long after the last change a draft is saved. */
 export const AUTOSAVE_MS = 2000
@@ -32,8 +33,8 @@ interface SavedView {
   readonly uid: number
 }
 
-function failure(error: unknown): string {
-  return error instanceof ApiError && error.code === 'mailbox_full' ? 'Your mailbox is full.' : errorMessage(error)
+function failure(error: unknown, mailboxFull: string): string {
+  return error instanceof ApiError && error.code === 'mailbox_full' ? mailboxFull : errorMessage(error)
 }
 
 /**
@@ -45,6 +46,8 @@ function failure(error: unknown): string {
 export function useDraftSaver(pending: PendingDraft, savedUid: number | undefined): DraftSaver {
   const api = useApi()
   const client = useQueryClient()
+  const { t } = useI18n()
+  const mailboxFull = t.compose.mailboxFull
   const [state, setState] = useState<SaveState>({ kind: 'idle' })
   const uid = useRef(savedUid)
   const savedKey = useRef<string | undefined>(undefined)
@@ -89,7 +92,7 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
           refresh()
           return undefined
         } catch (error) {
-          const reason = failure(error)
+          const reason = failure(error, mailboxFull)
           setState({ kind: 'failed', reason })
           return reason
         }
@@ -97,7 +100,7 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
       chain.current = chain.current.then(run)
       return chain.current
     },
-    [post, refresh],
+    [post, refresh, mailboxFull],
   )
 
   useEffect(() => {

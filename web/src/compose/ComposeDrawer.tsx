@@ -27,6 +27,8 @@ import { type Draft, type SendRequest, toDraftRequest, toSendRequest } from './d
 import { type MessageBody, RichTextEditor } from './RichTextEditor'
 import { useAttachments } from './useAttachments'
 import { type SaveState, useDraftSaver } from './useDraftSaver'
+import { useI18n } from '../i18n/useI18n'
+import type { Messages } from '../i18n/messages'
 
 /** The sender keeps the Sent copy a moment after the API queues the message. */
 const SENT_REFRESH_MS = 3000
@@ -47,16 +49,16 @@ const useStyles = makeStyles({
 })
 
 /** A quiet line under the form; the reason a draft is not saved shows when the user closes it. */
-function saveStatus(state: SaveState): string {
+function saveStatus(state: SaveState, words: Messages['compose']): string {
   switch (state.kind) {
     case 'saving':
-      return 'Saving draft…'
+      return words.savingDraft
     case 'saved':
-      return 'Draft saved'
+      return words.draftSaved
     case 'waiting':
-      return 'Draft not saved yet'
+      return words.notSavedYet
     case 'failed':
-      return 'Draft not saved'
+      return words.notSaved
     default:
       return ''
   }
@@ -104,7 +106,6 @@ interface ComposeDrawerProps {
 
 type DraftField = 'to' | 'cc' | 'bcc' | 'subject'
 
-const TITLES: Readonly<Record<Draft['kind'], string>> = { new: 'New message', reply: 'Reply', forward: 'Forward', draft: 'Draft' }
 
 /**
  * Writes and sends one message, as HTML and plain text, from my mailbox or an
@@ -113,6 +114,8 @@ const TITLES: Readonly<Record<Draft['kind'], string>> = { new: 'New message', re
  */
 export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerProps) {
   const styles = useStyles()
+  const { t } = useI18n()
+  const words = t.compose
   const send = useSendMessage()
   const identities = useIdentities()
   const [chosenSender, setChosenSender] = useState<string | undefined>()
@@ -135,7 +138,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   // Any change, even one undone later, is saved: an earlier save may hold what was undone.
   // The editor tidies the opening text, so only a change made in it counts.
   const [touched, setTouched] = useState(false)
-  const saver = useDraftSaver(touched ? toDraftRequest(draft, sender) : undefined, initial.savedUid)
+  const saver = useDraftSaver(touched ? toDraftRequest(draft, sender, words) : undefined, initial.savedUid)
   const failed = saver.state.kind === 'failed' ? saver.state.reason : undefined
 
   const set = (field: DraftField) => (_: unknown, data: { value: string }) => {
@@ -199,17 +202,17 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   }
 
   function submit(): void {
-    const result = toSendRequest(draft, sender)
+    const result = toSendRequest(draft, sender, words)
     if ('error' in result) {
       setProblem(result.error)
       return
     }
     if (files.uploading) {
-      setProblem('Wait until the files are uploaded.')
+      setProblem(words.waitForUploads)
       return
     }
     if (files.failed) {
-      setProblem('Remove the files that could not be uploaded, then attach them again.')
+      setProblem(words.removeFailedUploads)
       return
     }
     setProblem(undefined)
@@ -229,16 +232,16 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
       <DrawerHeader>
         <DrawerHeaderTitle
           action={
-            <Button appearance="subtle" aria-label="Close" icon={<Dismiss24Regular />} disabledFocusable={closing} onClick={() => void requestClose()} />
+            <Button appearance="subtle" aria-label={t.common.close} icon={<Dismiss24Regular />} disabledFocusable={closing} onClick={() => void requestClose()} />
           }
         >
-          {TITLES[initial.kind]}
+          {words.titles[initial.kind]}
         </DrawerHeaderTitle>
       </DrawerHeader>
       <DrawerBody className={styles.body}>
         <Field
-          label="From"
-          hint={identities.isError ? 'Your aliases could not be loaded, so only your own address is offered.' : undefined}
+          label={words.from}
+          hint={identities.isError ? words.aliasesFailed : undefined}
         >
           {/* Waits for the list, so a reply's sender does not change under the user. */}
           <Select value={sender} disabled={identities.isPending} onChange={(_, data) => chooseSender(data.value)}>
@@ -249,17 +252,17 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
             ))}
           </Select>
         </Field>
-        <Field label="To">
+        <Field label={words.to}>
           {/* A reply is ready to address; the user starts above the quote. */}
           <Input value={draft.to} onChange={set('to')} autoComplete="off" spellCheck={false} autoFocus={initial.kind !== 'reply'} />
         </Field>
-        <Field label="Cc">
+        <Field label={words.cc}>
           <Input value={draft.cc} onChange={set('cc')} autoComplete="off" spellCheck={false} />
         </Field>
-        <Field label="Bcc" hint="Bcc recipients are not shown to the others.">
+        <Field label={words.bcc} hint={words.bccHint}>
           <Input value={draft.bcc} onChange={set('bcc')} autoComplete="off" spellCheck={false} />
         </Field>
-        <Field label="Subject">
+        <Field label={words.subject}>
           <Input value={draft.subject} onChange={set('subject')} />
         </Field>
         <RichTextEditor
@@ -290,7 +293,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
           disabled={send.isPending || identities.isPending || closing || files.uploading}
           onClick={submit}
         >
-          {send.isPending ? 'Sending' : 'Send'}
+          {send.isPending ? words.sending : words.send}
         </Button>
         <Button
           ref={attachButton}
@@ -299,14 +302,14 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
           disabledFocusable={closing}
           onClick={() => fileInput.current?.click()}
         >
-          Attach
+          {words.attach}
         </Button>
         <input
           ref={fileInput}
           type="file"
           multiple
           hidden
-          aria-label="Files to attach"
+          aria-label={words.filesToAttach}
           onChange={(event) => {
             files.add([...(event.target.files ?? [])])
             // The same file can be picked again after it was taken off.
@@ -314,38 +317,38 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
           }}
         />
         <Button disabled={send.isPending} disabledFocusable={closing} onClick={requestDiscard}>
-          Discard
+          {words.discard}
         </Button>
-        <Caption1 className={styles.status}>{saveStatus(saver.state)}</Caption1>
+        <Caption1 className={styles.status}>{saveStatus(saver.state, words)}</Caption1>
         <span role="status" className={styles.announce}>
-          {failed && `Draft not saved: ${failed}`}
+          {failed && words.notSavedBecause(failed)}
         </span>
       </DrawerFooter>
       <ConfirmDialog
         open={asking === 'discard'}
-        title="Discard this draft?"
-        confirmLabel="Discard"
+        title={words.discardTitle}
+        confirmLabel={words.discard}
         onCancel={() => setAsking(undefined)}
         onConfirm={() => void discard()}
       >
-        What you wrote is deleted, and not kept in Drafts.
+        {words.discardBody}
       </ConfirmDialog>
       <ConfirmDialog
         open={asking === 'close'}
-        title="Close without saving?"
-        confirmLabel="Close"
+        title={words.closeUnsavedTitle}
+        confirmLabel={t.common.close}
         onCancel={() => setAsking(undefined)}
         onConfirm={() => {
           setAsking(undefined)
           onClose()
         }}
       >
-        The draft could not be saved: {notSaved}
+        {words.closeUnsavedBody(notSaved)}
       </ConfirmDialog>
       <ConfirmDialog
         open={asking === 'files'}
-        title="Close this message?"
-        confirmLabel="Close"
+        title={words.closeFilesTitle}
+        confirmLabel={t.common.close}
         onCancel={() => setAsking(undefined)}
         onConfirm={() => {
           filesConfirmed.current = true
@@ -353,7 +356,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
           void requestClose()
         }}
       >
-        Drafts keep what you wrote, but not the attached files.
+        {words.closeFilesBody}
       </ConfirmDialog>
     </OverlayDrawer>
   )

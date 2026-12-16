@@ -3,6 +3,7 @@ import { createContext, lazy, type ReactNode, Suspense, useCallback, useContext,
 import { useMe, useSignature } from '../api/queries'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { type Draft, withSignature } from './draft'
+import { useI18n } from '../i18n/useI18n'
 
 type OpenCompose = (draft: Draft) => void
 
@@ -15,9 +16,16 @@ interface DrawerProps {
 
 /** Shown in place of the drawer when its code could not be fetched (offline, or a release replaced it). */
 function EditorUnavailable({ onClose }: DrawerProps) {
+  const { t } = useI18n()
   return (
-    <ConfirmDialog open title="The editor did not load" confirmLabel="Reload" onCancel={onClose} onConfirm={() => window.location.reload()}>
-      Check the connection, then reload the page to write a message.
+    <ConfirmDialog
+      open
+      title={t.compose.editorFailedTitle}
+      confirmLabel={t.compose.reload}
+      onCancel={onClose}
+      onConfirm={() => window.location.reload()}
+    >
+      {t.compose.editorFailedBody}
     </ConfirmDialog>
   )
 }
@@ -35,6 +43,7 @@ const ComposeContext = createContext<OpenCompose | undefined>(undefined)
 /** Holds the one message being written; anything below may open it with a draft. */
 export function ComposeProvider({ children }: { readonly children: ReactNode }) {
   const me = useMe()
+  const { t } = useI18n()
   const [open, setOpen] = useState<{ draft: Draft; key: number } | undefined>()
   const toasterId = useId('compose-toaster')
   const { dispatchToast } = useToastController(toasterId)
@@ -69,12 +78,12 @@ export function ComposeProvider({ children }: { readonly children: ReactNode }) 
             onClose={(savedDraft) => {
               setOpen(undefined)
               if (savedDraft) {
-                notify('Draft saved')
+                notify(t.compose.draftSaved)
               }
             }}
             onSent={() => {
               setOpen(undefined)
-              notify('Message sent')
+              notify(t.compose.messageSent)
             }}
           />
         </Suspense>

@@ -1,3 +1,5 @@
+import { en, type Messages } from '../i18n/messages'
+
 /** Files sent with a message (#18): what the drawer holds, and the API's limits checked here first. */
 
 /** backend/internal/outbound/attachments.go */
@@ -45,21 +47,25 @@ function extension(name: string): string {
 }
 
 /** Why some of the files cannot join those attached, or undefined when all can. */
-export function checkNewFiles(attached: readonly AttachedFile[], files: readonly File[]): { error: string | undefined } {
+export function checkNewFiles(
+  attached: readonly AttachedFile[],
+  files: readonly File[],
+  words: Messages['compose'] = en.compose,
+): { error: string | undefined } {
   const blocked = files.find((f) => BLOCKED.has(extension(f.name)))
   if (blocked) {
-    return { error: `Files of type .${extension(blocked.name)} cannot be sent: ${blocked.name}` }
+    return { error: words.blockedType(extension(blocked.name), blocked.name) }
   }
   const empty = files.find((f) => f.size === 0)
   if (empty) {
-    return { error: `${empty.name} is empty.` }
+    return { error: words.emptyFile(empty.name) }
   }
   if (attached.length + files.length > MAX_ATTACHMENTS) {
-    return { error: `A message can carry at most ${MAX_ATTACHMENTS} files.` }
+    return { error: words.tooManyFiles(MAX_ATTACHMENTS) }
   }
   const total = [...attached.map((f) => f.size), ...files.map((f) => f.size)].reduce((a, b) => a + b, 0)
   if (total > MAX_ATTACHMENT_BYTES) {
-    return { error: `Files can be at most ${MAX_ATTACHMENT_BYTES / MB} MB together.` }
+    return { error: words.filesTooLarge(MAX_ATTACHMENT_BYTES / MB) }
   }
   return { error: undefined }
 }

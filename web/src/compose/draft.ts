@@ -1,6 +1,9 @@
 import type { MessageDetail, MessageSummary } from '../api/types'
 import { type Address, formatFullDate } from '../mail/format'
+import { en, type Messages } from '../i18n/messages'
 import type { AttachedFile, AttachmentFields, ForwardOf } from './attachments'
+
+type ComposeWords = Messages['compose']
 
 /** A draft is one saved before, opened again from the Drafts folder. */
 export type DraftKind = 'new' | 'reply' | 'forward' | 'draft'
@@ -97,12 +100,12 @@ function isAddress(address: string): boolean {
   )
 }
 
-function nameProblem(name: string): string | undefined {
+function nameProblem(name: string, words: ComposeWords): string | undefined {
   if ([...name].length > MAX_NAME_CHARS) {
-    return `Name too long (at most ${MAX_NAME_CHARS} characters): ${name}`
+    return words.nameTooLong(MAX_NAME_CHARS, name)
   }
   if (HIDDEN.test(name) || name.includes('=?')) {
-    return `Name has a character that cannot be sent: ${name}`
+    return words.nameHidden(name)
   }
   return undefined
 }
@@ -196,7 +199,14 @@ function threadOf(messageId: string | undefined, references: readonly string[] |
  * text and joins the thread. `mine` is every address I may send as: my mailbox
  * and the aliases that forward to it.
  */
-export function replyDraft(detail: MessageDetail, mine: readonly string[], all: boolean): Draft {
+/** A reply; its quote line is in the writer's language (words), its date in their locale. */
+export function replyDraft(
+  detail: MessageDetail,
+  mine: readonly string[],
+  all: boolean,
+  words: ComposeWords = en.compose,
+  locale?: string,
+): Draft {
   const { message, body } = detail
   const self = new Set(mine.map((a) => a.toLowerCase()))
   const fromMe = message.from.every((a) => self.has(a.email.toLowerCase()))
@@ -218,7 +228,7 @@ export function replyDraft(detail: MessageDetail, mine: readonly string[], all: 
   }
   const author = message.from[0]
   const quoted = body?.text
-    ? `\n\nOn ${formatFullDate(body.date ?? message.internalDate)}, ${cleanName(author?.name) || author?.email || 'someone'} wrote:\n` +
+    ? `\n\n${words.wrote(formatFullDate(body.date ?? message.internalDate, locale), cleanName(author?.name) || author?.email || words.someone)}\n` +
       lines(body.text)
         .replace(/\n+$/, '')
         .split('\n')
@@ -231,14 +241,14 @@ export function replyDraft(detail: MessageDetail, mine: readonly string[], all: 
 }
 
 /** A forward: the original's headers and text below the user's own; no thread. */
-export function forwardDraft(detail: MessageDetail): Draft {
+export function forwardDraft(detail: MessageDetail, words: ComposeWords = en.compose, locale?: string): Draft {
   const { message, body } = detail
   const header = [
-    '---------- Forwarded message ----------',
-    `From: ${message.from.map(formatAddress).join(', ')}`,
-    `Date: ${formatFullDate(body?.date ?? message.internalDate)}`,
-    `Subject: ${cleanSubject(message.subject)}`,
-    `To: ${message.to.map(formatAddress).join(', ')}`,
+    words.forwarded,
+    `${words.headerFrom}: ${message.from.map(formatAddress).join(', ')}`,
+    `${words.headerDate}: ${formatFullDate(body?.date ?? message.internalDate, locale)}`,
+    `${words.headerSubject}: ${cleanSubject(message.subject)}`,
+    `${words.headerTo}: ${message.to.map(formatAddress).join(', ')}`,
   ].join('\n')
   const files = (body?.attachments ?? []).filter((a) => !a.inline)
   return {
@@ -293,44 +303,44 @@ export function savedDraft(detail: MessageDetail): Draft {
 }
 
 /** The request to send a draft from me, or what to fix first. */
-export function toSendRequest(draft: Draft, me: string): { request: SendRequest } | { error: string } {
-  return checkedRequest(draft, me, true)
+export function toSendRequest(draft: Draft, me: string, words: ComposeWords = en.compose): { request: SendRequest } | { error: string } {
+  return checkedRequest(draft, me, true, words)
 }
 
 /** The request to save a draft from me: as to send it, but it may have no recipients yet. */
-export function toDraftRequest(draft: Draft, me: string): { request: SendRequest } | { error: string } {
-  return checkedRequest(draft, me, false)
+export function toDraftRequest(draft: Draft, me: string, words: ComposeWords = en.compose): { request: SendRequest } | { error: string } {
+  return checkedRequest(draft, me, false, words)
 }
 
-function checkedRequest(draft: Draft, me: string, toSend: boolean): { request: SendRequest } | { error: string } {
+function checkedRequest(draft: Draft, me: string, toSend: boolean, words: ComposeWords): { request: SendRequest } | { error: string } {
   const lists = [draft.to, draft.cc, draft.bcc].map(parseAddresses)
   const invalid = lists.flatMap((l) => l.invalid)
   if (invalid.length > 0) {
-    return { error: `Not an address: ${invalid.join(', ')}` }
+    return { error: words.notAnAddress(invalid.join(', ')) }
   }
   const [to, cc, bcc] = lists.map((l) => l.addresses) as [SendAddress[], SendAddress[], SendAddress[]]
   const count = new Set([...to, ...cc, ...bcc].map((a) => a.address)).size
   if (count === 0 && toSend) {
-    return { error: 'Add at least one recipient.' }
+    return { error: words.addRecipient }
   }
   if (count > MAX_RECIPIENTS) {
-    return { error: `A message can go to at most ${MAX_RECIPIENTS} recipients.` }
+    return { error: words.tooManyRecipients(MAX_RECIPIENTS) }
   }
-  const badName = [...to, ...cc, ...bcc].map((a) => (a.name ? nameProblem(a.name) : undefined)).find(Boolean)
+  const badName = [...to, ...cc, ...bcc].map((a) => (a.name ? nameProblem(a.name, words) : undefined)).find(Boolean)
   if (badName) {
     return { error: badName }
   }
   const bytes = new TextEncoder()
   if ([...draft.subject].length > MAX_SUBJECT_CHARS || bytes.encode(draft.subject).length > MAX_SUBJECT_BYTES) {
-    return { error: `The subject is too long (at most ${MAX_SUBJECT_CHARS} characters).` }
+    return { error: words.subjectTooLong(MAX_SUBJECT_CHARS) }
   }
   if (HIDDEN.test(draft.subject)) {
-    return { error: 'The subject has a character that cannot be sent.' }
+    return { error: words.subjectHidden }
   }
   // An empty message goes as empty text, without an empty HTML part.
   const html = draft.html && draft.text.trim() ? { html: draft.html } : {}
   if (bytes.encode(draft.text).length + bytes.encode(html.html ?? '').length > MAX_BODY_BYTES) {
-    return { error: 'The message is too long (at most 1 MB with its formatting).' }
+    return { error: words.bodyTooLong }
   }
   const thread = draft.inReplyTo ? { inReplyTo: draft.inReplyTo, references: draft.references ?? [] } : {}
   return { request: { from: { address: me }, to, cc, bcc, subject: draft.subject, text: draft.text, ...html, ...thread } }

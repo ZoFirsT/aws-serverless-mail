@@ -11,6 +11,7 @@ import type { Editor } from '@tiptap/core'
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
 import type { ReactElement } from 'react'
 import { EXTENSIONS, plainTextOf, textToHtml } from './richText'
+import { useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
   frame: {
@@ -56,7 +57,7 @@ type Format = 'bold' | 'italic' | 'underline' | 'bulletList' | 'orderedList' | '
 
 interface Tool {
   readonly name: Format
-  readonly label: string
+  readonly label: 'bold' | 'italic' | 'underline' | 'bulletList' | 'numberedList' | 'quote'
   readonly icon: ReactElement
   readonly run: (editor: Editor) => void
 }
@@ -64,37 +65,37 @@ interface Tool {
 const TOOLS: readonly Tool[] = [
   {
     name: 'bold',
-    label: 'Bold',
+    label: 'bold',
     icon: <TextBold20Regular />,
     run: (e) => e.chain().focus().toggleBold().run(),
   },
   {
     name: 'italic',
-    label: 'Italic',
+    label: 'italic',
     icon: <TextItalic20Regular />,
     run: (e) => e.chain().focus().toggleItalic().run(),
   },
   {
     name: 'underline',
-    label: 'Underline',
+    label: 'underline',
     icon: <TextUnderline20Regular />,
     run: (e) => e.chain().focus().toggleUnderline().run(),
   },
   {
     name: 'bulletList',
-    label: 'Bulleted list',
+    label: 'bulletList',
     icon: <TextBulletListLtr20Regular />,
     run: (e) => e.chain().focus().toggleBulletList().run(),
   },
   {
     name: 'orderedList',
-    label: 'Numbered list',
+    label: 'numberedList',
     icon: <TextNumberListLtr20Regular />,
     run: (e) => e.chain().focus().toggleOrderedList().run(),
   },
   {
     name: 'blockquote',
-    label: 'Quote',
+    label: 'quote',
     icon: <TextQuote20Regular />,
     run: (e) => e.chain().focus().toggleBlockquote().run(),
   },
@@ -107,6 +108,7 @@ function activeFormats(editor: Editor | null): ReadonlySet<Format> {
 /** The message body: a small formatting toolbar over a TipTap editor. */
 export function RichTextEditor({ initialText, initialHtml, autoFocus, onChange }: RichTextEditorProps) {
   const styles = useStyles()
+  const { t } = useI18n()
   const labelId = useId('message-label')
   const editor = useEditor({
     extensions: EXTENSIONS,
@@ -132,17 +134,17 @@ export function RichTextEditor({ initialText, initialHtml, autoFocus, onChange }
 
   return (
     <div>
-      <Label id={labelId}>Message</Label>
+      <Label id={labelId}>{t.compose.message}</Label>
       <div className={styles.frame}>
-        <Toolbar aria-label="Formatting" size="small" className={styles.toolbar} checkedValues={{ format: [...(active ?? [])] }}>
+        <Toolbar aria-label={t.compose.formatting} size="small" className={styles.toolbar} checkedValues={{ format: [...(active ?? [])] }}>
           {TOOLS.map((tool) => (
             <ToolbarToggleButton
               key={tool.name}
               name="format"
               value={tool.name}
               appearance="subtle"
-              aria-label={tool.label}
-              title={tool.label}
+              aria-label={t.compose[tool.label]}
+              title={t.compose[tool.label]}
               icon={tool.icon}
               disabled={!editor}
               // A pointer leaves the caret and selection in the message.

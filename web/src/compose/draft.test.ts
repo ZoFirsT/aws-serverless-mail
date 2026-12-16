@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MessageDetail } from '../api/types'
+import { th } from '../i18n/messages'
 import { forwardDraft, isSavedDraft, newDraft, parseAddresses, replyDraft, savedDraft, toDraftRequest, toSendRequest, withSignature } from './draft'
 
 const ME = 'hello@example.net'
@@ -297,3 +298,22 @@ describe('savedDraft', () => {
     expect(withSignature(draft, 'Hello Team')).toBe(draft)
   })
 })
+
+describe('drafts in Thai', () => {
+  it('quote and forward in the writer’s language and calendar', () => {
+    const reply = replyDraft(detail(), [ME], false, th.compose, 'th-TH')
+    const forward = forwardDraft(detail(), th.compose, 'th-TH')
+
+    expect(reply.text).toMatch(/เมื่อ .*25\d\d.* เขียนว่า:\n> /)
+    expect(forward.text).toContain('---------- ข้อความที่ส่งต่อ ----------')
+    expect(forward.text).toContain('หัวเรื่อง: ')
+    // Subject prefixes stay as every mail app reads them.
+    expect(reply.subject.startsWith('Re: ')).toBe(true)
+  })
+
+  it('say what to fix in Thai', () => {
+    expect(toSendRequest({ ...newDraft(), to: '' }, ME, th.compose)).toEqual({ error: 'ใส่ผู้รับอย่างน้อยหนึ่งคน' })
+    expect(toSendRequest({ ...newDraft(), to: 'nope' }, ME, th.compose)).toEqual({ error: 'ไม่ใช่ที่อยู่อีเมล: nope' })
+  })
+})
+

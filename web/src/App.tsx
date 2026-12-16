@@ -20,6 +20,7 @@ import { TopBar } from './shell/TopBar'
 import { appDarkTheme, appTheme } from './theme'
 import { ColorSchemeContext, useColorScheme } from './shell/useColorScheme'
 import { I18nProvider } from './i18n/I18n'
+import { useI18n } from './i18n/useI18n'
 
 const useStyles = makeStyles({
   app: { height: '100vh', display: 'flex', flexDirection: 'column' },
@@ -128,7 +129,7 @@ export default function App({ boot }: { boot: () => Promise<Services> }) {
   function render() {
     switch (state.kind) {
       case 'starting':
-        return <Spinner className={styles.center} label="Starting" />
+        return <Busy label="starting" />
       case 'failed':
         return (
           <div className={styles.center} role="alert">
@@ -171,7 +172,7 @@ function SignedInApp({ auth, onSignOut }: { auth: AuthService; onSignOut: () => 
 
   function section() {
     if (wantsAdmin && me.isPending) {
-      return <Spinner className={styles.center} label="Loading" />
+      return <Busy label="loading" />
     }
     if (wantsAdmin && me.isError) {
       return (
@@ -204,4 +205,11 @@ function SignedInApp({ auth, onSignOut }: { auth: AuthService; onSignOut: () => 
       {me.data && <SignaturePanel open={signatureOpen} onClose={() => setSignatureOpen(false)} />}
     </div>
   )
+}
+
+/** A wait, said in the chosen language (inside the provider App renders). */
+function Busy({ label }: { readonly label: 'starting' | 'loading' }) {
+  const styles = useStyles()
+  const { t } = useI18n()
+  return <Spinner className={styles.center} label={t.app[label]} />
 }

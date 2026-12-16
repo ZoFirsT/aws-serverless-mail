@@ -2,6 +2,7 @@ import { Button, Caption1, ProgressBar, Text, makeStyles, tokens } from '@fluent
 import { ArrowClockwise16Regular, Attach16Regular, Dismiss16Regular, ErrorCircle16Regular } from '@fluentui/react-icons'
 import { formatSize } from '../mail/format'
 import type { AttachedFile } from './attachments'
+import { useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
   list: { display: 'grid', gap: tokens.spacingVerticalXS, margin: 0, padding: 0, listStyleType: 'none' },
@@ -35,11 +36,12 @@ interface AttachmentListProps {
 /** The files going with the message, each with its upload's progress and a way to take it off. */
 export function AttachmentList({ files, onRemove, onRetry }: AttachmentListProps) {
   const styles = useStyles()
+  const { t } = useI18n()
   if (files.length === 0) {
     return null
   }
   return (
-    <ul className={styles.list} aria-label="Attachments">
+    <ul className={styles.list} aria-label={t.message.attachments}>
       {files.map((file) => {
         const upload = file.source.kind === 'upload' ? file.source : undefined
         return (
@@ -54,7 +56,7 @@ export function AttachmentList({ files, onRemove, onRetry }: AttachmentListProps
                 appearance="subtle"
                 size="small"
                 icon={<ArrowClockwise16Regular />}
-                aria-label={`Upload ${file.filename} again`}
+                aria-label={t.compose.uploadAgain(file.filename)}
                 onClick={() => onRetry(file.key)}
               />
             ) : (
@@ -64,7 +66,7 @@ export function AttachmentList({ files, onRemove, onRetry }: AttachmentListProps
               appearance="subtle"
               size="small"
               icon={<Dismiss16Regular />}
-              aria-label={`Remove ${file.filename}`}
+              aria-label={t.compose.remove(file.filename)}
               onClick={() => onRemove(file.key)}
             />
             {upload?.state === 'uploading' && (
