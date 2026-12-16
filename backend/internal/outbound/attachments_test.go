@@ -183,3 +183,26 @@ func TestBuild_KeepsEveryLineWithinSMTPsLimit(t *testing.T) {
 		t.Error("the CSV lost its charset")
 	}
 }
+
+func TestBuildDraft_ItsPartsComeBackOutAsTheSameFiles(t *testing.T) {
+	m := sample()
+	m.Attachments = []Attachment{
+		{Filename: "a.pdf", ContentType: "application/pdf", Data: []byte("%PDF-1.7 a")},
+		{Filename: "b.txt", ContentType: "text/plain", Data: []byte("bee")},
+	}
+	raw, err := BuildDraft(m, "draft-1@company-a.com", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := mailparse.ParseDraft(bytes.NewReader(raw))
+	if err != nil || len(msg.Attachments) != 2 {
+		t.Fatalf("parsed = %+v, %v", msg, err)
+	}
+	paths := []string{msg.Attachments[0].PartPath, msg.Attachments[1].PartPath}
+
+	parts, err := mailparse.ExtractParts(bytes.NewReader(raw), paths, MaxAttachmentBytes)
+
+	if err != nil || len(parts) != 2 || string(parts[0].Data) != "%PDF-1.7 a" || string(parts[1].Data) != "bee" {
+		t.Errorf("parts %v of the draft came back as %+v, %v", paths, parts, err)
+	}
+}

@@ -29,6 +29,10 @@ const (
 	parsedPrefix = "parsed/"
 )
 
+// ErrReplaced means the draft a save names was already replaced, as by a
+// save from another window: its files went with it.
+var ErrReplaced = errors.New("drafts: the draft was replaced")
+
 // Objects stores and deletes objects of the mail bucket.
 type Objects interface {
 	Put(ctx context.Context, key string, body []byte, contentType string) error
@@ -67,7 +71,12 @@ func (s Service) Save(ctx context.Context, userID string, m outbound.Message, re
 	if err != nil && !errors.Is(err, outbound.ErrDomainNotActive) {
 		return store.SavedDraft{}, err
 	}
+	fromItself := m.Forward != nil && m.Forward.Folder == string(store.DraftsFolder) && m.Forward.UID == replaces && replaces != 0
 	if m, err = outbound.LoadFiles(ctx, s.Files, userID, m); err != nil {
+		if fromItself && errors.Is(err, outbound.ErrAttachmentGone) {
+			// Its own files are gone with it: another window replaced this draft.
+			return store.SavedDraft{}, ErrReplaced
+		}
 		return store.SavedDraft{}, err
 	}
 	now := s.Now().UTC()

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/drafts"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
@@ -78,6 +79,8 @@ func (s Server) failDraft(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusNotFound, "not_found", "no such draft")
 	case errors.Is(err, store.ErrQuotaExceeded):
 		writeError(w, http.StatusInsufficientStorage, "mailbox_full", "your mailbox is full; delete some mail to save drafts")
+	case errors.Is(err, drafts.ErrReplaced):
+		writeError(w, http.StatusConflict, "draft_replaced", "this draft was replaced in another window")
 	case errors.Is(err, outbound.ErrAttachmentGone):
 		writeError(w, http.StatusGone, "attachment_gone", "an attachment is no longer there; attach it again")
 	default:

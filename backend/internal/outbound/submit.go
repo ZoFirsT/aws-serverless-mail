@@ -240,7 +240,7 @@ func LoadFiles(ctx context.Context, files Files, userID string, m Message) (Mess
 		return m, nil
 	}
 	if files == nil {
-		return Message{}, invalid("attachments cannot be sent")
+		return Message{}, invalid("attachments cannot be read here")
 	}
 	var loaded []Attachment
 	budget := int64(MaxAttachmentBytes)

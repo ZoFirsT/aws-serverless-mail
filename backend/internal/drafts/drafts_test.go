@@ -365,3 +365,28 @@ func TestSave_RefusesAttachmentsItCannotRead(t *testing.T) {
 		t.Errorf("saved %d drafts", len(boxes.saved))
 	}
 }
+
+type goneFiles struct{}
+
+func (goneFiles) Upload(context.Context, string, string, int64) ([]byte, error) {
+	return nil, outbound.ErrAttachmentGone
+}
+
+func (goneFiles) Forwarded(context.Context, string, outbound.Forward, int64) ([]outbound.Attachment, error) {
+	return nil, outbound.ErrAttachmentGone
+}
+
+func TestSave_SaysTheDraftWasReplacedWhenItsOwnFilesAreGone(t *testing.T) {
+	svc, _, _ := newService()
+	svc.Files = goneFiles{}
+	m := message()
+	m.Forward = &outbound.Forward{Folder: "drafts", UID: 5, Parts: []string{"2"}}
+
+	if _, err := svc.Save(context.Background(), "u-bob", m, 5); !errors.Is(err, ErrReplaced) {
+		t.Errorf("its own files gone: err %v, want ErrReplaced", err)
+	}
+	m.Forward.UID = 9
+	if _, err := svc.Save(context.Background(), "u-bob", m, 5); !errors.Is(err, outbound.ErrAttachmentGone) {
+		t.Errorf("another message's files gone: err %v, want ErrAttachmentGone", err)
+	}
+}
