@@ -257,18 +257,20 @@ func (s *Store) summarize(ctx context.Context, entries []userEntry) ([]UserSumma
 	return users, nil
 }
 
-// domainHosted is a transaction check that the domain exists and is not
-// suspended, so no address is created on a domain nobody hosts (and later
-// inherits) or changed on a suspended one. Onboarding statuses are allowed:
-// a domain's admin sets it up before it is ACTIVE.
+// domainHosted is a transaction check that the domain exists, is not
+// suspended and is not an alias domain, so no address is created on a domain
+// nobody hosts (and later inherits), changed on a suspended one, or made on
+// an alias domain, whose mail goes to the same name on its target. Onboarding
+// statuses are allowed: a domain's admin sets it up before it is ACTIVE.
 func (s *Store) domainHosted(domain string) *types.ConditionCheck {
 	return &types.ConditionCheck{
 		TableName: aws.String(s.table), Key: itemKey("DOM#"+domain, domainMetaSK),
-		ConditionExpression:      aws.String("attribute_exists(PK) AND #status IN (:pending, :verifying, :active, :failed)"),
-		ExpressionAttributeNames: map[string]string{"#status": "status"},
+		ConditionExpression:      aws.String("attribute_exists(PK) AND #status IN (:pending, :verifying, :active, :failed) AND #type <> :alias"),
+		ExpressionAttributeNames: map[string]string{"#status": "status", "#type": "type"},
 		ExpressionAttributeValues: map[string]types.AttributeValue{
 			":pending": str(string(routing.DomainPendingDNS)), ":verifying": str(string(routing.DomainVerifying)),
 			":active": str(string(routing.DomainActive)), ":failed": str(string(routing.DomainFailed)),
+			":alias": str(string(routing.DomainAlias)),
 		},
 	}
 }

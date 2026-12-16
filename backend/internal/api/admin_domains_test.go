@@ -519,7 +519,7 @@ func TestUpdateDomain_SuperAdminMakesAnAliasDomain(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
 	}
-	want := []domainUpdate{{name: "example.org", change: store.DomainChange{AliasOf: strPtr("example.com"), ExpectStatus: routing.DomainPendingDNS}}}
+	want := []domainUpdate{{name: "example.org", change: store.DomainChange{AliasOf: strPtr("example.com"), ExpectStatus: routing.DomainPendingDNS, ExpectAliasOf: strPtr("")}}}
 	if !reflect.DeepEqual(f.domains.changes, want) {
 		t.Errorf("changes = %+v, want %+v", f.domains.changes, want)
 	}
