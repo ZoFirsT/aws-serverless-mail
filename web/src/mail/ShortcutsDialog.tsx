@@ -1,4 +1,6 @@
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, makeStyles, tokens } from '@fluentui/react-components'
+import { useI18n } from '../i18n/useI18n'
+import type { Messages } from '../i18n/messages'
 
 const useStyles = makeStyles({
   table: { borderCollapse: 'collapse', width: '100%' },
@@ -13,52 +15,53 @@ const useStyles = makeStyles({
   },
 })
 
-const SHORTCUTS: readonly [readonly string[], string][] = [
-  [['/'], 'Search this folder'],
-  [['c'], 'Write a new message'],
-  [['g', 'i'], 'Go to Inbox'],
-  [['g', 's'], 'Go to Sent'],
-  [['g', 'd'], 'Go to Drafts'],
-  [['?'], 'Show these shortcuts'],
+const SHORTCUTS: readonly [readonly string[], keyof Messages['shortcuts']][] = [
+  [['/'], 'search'],
+  [['c'], 'compose'],
+  [['g', 'i'], 'inbox'],
+  [['g', 's'], 'sent'],
+  [['g', 'd'], 'drafts'],
+  [['?'], 'help'],
 ]
 
 /** The keyboard shortcuts of the mail page (#23). */
 export function ShortcutsDialog({ open, onClose }: { readonly open: boolean; readonly onClose: () => void }) {
   const styles = useStyles()
+  const { t } = useI18n()
   return (
     <Dialog open={open} onOpenChange={(_, data) => !data.open && onClose()}>
       <DialogSurface>
         <DialogBody>
-          <DialogTitle>Keyboard shortcuts</DialogTitle>
+          <DialogTitle>{t.shortcuts.title}</DialogTitle>
           <DialogContent>
-            <table className={styles.table} aria-label="Shortcuts">
+            <table className={styles.table} aria-label={t.shortcuts.table}>
               <thead>
                 <tr>
-                  <th className={styles.head}>Keys</th>
-                  <th className={styles.head}>Action</th>
+                  <th className={styles.head}>{t.shortcuts.keys}</th>
+                  <th className={styles.head}>{t.shortcuts.action}</th>
                 </tr>
               </thead>
               <tbody>
                 {SHORTCUTS.map(([keys, what]) => (
-                  <tr key={what}>
+                  <tr key={keys.join('')}>
                     <td className={styles.key}>
                       {keys.map((key, i) => (
                         <span key={key}>
-                          {i > 0 && ' then '}
+                          {i > 0 && ` ${t.shortcuts.then} `}
                           <kbd className={styles.kbd}>{key}</kbd>
                         </span>
                       ))}
                     </td>
-                    <td>{what}</td>
+                    <td>{t.shortcuts[what]}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            <p>You can turn the shortcuts off in your account menu.</p>
+            <p>{t.shortcuts.turnOff}</p>
           </DialogContent>
           <DialogActions>
             <Button appearance="primary" onClick={onClose}>
-              Close
+              {t.common.close}
             </Button>
           </DialogActions>
         </DialogBody>

@@ -20,19 +20,21 @@ import { useApi } from '../api/ApiContext'
 import { errorMessage } from '../api/client'
 import { SIGNATURE_KEY, useSignature } from '../api/queries'
 import type { Signature } from '../api/types'
+import { useI18n } from '../i18n/useI18n'
+import type { Messages } from '../i18n/messages'
 
 /** The API's limits (backend/internal/api/settings.go), checked here first. */
 const MAX_SIGNATURE_CHARS = 1000
 const MAX_SIGNATURE_LINES = 20
 
 /** What the API would refuse, said before asking it; it trims trailing blank lines as here. */
-function signatureProblem(text: string): string | undefined {
+function signatureProblem(text: string, t: Messages): string | undefined {
   const lines = text.replace(/\s+$/, '').split('\n')
   if (lines.length > MAX_SIGNATURE_LINES) {
-    return `At most ${MAX_SIGNATURE_LINES} lines.`
+    return t.signature.tooManyLines(MAX_SIGNATURE_LINES)
   }
   if (lines.some((line) => line.startsWith('>'))) {
-    return 'A line cannot start with ">", which reads as a quote.'
+    return t.signature.quoteLine
   }
   return undefined
 }
@@ -91,21 +93,22 @@ interface SignatureFormProps {
 
 function SignatureForm({ saved, loadError, onClose }: SignatureFormProps) {
   const styles = useStyles()
+  const { t } = useI18n()
   // What the user typed; until then, the saved signature.
   const [edited, setEdited] = useState<string>()
   const text = edited ?? saved ?? ''
   const save = useSaveSignature(onClose)
   const ready = saved !== undefined
   const left = MAX_SIGNATURE_CHARS - [...text].length
-  const problem = left < 0 ? 'Too long.' : signatureProblem(text)
+  const problem = left < 0 ? t.signature.tooLong : signatureProblem(text, t)
   const error = loadError ?? (save.isError ? errorMessage(save.error) : undefined)
 
   return (
     <>
       <DrawerBody className={styles.body}>
         <Field
-          label="Signature"
-          hint="Added under each new message, reply and forward. Plain text, up to 20 lines."
+          label={t.signature.title}
+          hint={t.signature.hint}
           validationState={problem ? 'error' : 'none'}
           validationMessage={problem}
         >
@@ -118,7 +121,7 @@ function SignatureForm({ saved, loadError, onClose }: SignatureFormProps) {
           />
         </Field>
         <Caption1 className={styles.count} aria-live="polite">
-          {`${left} characters left`}
+          {t.signature.left(left)}
         </Caption1>
         {error && (
           <MessageBar intent="error" politeness="assertive">
@@ -128,9 +131,9 @@ function SignatureForm({ saved, loadError, onClose }: SignatureFormProps) {
       </DrawerBody>
       <DrawerFooter className={styles.footer}>
         <Button appearance="primary" disabled={!ready || save.isPending || problem !== undefined} onClick={() => save.mutate(text)}>
-          {save.isPending ? 'Saving' : 'Save'}
+          {save.isPending ? t.common.saving : t.common.save}
         </Button>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={onClose}>{t.common.cancel}</Button>
       </DrawerFooter>
     </>
   )

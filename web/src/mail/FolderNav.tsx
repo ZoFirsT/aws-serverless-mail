@@ -13,6 +13,7 @@ import { useFolders } from '../api/queries'
 import { handleInAppClick } from '../links'
 import { formatRoute } from '../routes'
 import { ErrorState } from './ErrorState'
+import { folderLabel, useI18n } from '../i18n/useI18n'
 
 const ROLE_ICONS: Readonly<Record<string, ReactElement>> = {
   inbox: <Mail20Regular />,
@@ -31,12 +32,13 @@ interface FolderNavProps {
 
 export function FolderNav({ selected, open, onSelect }: FolderNavProps) {
   const folders = useFolders()
+  const { t } = useI18n()
   return (
     // NavDrawer is the navigation landmark itself.
-    <NavDrawer type="inline" open={open} selectedValue={selected} aria-label="Folders">
+    <NavDrawer type="inline" open={open} selectedValue={selected} aria-label={t.shell.folders}>
         <NavDrawerBody>
           {folders.isPending && (
-            <Skeleton aria-label="Loading folders">
+            <Skeleton aria-label={t.folders.loading}>
               <SkeletonItem />
               <SkeletonItem />
             </Skeleton>
@@ -50,9 +52,9 @@ export function FolderNav({ selected, open, onSelect }: FolderNavProps) {
               onClick={(event) => handleInAppClick(event, () => onSelect(folder.id))}
               icon={ROLE_ICONS[folder.role ?? ''] ?? <Folder20Regular />}
             >
-              {folder.name}
+              {folderLabel(t, folder)}
               {folder.unseen > 0 && (
-                <CounterBadge count={folder.unseen} size="small" appearance="ghost" aria-label={`${folder.unseen} unread`} />
+                <CounterBadge count={folder.unseen} size="small" appearance="ghost" aria-label={t.folders.unread(folder.unseen)} />
               )}
             </NavItem>
           ))}

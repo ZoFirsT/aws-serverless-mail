@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useSearch } from '../api/queries'
 import { ErrorState } from './ErrorState'
 import { MessageList } from './MessageList'
+import { useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
   form: { padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalL}` },
@@ -22,6 +23,7 @@ interface FolderSearchProps {
 /** Searches the folder on Enter; clearing the box goes back to its messages. */
 export function FolderSearch({ folderName, query = '', onSearch }: FolderSearchProps) {
   const styles = useStyles()
+  const { t } = useI18n()
   const [text, setText] = useState(query)
   // The URL changes the search too (back, a link): the box follows it.
   const [shownQuery, setShownQuery] = useState(query)
@@ -40,8 +42,8 @@ export function FolderSearch({ folderName, query = '', onSearch }: FolderSearchP
     >
       <SearchBox
         className={styles.box}
-        aria-label={`Search ${folderName}`}
-        placeholder={`Search ${folderName}`}
+        aria-label={t.search.searchIn(folderName)}
+        placeholder={t.search.searchIn(folderName)}
         value={text}
         onChange={(_, data) => {
           setText(data.value)
@@ -72,8 +74,9 @@ interface SearchResultsProps {
 export function SearchResults({ folder, folderName, query, selectedUid, onOpen }: SearchResultsProps) {
   const styles = useStyles()
   const search = useSearch(folder, query)
+  const { t } = useI18n()
   if (search.isPending) {
-    return <Spinner className={styles.note} label="Searching" />
+    return <Spinner className={styles.note} label={t.search.searching} />
   }
   if (!search.data) {
     return <ErrorState error={search.error} onRetry={() => void search.refetch()} />
@@ -84,11 +87,11 @@ export function SearchResults({ folder, folderName, query, selectedUid, onOpen }
     return (
       <div className={styles.note}>
         <Body1 className={styles.muted} role="status">
-          {search.hasNextPage ? `No match in the newest ${scanned} messages of ${folderName}.` : `No messages in ${folderName} match “${query}”.`}
+          {search.hasNextPage ? t.search.noneSoFar(scanned, folderName) : t.search.none(folderName, query)}
         </Body1>
         {search.hasNextPage && (
           <Button disabled={search.isFetchingNextPage} onClick={() => void search.fetchNextPage()}>
-            Search older messages
+            {t.search.older}
           </Button>
         )}
         {search.isFetchNextPageError && <ErrorState error={search.error} onRetry={() => void search.fetchNextPage()} />}
@@ -98,11 +101,10 @@ export function SearchResults({ folder, folderName, query, selectedUid, onOpen }
   return (
     <>
       <Caption1 className={styles.count} role="status">
-        {found.length === 1 ? '1 message found' : `${found.length} messages found`}
-        {search.hasNextPage ? ' so far' : ''}
+        {t.search.found(found.length, search.hasNextPage)}
       </Caption1>
       <MessageList
-        label={`Search results in ${folderName}`}
+        label={t.search.results(folderName)}
         folder={folder}
         query={query}
         messages={found}

@@ -8,6 +8,7 @@ import {
   DialogTitle,
 } from '@fluentui/react-components'
 import type { ReactNode } from 'react'
+import { useI18n } from '../i18n/useI18n'
 
 interface ConfirmDialogProps {
   readonly open: boolean
@@ -20,6 +21,7 @@ interface ConfirmDialogProps {
 
 /** Asks before a change that is hard to undo; an alert dialog, so it is announced as one. */
 export function ConfirmDialog({ open, title, confirmLabel, onConfirm, onCancel, children }: ConfirmDialogProps) {
+  const { t } = useI18n()
   return (
     <Dialog modalType="alert" open={open} onOpenChange={(_, data) => !data.open && onCancel()}>
       <DialogSurface>
@@ -28,7 +30,7 @@ export function ConfirmDialog({ open, title, confirmLabel, onConfirm, onCancel, 
           <DialogContent>{children}</DialogContent>
           <DialogActions>
             <Button appearance="secondary" onClick={onCancel}>
-              Cancel
+              {t.common.cancel}
             </Button>
             <Button appearance="primary" onClick={onConfirm}>
               {confirmLabel}
