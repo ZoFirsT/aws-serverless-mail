@@ -6,6 +6,7 @@ import { useAttachmentLink } from '../api/queries'
 import type { Attachment } from '../api/types'
 import { openDownload } from '../browser'
 import { formatSize } from './format'
+import { useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
   list: { display: 'flex', flexWrap: 'wrap', gap: tokens.spacingHorizontalS, margin: 0, padding: 0, listStyleType: 'none' },
@@ -22,6 +23,7 @@ interface AttachmentDownloadsProps {
 export function AttachmentDownloads({ folder, uid, files }: AttachmentDownloadsProps) {
   const styles = useStyles()
   const attachmentLink = useAttachmentLink()
+  const { t } = useI18n()
   const [busy, setBusy] = useState<string>()
   const [error, setError] = useState<string>()
   if (files.length === 0) {
@@ -36,7 +38,7 @@ export function AttachmentDownloads({ folder, uid, files }: AttachmentDownloadsP
     } catch (failure) {
       const unreadable = failure instanceof ApiError && failure.code === 'cannot_extract'
       setError(
-        unreadable ? `${name} cannot be downloaded on its own. Download the original message instead.` : `Could not download ${name}. Try again.`,
+        unreadable ? t.message.partTooComplex(name) : t.message.downloadPartFailed(name),
       )
     } finally {
       setBusy(undefined)
@@ -44,7 +46,7 @@ export function AttachmentDownloads({ folder, uid, files }: AttachmentDownloadsP
   }
 
   return (
-    <ul className={styles.list} aria-label="Attachments">
+    <ul className={styles.list} aria-label={t.message.attachments}>
       {files.map((file) => {
         const name = file.filename || file.contentType
         const size = formatSize(file.size)
@@ -53,7 +55,7 @@ export function AttachmentDownloads({ folder, uid, files }: AttachmentDownloadsP
             <Button
               size="small"
               icon={<ArrowDownload16Regular />}
-              aria-label={`Download ${name}, ${size}`}
+              aria-label={t.message.download(name, size)}
               disabled={busy === file.part}
               onClick={() => void download(file, name)}
             >

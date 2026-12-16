@@ -19,6 +19,7 @@ import { SignaturePanel } from './shell/SignaturePanel'
 import { TopBar } from './shell/TopBar'
 import { appDarkTheme, appTheme } from './theme'
 import { ColorSchemeContext, useColorScheme } from './shell/useColorScheme'
+import { I18nProvider } from './i18n/I18n'
 
 const useStyles = makeStyles({
   app: { height: '100vh', display: 'flex', flexDirection: 'column' },
@@ -117,9 +118,11 @@ export default function App({ boot }: { boot: () => Promise<Services> }) {
   }, [boot, signedIn, signedOut])
 
   return (
-    <ColorSchemeContext.Provider value={colorScheme}>
-      <FluentProvider theme={colorScheme.dark ? appDarkTheme : appTheme}>{render()}</FluentProvider>
-    </ColorSchemeContext.Provider>
+    <I18nProvider>
+      <ColorSchemeContext.Provider value={colorScheme}>
+        <FluentProvider theme={colorScheme.dark ? appDarkTheme : appTheme}>{render()}</FluentProvider>
+      </ColorSchemeContext.Provider>
+    </I18nProvider>
   )
 
   function render() {

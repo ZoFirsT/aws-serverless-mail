@@ -26,6 +26,7 @@ import { MessageView } from './MessageView'
 import { ShortcutsDialog } from './ShortcutsDialog'
 import { useShortcutsEnabled } from '../shell/useShortcutsEnabled'
 import { useShortcuts } from './useShortcuts'
+import { folderLabel, useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
   page: { display: 'flex', flexGrow: 1, minHeight: 0 },
@@ -60,9 +61,10 @@ function NewMessageButton() {
   const compose = useCompose()
   // The message is sent from the user's own address, known once /api/me answers.
   const me = useMe()
+  const { t } = useI18n()
   return (
     <Button appearance="primary" icon={<Compose20Regular />} disabled={!me.data} onClick={() => compose(newDraft())}>
-      New message
+      {t.mail.newMessage}
     </Button>
   )
 }
@@ -72,7 +74,9 @@ function Mail({ navOpen }: { readonly navOpen: boolean }) {
   const styles = useStyles()
   const [route, navigate] = useRoute()
   const folders = useFolders()
-  const folderName = folders.data?.find((f) => f.id === route.folder)?.name ?? route.folder
+  const { t } = useI18n()
+  const current = folders.data?.find((f) => f.id === route.folder)
+  const folderName = current ? folderLabel(t, current) : route.folder
   const compose = useCompose()
   const me = useMe()
   const [helpOpen, setHelpOpen] = useState(false)
@@ -89,9 +93,9 @@ function Mail({ navOpen }: { readonly navOpen: boolean }) {
       <FolderNav open={navOpen} selected={route.folder} onSelect={(folder) => navigate({ folder })} />
       <main className={styles.content}>
         <div className={styles.topRow}>
-          <Breadcrumb className={styles.breadcrumb} aria-label="Location">
+          <Breadcrumb className={styles.breadcrumb} aria-label={t.mail.location}>
             <BreadcrumbItem>
-              <BreadcrumbButton onClick={() => navigate({ folder: DEFAULT_FOLDER })}>Mail</BreadcrumbButton>
+              <BreadcrumbButton onClick={() => navigate({ folder: DEFAULT_FOLDER })}>{t.shell.mail}</BreadcrumbButton>
             </BreadcrumbItem>
             <BreadcrumbDivider />
             <BreadcrumbItem>
@@ -106,7 +110,7 @@ function Mail({ navOpen }: { readonly navOpen: boolean }) {
             className={mergeClasses(styles.blade, styles.listBlade, route.uid !== undefined && styles.hiddenOnNarrow)}
           >
             <Subtitle1 as="h1" className={styles.bladeTitle}>
-              {route.query ? `Search in ${folderName}` : folderName}
+              {route.query ? t.search.title(folderName) : folderName}
             </Subtitle1>
             <FolderSearch
               key={route.folder}
@@ -127,7 +131,7 @@ function Mail({ navOpen }: { readonly navOpen: boolean }) {
               <FolderMessages
                 key={route.folder}
                 folder={route.folder}
-                label={`Messages in ${folderName}`}
+                label={t.mail.messagesIn(folderName)}
                 selectedUid={route.uid}
                 onOpen={(uid) => navigate({ folder: route.folder, uid })}
               />
@@ -135,7 +139,7 @@ function Mail({ navOpen }: { readonly navOpen: boolean }) {
           </section>
           <div className={mergeClasses(styles.blade, styles.readBlade, route.uid === undefined && styles.hiddenOnNarrow)}>
             {route.uid === undefined ? (
-              <Body1 className={styles.empty}>Select a message to read it.</Body1>
+              <Body1 className={styles.empty}>{t.mail.selectMessage}</Body1>
             ) : (
               <MessageView
                 key={`${route.folder}/${route.uid}`}
@@ -161,16 +165,17 @@ interface FolderMessagesProps {
 
 function FolderMessages({ folder, label, selectedUid, onOpen }: FolderMessagesProps) {
   const styles = useStyles()
+  const { t } = useI18n()
   const messages = useMessages(folder)
   if (messages.isPending) {
-    return <Spinner className={styles.empty} label="Loading messages" />
+    return <Spinner className={styles.empty} label={t.mail.loadingMessages} />
   }
   if (!messages.data) {
     return <ErrorState error={messages.error} onRetry={() => void messages.refetch()} />
   }
   const all = messages.data.pages.flatMap((page) => page.messages)
   if (all.length === 0) {
-    return <Body1 className={styles.empty}>No messages in this folder.</Body1>
+    return <Body1 className={styles.empty}>{t.mail.emptyFolder}</Body1>
   }
   return (
     <MessageList

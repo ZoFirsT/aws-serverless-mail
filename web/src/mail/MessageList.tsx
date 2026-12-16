@@ -6,6 +6,8 @@ import type { MessageSummary } from '../api/types'
 import { handleInAppClick } from '../links'
 import { formatRoute } from '../routes'
 import { formatAddresses, formatListDate, isFlagged, isUnread } from './format'
+import { useI18n } from '../i18n/useI18n'
+import type { Messages } from '../i18n/messages'
 
 const ROW_HEIGHT = 76
 
@@ -38,13 +40,13 @@ const useStyles = makeStyles({
   footer: { display: 'flex', flexDirection: 'column', alignItems: 'center', padding: tokens.spacingVerticalS },
 })
 
-function describe(message: MessageSummary): string {
+function describe(message: MessageSummary, t: Messages): string {
   const parts = [
-    isUnread(message.flags) ? 'Unread.' : '',
-    `From ${formatAddresses(message.from)}.`,
-    `${message.subject || '(no subject)'}.`,
-    message.hasAttachments ? 'Has attachments.' : '',
-    isFlagged(message.flags) ? 'Flagged.' : '',
+    isUnread(message.flags) ? t.mail.rowUnread : '',
+    t.mail.rowFrom(formatAddresses(message.from)),
+    `${message.subject || t.common.noSubject}.`,
+    message.hasAttachments ? t.mail.rowAttachments : '',
+    isFlagged(message.flags) ? t.mail.rowFlagged : '',
   ]
   return parts.filter(Boolean).join(' ')
 }
@@ -71,6 +73,7 @@ interface MessageListProps {
 export function MessageList(props: MessageListProps) {
   const { label, folder, messages, selectedUid, hasMore, loadingMore, onOpen, onLoadMore, footer, query } = props
   const styles = useStyles()
+  const { t, locale } = useI18n()
   const scroller = useRef<HTMLDivElement>(null)
   // The app does not use the React Compiler, so the virtualizer's unstable functions are fine.
   // eslint-disable-next-line react/incompatible-library
@@ -102,7 +105,7 @@ export function MessageList(props: MessageListProps) {
             >
               <a
                 href={formatRoute({ folder, uid: message.uid, query })}
-                aria-label={describe(message)}
+                aria-label={describe(message, t)}
                 aria-current={selected ? 'true' : undefined}
                 className={mergeClasses(styles.row, unread && styles.unread, selected && styles.selected)}
                 onClick={(event) => handleInAppClick(event, () => onOpen(message.uid))}
@@ -111,9 +114,9 @@ export function MessageList(props: MessageListProps) {
                 <Caption1 className={styles.meta}>
                   {isFlagged(message.flags) && <Flag16Filled aria-hidden className={styles.flag} />}
                   {message.hasAttachments && <Attach16Regular aria-hidden />}
-                  {formatListDate(message.internalDate)}
+                  {formatListDate(message.internalDate, new Date(), locale)}
                 </Caption1>
-                <Sender className={styles.ellipsis}>{message.subject || '(no subject)'}</Sender>
+                <Sender className={styles.ellipsis}>{message.subject || t.common.noSubject}</Sender>
                 <span />
                 <Caption1 className={mergeClasses(styles.snippet, styles.ellipsis)}>{message.snippet}</Caption1>
               </a>
@@ -125,7 +128,7 @@ export function MessageList(props: MessageListProps) {
         {footer}
         {hasMore && (
           <Button className={styles.more} appearance="subtle" disabled={loadingMore} onClick={onLoadMore}>
-            Load older messages
+            {t.mail.loadOlder}
           </Button>
         )}
       </div>

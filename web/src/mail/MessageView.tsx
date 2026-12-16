@@ -43,6 +43,7 @@ import { ErrorState } from './ErrorState'
 import { AttachmentDownloads } from './AttachmentDownloads'
 import { formatAddresses, formatFullDate, isFlagged, isUnread } from './format'
 import { MessageBody } from './MessageBody'
+import { folderLabel, useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
   view: { display: 'flex', flexDirection: 'column', minHeight: 0, flexGrow: 1 },
@@ -65,6 +66,7 @@ interface MessageViewProps {
 
 export function MessageView({ folder, uid, onClose }: MessageViewProps) {
   const styles = useStyles()
+  const { t } = useI18n()
   const message = useMessage(folder, uid)
   const download = useDownload(folder, uid)
   const compose = useCompose()
@@ -118,8 +120,8 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
   }
 
   return (
-    <section className={styles.view} aria-label="Reading pane">
-      <Toolbar aria-label="Message actions">
+    <section className={styles.view} aria-label={t.message.readingPane}>
+      <Toolbar aria-label={t.message.actions}>
         {isDraft ? (
           <Button
             appearance="subtle"
@@ -131,7 +133,7 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
               onClose()
             }}
           >
-            Edit draft
+            {t.message.editDraft}
           </Button>
         ) : (
           <>
@@ -141,7 +143,7 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
               disabled={!canWrite}
               onClick={() => detail && me.data && compose(replyDraft(detail, mine, false))}
             >
-              Reply
+              {t.message.reply}
             </Button>
             <Button
               appearance="subtle"
@@ -149,7 +151,7 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
               disabled={!canWrite}
               onClick={() => detail && me.data && compose(replyDraft(detail, mine, true))}
             >
-              Reply all
+              {t.message.replyAll}
             </Button>
             <Button
               appearance="subtle"
@@ -157,7 +159,7 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
               disabled={!detail}
               onClick={() => detail && compose(forwardDraft(detail))}
             >
-              Forward
+              {t.message.forward}
             </Button>
           </>
         )}
@@ -168,7 +170,7 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
           disabledFocusable={busy}
           onClick={() => setFlagsTo({ seen: unread })}
         >
-          {unread ? 'Mark read' : 'Mark unread'}
+          {unread ? t.message.markRead : t.message.markUnread}
         </Button>
         <Button
           appearance="subtle"
@@ -178,12 +180,12 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
           disabledFocusable={busy}
           onClick={() => setFlagsTo({ flagged: !flagged })}
         >
-          Flag
+          {t.message.flag}
         </Button>
         <Menu>
           <MenuTrigger disableButtonEnhancement>
             <Button appearance="subtle" icon={<FolderArrowRight20Regular />} disabled={!detail || !folders.data} disabledFocusable={busy}>
-              Move to
+              {t.message.moveTo}
             </Button>
           </MenuTrigger>
           <MenuPopover>
@@ -192,7 +194,7 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
                 ?.filter((f) => f.id !== folder)
                 .map((f) => (
                   <MenuItem key={f.id} onClick={() => moveTo(f.id)}>
-                    {f.name}
+                    {folderLabel(t, f)}
                   </MenuItem>
                 ))}
             </MenuList>
@@ -205,12 +207,12 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
           disabledFocusable={busy}
           onClick={() => (deletesForGood ? setConfirmingDelete(true) : remove())}
         >
-          {deletesForGood ? 'Delete forever' : 'Delete'}
+          {deletesForGood ? t.message.deleteForever : t.message.delete}
         </Button>
         <Button appearance="subtle" icon={<ArrowDownload20Regular />} disabled={download.busy} onClick={download.start}>
-          Download original
+          {t.message.downloadOriginal}
         </Button>
-        <Button appearance="subtle" icon={<Dismiss20Regular />} aria-label="Close message" onClick={onClose} />
+        <Button appearance="subtle" icon={<Dismiss20Regular />} aria-label={t.message.closeMessage} onClick={onClose} />
       </Toolbar>
       {failure && (
         <MessageBar intent="error">
@@ -219,22 +221,22 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
       )}
       <ConfirmDialog
         open={confirmingDelete}
-        title="Delete this message for good?"
-        confirmLabel="Delete forever"
+        title={t.message.confirmDeleteTitle}
+        confirmLabel={t.message.deleteForever}
         onCancel={() => setConfirmingDelete(false)}
         onConfirm={() => {
           setConfirmingDelete(false)
           remove()
         }}
       >
-        It cannot be brought back.
+        {t.message.confirmDeleteBody}
       </ConfirmDialog>
       {download.error && (
         <MessageBar intent="error">
           <MessageBarBody>{download.error}</MessageBarBody>
         </MessageBar>
       )}
-      {message.isPending && <Spinner className={styles.center} label="Loading message" />}
+      {message.isPending && <Spinner className={styles.center} label={t.message.loading} />}
       {message.isError && <ErrorState error={message.error} onRetry={() => void message.refetch()} />}
       {message.data && <MessageContent detail={message.data} />}
     </section>
@@ -243,21 +245,30 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
 
 function MessageContent({ detail }: { detail: MessageDetail }) {
   const styles = useStyles()
+  const { t, locale } = useI18n()
   const { message, body } = detail
   const attachments = body?.attachments?.filter((a) => !a.inline) ?? []
   return (
     <>
       <header className={styles.header}>
-        <Title3 as="h2">{message.subject || '(no subject)'}</Title3>
-        <Body1>From: {formatAddresses(message.from)}</Body1>
-        <Caption1 className={styles.muted}>To: {formatAddresses(message.to)}</Caption1>
-        {body?.cc && body.cc.length > 0 && <Caption1 className={styles.muted}>Cc: {formatAddresses(body.cc)}</Caption1>}
-        <Caption1 className={styles.muted}>{formatFullDate(message.internalDate)}</Caption1>
+        <Title3 as="h2">{message.subject || t.common.noSubject}</Title3>
+        <Body1>
+          {t.message.from}: {formatAddresses(message.from)}
+        </Body1>
+        <Caption1 className={styles.muted}>
+          {t.message.to}: {formatAddresses(message.to)}
+        </Caption1>
+        {body?.cc && body.cc.length > 0 && (
+          <Caption1 className={styles.muted}>
+            {t.message.cc}: {formatAddresses(body.cc)}
+          </Caption1>
+        )}
+        <Caption1 className={styles.muted}>{formatFullDate(message.internalDate, locale)}</Caption1>
         <AttachmentDownloads folder={message.folder} uid={message.uid} files={attachments} />
       </header>
       <DeliveryStatus delivery={message.delivery} />
-      {detail.bodyTooLarge && <Notice text="This message is too large to show here. Download the original to read it." />}
-      {detail.bodyMissing && <Notice text="The content of this message is not available yet. Try again in a moment." />}
+      {detail.bodyTooLarge && <Notice text={t.message.tooLarge} />}
+      {detail.bodyMissing && <Notice text={t.message.missing} />}
       {body && <MessageBody body={body} />}
     </>
   )
@@ -273,6 +284,7 @@ function Notice({ text }: { text: string }) {
 
 function useDownload(folder: string, uid: number) {
   const rawLink = useRawLink()
+  const { t } = useI18n()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   async function start(): Promise<void> {
@@ -281,7 +293,7 @@ function useDownload(folder: string, uid: number) {
     try {
       openDownload(await rawLink(folder, uid))
     } catch {
-      setError('Could not download the original message. Try again.')
+      setError(t.message.downloadFailed)
     } finally {
       setBusy(false)
     }

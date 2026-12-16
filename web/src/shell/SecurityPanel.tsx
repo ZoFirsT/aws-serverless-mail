@@ -19,6 +19,7 @@ import { describeSetupError } from '../auth/errors'
 import { TotpSetup } from '../auth/TotpSetup'
 import type { AuthService, TotpSetupInfo } from '../auth/types'
 import { useSetTotpEnabled, useTotpEnabled } from './useTotpEnabled'
+import { useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
   body: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM },
@@ -47,6 +48,7 @@ interface SecurityPanelProps {
 /** A side panel, like a console's settings blade, for two-step verification. */
 export function SecurityPanel({ auth, email, open, onClose }: SecurityPanelProps) {
   const styles = useStyles()
+  const { t } = useI18n()
   const mfa = useTotpEnabled(auth, open)
   const setTotpEnabled = useSetTotpEnabled()
   const [progress, setProgress] = useState<Progress>(NOT_STARTED)
@@ -113,19 +115,19 @@ export function SecurityPanel({ auth, email, open, onClose }: SecurityPanelProps
   return (
     <OverlayDrawer position="end" size="medium" open={open} onOpenChange={(_, data) => !data.open && close()}>
       <DrawerHeader>
-        <DrawerHeaderTitle action={<Button appearance="subtle" aria-label="Close" icon={<Dismiss24Regular />} onClick={close} />}>
-          Security
+        <DrawerHeaderTitle action={<Button appearance="subtle" aria-label={t.common.close} icon={<Dismiss24Regular />} onClick={close} />}>
+          {t.security.title}
         </DrawerHeaderTitle>
       </DrawerHeader>
       <DrawerBody className={styles.body}>
-        <Subtitle2 as="h2">Two-step verification</Subtitle2>
-        {mfa.isPending && <Spinner size="small" label="Checking" />}
+        <Subtitle2 as="h2">{t.security.twoStep}</Subtitle2>
+        {mfa.isPending && <Spinner size="small" label={t.security.checking} />}
         {mfa.isError && (
           <MessageBar intent="error">
-            <MessageBarBody>Could not check two-step verification.</MessageBarBody>
+            <MessageBarBody>{t.security.checkFailed}</MessageBarBody>
             <MessageBarActions>
               <Button size="small" onClick={() => void mfa.refetch()}>
-                Retry
+                {t.common.retry}
               </Button>
             </MessageBarActions>
           </MessageBar>
@@ -134,7 +136,7 @@ export function SecurityPanel({ auth, email, open, onClose }: SecurityPanelProps
           {mfa.data === true && (
             <Body1 className={styles.status}>
               <CheckmarkCircle20Filled className={styles.on} aria-hidden />
-              Two-step verification is on.
+              {t.security.on}
             </Body1>
           )}
         </div>
@@ -142,11 +144,11 @@ export function SecurityPanel({ auth, email, open, onClose }: SecurityPanelProps
           <>
             <Body1 className={styles.status}>
               <ShieldError20Regular className={styles.off} aria-hidden />
-              Two-step verification is off.
+              {t.security.off}
             </Body1>
             {progress.verified && (
               <Button appearance="primary" disabled={busy} onClick={() => void run(finish)}>
-                Finish turning on
+                {t.security.finish}
               </Button>
             )}
             {!progress.verified && progress.setup && (
@@ -154,9 +156,9 @@ export function SecurityPanel({ auth, email, open, onClose }: SecurityPanelProps
             )}
             {!progress.setup && (
               <>
-                <Body1>After you turn it on, signing in asks for a code from an authenticator app as well as your password.</Body1>
+                <Body1>{t.security.explain}</Body1>
                 <Button appearance="primary" disabled={busy} onClick={() => void start()}>
-                  Set up
+                  {t.security.setUp}
                 </Button>
               </>
             )}

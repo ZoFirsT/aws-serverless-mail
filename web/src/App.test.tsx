@@ -82,6 +82,23 @@ describe('App', () => {
     expect(localStorage.getItem('aws-serverless-mail.colorScheme')).toBe('dark')
   })
 
+  it('speaks Thai once chosen from the account menu', async () => {
+    const api = fakeApi({
+      '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
+      '/api/folders': { data: [{ id: 'inbox', name: 'Inbox', role: 'inbox', total: 0, unseen: 0, sizeBytes: 0 }], meta: {} },
+      '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
+    })
+    render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
+
+    await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Language' }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'ไทย' }))
+
+    expect(await screen.findByRole('button', { name: 'เขียนเมล' })).toBeInTheDocument()
+    expect(screen.getAllByText('กล่องจดหมายเข้า').length).toBeGreaterThan(0)
+    expect(document.documentElement.lang).toBe('th')
+  })
+
   it('turns the keyboard shortcuts off from the account menu, and they stay off', async () => {
     const api = fakeApi({
       '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },

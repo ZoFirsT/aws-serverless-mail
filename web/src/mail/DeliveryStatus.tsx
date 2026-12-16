@@ -3,6 +3,8 @@ import { CheckmarkCircle16Regular, Clock16Regular, ErrorCircle16Regular, Warning
 import type { ReactElement } from 'react'
 import type { RecipientState } from '../api/types'
 import { formatFullDate } from './format'
+import { useI18n } from '../i18n/useI18n'
+import type { Messages } from '../i18n/messages'
 
 const useStyles = makeStyles({
   section: {
@@ -27,7 +29,7 @@ const useStyles = makeStyles({
 type Tone = 'danger' | 'warning' | 'success'
 
 interface StatusLook {
-  readonly label: string
+  readonly label: keyof Omit<Messages['delivery'], 'title' | 'unknown'> | undefined
   readonly tone: Tone
   readonly icon: ReactElement
   /** Problems sort first. */
@@ -35,19 +37,17 @@ interface StatusLook {
 }
 
 const LOOKS: Readonly<Record<string, StatusLook>> = {
-  complained: { label: 'Marked as spam', tone: 'danger', icon: <Warning16Regular aria-hidden />, rank: 4 },
-  bounced: { label: 'Not delivered', tone: 'danger', icon: <ErrorCircle16Regular aria-hidden />, rank: 3 },
-  rejected: { label: 'Not sent', tone: 'danger', icon: <ErrorCircle16Regular aria-hidden />, rank: 3 },
-  delayed: { label: 'Delayed', tone: 'warning', icon: <Clock16Regular aria-hidden />, rank: 2 },
-  delivered: { label: 'Delivered', tone: 'success', icon: <CheckmarkCircle16Regular aria-hidden />, rank: 1 },
+  complained: { label: 'complained', tone: 'danger', icon: <Warning16Regular aria-hidden />, rank: 4 },
+  bounced: { label: 'bounced', tone: 'danger', icon: <ErrorCircle16Regular aria-hidden />, rank: 3 },
+  rejected: { label: 'rejected', tone: 'danger', icon: <ErrorCircle16Regular aria-hidden />, rank: 3 },
+  delayed: { label: 'delayed', tone: 'warning', icon: <Clock16Regular aria-hidden />, rank: 2 },
+  delivered: { label: 'delivered', tone: 'success', icon: <CheckmarkCircle16Regular aria-hidden />, rank: 1 },
 }
-/** A state this app does not know yet is shown by name, with the problems. */
-function unknownLook(status: string): StatusLook {
-  return { label: `Unknown (${plain(status)})`, tone: 'warning', icon: <Warning16Regular aria-hidden />, rank: 3 }
-}
+/** A state this app does not know yet is shown by name (no label), with the problems. */
+const UNKNOWN_LOOK: StatusLook = { label: undefined, tone: 'warning', icon: <Warning16Regular aria-hidden />, rank: 3 }
 
 function lookOf(status: string): StatusLook {
-  return Object.hasOwn(LOOKS, status) ? LOOKS[status]! : unknownLook(status)
+  return Object.hasOwn(LOOKS, status) ? LOOKS[status]! : UNKNOWN_LOOK
 }
 
 /** Bidi controls could make a remote server's text read differently from what it says. */
@@ -68,6 +68,7 @@ interface DeliveryStatusProps {
  */
 export function DeliveryStatus({ delivery }: DeliveryStatusProps) {
   const styles = useStyles()
+  const { t, locale } = useI18n()
   const titleId = useId('delivery-title')
   const rows = Object.entries(delivery ?? {})
     .map(([key, state]) => ({ key, address: plain(key), state, look: lookOf(state.status) }))
@@ -78,7 +79,7 @@ export function DeliveryStatus({ delivery }: DeliveryStatusProps) {
   return (
     <section className={styles.section} aria-labelledby={titleId}>
       <Caption1 id={titleId} className={styles.muted}>
-        Delivery
+        {t.delivery.title}
       </Caption1>
       {/* Safari drops the list role of a list without bullets unless it is set. */}
       <ul className={styles.list} role="list">
@@ -88,9 +89,9 @@ export function DeliveryStatus({ delivery }: DeliveryStatusProps) {
               {address}
             </Text>
             <Text size={200} className={`${styles.state} ${styles[look.tone]}`}>
-              {look.icon} {look.label}
+              {look.icon} {look.label ? t.delivery[look.label] : t.delivery.unknown(plain(state.status))}
             </Text>
-            <Caption1 className={styles.muted}>{formatFullDate(state.at)}</Caption1>
+            <Caption1 className={styles.muted}>{formatFullDate(state.at, locale)}</Caption1>
             {state.detail && <Caption1 className={styles.detail}>{plain(state.detail)}</Caption1>}
           </li>
         ))}

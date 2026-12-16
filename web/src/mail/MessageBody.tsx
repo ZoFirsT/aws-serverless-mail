@@ -2,6 +2,7 @@ import { Button, MessageBar, MessageBarActions, MessageBarBody, makeStyles } fro
 import { useMemo, useState } from 'react'
 import type { MessageBody as Body } from '../api/types'
 import { buildSrcdoc, hasRemoteContent } from './srcdoc'
+import { useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
   frame: { flexGrow: 1, width: '100%', minHeight: '320px', border: 'none', backgroundColor: '#fff' },
@@ -14,6 +15,7 @@ const useStyles = makeStyles({
  */
 export function MessageBody({ body }: { body: Body }) {
   const styles = useStyles()
+  const { t } = useI18n()
   const [showImages, setShowImages] = useState(false)
   const hasRemoteImages = useMemo(() => Boolean(body.html && hasRemoteContent(body.html)), [body.html])
   const srcdoc = useMemo(() => buildSrcdoc({ html: body.html, text: body.text }, showImages), [body, showImages])
@@ -21,16 +23,16 @@ export function MessageBody({ body }: { body: Body }) {
     <>
       {hasRemoteImages && !showImages && (
         <MessageBar intent="info">
-          <MessageBarBody>Remote images are blocked to protect your privacy.</MessageBarBody>
+          <MessageBarBody>{t.message.remoteImagesBlocked}</MessageBarBody>
           <MessageBarActions>
             <Button size="small" onClick={() => setShowImages(true)}>
-              Show images
+              {t.message.showImages}
             </Button>
           </MessageBarActions>
         </MessageBar>
       )}
       <iframe
-        title="Message content"
+        title={t.message.content}
         className={styles.frame}
         sandbox="allow-popups allow-popups-to-escape-sandbox"
         referrerPolicy="no-referrer"
