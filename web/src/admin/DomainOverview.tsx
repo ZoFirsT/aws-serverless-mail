@@ -14,6 +14,7 @@ import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { adminErrorMessage, statusLabel, typeLabel } from './labels'
 import { useUpdateDomain } from './queries'
 import type { DomainDetail } from './types'
+import { useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
   sections: { display: 'grid', gap: tokens.spacingVerticalXXL, maxWidth: '720px' },
@@ -27,7 +28,8 @@ interface DomainOverviewProps {
   readonly isSuperAdmin: boolean
 }
 
-export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
+export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {  const { t } = useI18n()
+
   const styles = useStyles()
   const { domain } = detail
   const [editingCatchAll, setEditingCatchAll] = useState(false)
@@ -38,22 +40,22 @@ export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
     <div className={styles.sections}>
       <section className={styles.section} aria-labelledby="domain-status">
         <Subtitle2 as="h2" id="domain-status">
-          Status
+          {t.admin.status}
         </Subtitle2>
         <Body1>
-          {statusLabel(domain.status).text} · {typeLabel(domain)}
+          {statusLabel(domain.status, t.admin).text} · {typeLabel(domain, t.admin)}
         </Body1>
         {isSuperAdmin && <StatusActions detail={detail} />}
       </section>
       <section className={styles.section} aria-labelledby="domain-catch-all">
         <Subtitle2 as="h2" id="domain-catch-all">
-          Catch-all
+          {t.admin.catchAll}
         </Subtitle2>
-        <Caption1 className={styles.muted}>Mail to an address on the domain that does not exist goes here.</Caption1>
+        <Caption1 className={styles.muted}>{t.admin.catchAllExplain}</Caption1>
         <div className={styles.row}>
-          <Body1>{domain.catchAll ?? <span className={styles.muted}>None</span>}</Body1>
+          <Body1>{domain.catchAll ?? <span className={styles.muted}>{t.admin.none}</span>}</Body1>
           <Button size="small" disabled={!canEdit} onClick={() => setEditingCatchAll(true)}>
-            Change catch-all
+            {t.admin.changeCatchAll}
           </Button>
         </div>
       </section>
@@ -63,7 +65,8 @@ export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
 }
 
 /** Suspend an active domain, lift a suspension, or activate a domain SES has verified. */
-function StatusActions({ detail }: { readonly detail: DomainDetail }) {
+function StatusActions({ detail }: { readonly detail: DomainDetail }) {  const { t } = useI18n()
+
   const styles = useStyles()
   const { name, status } = detail.domain
   const update = useUpdateDomain(name)
@@ -74,39 +77,39 @@ function StatusActions({ detail }: { readonly detail: DomainDetail }) {
       <div className={styles.row}>
         {status === 'ACTIVE' && (
           <Button onClick={() => setConfirming(true)} disabled={update.isPending}>
-            Suspend
+            {t.admin.suspend}
           </Button>
         )}
         {status === 'SUSPENDED' && (
           <Button onClick={() => update.mutate({ status: 'ACTIVE' })} disabled={update.isPending}>
-            Lift suspension
+            {t.admin.liftSuspension}
           </Button>
         )}
         {status !== 'ACTIVE' && status !== 'SUSPENDED' && (
           <>
             <Button appearance="primary" onClick={() => update.mutate({ status: 'ACTIVE' })} disabled={update.isPending}>
-              Activate
+              {t.admin.activate}
             </Button>
-            <Caption1 className={styles.muted}>Activate once the DNS records are published and SES has verified them.</Caption1>
+            <Caption1 className={styles.muted}>{t.admin.activateHint}</Caption1>
           </>
         )}
       </div>
       {update.isError && (
         <MessageBar intent="error">
-          <MessageBarBody>{adminErrorMessage(update.error)}</MessageBarBody>
+          <MessageBarBody>{adminErrorMessage(update.error, t.admin)}</MessageBarBody>
         </MessageBar>
       )}
       <ConfirmDialog
         open={confirming}
-        title={`Suspend ${name}?`}
-        confirmLabel="Suspend"
+        title={t.admin.suspendDomainTitle(name)}
+        confirmLabel={t.admin.suspend}
         onCancel={() => setConfirming(false)}
         onConfirm={() => {
           setConfirming(false)
           update.mutate({ status: 'SUSPENDED' })
         }}
       >
-        Mail to the domain stops being delivered, and its admins can no longer change it. You can lift the suspension later.
+        {t.admin.suspendDomainBody}
       </ConfirmDialog>
     </>
   )

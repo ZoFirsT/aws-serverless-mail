@@ -1,4 +1,5 @@
 import type { DirectoryUser, GrantableRole, UserChange, UserStatus, Viewer } from './types'
+import { en, type Messages } from '../i18n/messages'
 
 /**
  * What the viewer may change, as the API decides it: role and status of a
@@ -17,21 +18,21 @@ const ADDRESS = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 type Parsed = { readonly targets: readonly string[] } | { readonly error: string }
 
 /** Addresses one per line (commas work too), lowercased, each once. */
-export function parseTargets(text: string, domain: string, isSuperAdmin: boolean): Parsed {
+export function parseTargets(text: string, domain: string, isSuperAdmin: boolean, words: Messages['admin'] = en.admin): Parsed {
   const targets = [...new Set(text.split(/[\s,;]+/).map((t) => t.trim().toLowerCase()).filter((t) => t !== ''))]
   if (targets.length === 0) {
-    return { error: 'Enter at least one address.' }
+    return { error: words.aliases.enterAddress }
   }
   if (targets.length > MAX_TARGETS) {
-    return { error: `An alias can forward to at most ${MAX_TARGETS} addresses.` }
+    return { error: words.aliases.tooManyTargets(MAX_TARGETS) }
   }
   const bad = targets.find((t) => !ADDRESS.test(t))
   if (bad) {
-    return { error: `Not an address: ${bad}` }
+    return { error: words.aliases.notAddress(bad) }
   }
   const outside = targets.find((t) => t.slice(t.lastIndexOf('@') + 1) !== domain)
   if (outside && !isSuperAdmin) {
-    return { error: `Only a super admin can forward to another domain: ${outside}` }
+    return { error: words.aliases.onlySuperAdmin(outside) }
   }
   return { targets }
 }

@@ -11,6 +11,7 @@ import { DomainDetail } from './DomainDetail'
 import { DomainList } from './DomainList'
 import { formatAdminRoute, parseAdminRoute } from './routes'
 import type { AdminRole } from './types'
+import { useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
   page: {
@@ -40,7 +41,8 @@ interface AdminPageProps {
 }
 
 /** Domain administration: the list of domains, then one domain's tabs, in a single blade. */
-export function AdminPage({ role, userId }: AdminPageProps) {
+export function AdminPage({ role, userId }: AdminPageProps) {  const { t } = useI18n()
+
   const styles = useStyles()
   const route = parseAdminRoute(usePathname())
   const isSuperAdmin = role === 'SUPER_ADMIN'
@@ -51,7 +53,7 @@ export function AdminPage({ role, userId }: AdminPageProps) {
       <Breadcrumb className={styles.breadcrumb} aria-label="Location">
         <BreadcrumbItem>
           <BreadcrumbButton current={route.domain === undefined} onClick={() => navigateTo(formatAdminRoute({ tab: 'overview' }))}>
-            Domains
+            {t.admin.domains}
           </BreadcrumbButton>
         </BreadcrumbItem>
         {route.domain !== undefined && (

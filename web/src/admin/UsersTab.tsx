@@ -25,6 +25,7 @@ import { SuspendedNotice } from './SuspendedNotice'
 import { useTabStyles } from './tabStyles'
 import type { DirectoryUser, DomainSummary, Viewer } from './types'
 import { AddUserDialog, EditUserDialog, InviteUserDialog } from './UserDialogs'
+import { useI18n } from '../i18n/useI18n'
 
 interface UsersTabProps {
   readonly domain: DomainSummary
@@ -34,7 +35,8 @@ interface UsersTabProps {
 /** Which dialog is open; a user is named by id, so the dialog always shows the row as listed now. */
 type Open = { readonly kind: 'add' } | { readonly kind: 'invite' | 'edit'; readonly userId: string }
 
-export function UsersTab({ domain, viewer }: UsersTabProps) {
+export function UsersTab({ domain, viewer }: UsersTabProps) {  const { t } = useI18n()
+
   const styles = useTabStyles()
   const users = useUsers(domain.name)
   const [open, setOpen] = useState<Open | undefined>()
@@ -48,10 +50,10 @@ export function UsersTab({ domain, viewer }: UsersTabProps) {
   return (
     <div className={styles.stack}>
       <div className={styles.toolbar}>
-        <Body1 className={styles.hint}>Mailboxes on {domain.name}. Each gets a sign-in by email invitation.</Body1>
+        <Body1 className={styles.hint}>{t.admin.users.hint(domain.name)}</Body1>
         {canWrite && (
           <Button appearance="primary" icon={<PersonAdd20Regular />} onClick={() => setOpen({ kind: 'add' })}>
-            Add mailbox
+            {t.admin.users.add}
           </Button>
         )}
       </div>
@@ -59,28 +61,28 @@ export function UsersTab({ domain, viewer }: UsersTabProps) {
       {notInvited && (
         <MessageBar intent="warning">
           <MessageBarBody>
-            {notInvited} was created, but its sign-in could not be. Use Invite on its row to try again.
+            {t.admin.users.signInNotCreated(notInvited)}
           </MessageBarBody>
           <MessageBarActions>
             <Button size="small" onClick={() => setNotInvited(undefined)}>
-              Dismiss
+              {t.admin.dismiss}
             </Button>
           </MessageBarActions>
         </MessageBar>
       )}
-      {users.isPending && <Spinner label="Loading mailboxes" />}
+      {users.isPending && <Spinner label={t.admin.users.loading} />}
       {users.isError && <ErrorState error={users.error} onRetry={() => void users.refetch()} />}
-      {users.isSuccess && rows.length === 0 && <Body1 className={styles.muted}>No mailboxes yet.</Body1>}
+      {users.isSuccess && rows.length === 0 && <Body1 className={styles.muted}>{t.admin.users.none}</Body1>}
       {rows.length > 0 && (
-        <Table aria-label="Mailboxes" size="small">
+        <Table aria-label={t.admin.users.table} size="small">
           <TableHeader>
             <TableRow>
-              <TableHeaderCell>Address</TableHeaderCell>
-              <TableHeaderCell>Role</TableHeaderCell>
-              <TableHeaderCell>Status</TableHeaderCell>
-              <TableHeaderCell>Storage</TableHeaderCell>
+              <TableHeaderCell>{t.admin.users.address}</TableHeaderCell>
+              <TableHeaderCell>{t.admin.users.role}</TableHeaderCell>
+              <TableHeaderCell>{t.admin.status}</TableHeaderCell>
+              <TableHeaderCell>{t.admin.users.storage}</TableHeaderCell>
               <TableHeaderCell className={styles.actionsCell}>
-                <span className={styles.muted}>Actions</span>
+                <span className={styles.muted}>{t.admin.actions}</span>
               </TableHeaderCell>
             </TableRow>
           </TableHeader>
@@ -116,27 +118,28 @@ interface UserRowProps {
   readonly onEdit: () => void
 }
 
-function UserRow({ user, viewer, canWrite, onInvite, onEdit }: UserRowProps) {
+function UserRow({ user, viewer, canWrite, onInvite, onEdit }: UserRowProps) {  const { t } = useI18n()
+
   const styles = useTabStyles()
   const permissions = userPermissions(viewer, user)
   return (
     <TableRow>
       <TableCell className={styles.wrap}>{user.email}</TableCell>
-      <TableCell>{user.role ? roleLabel(user.role) : <span className={styles.muted}>None yet</span>}</TableCell>
+      <TableCell>{user.role ? roleLabel(user.role, t.admin) : <span className={styles.muted}>{t.admin.noneYet}</span>}</TableCell>
       <TableCell>
         <UserStatusBadge user={user} />
       </TableCell>
-      <TableCell>{formatUsage(user.usedBytes, user.quotaBytes)}</TableCell>
+      <TableCell>{formatUsage(user.usedBytes, user.quotaBytes, t.admin)}</TableCell>
       <TableCell>
         <div className={styles.actions}>
           {canWrite && !user.signIn && (
-            <Button size="small" aria-label={`Invite ${user.email}`} onClick={onInvite}>
-              Invite
+            <Button size="small" aria-label={t.admin.users.inviteLabel(user.email)} onClick={onInvite}>
+              {t.admin.users.invite}
             </Button>
           )}
           {canWrite && (permissions.principal || permissions.quota) && (
-            <Button size="small" aria-label={`Edit ${user.email}`} onClick={onEdit}>
-              Edit
+            <Button size="small" aria-label={t.admin.users.editLabel(user.email)} onClick={onEdit}>
+              {t.admin.edit}
             </Button>
           )}
         </div>
@@ -145,21 +148,22 @@ function UserRow({ user, viewer, canWrite, onInvite, onEdit }: UserRowProps) {
   )
 }
 
-function UserStatusBadge({ user }: { readonly user: DirectoryUser }) {
+function UserStatusBadge({ user }: { readonly user: DirectoryUser }) {  const { t } = useI18n()
+
   if (!user.signIn) {
     return (
       <Badge appearance="tint" color="warning">
-        Not invited
+        {t.admin.users.notInvited}
       </Badge>
     )
   }
   return user.status === 'SUSPENDED' ? (
     <Badge appearance="tint" color="severe">
-      Suspended
+      {t.admin.statuses.SUSPENDED}
     </Badge>
   ) : (
     <Badge appearance="tint" color="success">
-      Active
+      {t.admin.statuses.ACTIVE}
     </Badge>
   )
 }

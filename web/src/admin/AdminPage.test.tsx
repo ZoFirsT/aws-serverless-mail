@@ -58,6 +58,21 @@ describe('AdminPage: domains', () => {
     expect(rows[2]).toHaveTextContent('Waiting for DNS')
   })
 
+  it('speaks Thai when Thai is chosen', async () => {
+    localStorage.setItem('aws-serverless-mail.language', 'th')
+    try {
+      renderAt('/admin')
+
+      const table = await screen.findByRole('table', { name: 'โดเมน' })
+      expect(within(table).getByRole('columnheader', { name: 'สถานะ' })).toBeInTheDocument()
+      expect(within(table).getByText('ใช้งานอยู่')).toBeInTheDocument()
+      expect(within(table).getByText('รอตั้งค่า DNS')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'เพิ่มโดเมน' })).toBeInTheDocument()
+    } finally {
+      localStorage.removeItem('aws-serverless-mail.language')
+    }
+  })
+
   it('opens a domain from the list', async () => {
     renderAt('/admin')
 

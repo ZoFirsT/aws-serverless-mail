@@ -5,6 +5,7 @@ import { FormDialog } from './FormDialog'
 import { isLocalPart } from './routes'
 import { localOf, parseTargets } from './rules'
 import type { Alias, Viewer } from './types'
+import { useI18n } from '../i18n/useI18n'
 
 interface AliasDialogProps {
   readonly domain: string
@@ -14,7 +15,8 @@ interface AliasDialogProps {
   readonly onClose: () => void
 }
 
-export function AliasDialog({ domain, viewer, alias, onClose }: AliasDialogProps) {
+export function AliasDialog({ domain, viewer, alias, onClose }: AliasDialogProps) {  const { t } = useI18n()
+
   const put = usePutAlias(domain)
   const [local, setLocal] = useState(alias ? localOf(alias.email) : '')
   const [text, setText] = useState(alias ? alias.targets.join('\n') : '')
@@ -23,7 +25,7 @@ export function AliasDialog({ domain, viewer, alias, onClose }: AliasDialogProps
 
   function submit(): void {
     const name = local.trim().toLowerCase()
-    const parsed = parseTargets(text, domain, viewer.isSuperAdmin)
+    const parsed = parseTargets(text, domain, viewer.isSuperAdmin, t.admin)
     setLocalInvalid(!isLocalPart(name))
     setTargetsError('error' in parsed ? parsed.error : undefined)
     if (!isLocalPart(name) || 'error' in parsed) {
@@ -34,17 +36,17 @@ export function AliasDialog({ domain, viewer, alias, onClose }: AliasDialogProps
 
   return (
     <FormDialog
-      title={alias ? `Edit ${alias.email}` : 'Add alias'}
-      submitLabel="Save"
-      pendingLabel="Saving"
+      title={alias ? t.admin.aliases.editLabel(alias.email) : t.admin.aliases.add}
+      submitLabel={t.common.save}
+      pendingLabel={t.common.saving}
       isPending={put.isPending}
       error={put.error}
       onSubmit={submit}
       onClose={onClose}
     >
       <Field
-        label="Name"
-        validationMessage={localInvalid ? 'Use lowercase letters and digits, joined by single . _ + or -.' : undefined}
+        label={t.admin.aliases.name}
+        validationMessage={localInvalid ? t.admin.aliases.localInvalid : undefined}
       >
         <Input
           value={local}
@@ -56,8 +58,8 @@ export function AliasDialog({ domain, viewer, alias, onClose }: AliasDialogProps
         />
       </Field>
       <Field
-        label="Forward to"
-        hint={viewer.isSuperAdmin ? 'One address per line.' : `One address per line, on ${domain}.`}
+        label={t.admin.aliases.forwardTo}
+        hint={viewer.isSuperAdmin ? t.admin.aliases.forwardHint : t.admin.aliases.forwardHintOn(domain)}
         validationMessage={targetsError}
       >
         <Textarea value={text} onChange={(_, data) => setText(data.value)} rows={4} resize="vertical" spellCheck={false} />

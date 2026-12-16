@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { FormDialog } from './FormDialog'
 import { useUpdateDomain } from './queries'
 import type { DomainSummary } from './types'
+import { useI18n } from '../i18n/useI18n'
 
 /** "" (no catch-all) or one address on the domain; the API checks that it exists. */
 function isCatchAll(address: string, domain: string): boolean {
@@ -18,7 +19,8 @@ interface CatchAllDialogProps {
   readonly onClose: () => void
 }
 
-export function CatchAllDialog({ domain, onClose }: CatchAllDialogProps) {
+export function CatchAllDialog({ domain, onClose }: CatchAllDialogProps) {  const { t } = useI18n()
+
   const update = useUpdateDomain(domain.name)
   const [address, setAddress] = useState(domain.catchAll ?? '')
   const [invalid, setInvalid] = useState(false)
@@ -35,18 +37,18 @@ export function CatchAllDialog({ domain, onClose }: CatchAllDialogProps) {
 
   return (
     <FormDialog
-      title="Catch-all address"
-      submitLabel="Save"
-      pendingLabel="Saving"
+      title={t.admin.catchAllDialog.title}
+      submitLabel={t.common.save}
+      pendingLabel={t.common.saving}
       isPending={update.isPending}
       error={update.error}
       onSubmit={submit}
       onClose={onClose}
     >
       <Field
-        label="Address"
-        hint={`An existing mailbox or alias on ${domain.name}. Leave it empty for no catch-all.`}
-        validationMessage={invalid ? `Enter an address on ${domain.name}, or leave it empty.` : undefined}
+        label={t.admin.catchAllDialog.address}
+        hint={t.admin.catchAllDialog.hint(domain.name)}
+        validationMessage={invalid ? t.admin.catchAllDialog.invalid(domain.name) : undefined}
       >
         <Input type="email" value={address} onChange={(_, data) => setAddress(data.value)} autoComplete="off" spellCheck={false} />
       </Field>

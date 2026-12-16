@@ -1,3 +1,5 @@
+import { en, type Messages } from '../i18n/messages'
+
 const GIB = 1024 ** 3
 const MIB = 1024 ** 2
 const KIB = 1024
@@ -21,8 +23,8 @@ export function formatBytes(bytes: number): string {
 }
 
 /** A quota of 0 means no limit. */
-export function formatUsage(usedBytes: number, quotaBytes: number): string {
-  return `${formatBytes(usedBytes)} of ${quotaBytes === 0 ? 'unlimited' : formatBytes(quotaBytes)}`
+export function formatUsage(usedBytes: number, quotaBytes: number, words: Messages['admin'] = en.admin): string {
+  return words.users.usage(formatBytes(usedBytes), quotaBytes === 0 ? words.users.unlimited : formatBytes(quotaBytes))
 }
 
 /** What a quota field shows for a stored quota, in GiB. */

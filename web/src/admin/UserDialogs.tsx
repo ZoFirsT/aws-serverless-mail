@@ -8,17 +8,16 @@ import { gibToQuota, quotaToGib, sameQuota } from './format'
 import { isLocalPart } from './routes'
 import { isDrastic, localOf, parseRole, parseStatus, userPermissions } from './rules'
 import type { DirectoryUser, GrantableRole, NewUser, UserChange, UserStatus, Viewer } from './types'
+import { useI18n } from '../i18n/useI18n'
 
-const QUOTA_HINT = 'In GiB; 0 means no limit.'
-const QUOTA_INVALID = 'Enter a number of GiB, such as 5, or 0 for no limit.'
-const LOCAL_INVALID = 'Use lowercase letters and digits, joined by single . _ + or -.'
 
-function RoleField({ value, onChange }: { readonly value: GrantableRole; readonly onChange: (role: GrantableRole) => void }) {
+function RoleField({ value, onChange }: { readonly value: GrantableRole; readonly onChange: (role: GrantableRole) => void }) {  const { t } = useI18n()
+
   return (
-    <Field label="Role" hint="Domain admins manage this domain's mailboxes and aliases.">
+    <Field label={t.admin.users.role} hint={t.admin.users.roleHint}>
       <Select value={value} onChange={(_, data) => onChange(parseRole(data.value))}>
-        <option value="USER">User</option>
-        <option value="DOMAIN_ADMIN">Domain admin</option>
+        <option value="USER">{t.admin.roles.USER}</option>
+        <option value="DOMAIN_ADMIN">{t.admin.roles.DOMAIN_ADMIN}</option>
       </Select>
     </Field>
   )
@@ -32,7 +31,8 @@ interface AddUserDialogProps {
   readonly onInviteFailed: (email: string) => void
 }
 
-export function AddUserDialog({ domain, viewer, onClose, onInviteFailed }: AddUserDialogProps) {
+export function AddUserDialog({ domain, viewer, onClose, onInviteFailed }: AddUserDialogProps) {  const { t } = useI18n()
+
   const create = useCreateUser(domain)
   const [local, setLocal] = useState('')
   const [role, setRole] = useState<GrantableRole>('USER')
@@ -65,27 +65,27 @@ export function AddUserDialog({ domain, viewer, onClose, onInviteFailed }: AddUs
 
   return (
     <FormDialog
-      title="Add mailbox"
-      submitLabel="Add"
-      pendingLabel="Adding"
+      title={t.admin.users.add}
+      submitLabel={t.admin.add}
+      pendingLabel={t.admin.adding}
       isPending={create.isPending}
       error={create.error}
       onSubmit={submit}
       onClose={onClose}
     >
       <Field
-        label="Name"
-        hint="The new user gets an email invitation with a temporary password."
-        validationMessage={invalid === 'local' ? LOCAL_INVALID : undefined}
+        label={t.admin.users.name}
+        hint={t.admin.users.nameHint}
+        validationMessage={invalid === 'local' ? t.admin.aliases.localInvalid : undefined}
       >
         <Input value={local} onChange={(_, data) => setLocal(data.value)} contentAfter={`@${domain}`} autoComplete="off" spellCheck={false} />
       </Field>
       <RoleField value={role} onChange={setRole} />
       {viewer.isSuperAdmin && (
         <Field
-          label="Quota (GiB)"
-          hint={`${QUOTA_HINT} Empty gives the default, 5 GiB.`}
-          validationMessage={invalid === 'quota' ? QUOTA_INVALID : undefined}
+          label={t.admin.users.quota}
+          hint={t.admin.users.quotaDefault}
+          validationMessage={invalid === 'quota' ? t.admin.users.quotaInvalid : undefined}
         >
           <Input inputMode="decimal" value={quota} onChange={(_, data) => setQuota(data.value)} />
         </Field>
@@ -101,14 +101,15 @@ interface InviteUserDialogProps {
 }
 
 /** Creates the sign-in a mailbox lacks, with the role it should have. */
-export function InviteUserDialog({ domain, user, onClose }: InviteUserDialogProps) {
+export function InviteUserDialog({ domain, user, onClose }: InviteUserDialogProps) {  const { t } = useI18n()
+
   const invite = useInviteUser(domain)
   const [role, setRole] = useState<GrantableRole>('USER')
   return (
     <FormDialog
-      title={`Invite ${user.email}`}
-      submitLabel="Send invitation"
-      pendingLabel="Sending"
+      title={t.admin.users.inviteTitle(user.email)}
+      submitLabel={t.admin.users.sendInvitation}
+      pendingLabel={t.admin.users.sending}
       isPending={invite.isPending}
       error={invite.error}
       onSubmit={() => invite.mutate({ local: localOf(user.email), role }, { onSuccess: onClose })}
@@ -127,7 +128,8 @@ interface EditUserDialogProps {
   readonly onClose: () => void
 }
 
-export function EditUserDialog({ domain, viewer, user, onClose }: EditUserDialogProps) {
+export function EditUserDialog({ domain, viewer, user, onClose }: EditUserDialogProps) {  const { t } = useI18n()
+
   const update = useUpdateUser(domain)
   const permissions = userPermissions(viewer, user)
   const currentRole = parseRole(user.role ?? 'USER')
@@ -167,9 +169,9 @@ export function EditUserDialog({ domain, viewer, user, onClose }: EditUserDialog
   return (
     <>
       <FormDialog
-        title={`Edit ${user.email}`}
-        submitLabel="Save"
-        pendingLabel="Saving"
+        title={t.admin.users.editTitle(user.email)}
+        submitLabel={t.common.save}
+        pendingLabel={t.common.saving}
         isPending={update.isPending}
         error={update.error}
         onSubmit={submit}
@@ -178,24 +180,24 @@ export function EditUserDialog({ domain, viewer, user, onClose }: EditUserDialog
         {permissions.principal && (
           <>
             <RoleField value={role} onChange={setRole} />
-            <Field label="Status" hint="Suspending also signs the user out everywhere.">
+            <Field label={t.admin.status} hint={t.admin.users.statusHint}>
               <Select value={status} onChange={(_, data) => setStatus(parseStatus(data.value))}>
-                <option value="ACTIVE">Active</option>
-                <option value="SUSPENDED">Suspended</option>
+                <option value="ACTIVE">{t.admin.statuses.ACTIVE}</option>
+                <option value="SUSPENDED">{t.admin.statuses.SUSPENDED}</option>
               </Select>
             </Field>
           </>
         )}
         {permissions.quota && (
-          <Field label="Quota (GiB)" hint={QUOTA_HINT} validationMessage={invalidQuota ? QUOTA_INVALID : undefined}>
+          <Field label={t.admin.users.quota} hint={t.admin.users.quotaHint} validationMessage={invalidQuota ? t.admin.users.quotaInvalid : undefined}>
             <Input inputMode="decimal" value={quota} onChange={(_, data) => setQuota(data.value)} />
           </Field>
         )}
       </FormDialog>
       <ConfirmDialog
         open={confirming !== undefined}
-        title={confirming?.status === 'SUSPENDED' ? `Suspend ${user.email}?` : `Make ${user.email} a user?`}
-        confirmLabel={confirming?.status === 'SUSPENDED' ? 'Suspend' : 'Change role'}
+        title={confirming?.status === 'SUSPENDED' ? t.admin.users.suspendTitle(user.email) : t.admin.users.makeUserTitle(user.email)}
+        confirmLabel={confirming?.status === 'SUSPENDED' ? t.admin.suspend : t.admin.users.changeRole}
         onCancel={() => setConfirming(undefined)}
         onConfirm={() => {
           if (confirming) {
@@ -205,8 +207,8 @@ export function EditUserDialog({ domain, viewer, user, onClose }: EditUserDialog
         }}
       >
         {confirming?.status === 'SUSPENDED'
-          ? 'They are signed out everywhere and cannot sign in until you make them active again.'
-          : 'They can no longer manage the domain.'}
+          ? t.admin.users.suspendBody
+          : t.admin.users.makeUserBody}
       </ConfirmDialog>
     </>
   )

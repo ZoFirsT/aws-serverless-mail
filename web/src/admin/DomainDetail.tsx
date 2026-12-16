@@ -10,6 +10,7 @@ import { useDomain } from './queries'
 import { type AdminTab, formatAdminRoute, parseTab } from './routes'
 import type { DomainDetail as Detail, Viewer } from './types'
 import { UsersTab } from './UsersTab'
+import { useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
   header: {
@@ -30,12 +31,12 @@ interface DomainDetailProps {
   readonly viewer: Viewer
 }
 
-const TAB_LABELS: readonly { readonly tab: AdminTab; readonly label: string }[] = [
-  { tab: 'overview', label: 'Overview' },
-  { tab: 'dns', label: 'DNS records' },
-  { tab: 'users', label: 'Mailboxes' },
-  { tab: 'aliases', label: 'Aliases' },
-  { tab: 'audit', label: 'Audit log' },
+const TAB_LABELS: readonly { readonly tab: AdminTab }[] = [
+  { tab: 'overview' },
+  { tab: 'dns' },
+  { tab: 'users' },
+  { tab: 'aliases' },
+  { tab: 'audit' },
 ]
 
 function TabContent({ tab, detail, viewer }: { readonly tab: AdminTab; readonly detail: Detail; readonly viewer: Viewer }) {
@@ -53,7 +54,8 @@ function TabContent({ tab, detail, viewer }: { readonly tab: AdminTab; readonly 
   }
 }
 
-export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {
+export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {  const { t } = useI18n()
+
   const styles = useStyles()
   const domain = useDomain(name)
 
@@ -68,7 +70,7 @@ export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {
     )
   }
   const detail = domain.data
-  const status = statusLabel(detail.domain.status)
+  const status = statusLabel(detail.domain.status, t.admin)
   return (
     <>
       <div className={styles.header}>
@@ -89,7 +91,7 @@ export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {
       >
         {TAB_LABELS.map((item) => (
           <Tab key={item.tab} value={item.tab} id={`admin-tab-${item.tab}`} aria-controls={PANEL_ID}>
-            {item.label}
+            {t.admin.tabs[item.tab]}
           </Tab>
         ))}
       </TabList>
