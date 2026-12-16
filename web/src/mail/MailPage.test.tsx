@@ -251,4 +251,52 @@ describe('MailPage', () => {
     expect(await screen.findByText('try again later')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
+
+  it('searches the folder, keeps the search in the address, and opens a result', async () => {
+    const user = userEvent.setup()
+    const api = renderAt(
+      '/mail/inbox',
+      fakeApi(routes({ '/api/folders/inbox/search?q=Lunch&limit=50': { data: [message(2, 'Lunch')], meta: { scanned: 2 } } })),
+    )
+
+    await user.type(await screen.findByRole('searchbox', { name: 'Search Inbox' }), 'Lunch{Enter}')
+
+    const results = await screen.findByRole('list', { name: 'Search results in Inbox' })
+    expect(within(results).getAllByRole('listitem')).toHaveLength(1)
+    expect(window.location.pathname + window.location.search).toBe('/mail/inbox?q=Lunch')
+    expect(api.get).toHaveBeenCalledWith('/api/folders/inbox/search?q=Lunch&limit=50', expect.anything())
+    await user.click(within(results).getByRole('link', { name: /Lunch/ }))
+    expect(window.location.pathname + window.location.search).toBe('/mail/inbox/2?q=Lunch')
+  })
+
+  it('says when nothing matches, and goes back to the folder when the search is cleared', async () => {
+    const user = userEvent.setup()
+    renderAt('/mail/inbox?q=zebra', fakeApi(routes({ '/api/folders/inbox/search?q=zebra&limit=50': { data: [], meta: { scanned: 2 } } })))
+
+    expect(await screen.findByText('No messages in Inbox match “zebra”.')).toBeInTheDocument()
+    await user.clear(screen.getByRole('searchbox', { name: 'Search Inbox' }))
+    await user.keyboard('{Enter}')
+
+    expect(window.location.pathname + window.location.search).toBe('/mail/inbox')
+    expect(await screen.findByRole('list', { name: 'Messages in Inbox' })).toBeInTheDocument()
+  })
+
+  it('goes on searching older mail when the newest held no match', async () => {
+    const user = userEvent.setup()
+    const api = renderAt(
+      '/mail/inbox?q=invoice',
+      fakeApi(
+        routes({
+          '/api/folders/inbox/search?q=invoice&limit=50': { data: [], meta: { scanned: 2000, nextCursor: '400' } },
+          '/api/folders/inbox/search?q=invoice&limit=50&cursor=400': { data: [message(1, 'Invoice')], meta: { scanned: 400 } },
+        }),
+      ),
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'Search older messages' }))
+
+    expect(await screen.findByText('Invoice')).toBeInTheDocument()
+    expect(api.get).toHaveBeenCalledWith('/api/folders/inbox/search?q=invoice&limit=50&cursor=400', expect.anything())
+  })
 })
+

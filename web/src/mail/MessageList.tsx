@@ -60,6 +60,8 @@ interface MessageListProps {
   readonly onLoadMore: () => void
   /** Shown under the list, such as an error from loading older messages. */
   readonly footer?: ReactNode
+  /** The search the list shows, kept in each row's link (#23). */
+  readonly query?: string
 }
 
 /**
@@ -67,7 +69,7 @@ interface MessageListProps {
  * a real link, so it can open in a new tab and works from the keyboard.
  */
 export function MessageList(props: MessageListProps) {
-  const { label, folder, messages, selectedUid, hasMore, loadingMore, onOpen, onLoadMore, footer } = props
+  const { label, folder, messages, selectedUid, hasMore, loadingMore, onOpen, onLoadMore, footer, query } = props
   const styles = useStyles()
   const scroller = useRef<HTMLDivElement>(null)
   // The app does not use the React Compiler, so the virtualizer's unstable functions are fine.
@@ -99,7 +101,7 @@ export function MessageList(props: MessageListProps) {
               style={{ transform: `translateY(${item.start}px)` }}
             >
               <a
-                href={formatRoute({ folder, uid: message.uid })}
+                href={formatRoute({ folder, uid: message.uid, query })}
                 aria-label={describe(message)}
                 aria-current={selected ? 'true' : undefined}
                 className={mergeClasses(styles.row, unread && styles.unread, selected && styles.selected)}

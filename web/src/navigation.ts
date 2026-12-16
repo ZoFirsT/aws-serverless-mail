@@ -10,7 +10,7 @@ function notify(): void {
  * the reader already is adds no history entry.
  */
 export function navigateTo(path: string): void {
-  if (path === window.location.pathname) {
+  if (path === window.location.pathname + window.location.search) {
     return
   }
   window.history.pushState(null, '', path)
@@ -32,4 +32,28 @@ export function usePathname(): string {
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
   return pathname
+}
+
+export interface Location {
+  readonly pathname: string
+  readonly search: string
+}
+
+function currentLocation(): Location {
+  return { pathname: window.location.pathname, search: window.location.search }
+}
+
+/** The current path and search (?q=), kept in step as usePathname is. */
+export function useLocation(): Location {
+  const [location, setLocation] = useState(currentLocation)
+  useEffect(() => {
+    const onPopState = () =>
+      setLocation((old) => {
+        const next = currentLocation()
+        return old.pathname === next.pathname && old.search === next.search ? old : next
+      })
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+  return location
 }

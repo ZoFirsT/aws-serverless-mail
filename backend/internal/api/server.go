@@ -47,7 +47,9 @@ type Server struct {
 	Blobs      Blobs
 	// Parts, with Blobs, serves attachments for download (#85).
 	Parts Parts
-	Admin AdminDirectory
+	// Search, with Mailbox, finds messages by words (#23).
+	Search Searcher
+	Admin  AdminDirectory
 	// Users and Logins make this the user-management API: it serves only the
 	// user write routes, from its own function and role, and needs Admin
 	// (to read the domain). Without them it is the webmail API.
@@ -105,6 +107,9 @@ func (s Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/messages/{folder}/{uid}/raw", s.raw)
 		if s.Parts != nil {
 			mux.HandleFunc("GET /api/messages/{folder}/{uid}/parts/{part}", s.part)
+		}
+		if s.Search != nil {
+			mux.HandleFunc("GET /api/folders/{folder}/search", s.search)
 		}
 		if s.SendAs != nil {
 			mux.HandleFunc("GET /api/identities", s.identities)

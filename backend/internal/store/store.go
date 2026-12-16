@@ -67,6 +67,10 @@ type Store struct {
 	now        func() time.Time
 	newID      func() string
 	retryDelay time.Duration
+	// searchPageItems and searchMaxPages bound one search call; zero means
+	// the defaults (tests set them small).
+	searchPageItems int32
+	searchMaxPages  int
 }
 
 // New returns a Store for the given table.

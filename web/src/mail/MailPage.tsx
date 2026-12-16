@@ -19,6 +19,7 @@ import { DEFAULT_FOLDER } from '../routes'
 import { useRoute } from '../useRoute'
 import { ErrorState } from './ErrorState'
 import { FolderNav } from './FolderNav'
+import { FolderSearch, SearchResults } from './MailSearch'
 import { MessageList } from './MessageList'
 import { MessageView } from './MessageView'
 
@@ -91,15 +92,32 @@ function Mail({ navOpen }: { readonly navOpen: boolean }) {
             className={mergeClasses(styles.blade, styles.listBlade, route.uid !== undefined && styles.hiddenOnNarrow)}
           >
             <Subtitle1 as="h1" className={styles.bladeTitle}>
-              {folderName}
+              {route.query ? `Search in ${folderName}` : folderName}
             </Subtitle1>
-            <FolderMessages
+            <FolderSearch
               key={route.folder}
-              folder={route.folder}
-              label={`Messages in ${folderName}`}
-              selectedUid={route.uid}
-              onOpen={(uid) => navigate({ folder: route.folder, uid })}
+              folderName={folderName}
+              query={route.query}
+              onSearch={(query) => navigate(query ? { folder: route.folder, query } : { folder: route.folder })}
             />
+            {route.query ? (
+              <SearchResults
+                key={`${route.folder}?${route.query}`}
+                folder={route.folder}
+                folderName={folderName}
+                query={route.query}
+                selectedUid={route.uid}
+                onOpen={(uid) => navigate({ folder: route.folder, uid, query: route.query })}
+              />
+            ) : (
+              <FolderMessages
+                key={route.folder}
+                folder={route.folder}
+                label={`Messages in ${folderName}`}
+                selectedUid={route.uid}
+                onOpen={(uid) => navigate({ folder: route.folder, uid })}
+              />
+            )}
           </section>
           <div className={mergeClasses(styles.blade, styles.readBlade, route.uid === undefined && styles.hiddenOnNarrow)}>
             {route.uid === undefined ? (
@@ -109,7 +127,7 @@ function Mail({ navOpen }: { readonly navOpen: boolean }) {
                 key={`${route.folder}/${route.uid}`}
                 folder={route.folder}
                 uid={route.uid}
-                onClose={() => navigate({ folder: route.folder })}
+                onClose={() => navigate({ folder: route.folder, query: route.query })}
               />
             )}
           </div>

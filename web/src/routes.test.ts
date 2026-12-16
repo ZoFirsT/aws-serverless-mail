@@ -26,4 +26,20 @@ describe('routes', () => {
   ])('writes %o', (route, path) => {
     expect(formatRoute(route)).toBe(path)
   })
+
+  it.each([
+    ['/mail/inbox', '?q=report', { folder: 'inbox', query: 'report' }],
+    ['/mail/inbox/7', '?q=%E0%B8%A3%E0%B8%B2%E0%B8%A2%E0%B8%87%E0%B8%B2%E0%B8%99', { folder: 'inbox', uid: 7, query: 'รายงาน' }],
+    ['/mail/inbox', '?q=%20%20', { folder: 'inbox' }],
+    ['/mail/inbox', '?other=1', { folder: 'inbox' }],
+  ])('reads the search of %s%s', (path, search, route) => {
+    expect(parseRoute(path, search)).toEqual(route)
+  })
+
+  it.each([
+    [{ folder: 'inbox', query: 'q3 report' }, '/mail/inbox?q=q3+report'],
+    [{ folder: 'inbox', uid: 7, query: 'รายงาน' }, '/mail/inbox/7?q=%E0%B8%A3%E0%B8%B2%E0%B8%A2%E0%B8%87%E0%B8%B2%E0%B8%99'],
+  ])('writes the search of %o', (route, path) => {
+    expect(formatRoute(route)).toBe(path)
+  })
 })

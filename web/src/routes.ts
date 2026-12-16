@@ -1,7 +1,8 @@
-/** Where the reader is: a folder, and optionally an open message. */
+/** Where the reader is: a folder, optionally a search in it (#23), and optionally an open message. */
 export interface Route {
   readonly folder: string
   readonly uid?: number
+  readonly query?: string
 }
 
 export const DEFAULT_FOLDER = 'inbox'
@@ -23,7 +24,7 @@ function decodeFolder(part: string | undefined): string | undefined {
   }
 }
 
-export function parseRoute(pathname: string): Route {
+export function parseRoute(pathname: string, search = ''): Route {
   if (!pathname.startsWith(MAIL_PREFIX)) {
     return { folder: DEFAULT_FOLDER }
   }
@@ -32,10 +33,16 @@ export function parseRoute(pathname: string): Route {
   if (folder === undefined) {
     return { folder: DEFAULT_FOLDER }
   }
-  return uidPart && UID_PATTERN.test(uidPart) ? { folder, uid: Number(uidPart) } : { folder }
+  const query = new URLSearchParams(search).get('q')?.trim()
+  return {
+    folder,
+    ...(uidPart && UID_PATTERN.test(uidPart) ? { uid: Number(uidPart) } : {}),
+    ...(query ? { query } : {}),
+  }
 }
 
 export function formatRoute(route: Route): string {
   const folder = `${MAIL_PREFIX}${encodeURIComponent(route.folder)}`
-  return route.uid === undefined ? folder : `${folder}/${route.uid}`
+  const path = route.uid === undefined ? folder : `${folder}/${route.uid}`
+  return route.query ? `${path}?${new URLSearchParams({ q: route.query })}` : path
 }

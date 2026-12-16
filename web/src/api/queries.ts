@@ -47,6 +47,34 @@ export function useFolders() {
 }
 
 /** Newest first, one page of 50 at a time; the cursor is the last UID of the page before. */
+export interface SearchPage extends MessagePage {
+  /** How many messages this page read, matches or not. */
+  readonly scanned: number
+}
+
+/** Messages of a folder that hold every word of query, newest first (#23). */
+export function useSearch(folder: string, query: string) {
+  const api = useApi()
+  return useInfiniteQuery({
+    queryKey: ['search', folder, query],
+    initialPageParam: undefined as string | undefined,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ pageParam, signal }): Promise<SearchPage> => {
+      const params = new URLSearchParams({ q: query, limit: PAGE_SIZE })
+      if (pageParam) {
+        params.set('cursor', pageParam)
+      }
+      const { data, meta } = await api.get<MessageSummary[]>(`/api/folders/${folderPath(folder)}/search?${params}`, signal)
+      return {
+        messages: data,
+        nextCursor: typeof meta.nextCursor === 'string' ? meta.nextCursor : undefined,
+        scanned: typeof meta.scanned === 'number' ? meta.scanned : 0,
+      }
+    },
+    getNextPageParam: (last) => last.nextCursor,
+  })
+}
+
 export function useMessages(folder: string) {
   const api = useApi()
   return useInfiniteQuery({
