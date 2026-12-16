@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -81,11 +82,7 @@ func parseHeaders(h mail.Header) *Message {
 		msg.Date = date.UTC()
 	}
 	msg.Automated = automated(h)
-	for _, marker := range h.Values(LoopHeader) {
-		if m := strings.TrimSpace(marker); m != "" && len(msg.Forwarded) < maxForwardMarkers {
-			msg.Forwarded = append(msg.Forwarded, m)
-		}
-	}
+	msg.Forwarded = loopMarkers(h)
 	return msg
 }
 
@@ -93,8 +90,22 @@ func parseHeaders(h mail.Header) *Message {
 // forwarder's marker; package forwarding writes it.
 const LoopHeader = "X-Mailbox-Forwarded"
 
-// maxForwardMarkers bounds the loop markers read from one message.
-const maxForwardMarkers = 20
+// loopMarker is a forwarder's marker: letters and digits.
+var loopMarker = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
+
+// loopMarkers are the distinct well-formed markers of LoopHeader. All are
+// kept, however many: junk markers in front must not hide a real one.
+func loopMarkers(h mail.Header) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, value := range h.Values(LoopHeader) {
+		if m := strings.TrimSpace(value); loopMarker.MatchString(m) && !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	return out
+}
 
 // listHeaders mark mail sent to a list (RFC 2369, RFC 2919).
 var listHeaders = []string{"List-Id", "List-Unsubscribe", "List-Post", "List-Help", "List-Subscribe", "List-Owner", "List-Archive"}

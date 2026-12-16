@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
+	"net/mail"
 	"strings"
 	"time"
 
@@ -94,7 +95,7 @@ func (s *Store) putForwarding(ctx context.Context, userID string, item forwardin
 // to it. Forwarding stops until the code is entered.
 func (s *Store) StartForwarding(ctx context.Context, userID, address, code string) (Forwarding, error) {
 	address = strings.ToLower(strings.TrimSpace(address))
-	if !validKeyPart(userID) || address == "" || code == "" {
+	if !validKeyPart(userID) || !bareAddress(address) || code == "" {
 		return Forwarding{}, ErrInvalidKey
 	}
 	now := s.now().UTC()
@@ -108,28 +109,35 @@ func (s *Store) StartForwarding(ctx context.Context, userID, address, code strin
 	return Forwarding{Address: address, Pending: true, UpdatedAt: now}, nil
 }
 
-// VerifyForwarding says whether code confirms the pending address. A wrong
-// code counts toward maxForwardingAttempts; a right one is used up.
+// VerifyForwarding says whether code confirms the pending address. Every
+// try is counted first, atomically, so tries at once cannot pass
+// maxForwardingAttempts; a right code is used up.
 func (s *Store) VerifyForwarding(ctx context.Context, userID, code string) (bool, error) {
 	if !validKeyPart(userID) {
 		return false, ErrInvalidKey
 	}
-	item, found, err := s.forwardingItem(ctx, userID)
-	if err != nil || !found || item.Verified || item.CodeHash == "" {
-		return false, err
-	}
-	if item.Attempts >= maxForwardingAttempts || s.now().Unix() >= item.CodeExpires {
-		return false, nil
-	}
 	key := itemKey("USR#"+userID, forwardingSK)
+	counted, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName:           aws.String(s.table),
+		Key:                 key,
+		UpdateExpression:    aws.String("ADD attempts :one"),
+		ConditionExpression: aws.String("attribute_exists(codeHash) AND attempts < :max AND codeExpires > :now"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":one": num(1), ":max": num(maxForwardingAttempts), ":now": num(s.now().Unix()),
+		},
+		ReturnValues: types.ReturnValueAllNew,
+	})
+	switch {
+	case isConditionFailed(err):
+		return false, nil // no code waits, it expired, or it has had its tries
+	case err != nil:
+		return false, fmt.Errorf("count forwarding attempt: %w", err)
+	}
+	var item forwardingItem
+	if err := attributevalue.UnmarshalMap(counted.Attributes, &item); err != nil {
+		return false, fmt.Errorf("read forwarding: %w", err)
+	}
 	if subtle.ConstantTimeCompare([]byte(codeHash(userID, code)), []byte(item.CodeHash)) != 1 {
-		_, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
-			TableName: aws.String(s.table), Key: key, UpdateExpression: aws.String("ADD attempts :one"),
-			ExpressionAttributeValues: map[string]types.AttributeValue{":one": num(1)},
-		})
-		if err != nil {
-			return false, fmt.Errorf("count forwarding attempt: %w", err)
-		}
 		return false, nil
 	}
 	// The code is used once: only while it is still the one stored.
@@ -154,6 +162,19 @@ func (s *Store) StopForwarding(ctx context.Context, userID string) error {
 		return ErrInvalidKey
 	}
 	return s.putForwarding(ctx, userID, forwardingItem{UpdatedAt: s.now().UTC().Format(time.RFC3339Nano)})
+}
+
+// CountForwardingStart counts one confirmation code sent for the user
+// today and says whether it is within limit, so a user cannot keep sending
+// codes to someone else's address, nor keep guessing with fresh tries.
+func (s *Store) CountForwardingStart(ctx context.Context, userID string, limit int) (bool, error) {
+	return s.countDaily(ctx, "FWS#", userID, limit)
+}
+
+// bareAddress is a plain lowercase address: no name, list or line break.
+func bareAddress(address string) bool {
+	parsed, err := mail.ParseAddress(address)
+	return err == nil && parsed.Name == "" && parsed.Address == address && len(address) <= maxAddressBytes
 }
 
 // CountForward counts one forwarded copy for the user today and says
