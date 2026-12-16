@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -39,17 +40,25 @@ type ChangePage struct {
 	Cursor   string
 }
 
-// changesCursor is where a read of GSI2 stopped, and the highest modseq seen
-// so far, so a page that ends inside one modseq loses nothing.
+// changesCursor is where a read of GSI2 stopped. The read is in modseq
+// order, so the key's own modseq is the highest seen so far.
 type changesCursor struct {
 	PK     string `json:"pk"`
 	SK     string `json:"sk"`
 	GSI2SK string `json:"g"`
-	ModSeq int64  `json:"m"`
+}
+
+// changesAttributes are what a change needs: the message as it is listed, or
+// a tombstone's folder, UID and modseq. sesMessageId and blobKey stay out.
+var changesAttributes = []string{
+	"SK", "folderId", "uid", "threadId", "internalDate", "size", "subject", "from", "to",
+	"snippet", "hasAttachments", "flags", "modseq", "delivery",
 }
 
 // Changes reads the user's changes after since, from GSI2. Tombstones last
-// 30 days: a client whose modseq is older must reload its folders.
+// 30 days: a client whose modseq is older must reload its folders. GSI2 is
+// eventually consistent and its items can appear out of order, so a client
+// asks again from a little before its modseq; a change applies twice safely.
 func (s *Store) Changes(ctx context.Context, userID string, since int64, cursor string, limit int32) (ChangePage, error) {
 	if !validKeyPart(userID) || since < 0 || limit <= 0 {
 		return ChangePage{}, fmt.Errorf("%w: user %q, since %d, limit %d", ErrInvalidKey, userID, since, limit)
@@ -68,7 +77,7 @@ func (s *Store) Changes(ctx context.Context, userID string, since int64, cursor 
 		return ChangePage{}, fmt.Errorf("store: decode changes of %s: %w", userID, err)
 	}
 	if out.LastEvaluatedKey != nil {
-		if page.Cursor, err = encodeCursor(out.LastEvaluatedKey, page.ModSeq); err != nil {
+		if page.Cursor, err = encodeCursor(out.LastEvaluatedKey); err != nil {
 			return ChangePage{}, err
 		}
 	}
@@ -76,7 +85,7 @@ func (s *Store) Changes(ctx context.Context, userID string, since int64, cursor 
 }
 
 func (s *Store) changesQuery(owner string, since int64, cursor string, limit int32) (*dynamodb.QueryInput, int64, error) {
-	names, projection := projectionOf(append([]string{"SK"}, messageAttributes...))
+	names, projection := projectionOf(changesAttributes)
 	in := &dynamodb.QueryInput{
 		TableName:                 aws.String(s.table),
 		IndexName:                 aws.String("GSI2"),
@@ -89,27 +98,33 @@ func (s *Store) changesQuery(owner string, since int64, cursor string, limit int
 	if cursor == "" {
 		return in, 0, nil
 	}
-	c, err := decodeCursor(cursor, owner)
+	c, modseq, err := decodeCursor(cursor, owner)
 	if err != nil {
 		return nil, 0, err
 	}
 	in.ExclusiveStartKey = map[string]types.AttributeValue{
 		"PK": str(c.PK), "SK": str(c.SK), "GSI2PK": str(owner), "GSI2SK": str(c.GSI2SK),
 	}
-	return in, c.ModSeq, nil
+	return in, modseq, nil
 }
 
-// add sorts the items into messages and tombstones, and moves ModSeq on.
+// add sorts the items into messages and tombstones, and moves ModSeq on. An
+// item of any other kind on GSI2 is not a change a client knows; it is left out.
 func (p *ChangePage) add(items []map[string]types.AttributeValue) error {
 	for _, item := range items {
 		sk, _ := item["SK"].(*types.AttributeValueMemberS)
-		if sk != nil && strings.HasPrefix(sk.Value, "TMB#") {
+		switch {
+		case sk == nil:
+			continue
+		case strings.HasPrefix(sk.Value, "TMB#"):
 			var r Removed
 			if err := attributevalue.UnmarshalMap(item, &r); err != nil {
 				return err
 			}
 			p.Removed = append(p.Removed, r)
 			p.ModSeq = max(p.ModSeq, r.ModSeq)
+			continue
+		case !strings.HasPrefix(sk.Value, "MSG#"):
 			continue
 		}
 		var m Message
@@ -122,35 +137,37 @@ func (p *ChangePage) add(items []map[string]types.AttributeValue) error {
 	return nil
 }
 
-func encodeCursor(key map[string]types.AttributeValue, modseq int64) (string, error) {
-	var c changesCursor
-	pk, sk, g := key["PK"].(*types.AttributeValueMemberS), key["SK"].(*types.AttributeValueMemberS), key["GSI2SK"].(*types.AttributeValueMemberS)
+func encodeCursor(key map[string]types.AttributeValue) (string, error) {
+	pk, _ := key["PK"].(*types.AttributeValueMemberS)
+	sk, _ := key["SK"].(*types.AttributeValueMemberS)
+	g, _ := key["GSI2SK"].(*types.AttributeValueMemberS)
 	if pk == nil || sk == nil || g == nil {
 		return "", fmt.Errorf("store: changes stopped at an incomplete key")
 	}
-	c.PK, c.SK, c.GSI2SK, c.ModSeq = pk.Value, sk.Value, g.Value, modseq
-	raw, err := json.Marshal(c)
+	raw, err := json.Marshal(changesCursor{PK: pk.Value, SK: sk.Value, GSI2SK: g.Value})
 	if err != nil {
 		return "", fmt.Errorf("store: encode changes cursor: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
-// decodeCursor accepts only a cursor on the owner's own items.
-func decodeCursor(cursor, owner string) (changesCursor, error) {
+// decodeCursor accepts only a cursor on the owner's own messages and
+// tombstones, and returns the modseq its key stands at.
+func decodeCursor(cursor, owner string) (changesCursor, int64, error) {
 	var c changesCursor
 	if len(cursor) > maxChangesCursorLength {
-		return c, fmt.Errorf("%w: too long", ErrInvalidCursor)
+		return c, 0, fmt.Errorf("%w: too long", ErrInvalidCursor)
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(cursor)
 	if err != nil || json.Unmarshal(raw, &c) != nil {
-		return c, fmt.Errorf("%w: not a cursor", ErrInvalidCursor)
+		return c, 0, fmt.Errorf("%w: not a cursor", ErrInvalidCursor)
 	}
 	ownItem := strings.HasPrefix(c.SK, "MSG#") || strings.HasPrefix(c.SK, "TMB#")
-	if c.PK != owner || !ownItem || !strings.HasPrefix(c.GSI2SK, "MOD#") || c.ModSeq < 0 {
-		return c, fmt.Errorf("%w: not this user's", ErrInvalidCursor)
+	modseq, err := strconv.ParseInt(strings.TrimPrefix(c.GSI2SK, "MOD#"), 10, 64)
+	if c.PK != owner || !ownItem || c.GSI2SK != "MOD#"+pad(modseq) || err != nil || modseq < 0 {
+		return c, 0, fmt.Errorf("%w: not this user's", ErrInvalidCursor)
 	}
-	return c, nil
+	return c, modseq, nil
 }
 
 // CurrentModSeq is the user's latest modseq: where a client that has just

@@ -2,8 +2,11 @@ package store
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -102,8 +105,21 @@ func TestChanges_RefusesAnotherUsersCursorAndBadInput(t *testing.T) {
 	if _, err := s.Changes(ctx, other.ID, 0, page.Cursor, 1); !errors.Is(err, ErrInvalidCursor) {
 		t.Errorf("another user's cursor: err = %v, want ErrInvalidCursor", err)
 	}
-	if _, err := s.Changes(ctx, user, 0, "not-a-cursor", 1); !errors.Is(err, ErrInvalidCursor) {
-		t.Errorf("garbage cursor: err = %v, want ErrInvalidCursor", err)
+	forged := func(pk, sk, g string) string {
+		raw, _ := json.Marshal(changesCursor{PK: pk, SK: sk, GSI2SK: g})
+		return base64.RawURLEncoding.EncodeToString(raw)
+	}
+	for name, cursor := range map[string]string{
+		"garbage":         "not-a-cursor",
+		"too long":        strings.Repeat("a", maxChangesCursorLength+1),
+		"not a change":    forged("USR#"+user, "FLD#inbox", "MOD#"+pad(1)),
+		"bad modseq":      forged("USR#"+user, "MSG#inbox#0000000001", "MOD#99999999999999999999"),
+		"unpadded modseq": forged("USR#"+user, "MSG#inbox#0000000001", "MOD#1"),
+		"negative modseq": forged("USR#"+user, "MSG#inbox#0000000001", "MOD#-00000000000001"),
+	} {
+		if _, err := s.Changes(ctx, user, 0, cursor, 1); !errors.Is(err, ErrInvalidCursor) {
+			t.Errorf("%s cursor: err = %v, want ErrInvalidCursor", name, err)
+		}
 	}
 	if _, err := s.Changes(ctx, "bad#id", 0, "", 1); !errors.Is(err, ErrInvalidKey) {
 		t.Errorf("bad user: err = %v, want ErrInvalidKey", err)

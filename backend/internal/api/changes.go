@@ -27,7 +27,7 @@ func (s Server) changes(w http.ResponseWriter, r *http.Request) {
 	since, err := strconv.ParseInt(query.Get("since"), 10, 64)
 	limit, okLimit := limitParam(query.Get("limit"))
 	if err != nil || since < 0 || !okLimit {
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid since or limit")
+		writeError(w, http.StatusBadRequest, "bad_request", "since (a modseq, with any cursor) or limit is invalid")
 		return
 	}
 	page, err := s.Feed.Changes(r.Context(), principalFrom(r.Context()).UserID, since, query.Get("cursor"), limit)
