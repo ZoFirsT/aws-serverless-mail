@@ -229,6 +229,65 @@ describe('AdminPage: catch-all', () => {
   })
 })
 
+describe('AdminPage: alias domain', () => {
+  it('makes a domain an alias of another hosted domain', async () => {
+    const aliased: DomainSummary = { ...PENDING, type: 'ALIAS', aliasOf: 'example.net' }
+    const api = renderAt('/admin/domains/new.example', 'SUPER_ADMIN', fakeApi(routes({ 'PATCH /api/admin/domains/new.example': detail(aliased, null) })))
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Change alias' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Alias of another domain' })
+    await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Mail to this domain goes to' }), 'example.net')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    expect(api.send).toHaveBeenCalledWith('PATCH', '/api/admin/domains/new.example', { aliasOf: 'example.net' })
+    expect(await screen.findAllByText(/Alias of example\.net/)).not.toHaveLength(0)
+  })
+
+  it('makes an alias domain primary again', async () => {
+    const aliased: DomainSummary = { ...PENDING, type: 'ALIAS', aliasOf: 'example.net' }
+    const api = renderAt(
+      '/admin/domains/new.example',
+      'SUPER_ADMIN',
+      fakeApi(routes({ '/api/admin/domains/new.example': detail(aliased, null), 'PATCH /api/admin/domains/new.example': detail(PENDING, null) })),
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Change alias' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Alias of another domain' })
+    const select = within(dialog).getByRole('combobox', { name: 'Mail to this domain goes to' })
+    expect(select).toHaveValue('example.net')
+    await userEvent.selectOptions(select, '')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    expect(api.send).toHaveBeenCalledWith('PATCH', '/api/admin/domains/new.example', { aliasOf: '' })
+  })
+
+  it('offers only other primary domains, and says why a domain in use cannot become an alias', async () => {
+    renderAt(
+      '/admin/domains/example.net',
+      'SUPER_ADMIN',
+      fakeApi(routes({ 'PATCH /api/admin/domains/example.net': new ApiError(409, 'domain_in_use', 'raw text') })),
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Change alias' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Alias of another domain' })
+    const select = within(dialog).getByRole('combobox', { name: 'Mail to this domain goes to' })
+    expect(within(select).getAllByRole('option').map((o) => o.getAttribute('value'))).toEqual(['', 'new.example'])
+    await userEvent.selectOptions(select, 'new.example')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    expect(await within(dialog).findByText(/still has mailboxes or aliases/)).toBeInTheDocument()
+  })
+
+  it('shows a domain admin no alias setting, and an alias domain no catch-all', async () => {
+    const aliased: DomainSummary = { ...ACTIVE, type: 'ALIAS', aliasOf: 'other.example', catchAll: undefined }
+    renderAt('/admin/domains/example.net', 'DOMAIN_ADMIN', fakeApi(routes({ '/api/admin/domains/example.net': detail(aliased) })))
+
+    expect(await screen.findByText(/Alias of other\.example/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change alias' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change catch-all' })).not.toBeInTheDocument()
+  })
+})
+
 describe('AdminPage: DNS records', () => {
   afterEach(() => saveTextFile.mockReset())
 

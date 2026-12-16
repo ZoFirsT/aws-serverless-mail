@@ -33,10 +33,14 @@ export interface DomainDetail {
   readonly dnsPending: boolean
 }
 
-/** What a PATCH may change: a status (super admins) or the catch-all ("" removes it). */
+/**
+ * What a PATCH may change: a status or the domain an alias domain points to
+ * ("" makes it primary), both super admins only, or the catch-all ("" removes it).
+ */
 export interface DomainChange {
   readonly status?: 'ACTIVE' | 'SUSPENDED'
   readonly catchAll?: string
+  readonly aliasOf?: string
 }
 
 export type AdminRole = Exclude<Role, 'USER'>

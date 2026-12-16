@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,7 +44,12 @@ func (f *fakeAdmin) ListDomains(context.Context) ([]store.DomainInfo, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	return []store.DomainInfo{f.domains["example.com"], f.domains["example.org"]}, nil
+	names := slices.Sorted(maps.Keys(f.domains))
+	list := make([]store.DomainInfo, len(names))
+	for i, name := range names {
+		list[i] = f.domains[name]
+	}
+	return list, nil
 }
 
 func (f *fakeAdmin) GetDomainInfo(_ context.Context, name string) (*store.DomainInfo, error) {

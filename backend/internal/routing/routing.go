@@ -172,6 +172,10 @@ func (r *resolver) resolveRecipient(email string) ([]Target, outcome, error) {
 		return nil, outcomeForeign, err
 	}
 	if domain.Type == DomainAlias {
+		// An alias domain takes mail only while it is active itself, as its target must be.
+		if domain.Status != DomainActive {
+			return nil, outcomeUnknown, nil
+		}
 		email = local + "@" + domain.AliasOf
 		if domain, err = r.domain(domain.AliasOf); err != nil || domain == nil {
 			return nil, outcomeForeign, err

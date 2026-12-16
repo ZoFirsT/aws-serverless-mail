@@ -9,6 +9,7 @@ import {
   tokens,
 } from '@fluentui/react-components'
 import { useState } from 'react'
+import { AliasOfDialog } from './AliasOfDialog'
 import { CatchAllDialog } from './CatchAllDialog'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { adminErrorMessage, statusLabel, typeLabel } from './labels'
@@ -33,6 +34,7 @@ export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
   const styles = useStyles()
   const { domain } = detail
   const [editingCatchAll, setEditingCatchAll] = useState(false)
+  const [editingAlias, setEditingAlias] = useState(false)
   // Only super admins may change a suspended domain.
   const canEdit = isSuperAdmin || domain.status !== 'SUSPENDED'
 
@@ -47,19 +49,37 @@ export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
         </Body1>
         {isSuperAdmin && <StatusActions detail={detail} />}
       </section>
-      <section className={styles.section} aria-labelledby="domain-catch-all">
-        <Subtitle2 as="h2" id="domain-catch-all">
-          {t.admin.catchAll}
-        </Subtitle2>
-        <Caption1 className={styles.muted}>{t.admin.catchAllExplain}</Caption1>
-        <div className={styles.row}>
-          <Body1>{domain.catchAll ?? <span className={styles.muted}>{t.admin.none}</span>}</Body1>
-          <Button size="small" disabled={!canEdit} onClick={() => setEditingCatchAll(true)}>
-            {t.admin.changeCatchAll}
-          </Button>
-        </div>
-      </section>
+      {isSuperAdmin && (
+        <section className={styles.section} aria-labelledby="domain-alias">
+          <Subtitle2 as="h2" id="domain-alias">
+            {t.admin.aliasSection}
+          </Subtitle2>
+          <Caption1 className={styles.muted}>{t.admin.aliasExplain}</Caption1>
+          <div className={styles.row}>
+            <Body1>{domain.aliasOf ? t.admin.aliasOf(domain.aliasOf) : t.admin.ownDomain}</Body1>
+            <Button size="small" onClick={() => setEditingAlias(true)}>
+              {t.admin.changeAlias}
+            </Button>
+          </div>
+        </section>
+      )}
+      {/* An alias domain's mail goes to its target's addresses: it has no catch-all of its own. */}
+      {!domain.aliasOf && (
+        <section className={styles.section} aria-labelledby="domain-catch-all">
+          <Subtitle2 as="h2" id="domain-catch-all">
+            {t.admin.catchAll}
+          </Subtitle2>
+          <Caption1 className={styles.muted}>{t.admin.catchAllExplain}</Caption1>
+          <div className={styles.row}>
+            <Body1>{domain.catchAll ?? <span className={styles.muted}>{t.admin.none}</span>}</Body1>
+            <Button size="small" disabled={!canEdit} onClick={() => setEditingCatchAll(true)}>
+              {t.admin.changeCatchAll}
+            </Button>
+          </div>
+        </section>
+      )}
       {editingCatchAll && <CatchAllDialog domain={domain} onClose={() => setEditingCatchAll(false)} />}
+      {editingAlias && <AliasOfDialog domain={domain} onClose={() => setEditingAlias(false)} />}
     </div>
   )
 }

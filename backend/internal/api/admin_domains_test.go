@@ -72,6 +72,13 @@ func (f *fakeDomains) UpdateDomain(_ context.Context, by store.Actor, name strin
 	if c.Status != nil {
 		info.Domain.Status = *c.Status
 	}
+	if c.AliasOf != nil {
+		info.Domain.AliasOf = *c.AliasOf
+		info.Domain.Type = routing.DomainPrimary
+		if *c.AliasOf != "" {
+			info.Domain.Type = routing.DomainAlias
+		}
+	}
 	if c.CatchAll != nil {
 		info.Domain.CatchAll = *c.CatchAll
 	}
@@ -501,5 +508,94 @@ func TestProvisionDomain_DomainGoneMeanwhile(t *testing.T) {
 
 	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "no such domain") {
 		t.Errorf("status = %d: %s, want 404 no such domain", rec.Code, rec.Body)
+	}
+}
+
+func TestUpdateDomain_SuperAdminMakesAnAliasDomain(t *testing.T) {
+	f := newFixture() // example.org has no mailboxes in the fake
+
+	rec := f.sendDomain(t, http.MethodPatch, "/api/admin/domains/example.org", `{"aliasOf":" Example.com "}`, superAdminSub)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
+	}
+	want := []domainUpdate{{name: "example.org", change: store.DomainChange{AliasOf: strPtr("example.com"), ExpectStatus: routing.DomainPendingDNS}}}
+	if !reflect.DeepEqual(f.domains.changes, want) {
+		t.Errorf("changes = %+v, want %+v", f.domains.changes, want)
+	}
+	data, _ := decode(t, rec)["data"].(map[string]any)
+	if domain, _ := data["domain"].(map[string]any); domain["aliasOf"] != "example.com" {
+		t.Errorf("data = %v, want the alias target", data)
+	}
+}
+
+func TestUpdateDomain_AliasRefusals(t *testing.T) {
+	// example.org has no mailboxes in the fake; example.com has.
+	cases := []struct {
+		name, domain, body, sub string
+		setup                   func(*fixture)
+		wantCode                int
+		wantErr                 string
+	}{
+		{"domain admin", "example.com", `{"aliasOf":"example.org"}`, domainAdminSub, nil, http.StatusForbidden, "forbidden"},
+		{"itself", "example.org", `{"aliasOf":"example.org"}`, superAdminSub, nil, http.StatusBadRequest, "bad_request"},
+		{"not a hostname", "example.org", `{"aliasOf":"not a name"}`, superAdminSub, nil, http.StatusBadRequest, "bad_request"},
+		{"a domain with mailboxes", "example.com", `{"aliasOf":"example.org"}`, superAdminSub, nil, http.StatusConflict, "domain_in_use"},
+		{
+			"a domain other domains alias", "example.org", `{"aliasOf":"example.com"}`, superAdminSub,
+			func(f *fixture) { aliasDomain(f, "example.net", "example.org") }, http.StatusConflict, "domain_in_use",
+		},
+		{
+			"a target that is not a hosted primary domain", "example.org", `{"aliasOf":"example.net"}`, superAdminSub,
+			func(f *fixture) { f.domains.updateErr = store.ErrBadAliasTarget }, http.StatusBadRequest, "bad_request",
+		},
+		{
+			"a catch-all on an alias domain", "example.net", `{"catchAll":"info@example.net"}`, superAdminSub,
+			func(f *fixture) { aliasDomain(f, "example.net", "example.com") }, http.StatusBadRequest, "bad_request",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+
+			rec := f.sendDomain(t, http.MethodPatch, "/api/admin/domains/"+tc.domain, tc.body, tc.sub)
+
+			if rec.Code != tc.wantCode || errorCode(t, rec) != tc.wantErr {
+				t.Errorf("status = %d %q, want %d %q: %s", rec.Code, errorCode(t, rec), tc.wantCode, tc.wantErr, rec.Body)
+			}
+			if f.domains.updateErr == nil && len(f.domains.changes) != 0 {
+				t.Errorf("changes = %+v, want none", f.domains.changes)
+			}
+		})
+	}
+}
+
+func aliasDomain(f *fixture, name, target string) {
+	f.admin.domains[name] = store.DomainInfo{Domain: routing.Domain{
+		Name: name, Status: routing.DomainActive, Type: routing.DomainAlias, AliasOf: target,
+	}}
+}
+
+func TestUpdateDomain_AliasAsItIsWritesNothing(t *testing.T) {
+	f := newFixture()
+
+	rec := f.sendDomain(t, http.MethodPatch, "/api/admin/domains/example.com", `{"aliasOf":""}`, superAdminSub)
+
+	if rec.Code != http.StatusOK || len(f.domains.changes) != 0 {
+		t.Errorf("status = %d, changes = %+v; want 200 and nothing written", rec.Code, f.domains.changes)
+	}
+}
+
+func TestUpdateDomain_AliasCheckFailsWhenTheListsCannotBeRead(t *testing.T) {
+	f := newFixture()
+	f.admin.listErr = errors.New("throttled")
+
+	rec := f.sendDomain(t, http.MethodPatch, "/api/admin/domains/example.org", `{"aliasOf":"example.com"}`, superAdminSub)
+
+	if rec.Code < http.StatusInternalServerError || len(f.domains.changes) != 0 {
+		t.Errorf("status = %d, changes = %+v; want a server error and nothing written", rec.Code, f.domains.changes)
 	}
 }

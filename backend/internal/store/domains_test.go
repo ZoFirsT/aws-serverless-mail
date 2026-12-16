@@ -226,3 +226,81 @@ func TestUpdateDomain_AnActorWithoutRightsWinsOverAStaleStatus(t *testing.T) {
 		t.Errorf("UpdateDomain = %v, want ErrActorNotAllowed: the caller must sign in again before retrying", err)
 	}
 }
+
+func TestUpdateDomain_MakesAnAliasDomainAndBack(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	host(t, s, "company-a.com")
+	mustCreateUser(t, s, "info@company-a.net", 0)
+	if err := s.UpdateDomain(ctx, testActor, "company-a.net", DomainChange{CatchAll: stringP("info@company-a.net"), ExpectStatus: routing.DomainActive}); err != nil {
+		t.Fatalf("set catch-all: %v", err)
+	}
+
+	err := s.UpdateDomain(ctx, testActor, "company-a.net", DomainChange{AliasOf: stringP("company-a.com"), ExpectStatus: routing.DomainActive})
+	if err != nil {
+		t.Fatalf("UpdateDomain alias: %v", err)
+	}
+	got, _ := s.GetDomain(ctx, "company-a.net")
+	if got.Type != routing.DomainAlias || got.AliasOf != "company-a.com" || got.CatchAll != "" {
+		t.Errorf("domain = %+v, want an alias of company-a.com without a catch-all", got)
+	}
+	if entries := domainAudit(t, s, "company-a.net"); !reflect.DeepEqual(entries[0].Detail, []string{"aliasOf=company-a.com"}) {
+		t.Errorf("latest audit detail = %v, want aliasOf=company-a.com", entries[0].Detail)
+	}
+
+	if err := s.UpdateDomain(ctx, testActor, "company-a.net", DomainChange{AliasOf: stringP(""), ExpectStatus: routing.DomainActive}); err != nil {
+		t.Fatalf("UpdateDomain primary: %v", err)
+	}
+	if got, _ := s.GetDomain(ctx, "company-a.net"); got.Type != routing.DomainPrimary || got.AliasOf != "" {
+		t.Errorf("domain = %+v, want a primary domain again", got)
+	}
+}
+
+func TestUpdateDomain_AliasRefusals(t *testing.T) {
+	active := routing.DomainActive
+	cases := []struct {
+		name   string
+		change DomainChange
+		want   error
+	}{
+		{"an alias of itself", DomainChange{AliasOf: stringP("company-a.net"), ExpectStatus: active}, ErrInvalidChange},
+		{"an alias of a name that is not a hostname", DomainChange{AliasOf: stringP("Company A"), ExpectStatus: active}, ErrInvalidChange},
+		{"an alias with a catch-all", DomainChange{AliasOf: stringP("company-a.com"), CatchAll: stringP("info@company-a.net"), ExpectStatus: active}, ErrInvalidChange},
+		{"an alias of a domain not hosted", DomainChange{AliasOf: stringP("company-z.com"), ExpectStatus: active}, ErrBadAliasTarget},
+		{"an alias of an alias", DomainChange{AliasOf: stringP("company-a.org"), ExpectStatus: active}, ErrBadAliasTarget},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := newTestStore(t)
+			ctx := context.Background()
+			host(t, s, "company-a.com")
+			host(t, s, "company-a.net")
+			host(t, s, "company-a.org")
+			if err := s.UpdateDomain(ctx, testActor, "company-a.org", DomainChange{AliasOf: stringP("company-a.com"), ExpectStatus: active}); err != nil {
+				t.Fatalf("UpdateDomain company-a.org: %v", err)
+			}
+
+			err := s.UpdateDomain(ctx, testActor, "company-a.net", tc.change)
+
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("UpdateDomain = %v, want %v", err, tc.want)
+			}
+			if got, _ := s.GetDomain(ctx, "company-a.net"); got.Type != routing.DomainPrimary {
+				t.Errorf("domain after a refused change = %+v, want it primary", got)
+			}
+		})
+	}
+}
+
+func TestUpdateDomain_AliasNeedsASuperAdmin(t *testing.T) {
+	s, _ := newTestStore(t)
+	host(t, s, "company-a.com")
+	host(t, s, "company-a.net")
+	admin := adminOf(t, s, auth.RoleDomainAdmin, auth.StatusActive)
+
+	err := s.UpdateDomain(context.Background(), admin, "company-a.com", DomainChange{AliasOf: stringP("company-a.net"), ExpectStatus: routing.DomainActive})
+
+	if !errors.Is(err, ErrActorNotAllowed) {
+		t.Fatalf("UpdateDomain by a domain admin = %v, want ErrActorNotAllowed", err)
+	}
+}
