@@ -22,14 +22,15 @@ var rootActor = store.Actor{UserID: "u-root", Email: "root@example.net", Sub: su
 // fakeDomains writes into the admin fake's domains, so the reads after a
 // write see it.
 type fakeDomains struct {
-	admin     *fakeAdmin
-	created   []routing.Domain
-	dns       map[string]store.DomainDNS
-	changes   []domainUpdate
-	actors    []store.Actor
-	createErr error
-	dnsErr    error
-	updateErr error
+	admin      *fakeAdmin
+	created    []routing.Domain
+	dns        map[string]store.DomainDNS
+	changes    []domainUpdate
+	onboarding [][2]routing.DomainStatus
+	actors     []store.Actor
+	createErr  error
+	dnsErr     error
+	updateErr  error
 }
 
 type domainUpdate struct {
@@ -597,5 +598,61 @@ func TestUpdateDomain_AliasCheckFailsWhenTheListsCannotBeRead(t *testing.T) {
 
 	if rec.Code < http.StatusInternalServerError || len(f.domains.changes) != 0 {
 		t.Errorf("status = %d, changes = %+v; want a server error and nothing written", rec.Code, f.domains.changes)
+	}
+}
+
+func (f *fakeDomains) SetOnboardingStatus(_ context.Context, by store.Actor, name string, from, to routing.DomainStatus) error {
+	if f.updateErr != nil {
+		return f.updateErr
+	}
+	f.actors = append(f.actors, by)
+	f.onboarding = append(f.onboarding, [2]routing.DomainStatus{from, to})
+	info := f.admin.domains[name]
+	info.Domain.Status = to
+	f.admin.domains[name] = info
+	return nil
+}
+
+func TestUpdateDomain_SuperAdminChecksAFailedDomainAgain(t *testing.T) {
+	f := newFixture()
+	failed := f.admin.domains["example.org"]
+	failed.Domain.Status = routing.DomainFailed
+	f.admin.domains["example.org"] = failed
+
+	rec := f.sendDomain(t, http.MethodPatch, "/api/admin/domains/example.org", `{"status":"VERIFYING"}`, superAdminSub)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
+	}
+	if want := [][2]routing.DomainStatus{{routing.DomainFailed, routing.DomainVerifying}}; !reflect.DeepEqual(f.domains.onboarding, want) {
+		t.Errorf("onboarding moves = %v, want %v", f.domains.onboarding, want)
+	}
+}
+
+func TestUpdateDomain_CheckAgainRefusals(t *testing.T) {
+	cases := []struct {
+		name, body, sub string
+		failed          bool
+		wantCode        int
+	}{
+		{"a domain admin", `{"status":"VERIFYING"}`, domainAdminSub, true, http.StatusForbidden},
+		{"a domain that has not failed", `{"status":"VERIFYING"}`, superAdminSub, false, http.StatusConflict},
+		{"with another change", `{"status":"VERIFYING","catchAll":""}`, superAdminSub, true, http.StatusBadRequest},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			if tc.failed {
+				info := f.admin.domains["example.com"]
+				info.Domain.Status = routing.DomainFailed
+				f.admin.domains["example.com"] = info
+			}
+
+			rec := f.sendDomain(t, http.MethodPatch, "/api/admin/domains/example.com", tc.body, tc.sub)
+
+			if rec.Code != tc.wantCode || len(f.domains.onboarding) != 0 {
+				t.Errorf("status = %d, moves %v; want %d and none: %s", rec.Code, f.domains.onboarding, tc.wantCode, rec.Body)
+			}
+		})
 	}
 }

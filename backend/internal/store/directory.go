@@ -74,6 +74,9 @@ type DomainDNS struct {
 type DomainInfo struct {
 	Domain routing.Domain
 	DNS    DomainDNS
+	// CheckingSince is when the domain checker first looked at the domain
+	// (#16); zero until then. Past 72 hours, a domain still not set up fails.
+	CheckingSince time.Time
 }
 
 // UserSummary is one row of a domain's mailbox list. Role and Status are
@@ -109,6 +112,8 @@ type domainItem struct {
 	CatchAll   string   `dynamodbav:"catchAll,omitempty"`
 	DKIMTokens []string `dynamodbav:"dkimTokens,omitempty"`
 	MailFrom   string   `dynamodbav:"mailFrom,omitempty"`
+	// CheckingSince is RFC 3339, set by the domain checker.
+	CheckingSince string `dynamodbav:"checkingSince,omitempty"`
 }
 
 type userEntry struct {
@@ -148,8 +153,18 @@ func (item domainItem) info(name string) DomainInfo {
 			Name: name, Status: routing.DomainStatus(item.Status), Type: routing.DomainType(item.Type),
 			AliasOf: item.AliasOf, CatchAll: item.CatchAll,
 		},
-		DNS: DomainDNS{DKIMTokens: item.DKIMTokens, MailFromLabel: item.MailFrom},
+		DNS:           DomainDNS{DKIMTokens: item.DKIMTokens, MailFromLabel: item.MailFrom},
+		CheckingSince: parseTime(item.CheckingSince),
 	}
+}
+
+// parseTime reads an RFC 3339 time; anything else is the zero time.
+func parseTime(value string) time.Time {
+	t, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
 }
 
 // ListDomains returns every hosted domain, sorted by name.

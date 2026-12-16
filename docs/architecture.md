@@ -329,10 +329,19 @@ stateDiagram-v2
 ```
 
 1. Super admin กรอกชื่อโดเมน (`POST /admin/domains`) → `λ admin-domains` เรียก `CreateEmailIdentity` (Easy DKIM RSA-2048, tag `managed-by=aws-serverless-mail`) + `PutEmailIdentityMailFromAttributes` (`bounce.<domain>`) ก่อน แล้วจึงบันทึกโดเมนเป็น `PENDING_DNS` พร้อม DKIM token SES ต้องมาก่อน: IAM ไม่ให้อ่าน identity ที่ไม่มี tag ของเรา แม้ identity นั้นยังไม่มีอยู่ (ได้ AccessDenied ไม่ใช่ NotFound) การสร้างจึงเป็นวิธีเดียวที่รู้ว่าชื่อว่าง ถ้า SES มี identity ของชื่อนี้ที่ไม่ใช่ของเรา (เช่นของ workload อื่นใน account) ได้ 409 และไม่มีอะไรถูกบันทึก ถ้าเป็น identity ของเราจากครั้งก่อน ระบบใช้ต่อ ชื่อ `bounce.<โดเมนที่ host อยู่>` (MAIL FROM ของโดเมนนั้น) ถูกปฏิเสธ ถ้าบันทึก DKIM token ไม่สำเร็จ ให้เรียก `POST /admin/domains/{d}/identity` ซ้ำ
-   - จนกว่าจะมีตัวตรวจอัตโนมัติ (ข้อ 4) super admin เปลี่ยนเป็น `ACTIVE` เองด้วย `PATCH /admin/domains/{d}` ได้เมื่อ DKIM ของ identity นั้นเองเป็น `SUCCESS` และมี DKIM token ในตารางแล้วเท่านั้น (ไม่ใช้ `VerifiedForSendingStatus` เพราะ subdomain ได้สถานะนี้จากโดเมนแม่ที่ verify แล้วโดยไม่ต้องตั้ง DNS เอง)
+   - นอกจากตัวตรวจอัตโนมัติ (ข้อ 4) super admin เปลี่ยนเป็น `ACTIVE` เองด้วย `PATCH /admin/domains/{d}` ได้เมื่อ DKIM ของ identity นั้นเองเป็น `SUCCESS` และมี DKIM token ในตารางแล้วเท่านั้น (ไม่ใช้ `VerifiedForSendingStatus` เพราะ subdomain ได้สถานะนี้จากโดเมนแม่ที่ verify แล้วโดยไม่ต้องตั้ง DNS เอง)
 2. UI แสดงตาราง DNS records พร้อมปุ่ม copy และปุ่มดาวน์โหลดไฟล์ **BIND zone** (Cloudflare import ได้ในคลิกเดียว)
 3. **ตัวเลือก auto-setup**: วาง Cloudflare API token (สิทธิ์ `Zone.DNS:Edit` เฉพาะ zone นั้น) ระบบสร้าง record ให้ทั้งหมด (`proxied=false`) แล้วลบ token ทิ้งได้
-4. Step Functions วนตรวจทุก 5 นาที: `GetEmailIdentity` (DKIM/MAIL FROM status) + ตรวจ MX/SPF/DMARC ผ่าน DNS-over-HTTPS ผ่านครบ → `ACTIVE` และส่งอีเมลแจ้ง admin
+4. **ตัวตรวจโดเมน** (#16, [ADR-015](decisions.md#adr-015)): EventBridge เรียก `λ domain-checker` ทุก 5 นาที
+   - ตรวจทุกโดเมนที่เป็น `PENDING_DNS` หรือ `VERIFYING`:
+     - `GetEmailIdentity`: DKIM ของ identity เอง และสถานะ MAIL FROM
+     - MX, SPF และ DMARC ผ่าน DNS-over-HTTPS (Cloudflare) ต้องมี SPF และ DMARC อย่างละหนึ่ง record
+   - ผล:
+     - ผ่านครบและมี DKIM token → `ACTIVE` ส่งเมลแจ้งคนที่เพิ่มโดเมนและ domain admin
+     - ผ่านบางส่วน → `VERIFYING`
+     - เกิน 72 ชั่วโมงนับจากที่ตรวจครั้งแรก (`checkingSince`) → `FAILED` ส่งเมลแจ้งคนที่เพิ่มโดเมน
+   - super admin กด "ตรวจอีกครั้ง" ได้ (`PATCH {"status":"VERIFYING"}`) และนาฬิกาจะเริ่มนับใหม่ ปุ่มเปิดใช้งานเองยังใช้ได้เหมือนเดิม
+   - ทุกการเปลี่ยนอยู่ใน audit log (actor `domain-checker`) และ log ไม่มีชื่อโดเมนหรืออีเมล
 5. รายละเอียด record ทั้งหมด: [dns-setup.md](dns-setup.md)
 6. **Alias domain**: super admin ใช้ `PATCH /admin/domains/{d}` กับ `{"aliasOf": "<primary>"}` (`""` = กลับเป็นโดเมนปกติ) เมลถึง `name@d` จะไปที่ `name@<primary>`
    - เปลี่ยนเป็น alias ได้เฉพาะโดเมนที่ไม่มีกล่องจดหมาย ไม่มี alias และไม่มีโดเมนอื่นชี้มาหา (409 `domain_in_use`)

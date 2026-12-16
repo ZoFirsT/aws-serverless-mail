@@ -21,6 +21,8 @@ type AdminDomains interface {
 	CreateDomain(ctx context.Context, by store.Actor, d routing.Domain) error
 	SetDomainDNS(ctx context.Context, by store.Actor, name string, dns store.DomainDNS) error
 	UpdateDomain(ctx context.Context, by store.Actor, name string, c store.DomainChange) error
+	// SetOnboardingStatus moves a FAILED domain back to VERIFYING (check again, #16).
+	SetOnboardingStatus(ctx context.Context, by store.Actor, name string, from, to routing.DomainStatus) error
 }
 
 // Identities sets up and checks the SES identities of hosted domains.
@@ -32,6 +34,8 @@ type Identities interface {
 var (
 	errSetDomainStatus = errForbiddenChange{"only a super admin changes a domain's status"}
 	errSetAliasOf      = errForbiddenChange{"only a super admin makes a domain an alias of another"}
+	errCheckAgain      = errForbiddenChange{"only a super admin checks a failed domain again"}
+	errNotFailed       = errors.New("api: only a failed domain is checked again")
 	errAliasCatchAll   = fmt.Errorf("%w: an alias domain has no catch-all", store.ErrInvalidChange)
 	// errDomainInUse means the domain has its own mailboxes or aliases, or
 	// other domains are aliases of it, so it cannot become an alias.
@@ -178,6 +182,10 @@ func (s Server) updateDomain(w http.ResponseWriter, r *http.Request, info store.
 	if !readBody(w, r, &req) {
 		return
 	}
+	if routing.DomainStatus(req.Status) == routing.DomainVerifying {
+		s.checkAgain(w, r, info, req)
+		return
+	}
 	change, err := req.change(info.Domain.Name)
 	if err == nil {
 		change, err = s.checkDomainChange(r.Context(), principalFrom(r.Context()), info, change)
@@ -201,6 +209,28 @@ func (s Server) updateDomain(w http.ResponseWriter, r *http.Request, info store.
 		change.ExpectAliasOf = &was
 	}
 	if err := s.Domains.UpdateDomain(r.Context(), actorOf(principalFrom(r.Context())), info.Domain.Name, change); err != nil {
+		s.failDomain(w, r, err)
+		return
+	}
+	s.writeDomain(w, r, info.Domain.Name, http.StatusOK)
+}
+
+// checkAgain moves a failed domain back to VERIFYING, so the domain checker
+// looks at it again for another 72 hours (#16). It changes nothing else.
+func (s Server) checkAgain(w http.ResponseWriter, r *http.Request, info store.DomainInfo, req domainChangeRequest) {
+	viewer := principalFrom(r.Context())
+	var err error
+	switch {
+	case req.CatchAll != nil || req.AliasOf != nil:
+		err = store.ErrInvalidChange
+	case viewer.Role != auth.RoleSuperAdmin:
+		err = errCheckAgain
+	case info.Domain.Status != routing.DomainFailed:
+		err = errNotFailed
+	default:
+		err = s.Domains.SetOnboardingStatus(r.Context(), actorOf(viewer), info.Domain.Name, routing.DomainFailed, routing.DomainVerifying)
+	}
+	if err != nil {
 		s.failDomain(w, r, err)
 		return
 	}
@@ -370,6 +400,8 @@ func (s Server) failDomain(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusForbidden, "forbidden", forbidden.reason)
 	case errors.Is(err, errSuspendNotActive):
 		writeError(w, http.StatusConflict, "conflict", "only an active domain can be suspended")
+	case errors.Is(err, errNotFailed):
+		writeError(w, http.StatusConflict, "conflict", "only a failed domain is checked again")
 	case errors.Is(err, errDomainInUse):
 		writeError(w, http.StatusConflict, "domain_in_use", "only a domain with no mailboxes or aliases, that no other domain is an alias of, can become an alias")
 	case errors.Is(err, store.ErrBadAliasTarget):

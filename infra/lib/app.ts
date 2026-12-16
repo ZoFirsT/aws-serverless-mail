@@ -88,6 +88,7 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     userPoolClient: auth.userPoolClient,
     alarmTopic: foundation.alarmTopic,
     outboundQueue: outbound.queue,
+    noticeFrom: config.authMailFrom,
   });
 
   const observability = new ObservabilityStack(app, STACK_IDS.observability, {

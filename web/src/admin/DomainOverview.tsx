@@ -105,7 +105,18 @@ function StatusActions({ detail }: { readonly detail: DomainDetail }) {
             {t.admin.liftSuspension}
           </Button>
         )}
-        {status !== 'ACTIVE' && status !== 'SUSPENDED' && (
+        {status === 'FAILED' && (
+          <>
+            <Button appearance="primary" onClick={() => update.mutate({ status: 'VERIFYING' })} disabled={update.isPending}>
+              {t.admin.checkAgain}
+            </Button>
+            <Button onClick={() => update.mutate({ status: 'ACTIVE' })} disabled={update.isPending}>
+              {t.admin.activate}
+            </Button>
+            <Caption1 className={styles.muted}>{t.admin.checkAgainHint}</Caption1>
+          </>
+        )}
+        {(status === 'PENDING_DNS' || status === 'VERIFYING') && (
           <>
             <Button appearance="primary" onClick={() => update.mutate({ status: 'ACTIVE' })} disabled={update.isPending}>
               {t.admin.activate}

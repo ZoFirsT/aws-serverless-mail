@@ -164,6 +164,28 @@ describe('AdminPage: domain status', () => {
     expect(await screen.findByText(/has not verified/)).toBeInTheDocument()
   })
 
+  it('checks a failed domain again', async () => {
+    const failed: DomainSummary = { ...PENDING, status: 'FAILED' }
+    const api = renderAt(
+      '/admin/domains/new.example',
+      'SUPER_ADMIN',
+      fakeApi(routes({ '/api/admin/domains/new.example': detail(failed, null), 'PATCH /api/admin/domains/new.example': detail({ ...PENDING, status: 'VERIFYING' }, null) })),
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Check again' }))
+
+    expect(api.send).toHaveBeenCalledWith('PATCH', '/api/admin/domains/new.example', { status: 'VERIFYING' })
+    expect(await screen.findByRole('button', { name: 'Activate' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument()
+  })
+
+  it('says a domain being set up is checked by itself', async () => {
+    renderAt('/admin/domains/new.example')
+
+    expect(await screen.findByText(/checked every 5 minutes/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument()
+  })
+
   it('shows a domain admin the status but no way to change it', async () => {
     renderAt('/admin/domains/example.net', 'DOMAIN_ADMIN')
 

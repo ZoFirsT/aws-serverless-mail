@@ -1,0 +1,132 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
+)
+
+var checkerActor = Actor{UserID: "domain-checker"}
+
+// hostPending adds company-b.com, waiting for its DNS.
+func hostPending(t *testing.T, s *Store) {
+	t.Helper()
+	d := routing.Domain{Name: "company-b.com", Status: routing.DomainPendingDNS, Type: routing.DomainPrimary}
+	if err := s.CreateDomain(context.Background(), testActor, d); err != nil {
+		t.Fatalf("CreateDomain: %v", err)
+	}
+}
+
+func TestMarkChecking_KeepsTheFirstTime(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	hostPending(t, s)
+	first := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
+
+	got, err := s.MarkChecking(ctx, "company-b.com", first)
+	if err != nil || !got.Equal(first) {
+		t.Fatalf("MarkChecking = %v, %v; want %v", got, err, first)
+	}
+	got, err = s.MarkChecking(ctx, "company-b.com", first.Add(time.Hour))
+	if err != nil || !got.Equal(first) {
+		t.Fatalf("second MarkChecking = %v, %v; want the first time %v", got, err, first)
+	}
+	info, _ := s.GetDomainInfo(ctx, "company-b.com")
+	if !info.CheckingSince.Equal(first) {
+		t.Errorf("CheckingSince = %v, want %v", info.CheckingSince, first)
+	}
+}
+
+func TestMarkChecking_MissingDomain(t *testing.T) {
+	s, _ := newTestStore(t)
+
+	if _, err := s.MarkChecking(context.Background(), "nobody.example", time.Now()); !errors.Is(err, ErrNoSuchDomain) {
+		t.Fatalf("MarkChecking = %v, want ErrNoSuchDomain", err)
+	}
+}
+
+func TestSetOnboardingStatus_MovesAlongTheStateMachineAndIsAudited(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	hostPending(t, s)
+
+	steps := []struct{ from, to routing.DomainStatus }{
+		{routing.DomainPendingDNS, routing.DomainVerifying},
+		{routing.DomainVerifying, routing.DomainFailed},
+		{routing.DomainFailed, routing.DomainVerifying},
+		{routing.DomainVerifying, routing.DomainActive},
+	}
+	for _, step := range steps {
+		if err := s.SetOnboardingStatus(ctx, checkerActor, "company-b.com", step.from, step.to); err != nil {
+			t.Fatalf("%s -> %s: %v", step.from, step.to, err)
+		}
+	}
+
+	got, _ := s.GetDomain(ctx, "company-b.com")
+	if got.Status != routing.DomainActive {
+		t.Errorf("status = %s, want ACTIVE", got.Status)
+	}
+	entries := domainAudit(t, s, "company-b.com")
+	if entries[0].Action != AuditDomainUpdate || entries[0].ActorID != "domain-checker" || !reflect.DeepEqual(entries[0].Detail, []string{"status=ACTIVE"}) {
+		t.Errorf("latest audit = %+v, want domain.update status=ACTIVE by the checker", entries[0])
+	}
+}
+
+func TestSetOnboardingStatus_CheckingAgainStartsTheClockAgain(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	hostPending(t, s)
+	if _, err := s.MarkChecking(ctx, "company-b.com", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("MarkChecking: %v", err)
+	}
+	for _, step := range [][2]routing.DomainStatus{{routing.DomainPendingDNS, routing.DomainFailed}, {routing.DomainFailed, routing.DomainVerifying}} {
+		if err := s.SetOnboardingStatus(ctx, checkerActor, "company-b.com", step[0], step[1]); err != nil {
+			t.Fatalf("%v: %v", step, err)
+		}
+	}
+
+	if info, _ := s.GetDomainInfo(ctx, "company-b.com"); !info.CheckingSince.IsZero() {
+		t.Errorf("CheckingSince = %v, want it cleared to start again", info.CheckingSince)
+	}
+}
+
+func TestSetOnboardingStatus_Refusals(t *testing.T) {
+	cases := []struct {
+		name     string
+		from, to routing.DomainStatus
+		want     error
+	}{
+		{"a move the state machine does not have", routing.DomainPendingDNS, routing.DomainSuspended, ErrInvalidChange},
+		{"from a status no longer there", routing.DomainVerifying, routing.DomainActive, ErrDomainChanged},
+		{"out of ACTIVE", routing.DomainActive, routing.DomainFailed, ErrInvalidChange},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := newTestStore(t)
+			hostPending(t, s)
+
+			err := s.SetOnboardingStatus(context.Background(), checkerActor, "company-b.com", tc.from, tc.to)
+
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("SetOnboardingStatus = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSetOnboardingStatus_ByAPersonNeedsASuperAdmin(t *testing.T) {
+	s, _ := newTestStore(t)
+	hostPending(t, s)
+	admin := adminOf(t, s, auth.RoleDomainAdmin, auth.StatusActive)
+
+	err := s.SetOnboardingStatus(context.Background(), admin, "company-b.com", routing.DomainPendingDNS, routing.DomainVerifying)
+
+	if !errors.Is(err, ErrActorNotAllowed) {
+		t.Fatalf("SetOnboardingStatus by a domain admin = %v, want ErrActorNotAllowed", err)
+	}
+}
