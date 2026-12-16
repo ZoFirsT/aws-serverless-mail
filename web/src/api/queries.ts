@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useApi } from './ApiContext'
-import type { Folder, Identity, Me, MessageBody, MessageDetail, MessageSummary, Signature, Vacation } from './types'
+import type { Folder, Identity, Me, MessageBody, MessageDetail, MessageSummary, Signature, Vacation, Forwarding } from './types'
 
 const PAGE_SIZE = '50'
 const SEARCH_STALE_MS = 5 * 60 * 1000
@@ -39,6 +39,17 @@ export function useSignature() {
     queryKey: SIGNATURE_KEY,
     staleTime: 5 * 60 * 1000,
     queryFn: async ({ signal }) => (await api.get<Signature>('/api/settings/signature', signal)).data,
+  })
+}
+
+export const FORWARDING_KEY = ['forwarding'] as const
+
+/** Where my mail is forwarded; the ForwardingPanel's actions update this query. */
+export function useForwarding() {
+  const api = useApi()
+  return useQuery({
+    queryKey: FORWARDING_KEY,
+    queryFn: async ({ signal }) => (await api.get<Forwarding>('/api/settings/forwarding', signal)).data,
   })
 }
 

@@ -18,6 +18,7 @@ import {
   DarkTheme20Regular,
   Keyboard20Regular,
   LocalLanguage20Regular,
+  MailArrowForward20Regular,
   Navigation20Regular,
   Shield20Regular,
   Signature20Regular,
@@ -65,11 +66,12 @@ interface TopBarProps {
   readonly onOpenSecurity: () => void
   readonly onOpenSignature: () => void
   readonly onOpenVacation: () => void
+  readonly onOpenForwarding: () => void
   readonly onSignOut: () => void
 }
 
 /** The dark, thin bar of a cloud console: menu, product name, account. */
-export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity, onOpenSignature, onOpenVacation, onSignOut }: TopBarProps) {
+export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity, onOpenSignature, onOpenVacation, onOpenForwarding, onSignOut }: TopBarProps) {
   const shortcutsOn = useShortcutsEnabled()
   const { t } = useI18n()
   const styles = useStyles()
@@ -131,6 +133,11 @@ export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity
               {email && (
                 <MenuItem icon={<CalendarArrowRight20Regular />} onClick={onOpenVacation}>
                   {t.vacation.menu}
+                </MenuItem>
+              )}
+              {email && (
+                <MenuItem icon={<MailArrowForward20Regular />} onClick={onOpenForwarding}>
+                  {t.forwarding.menu}
                 </MenuItem>
               )}
               {email && (

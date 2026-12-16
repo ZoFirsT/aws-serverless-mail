@@ -90,6 +90,21 @@ describe('App', () => {
     expect(await screen.findByRole('dialog', { name: 'Automatic reply' })).toBeInTheDocument()
   })
 
+  it('opens the forwarding settings from the account menu', async () => {
+    const api = fakeApi({
+      '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
+      '/api/folders': { data: [], meta: {} },
+      '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
+      '/api/settings/forwarding': { data: { verified: false, pending: false }, meta: {} },
+    })
+    render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
+
+    await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Forwarding' }))
+
+    expect(await screen.findByRole('dialog', { name: 'Forwarding' })).toBeInTheDocument()
+  })
+
   it('switches to dark mode from the account menu, and remembers it', async () => {
     const api = fakeApi({
       '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
