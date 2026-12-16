@@ -34,7 +34,7 @@ describe('ObservabilityStack', () => {
     template.hasResourceProperties('AWS::CloudWatch::Dashboard', { DashboardName: 'aws-serverless-mail' });
     // The API's ID comes from Parameter Store at deploy time, not from a stack export.
     const parameters = template.toJSON().Parameters as Record<string, { Default?: string }>;
-    const apiId = Object.entries(parameters).find(([, p]) => p.Default === '/aws-serverless-mail/http-api-id')?.[0];
+    const apiId = Object.entries(parameters).find(([, p]) => p.Default === '/mail/aws-serverless-mail/http-api-id')?.[0];
     expect(apiId).toBeDefined();
     expect(body).toContain(`{"Ref":"${apiId}"}`);
     expect(body).not.toContain('Fn::ImportValue');

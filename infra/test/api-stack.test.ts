@@ -87,9 +87,17 @@ function unscopedActions(fn: FunctionId): string[] {
 }
 
 describe('ApiStack parameters', () => {
+  it('names the parameter outside the reserved aws prefix', () => {
+    const names = Object.values(synth().findResources('AWS::SSM::Parameter')).map((p) => String(p.Properties.Name));
+    for (const name of names) {
+      // SSM refuses names that begin with "aws" or "ssm", with or without a leading slash.
+      expect(name.replace(/^\//, '').toLowerCase()).not.toMatch(/^(aws|ssm)/);
+    }
+  });
+
   it('keeps the HTTP API ID in Parameter Store for the dashboard', () => {
     synth().hasResourceProperties('AWS::SSM::Parameter', {
-      Name: '/aws-serverless-mail/http-api-id',
+      Name: '/mail/aws-serverless-mail/http-api-id',
       Type: 'String',
       Value: { Ref: Match.stringLikeRegexp('^HttpApi') },
     });
