@@ -10,12 +10,18 @@ export interface Attachments {
   readonly add: (files: readonly File[]) => void
   /** Takes a file off the message, stopping its upload. */
   readonly remove: (key: string) => void
+  /** Uploads a file that failed again. */
+  readonly retry: (key: string) => void
   readonly uploading: boolean
   readonly failed: boolean
   readonly problem: string | undefined
 }
 
-type UploadChange = { state: 'ready'; uploadId: string } | { state: 'failed'; error: string } | { progress: number }
+type UploadChange =
+  | { state: 'ready'; uploadId: string }
+  | { state: 'failed'; error: string }
+  | { state: 'uploading'; progress: number }
+  | { progress: number }
 
 /** The files of the message being written (#18); a forward starts with the original's. */
 export function useAttachments(initial: readonly AttachedFile[] = []): Attachments {
@@ -23,6 +29,15 @@ export function useAttachments(initial: readonly AttachedFile[] = []): Attachmen
   const [files, setFiles] = useState<readonly AttachedFile[]>(initial)
   const [problem, setProblem] = useState<string | undefined>()
   const uploads = useRef(new Map<string, AbortController>())
+  // The list as it is now, for checks between renders: two picks in a row both count.
+  const current = useRef<readonly AttachedFile[]>(initial)
+  // The picked files, kept to upload again after a failure.
+  const picked = useRef(new Map<string, File>())
+
+  function update(next: (list: readonly AttachedFile[]) => readonly AttachedFile[]): void {
+    current.current = next(current.current)
+    setFiles(current.current)
+  }
 
   // Uploads still running stop when the drawer goes; the bucket deletes what arrived in a day.
   useEffect(() => {
@@ -30,10 +45,8 @@ export function useAttachments(initial: readonly AttachedFile[] = []): Attachmen
     return () => running.forEach((controller) => controller.abort())
   }, [])
 
-  function change(key: string, update: UploadChange): void {
-    setFiles((current) =>
-      current.map((f) => (f.key === key && f.source.kind === 'upload' ? { ...f, source: { ...f.source, ...update } } : f)),
-    )
+  function change(key: string, upload: UploadChange): void {
+    update((list) => list.map((f) => (f.key === key && f.source.kind === 'upload' ? { ...f, source: { ...f.source, ...upload } } : f)))
   }
 
   async function upload(key: string, file: File): Promise<void> {
@@ -42,8 +55,10 @@ export function useAttachments(initial: readonly AttachedFile[] = []): Attachmen
     try {
       const body = { filename: file.name, contentType: mediaType(file), size: file.size }
       const ticket = (await api.send<UploadTicket>('POST', '/api/uploads', body)).data
+      // putFile refuses a signal already aborted, as when the file was removed during the POST.
       await putFile(ticket, file, (progress) => change(key, { progress }), controller.signal)
       change(key, { state: 'ready', uploadId: ticket.id })
+      picked.current.delete(key)
     } catch (error) {
       if (!controller.signal.aborted) {
         change(key, { state: 'failed', error: error instanceof Error ? error.message : errorMessage(error) })
@@ -54,7 +69,7 @@ export function useAttachments(initial: readonly AttachedFile[] = []): Attachmen
   }
 
   function add(list: readonly File[]): void {
-    const { error } = checkNewFiles(files, list)
+    const { error } = checkNewFiles(current.current, list)
     setProblem(error)
     if (error) {
       return
@@ -66,16 +81,28 @@ export function useAttachments(initial: readonly AttachedFile[] = []): Attachmen
       size: file.size,
       source: { kind: 'upload', state: 'uploading', progress: 0 },
     }))
-    setFiles((current) => [...current, ...added])
-    added.forEach((a, i) => void upload(a.key, list[i] as File))
+    update((current) => [...current, ...added])
+    added.forEach((a, i) => {
+      picked.current.set(a.key, list[i] as File)
+      void upload(a.key, list[i] as File)
+    })
   }
 
   function remove(key: string): void {
     uploads.current.get(key)?.abort()
+    picked.current.delete(key)
     setProblem(undefined)
-    setFiles((current) => current.filter((f) => f.key !== key))
+    update((list) => list.filter((f) => f.key !== key))
+  }
+
+  function retry(key: string): void {
+    const file = picked.current.get(key)
+    if (file) {
+      change(key, { state: 'uploading', progress: 0 })
+      void upload(key, file)
+    }
   }
 
   const state = (s: string) => files.some((f) => f.source.kind === 'upload' && f.source.state === s)
-  return { files, add, remove, uploading: state('uploading'), failed: state('failed'), problem }
+  return { files, add, remove, retry, uploading: state('uploading'), failed: state('failed'), problem }
 }

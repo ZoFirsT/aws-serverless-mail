@@ -359,11 +359,12 @@ export class ApiStack extends Stack {
         ],
       }),
     );
-    // Files to send: uploads, and the raw mail a forward takes attachments from.
+    // Files to send: uploads, and the raw mail a forward takes attachments
+    // from (received and sent; reports carry none worth forwarding).
     fn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['s3:GetObject'],
-        resources: [UPLOADS_PREFIX, RAW_MAIL_PREFIX, OUTBOUND_PREFIX, DSN_PREFIX].map((p) => bucket.arnForObjects(`${p}*`)),
+        resources: [UPLOADS_PREFIX, RAW_MAIL_PREFIX, OUTBOUND_PREFIX].map((p) => bucket.arnForObjects(`${p}*`)),
       }),
     );
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['sqs:SendMessage'], resources: [outboundQueue.queueArn] }));

@@ -8,6 +8,8 @@ export interface UploadTicket {
 
 const OK_MIN = 200
 const OK_MAX = 299
+/** A PUT that stalls this long fails, so the drawer does not wait forever. */
+const UPLOAD_TIMEOUT_MS = 10 * 60 * 1000
 
 /**
  * PUTs a file straight to the mail bucket with the signed link, reporting
@@ -16,7 +18,12 @@ const OK_MAX = 299
  */
 export function putFile(ticket: UploadTicket, file: File, onProgress: (fraction: number) => void, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException('The upload was cancelled.', 'AbortError'))
+      return
+    }
     const xhr = new XMLHttpRequest()
+    xhr.timeout = UPLOAD_TIMEOUT_MS
     xhr.open('PUT', ticket.url)
     for (const [name, value] of Object.entries(ticket.headers)) {
       xhr.setRequestHeader(name, value)
@@ -30,6 +37,7 @@ export function putFile(ticket: UploadTicket, file: File, onProgress: (fraction:
       xhr.status >= OK_MIN && xhr.status <= OK_MAX ? resolve() : reject(new Error('The file could not be uploaded. Try again.'))
     xhr.onerror = () => reject(new Error('The file could not be uploaded. Check your connection.'))
     xhr.onabort = () => reject(new DOMException('The upload was cancelled.', 'AbortError'))
+    xhr.ontimeout = () => reject(new Error('The file took too long to upload. Try again.'))
     signal.addEventListener('abort', () => xhr.abort(), { once: true })
     xhr.send(file)
   })

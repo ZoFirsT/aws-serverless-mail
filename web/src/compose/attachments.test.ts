@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attachmentsOf, checkNewFiles, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, type AttachedFile } from './attachments'
+import { attachmentsOf, checkNewFiles, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, mediaType, type AttachedFile } from './attachments'
 
 function file(name: string, size = 10, type = 'text/plain'): File {
   const f = new File(['x'], name, { type })
@@ -51,5 +51,13 @@ describe('attachmentsOf', () => {
 
   it('sends nothing for no files', () => {
     expect(attachmentsOf([], undefined)).toEqual({})
+  })
+})
+
+describe('mediaType', () => {
+  it("keeps the browser's type, unless it holds parts or is none", () => {
+    expect(mediaType(file('a.pdf', 1, 'application/PDF'))).toBe('application/pdf')
+    expect(mediaType(file('a.eml', 1, 'message/rfc822'))).toBe('application/octet-stream')
+    expect(mediaType(file('a.bin', 1, ''))).toBe('application/octet-stream')
   })
 })

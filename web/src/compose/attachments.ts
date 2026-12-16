@@ -76,10 +76,11 @@ export function attachmentsOf(files: readonly AttachedFile[], forwardOf: Forward
   }
 }
 
-/** A media type the API takes: the browser's, or a generic one. */
+/** A media type the API takes: the browser's, or a generic one, also for types that hold parts (an .eml). */
 export function mediaType(file: File): string {
   const type = file.type.toLowerCase()
-  return /^[a-z0-9!#$&^_.+-]{1,127}\/[a-z0-9!#$&^_.+-]{1,127}$/.test(type) ? type : 'application/octet-stream'
+  const plain = /^[a-z0-9!#$&^_.+-]{1,127}\/[a-z0-9!#$&^_.+-]{1,127}$/.test(type)
+  return plain && !/^(multipart|message)\//.test(type) ? type : 'application/octet-stream'
 }
 
 export function formatFileSize(bytes: number): string {

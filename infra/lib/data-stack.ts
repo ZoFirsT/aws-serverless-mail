@@ -80,7 +80,8 @@ export class DataStack extends Stack {
       versioned: true,
       removalPolicy: RemovalPolicy.RETAIN,
       lifecycleRules: [
-        { id: 'expire-tmp', prefix: 'tmp/', expiration: TMP_RETENTION },
+        // Uploads to send and other scratch files go for good: the old versions too (#18).
+        { id: 'expire-tmp', prefix: 'tmp/', expiration: TMP_RETENTION, noncurrentVersionExpiration: TMP_RETENTION },
         { id: 'expire-noncurrent', noncurrentVersionExpiration: NONCURRENT_RETENTION },
         { id: 'abort-uploads', abortIncompleteMultipartUploadAfter: TMP_RETENTION },
         {

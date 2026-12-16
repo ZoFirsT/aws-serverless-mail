@@ -161,4 +161,18 @@ describe('DataStack uploads', () => {
   it('allows no cross-origin requests without a webmail origin', () => {
     synth().hasResourceProperties('AWS::S3::Bucket', { CorsConfiguration: Match.absent() });
   });
+
+  it('deletes uploads, old versions included, after a day', () => {
+    const rules = Object.values(synth().findResources('AWS::S3::Bucket'))[0]?.Properties.LifecycleConfiguration.Rules as {
+      Id: string;
+      Prefix?: string;
+      ExpirationInDays?: number;
+      NoncurrentVersionExpiration?: { NoncurrentDays: number };
+    }[];
+    expect(rules.find((r) => r.Id === 'expire-tmp')).toMatchObject({
+      Prefix: 'tmp/',
+      ExpirationInDays: 1,
+      NoncurrentVersionExpiration: { NoncurrentDays: 1 },
+    });
+  });
 });

@@ -6,11 +6,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
@@ -107,5 +111,37 @@ func TestUpload_SaysWhenItCannotSign(t *testing.T) {
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("status = %d, want 503", rec.Code)
+	}
+}
+
+// The real signer: the size and type must be in the signature, or a browser
+// could put a bigger file than the one checked.
+func TestS3Uploads_SignsTheSizeAndType(t *testing.T) {
+	client := s3.New(s3.Options{
+		Region:      "ap-southeast-1",
+		Credentials: credentials.NewStaticCredentialsProvider("AKIDEXAMPLE", "secret", ""),
+		// As cmd/submit sets it: no checksum a browser cannot send.
+		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
+	})
+	uploads := S3Uploads{
+		Presigner: s3.NewPresignClient(client), Bucket: "mail-bucket",
+		NewID: func() string { return "01JFQ8Z5T3E6V9W2X4Y7A1B0CD" }, Now: time.Now,
+	}
+
+	upload, err := uploads.Start(context.Background(), "u-alice", UploadRequest{Filename: "a.pdf", ContentType: "application/pdf", Size: 1234})
+
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	u, err := url.Parse(upload.URL)
+	if err != nil {
+		t.Fatalf("parse URL: %v", err)
+	}
+	signed := strings.Split(u.Query().Get("X-Amz-SignedHeaders"), ";")
+	if !slices.Contains(signed, "content-length") || !slices.Contains(signed, "content-type") {
+		t.Errorf("signed headers = %v, want content-length and content-type", signed)
+	}
+	if u.Query().Has("x-amz-checksum-crc32") || u.Query().Has("x-amz-sdk-checksum-algorithm") {
+		t.Errorf("URL asks for a checksum: %s", u.RawQuery)
 	}
 }
