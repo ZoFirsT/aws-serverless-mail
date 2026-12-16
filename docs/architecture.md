@@ -416,6 +416,7 @@ tmp/attachments/{sha256(blobKey)[:32 hex]}/{part}   ← ไฟล์แนบท
 | Attachments | `GET /messages/{folder}/{uid}/parts/{part}` → `{url, expiresIn}` ลิงก์ presigned อายุ 5 นาที (#85) |
 | Sync | `GET /api/changes?since={modseq}&cursor=&limit=` (#75) คืน `data.messages` (สภาพปัจจุบัน) และ `data.removed` (tombstone: folder, uid, modseq) เรียงตาม modseq พร้อม `meta.modseq` และ `meta.nextCursor` ถ้ายังอ่านไม่จบ ถ้าไม่ส่ง `since` จะคืนเฉพาะ modseq ปัจจุบันเป็นจุดเริ่ม cursor ผูกกับผู้ใช้ ใช้ของคนอื่นไม่ได้ |
 | Search | `GET /folders/{folder}/search?q=&cursor=&limit=` (#23) |
+| Bulk | `POST /api/messages/{folder}/bulk` (#75) บน mailbox function รับ `{uids (1–50), action: flags (seen, flagged) / move (to) / delete}` ทำทีละฉบับเหมือน route ของเมลฉบับเดียว คืน `done` (uid กับสภาพใหม่ของเมล ถ้ายังมีอยู่) และ `failed` (uid กับรหัส: `not_found`, `no_such_folder`, `busy`, `error`, `not_done` เมื่อเวลาของ Lambda ใกล้หมด) webmail ส่งทีละ 50 ต่อกันไป |
 | Compose | `POST /uploads`, `POST /drafts`, `DELETE /drafts/{uid}`, `POST /send` |
 | Settings | `GET/PUT /settings/{signature,vacation,forwarding,filters}`, `GET/POST/DELETE /app-passwords` |
 | Admin | `GET/POST /admin/domains`, `GET /admin/domains/{d}/dns`, `POST /admin/domains/{d}/verify`, `CRUD /admin/domains/{d}/users`, `CRUD /admin/domains/{d}/aliases`, `GET /admin/domains/{d}/stats` |

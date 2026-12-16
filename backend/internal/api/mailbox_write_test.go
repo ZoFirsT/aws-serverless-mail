@@ -34,21 +34,30 @@ func flagText(b *bool) string {
 type fakeChanges struct {
 	calls []changeCall
 	err   error
+	// failUID fails the change of one message, for partial failures.
+	failUID map[int64]error
+}
+
+func (f *fakeChanges) errFor(uid int64) error {
+	if err, ok := f.failUID[uid]; ok {
+		return err
+	}
+	return f.err
 }
 
 func (f *fakeChanges) SetFlags(_ context.Context, user, folder string, uid int64, c store.FlagChange) (store.Message, error) {
 	f.calls = append(f.calls, changeCall{op: "flags", user: user, folder: folder, uid: uid, seen: flagText(c.Seen), flagged: flagText(c.Flagged)})
-	return store.Message{Folder: folder, UID: uid, Flags: []string{`\Seen`}}, f.err
+	return store.Message{Folder: folder, UID: uid, Flags: []string{`\Seen`}}, f.errFor(uid)
 }
 
 func (f *fakeChanges) MoveMessage(_ context.Context, user, from string, uid int64, to string) (store.Message, error) {
 	f.calls = append(f.calls, changeCall{op: "move", user: user, folder: from, uid: uid, to: to})
-	return store.Message{Folder: to, UID: 9}, f.err
+	return store.Message{Folder: to, UID: 9}, f.errFor(uid)
 }
 
 func (f *fakeChanges) ExpungeMessage(_ context.Context, user, folder string, uid int64) error {
 	f.calls = append(f.calls, changeCall{op: "expunge", user: user, folder: folder, uid: uid})
-	return f.err
+	return f.errFor(uid)
 }
 
 func changesFixture() (*fixture, *fakeChanges, http.Handler) {

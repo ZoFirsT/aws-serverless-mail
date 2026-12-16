@@ -22,11 +22,13 @@ import { ErrorState } from './ErrorState'
 import { FolderNav } from './FolderNav'
 import { FolderSearch, SearchResults } from './MailSearch'
 import { MessageList } from './MessageList'
+import { focusMessageList } from './listFocus'
 import { MessageView } from './MessageView'
 import { ShortcutsDialog } from './ShortcutsDialog'
 import { useShortcutsEnabled } from '../shell/useShortcutsEnabled'
 import { useShortcuts } from './useShortcuts'
 import { useChangeSync } from './useChangeSync'
+import { BulkBar } from './BulkBar'
 import { folderLabel, useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
@@ -147,7 +149,10 @@ function Mail({ navOpen }: { readonly navOpen: boolean }) {
                 key={`${route.folder}/${route.uid}`}
                 folder={route.folder}
                 uid={route.uid}
-                onClose={() => navigate({ folder: route.folder, query: route.query })}
+                onClose={() => {
+                  navigate({ folder: route.folder, query: route.query })
+                  focusMessageList()
+                }}
               />
             )}
           </div>
@@ -169,6 +174,7 @@ function FolderMessages({ folder, label, selectedUid, onOpen }: FolderMessagesPr
   const styles = useStyles()
   const { t } = useI18n()
   const messages = useMessages(folder)
+  const [checked, setChecked] = useState<ReadonlySet<number>>(() => new Set())
   if (messages.isPending) {
     return <Spinner className={styles.empty} label={t.mail.loadingMessages} />
   }
@@ -179,8 +185,31 @@ function FolderMessages({ folder, label, selectedUid, onOpen }: FolderMessagesPr
   if (all.length === 0) {
     return <Body1 className={styles.empty}>{t.mail.emptyFolder}</Body1>
   }
+  // Only rows still in the list stay checked: moved or deleted ones leave.
+  const checkedUids = all.filter((m) => checked.has(m.uid)).map((m) => m.uid)
+  const onCheck = (uid: number, on: boolean) =>
+    setChecked((previous) => {
+      const next = new Set(previous)
+      if (on) {
+        next.add(uid)
+      } else {
+        next.delete(uid)
+      }
+      return next
+    })
   return (
+    <>
+    {checkedUids.length > 0 && (
+      <BulkBar
+        folder={folder}
+        uids={checkedUids}
+        onSelectAll={() => setChecked(new Set(all.map((m) => m.uid)))}
+        onClear={() => setChecked(new Set())}
+      />
+    )}
     <MessageList
+      checked={checked}
+      onCheck={onCheck}
       label={label}
       folder={folder}
       footer={
@@ -195,5 +224,6 @@ function FolderMessages({ folder, label, selectedUid, onOpen }: FolderMessagesPr
       onOpen={onOpen}
       onLoadMore={() => void messages.fetchNextPage()}
     />
+    </>
   )
 }

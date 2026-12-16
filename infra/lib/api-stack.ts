@@ -175,6 +175,8 @@ const MAILBOX_ROUTES: readonly Route[] = [
   { path: '/api/messages/{folder}/{uid}', method: apigw.HttpMethod.PATCH },
   { path: '/api/messages/{folder}/{uid}/move', method: apigw.HttpMethod.POST },
   { path: '/api/messages/{folder}/{uid}', method: apigw.HttpMethod.DELETE },
+  // Up to 50 messages at once (#75).
+  { path: '/api/messages/{folder}/bulk', method: apigw.HttpMethod.POST },
   { path: '/api/settings/signature', method: apigw.HttpMethod.PUT },
   { path: '/api/drafts', method: apigw.HttpMethod.POST },
   { path: '/api/drafts/{uid}', method: apigw.HttpMethod.DELETE },

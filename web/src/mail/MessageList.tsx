@@ -1,9 +1,10 @@
-import { Body1, Body1Strong, Button, Caption1, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
+import { Body1, Body1Strong, Button, Caption1, Checkbox, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
 import { Attach16Regular, Flag16Filled } from '@fluentui/react-icons'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { type ReactNode, useRef } from 'react'
 import type { MessageSummary } from '../api/types'
 import { handleInAppClick } from '../links'
+import { MESSAGE_LIST_ID } from './listFocus'
 import { formatRoute } from '../routes'
 import { formatAddresses, formatListDate, isFlagged, isUnread } from './format'
 import { useI18n } from '../i18n/useI18n'
@@ -13,9 +14,12 @@ const ROW_HEIGHT = 76
 
 const useStyles = makeStyles({
   scroller: { flexGrow: 1, overflowY: 'auto', minHeight: 0 },
-  list: { position: 'relative', margin: 0, padding: 0, listStyle: 'none' },
-  item: { position: 'absolute', left: 0, right: 0 },
+  list: { position: 'relative', margin: 0, padding: 0, listStyle: 'none', ':focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}` } },
+  item: { position: 'absolute', left: 0, right: 0, display: 'flex', alignItems: 'center' },
+  check: { flexShrink: 0, paddingLeft: tokens.spacingHorizontalXS },
   row: {
+    flexGrow: 1,
+    minWidth: 0,
     boxSizing: 'border-box',
     color: 'inherit',
     textDecoration: 'none',
@@ -64,6 +68,9 @@ interface MessageListProps {
   readonly footer?: ReactNode
   /** The search the list shows, kept in each row's link (#23). */
   readonly query?: string
+  /** Checked rows, for actions on several messages (#75); no boxes without it. */
+  readonly checked?: ReadonlySet<number>
+  readonly onCheck?: (uid: number, checked: boolean) => void
 }
 
 /**
@@ -71,7 +78,7 @@ interface MessageListProps {
  * a real link, so it can open in a new tab and works from the keyboard.
  */
 export function MessageList(props: MessageListProps) {
-  const { label, folder, messages, selectedUid, hasMore, loadingMore, onOpen, onLoadMore, footer, query } = props
+  const { label, folder, messages, selectedUid, hasMore, loadingMore, onOpen, onLoadMore, footer, query, checked, onCheck } = props
   const styles = useStyles()
   const { t, locale } = useI18n()
   const scroller = useRef<HTMLDivElement>(null)
@@ -86,7 +93,7 @@ export function MessageList(props: MessageListProps) {
 
   return (
     <div ref={scroller} className={styles.scroller}>
-      <ul aria-label={label} className={styles.list} style={{ height: `${virtualizer.getTotalSize()}px` }}>
+      <ul id={MESSAGE_LIST_ID} tabIndex={-1} aria-label={label} className={styles.list} style={{ height: `${virtualizer.getTotalSize()}px` }}>
         {virtualizer.getVirtualItems().map((item) => {
           const message = messages[item.index]
           if (!message) {
@@ -103,6 +110,14 @@ export function MessageList(props: MessageListProps) {
               aria-posinset={item.index + 1}
               style={{ transform: `translateY(${item.start}px)` }}
             >
+              {onCheck && (
+                <Checkbox
+                  className={styles.check}
+                  aria-label={t.bulk.select(message.subject || t.common.noSubject)}
+                  checked={checked?.has(message.uid) ?? false}
+                  onChange={(_, data) => onCheck(message.uid, data.checked === true)}
+                />
+              )}
               <a
                 href={formatRoute({ folder, uid: message.uid, query })}
                 aria-label={describe(message, t)}
