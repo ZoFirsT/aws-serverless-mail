@@ -21,6 +21,15 @@ describe('App', () => {
     expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
   })
 
+  it('asks for sign-in in Thai when Thai was chosen', async () => {
+    localStorage.setItem('aws-serverless-mail.language', 'th')
+    const auth = fakeAuth({ isSignedIn: vi.fn().mockResolvedValue(false) })
+    render(<App boot={vi.fn().mockResolvedValue({ auth, api: fakeApi({}) })} />)
+
+    expect(await screen.findByRole('button', { name: 'เข้าสู่ระบบ' })).toBeInTheDocument()
+    expect(screen.getByLabelText('รหัสผ่าน')).toBeInTheDocument()
+  })
+
   it('opens the mailbox for a signed-in user, who can sign out', async () => {
     const auth = fakeAuth()
     const api = fakeApi({

@@ -6,6 +6,15 @@ export interface UploadTicket {
   readonly expiresAt: string
 }
 
+/** Named, so the app can say it in the reader's language. */
+export type UploadErrorName = 'UploadRefused' | 'UploadOffline' | 'UploadSlow'
+
+function uploadError(name: UploadErrorName, message: string): Error {
+  const error = new Error(message)
+  error.name = name
+  return error
+}
+
 const OK_MIN = 200
 const OK_MAX = 299
 /** A PUT that stalls this long fails, so the drawer does not wait forever. */
@@ -34,10 +43,10 @@ export function putFile(ticket: UploadTicket, file: File, onProgress: (fraction:
       }
     }
     xhr.onload = () =>
-      xhr.status >= OK_MIN && xhr.status <= OK_MAX ? resolve() : reject(new Error('The file could not be uploaded. Try again.'))
-    xhr.onerror = () => reject(new Error('The file could not be uploaded. Check your connection.'))
+      xhr.status >= OK_MIN && xhr.status <= OK_MAX ? resolve() : reject(uploadError('UploadRefused', 'The file could not be uploaded. Try again.'))
+    xhr.onerror = () => reject(uploadError('UploadOffline', 'The file could not be uploaded. Check your connection.'))
     xhr.onabort = () => reject(new DOMException('The upload was cancelled.', 'AbortError'))
-    xhr.ontimeout = () => reject(new Error('The file took too long to upload. Try again.'))
+    xhr.ontimeout = () => reject(uploadError('UploadSlow', 'The file took too long to upload. Try again.'))
     signal.addEventListener('abort', () => xhr.abort(), { once: true })
     xhr.send(file)
   })
