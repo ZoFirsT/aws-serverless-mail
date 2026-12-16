@@ -49,7 +49,9 @@ type Server struct {
 	Parts Parts
 	// Search, with Mailbox, finds messages by words (#23).
 	Search Searcher
-	Admin  AdminDirectory
+	// Feed, with Mailbox, says what changed since a modseq (#75).
+	Feed  ChangeFeed
+	Admin AdminDirectory
 	// Users and Logins make this the user-management API: it serves only the
 	// user write routes, from its own function and role, and needs Admin
 	// (to read the domain). Without them it is the webmail API.
@@ -110,6 +112,9 @@ func (s Server) Handler() http.Handler {
 		}
 		if s.Search != nil {
 			mux.HandleFunc("GET /api/folders/{folder}/search", s.search)
+		}
+		if s.Feed != nil {
+			mux.HandleFunc("GET /api/changes", s.changes)
 		}
 		if s.SendAs != nil {
 			mux.HandleFunc("GET /api/identities", s.identities)
@@ -329,7 +334,8 @@ func (s Server) findMessage(w http.ResponseWriter, r *http.Request) (*store.Mess
 
 // fail logs an unexpected error and answers without its details.
 func (s Server) fail(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, store.ErrInvalidKey) || errors.Is(err, store.ErrInvalidPage) || errors.Is(err, store.ErrInvalidDomain) {
+	if errors.Is(err, store.ErrInvalidKey) || errors.Is(err, store.ErrInvalidPage) || errors.Is(err, store.ErrInvalidDomain) ||
+		errors.Is(err, store.ErrInvalidCursor) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid request")
 		return
 	}

@@ -26,6 +26,7 @@ import { MessageView } from './MessageView'
 import { ShortcutsDialog } from './ShortcutsDialog'
 import { useShortcutsEnabled } from '../shell/useShortcutsEnabled'
 import { useShortcuts } from './useShortcuts'
+import { useChangeSync } from './useChangeSync'
 import { folderLabel, useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
@@ -74,6 +75,7 @@ function Mail({ navOpen }: { readonly navOpen: boolean }) {
   const styles = useStyles()
   const [route, navigate] = useRoute()
   const folders = useFolders()
+  useChangeSync()
   const { t } = useI18n()
   const current = folders.data?.find((f) => f.id === route.folder)
   const folderName = current ? folderLabel(t, current) : route.folder

@@ -54,6 +54,7 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		Principals: api.NewPrincipalCache(db, principalTTL),
 		Mailbox:    db,
 		Search:     db,
+		Feed:       db,
 		Admin:      db,
 		SendAs:     db,
 		Signatures: db,
