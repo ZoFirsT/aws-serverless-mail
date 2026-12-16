@@ -123,6 +123,12 @@ describe('ApiStack function', () => {
     });
   });
 
+  it('queries the delta-sync index, and no other index (#75)', () => {
+    const queries = statementsOf(synth(), 'ApiFunction').filter((s) => s.Action === 'dynamodb:Query')
+    expect(queries).toHaveLength(1);
+    expect(JSON.stringify(queries[0]?.Resource)).toMatch(/"\/index\/GSI2"\]\]\}$/);
+  });
+
   it('has the memory and time to take a large attachment out of a message', () => {
     synth().hasResourceProperties('AWS::Lambda::Function', { FunctionName: 'aws-serverless-mail-api', MemorySize: 512, Timeout: 20 });
   });
@@ -134,7 +140,7 @@ describe('ApiStack function', () => {
   });
 
   it('reads the table, the parsed and raw mail and delivery reports, and nothing else without a partition limit', () => {
-    expect(unscopedActions('ApiFunction')).toEqual([...TABLE_READS, 's3:GetObject', 's3:GetObject', 's3:PutObject']);
+    expect(unscopedActions('ApiFunction')).toEqual([...TABLE_READS, 'dynamodb:Query', 's3:GetObject', 's3:GetObject', 's3:PutObject'].sort());
     const s3 = statementsOf(synth(), 'ApiFunction').find((s) => s.Action === 's3:GetObject');
     const resources = JSON.stringify(s3?.Resource);
     expect(resources).toContain('/parsed/*');
