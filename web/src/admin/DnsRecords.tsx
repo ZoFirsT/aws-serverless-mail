@@ -20,6 +20,7 @@ import { adminErrorMessage, purposeLabel } from './labels'
 import { isHostname } from './routes'
 import { useProvisionDomain } from './queries'
 import type { DnsRecord, DomainDetail } from './types'
+import { useI18n } from '../i18n/useI18n'
 
 const COPIED_MS = 2000
 const BIND_KEY = 'bind'
@@ -68,7 +69,8 @@ interface DnsTableProps {
   readonly bind: string
 }
 
-function DnsTable({ name, records, bind }: DnsTableProps) {
+function DnsTable({ name, records, bind }: DnsTableProps) {  const { t } = useI18n()
+
   const styles = useStyles()
   const [copied, setCopied] = useState<string | undefined>()
   const [copyFailed, setCopyFailed] = useState(false)
@@ -94,32 +96,32 @@ function DnsTable({ name, records, bind }: DnsTableProps) {
   return (
     <div className={styles.stack}>
       <div className={styles.toolbar}>
-        <Caption1 className={styles.hint}>Publish these records at your DNS host, as they are. Proxying must be off.</Caption1>
+        <Caption1 className={styles.hint}>{t.admin.dns.publish}</Caption1>
         <Button icon={copied === BIND_KEY ? <Checkmark16Regular /> : <Copy20Regular />} onClick={() => void copy(BIND_KEY, bind)}>
-          {copied === BIND_KEY ? 'Copied' : 'Copy as BIND'}
+          {copied === BIND_KEY ? t.admin.dns.copied : t.admin.dns.copyBind}
         </Button>
         <Button icon={<ArrowDownload20Regular />} onClick={() => saveTextFile(zoneFileName(name), bind)}>
-          Download BIND file
+          {t.admin.dns.downloadBind}
         </Button>
       </div>
       <span role="status" className={styles.srOnly}>
-        {copied === undefined ? '' : 'Copied to the clipboard.'}
+        {copied === undefined ? '' : t.admin.dns.copiedToClipboard}
       </span>
       {copyFailed && (
         <MessageBar intent="warning">
-          <MessageBarBody>The browser did not allow copying. Select the text and copy it yourself.</MessageBarBody>
+          <MessageBarBody>{t.admin.dns.copyFailed}</MessageBarBody>
         </MessageBar>
       )}
-      <Table aria-label="DNS records" size="small">
+      <Table aria-label={t.admin.tabs.dns} size="small">
         <TableHeader>
           <TableRow>
-            <TableHeaderCell className={styles.narrow}>Type</TableHeaderCell>
-            <TableHeaderCell>Name</TableHeaderCell>
-            <TableHeaderCell>Value</TableHeaderCell>
-            <TableHeaderCell className={styles.narrow}>Priority</TableHeaderCell>
-            <TableHeaderCell>Purpose</TableHeaderCell>
+            <TableHeaderCell className={styles.narrow}>{t.admin.type}</TableHeaderCell>
+            <TableHeaderCell>{t.admin.dns.name}</TableHeaderCell>
+            <TableHeaderCell>{t.admin.dns.value}</TableHeaderCell>
+            <TableHeaderCell className={styles.narrow}>{t.admin.dns.priority}</TableHeaderCell>
+            <TableHeaderCell>{t.admin.dns.purpose}</TableHeaderCell>
             <TableHeaderCell className={styles.copy}>
-              <span className={styles.srOnly}>Copy</span>
+              <span className={styles.srOnly}>{t.admin.dns.copy}</span>
             </TableHeaderCell>
           </TableRow>
         </TableHeader>
@@ -134,13 +136,13 @@ function DnsTable({ name, records, bind }: DnsTableProps) {
                 <TableCell className={styles.value}>{record.name}</TableCell>
                 <TableCell className={styles.value}>{record.value}</TableCell>
                 <TableCell>{record.priority ?? ''}</TableCell>
-                <TableCell>{purposeLabel(record.purpose)}</TableCell>
+                <TableCell>{purposeLabel(record.purpose, t.admin)}</TableCell>
                 <TableCell>
                   <Button
                     appearance="subtle"
                     size="small"
                     icon={isCopied ? <Checkmark16Regular /> : <Copy16Regular />}
-                    aria-label={isCopied ? `Copied value of ${target}` : `Copy value of ${target}`}
+                    aria-label={isCopied ? t.admin.dns.copiedValue(target) : t.admin.dns.copyValue(target)}
                     onClick={() => void copy(key, record.value)}
                   />
                 </TableCell>
@@ -153,7 +155,8 @@ function DnsTable({ name, records, bind }: DnsTableProps) {
   )
 }
 
-function DnsPending({ name, isSuperAdmin }: { readonly name: string; readonly isSuperAdmin: boolean }) {
+function DnsPending({ name, isSuperAdmin }: { readonly name: string; readonly isSuperAdmin: boolean }) {  const { t } = useI18n()
+
   const styles = useStyles()
   const provision = useProvisionDomain(name)
   return (
@@ -166,19 +169,19 @@ function DnsPending({ name, isSuperAdmin }: { readonly name: string; readonly is
         {isSuperAdmin && (
           <MessageBarActions>
             <Button size="small" onClick={() => provision.mutate()} disabled={provision.isPending}>
-              Set up SES identity
+              {t.admin.dns.setUpIdentity}
             </Button>
           </MessageBarActions>
         )}
       </MessageBar>
       {provision.data?.dnsPending && (
         <MessageBar intent="warning">
-          <MessageBarBody>SES still has no DKIM records for this domain. Try again in a minute.</MessageBarBody>
+          <MessageBarBody>{t.admin.dns.noDkim}</MessageBarBody>
         </MessageBar>
       )}
       {provision.isError && (
         <MessageBar intent="error">
-          <MessageBarBody>{adminErrorMessage(provision.error)}</MessageBarBody>
+          <MessageBarBody>{adminErrorMessage(provision.error, t.admin)}</MessageBarBody>
         </MessageBar>
       )}
     </div>

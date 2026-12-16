@@ -23,6 +23,7 @@ import { useTabStyles } from './tabStyles'
 import type { Alias, DomainSummary, Viewer } from './types'
 import { localOf } from './rules'
 import { SuspendedNotice } from './SuspendedNotice'
+import { useI18n } from '../i18n/useI18n'
 
 interface AliasesTabProps {
   readonly domain: DomainSummary
@@ -31,7 +32,8 @@ interface AliasesTabProps {
 
 type Editing = { readonly kind: 'new' } | { readonly kind: 'edit'; readonly alias: Alias }
 
-export function AliasesTab({ domain, viewer }: AliasesTabProps) {
+export function AliasesTab({ domain, viewer }: AliasesTabProps) {  const { t } = useI18n()
+
   const styles = useTabStyles()
   const aliases = useAliases(domain.name)
   const remove = useDeleteAlias(domain.name)
@@ -42,10 +44,10 @@ export function AliasesTab({ domain, viewer }: AliasesTabProps) {
   return (
     <div className={styles.stack}>
       <div className={styles.toolbar}>
-        <Body1 className={styles.hint}>An alias forwards mail to one or more addresses.</Body1>
+        <Body1 className={styles.hint}>{t.admin.aliases.hint}</Body1>
         {canWrite && (
           <Button appearance="primary" icon={<Add20Regular />} onClick={() => setEditing({ kind: 'new' })}>
-            Add alias
+            {t.admin.aliases.add}
           </Button>
         )}
       </div>
@@ -53,26 +55,26 @@ export function AliasesTab({ domain, viewer }: AliasesTabProps) {
       {remove.isError && (
         <MessageBar intent="error">
           <MessageBarBody>
-            {remove.variables}@{domain.name} was not deleted. {adminErrorMessage(remove.error)}
+            {t.admin.aliases.notDeleted(`${remove.variables}@${domain.name}`)} {adminErrorMessage(remove.error, t.admin)}
           </MessageBarBody>
           <MessageBarActions>
             <Button size="small" onClick={() => remove.reset()}>
-              Dismiss
+              {t.admin.dismiss}
             </Button>
           </MessageBarActions>
         </MessageBar>
       )}
-      {aliases.isPending && <Spinner label="Loading aliases" />}
+      {aliases.isPending && <Spinner label={t.admin.aliases.loading} />}
       {aliases.isError && <ErrorState error={aliases.error} onRetry={() => void aliases.refetch()} />}
-      {aliases.data?.length === 0 && <Body1 className={styles.muted}>No aliases yet.</Body1>}
+      {aliases.data?.length === 0 && <Body1 className={styles.muted}>{t.admin.aliases.none}</Body1>}
       {aliases.data && aliases.data.length > 0 && (
-        <Table aria-label="Aliases" size="small">
+        <Table aria-label={t.admin.aliases.table} size="small">
           <TableHeader>
             <TableRow>
-              <TableHeaderCell>Alias</TableHeaderCell>
-              <TableHeaderCell>Forwards to</TableHeaderCell>
+              <TableHeaderCell>{t.admin.aliases.alias}</TableHeaderCell>
+              <TableHeaderCell>{t.admin.aliases.forwardsTo}</TableHeaderCell>
               <TableHeaderCell className={styles.actionsCell}>
-                <span className={styles.muted}>Actions</span>
+                <span className={styles.muted}>{t.admin.actions}</span>
               </TableHeaderCell>
             </TableRow>
           </TableHeader>
@@ -84,16 +86,16 @@ export function AliasesTab({ domain, viewer }: AliasesTabProps) {
                 <TableCell>
                   {canWrite && (
                     <div className={styles.actions}>
-                      <Button size="small" aria-label={`Edit ${alias.email}`} onClick={() => setEditing({ kind: 'edit', alias })}>
-                        Edit
+                      <Button size="small" aria-label={t.admin.aliases.editLabel(alias.email)} onClick={() => setEditing({ kind: 'edit', alias })}>
+                        {t.admin.edit}
                       </Button>
                       <Button
                         size="small"
-                        aria-label={`Delete ${alias.email}`}
+                        aria-label={t.admin.aliases.deleteLabel(alias.email)}
                         disabled={remove.isPending}
                         onClick={() => setDeleting(alias)}
                       >
-                        Delete
+                        {t.admin.delete}
                       </Button>
                     </div>
                   )}
@@ -113,8 +115,8 @@ export function AliasesTab({ domain, viewer }: AliasesTabProps) {
       )}
       <ConfirmDialog
         open={deleting !== undefined}
-        title={`Delete ${deleting?.email ?? ''}?`}
-        confirmLabel="Delete"
+        title={t.admin.aliases.deleteTitle(deleting?.email ?? '')}
+        confirmLabel={t.admin.delete}
         onCancel={() => setDeleting(undefined)}
         onConfirm={() => {
           if (deleting) {
@@ -123,7 +125,7 @@ export function AliasesTab({ domain, viewer }: AliasesTabProps) {
           setDeleting(undefined)
         }}
       >
-        Mail to the alias is no longer forwarded. If the domain has a catch-all, mail goes there instead.
+        {t.admin.aliases.deleteBody}
       </ConfirmDialog>
     </div>
   )

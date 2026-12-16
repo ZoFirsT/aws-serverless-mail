@@ -5,6 +5,7 @@ import { formatAuditTime, plainText } from './format'
 import { LoadMore } from './LoadMore'
 import { useTabStyles } from './tabStyles'
 import type { AuditEntry } from './types'
+import { useI18n } from '../i18n/useI18n'
 
 const SHORT_ID = 6
 
@@ -13,34 +14,36 @@ const SHORT_ID = 6
  * admin of another domain or by the operator; those, and an actor with no
  * email, are set apart from real addresses.
  */
-function Actor({ entry, mutedClass }: { readonly entry: AuditEntry; readonly mutedClass: string }) {
+function Actor({ entry, mutedClass }: { readonly entry: AuditEntry; readonly mutedClass: string }) {  const { t } = useI18n()
+
   if (entry.actorEmail) {
     return <>{plainText(entry.actorEmail)}</>
   }
-  const label = entry.byPlatform ? 'Platform' : `Unknown (…${plainText((entry.actorId ?? '').slice(-SHORT_ID))})`
+  const label = entry.byPlatform ? t.admin.audit.platform : t.admin.audit.unknown(plainText((entry.actorId ?? '').slice(-SHORT_ID)))
   return <em className={mutedClass}>{label}</em>
 }
 
-export function AuditTab({ domain }: { readonly domain: string }) {
+export function AuditTab({ domain }: { readonly domain: string }) {  const { t } = useI18n()
+
   const styles = useTabStyles()
   const audit = useAudit(domain)
   const rows = audit.data?.pages.flatMap((page) => page.items) ?? []
 
   return (
     <div className={styles.stack}>
-      <Body1 className={styles.hint}>Every change to the domain, newest first. Entries are kept for a year.</Body1>
-      {audit.isPending && <Spinner label="Loading the audit log" />}
+      <Body1 className={styles.hint}>{t.admin.audit.hint}</Body1>
+      {audit.isPending && <Spinner label={t.admin.audit.loading} />}
       {audit.isError && <ErrorState error={audit.error} onRetry={() => void audit.refetch()} />}
-      {audit.isSuccess && rows.length === 0 && <Body1 className={styles.muted}>No changes yet.</Body1>}
+      {audit.isSuccess && rows.length === 0 && <Body1 className={styles.muted}>{t.admin.audit.none}</Body1>}
       {rows.length > 0 && (
-        <Table aria-label="Audit log" size="small">
+        <Table aria-label={t.admin.audit.table} size="small">
           <TableHeader>
             <TableRow>
-              <TableHeaderCell>When</TableHeaderCell>
-              <TableHeaderCell>Who</TableHeaderCell>
-              <TableHeaderCell>Action</TableHeaderCell>
-              <TableHeaderCell>Target</TableHeaderCell>
-              <TableHeaderCell>Details</TableHeaderCell>
+              <TableHeaderCell>{t.admin.audit.when}</TableHeaderCell>
+              <TableHeaderCell>{t.admin.audit.who}</TableHeaderCell>
+              <TableHeaderCell>{t.admin.audit.action}</TableHeaderCell>
+              <TableHeaderCell>{t.admin.audit.target}</TableHeaderCell>
+              <TableHeaderCell>{t.admin.audit.details}</TableHeaderCell>
             </TableRow>
           </TableHeader>
           <TableBody>

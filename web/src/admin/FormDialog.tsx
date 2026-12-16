@@ -13,6 +13,7 @@ import {
 } from '@fluentui/react-components'
 import type { FormEvent, ReactNode } from 'react'
 import { adminErrorMessage } from './labels'
+import { useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
   content: { display: 'grid', gap: tokens.spacingVerticalM },
@@ -31,7 +32,8 @@ interface FormDialogProps {
 }
 
 /** A dialog around one form: the browser's own validation is off, the fields validate themselves. */
-export function FormDialog({ title, submitLabel, pendingLabel, isPending, error, onSubmit, onClose, children }: FormDialogProps) {
+export function FormDialog({ title, submitLabel, pendingLabel, isPending, error, onSubmit, onClose, children }: FormDialogProps) {  const { t } = useI18n()
+
   const styles = useStyles()
 
   function handleSubmit(event: FormEvent): void {
@@ -49,13 +51,13 @@ export function FormDialog({ title, submitLabel, pendingLabel, isPending, error,
               {children}
               {error !== undefined && error !== null && (
                 <MessageBar intent="error">
-                  <MessageBarBody>{adminErrorMessage(error)}</MessageBarBody>
+                  <MessageBarBody>{adminErrorMessage(error, t.admin)}</MessageBarBody>
                 </MessageBar>
               )}
             </DialogContent>
             <DialogActions>
               <Button appearance="secondary" onClick={onClose} disabled={isPending}>
-                Cancel
+                {t.common.cancel}
               </Button>
               <Button appearance="primary" type="submit" disabled={isPending}>
                 {isPending ? pendingLabel : submitLabel}

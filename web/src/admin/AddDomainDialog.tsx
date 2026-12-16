@@ -4,6 +4,7 @@ import { navigateTo } from '../navigation'
 import { FormDialog } from './FormDialog'
 import { useCreateDomain } from './queries'
 import { formatAdminRoute, isHostname } from './routes'
+import { useI18n } from '../i18n/useI18n'
 
 /** As the API normalizes it: no spaces, lowercase, no trailing dot. */
 function normalize(name: string): string {
@@ -15,7 +16,8 @@ interface AddDomainDialogProps {
 }
 
 /** Adds a domain; on success its DNS records are the next thing the admin needs. */
-export function AddDomainDialog({ onClose }: AddDomainDialogProps) {
+export function AddDomainDialog({ onClose }: AddDomainDialogProps) {  const { t } = useI18n()
+
   const create = useCreateDomain()
   const [name, setName] = useState('')
   const [invalid, setInvalid] = useState(false)
@@ -37,18 +39,18 @@ export function AddDomainDialog({ onClose }: AddDomainDialogProps) {
 
   return (
     <FormDialog
-      title="Add domain"
-      submitLabel="Add"
-      pendingLabel="Adding"
+      title={t.admin.addDomain}
+      submitLabel={t.admin.add}
+      pendingLabel={t.admin.adding}
       isPending={create.isPending}
       error={create.error}
       onSubmit={submit}
       onClose={onClose}
     >
       <Field
-        label="Domain name"
-        hint="SES sets up the domain's identity. You then publish its DNS records."
-        validationMessage={invalid ? 'Enter a domain name, such as example.com.' : undefined}
+        label={t.admin.domainName}
+        hint={t.admin.domainNameHint}
+        validationMessage={invalid ? t.admin.domainNameInvalid : undefined}
       >
         <Input value={name} onChange={(_, data) => setName(data.value)} autoComplete="off" spellCheck={false} />
       </Field>
