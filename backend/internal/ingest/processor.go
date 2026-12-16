@@ -351,6 +351,7 @@ func (p *Processor) offerForward(ctx context.Context, n Notification, t routing.
 	switch {
 	case err != nil:
 		log.Warn("forwarding failed", "userId", t.UserID, "error", err.Error())
+		metrics.Emit(ctx, log, "Ingest", metrics.Count("ForwardFailures", 1))
 	case outcome == forwarding.Sent:
 		log.Info("copy queued for forwarding", "userId", t.UserID)
 		metrics.Emit(ctx, log, "Ingest", metrics.Count("Forwards", 1))

@@ -84,7 +84,7 @@ var (
 func incoming() Incoming {
 	return Incoming{
 		Mailbox: "bob@example.net", Folder: routing.FolderInbox, Verdicts: genuine, RawKey: "inbound/ses1", SESMessageID: "ses1",
-		Message: &mailparse.Message{MessageID: "m1@example.org", Subject: "Lunch?"},
+		Message: &mailparse.Message{MessageID: "m1@example.org", Subject: "Lunch?", From: []mailparse.Address{{Email: "alice@example.org"}}},
 	}
 }
 
@@ -133,6 +133,11 @@ func TestForward_SkipsWhatItMustNotSend(t *testing.T) {
 		{"junk", verified, func(in *Incoming) { in.Folder = routing.FolderJunk }, "folder"},
 		{"spam", verified, func(in *Incoming) { in.Verdicts.Spam = "FAIL" }, "unverified"},
 		{"DMARC fail", verified, func(in *Incoming) { in.Verdicts.DMARC = "FAIL" }, "unverified"},
+		{"no DMARC", verified, func(in *Incoming) { in.Verdicts.DMARC = "GRAY" }, "unverified"},
+		{"spam unsure", verified, func(in *Incoming) { in.Verdicts.Spam = "GRAY" }, "unverified"},
+		{"its copy back, marker stripped", verified, func(in *Incoming) {
+			in.Message.From = []mailparse.Address{{Name: "Alice via example.net", Email: "BOB@example.net"}}
+		}, "loop"},
 		{"unparsed", verified, func(in *Incoming) { in.Message = nil }, "unparsed"},
 		{"its own copy back", verified, func(in *Incoming) { in.Message.Forwarded = []string{"zz", Marker("u1")} }, "loop"},
 	}
@@ -184,10 +189,14 @@ func TestForward_GivesTheClaimBackWhenTheCopyIsNotQueued(t *testing.T) {
 	}
 
 	f, settings, _ = forwarder(verified)
-	in := incoming()
-	in.Message.MessageID = ""
-	if got, _ := f.Forward(context.Background(), "u1", in); got != Sent || !settings.claimed["u1|ses:ses1"] {
-		t.Errorf("no Message-ID: %q, claimed %v; want the SES ID as the key", got, settings.claimed)
+	if got, _ := f.Forward(context.Background(), "u1", incoming()); got != Sent || !settings.claimed["u1|ses:ses1"] {
+		t.Errorf("%q, claimed %v; want the SES ID as the key, which a sender cannot choose", got, settings.claimed)
+	}
+	f, settings, _ = forwarder(verified)
+	f.Objects = fakeObjects{raw: "Subject: no From\r\n\r\nbody"}
+	_, _ = f.Forward(context.Background(), "u1", incoming())
+	if settings.counted != 0 {
+		t.Errorf("mail that cannot be forwarded used %d of the day's copies", settings.counted)
 	}
 }
 

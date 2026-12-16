@@ -200,7 +200,7 @@ func (s *Sender) deliver(ctx context.Context, job Job, raw []byte, msg *mailpars
 	case err != nil:
 		return outcome{}, err
 	}
-	if job.Auto || job.Forward {
+	if job.Auto || job.Forward || job.Confirm {
 		// Nobody wrote an automatic reply or a forwarded copy: no Sent copy,
 		// and no report a reply to it would only add to (#23).
 		return res, nil
@@ -268,8 +268,8 @@ func (s *Sender) trust(ctx context.Context, job Job, msg *mailparse.Message) err
 	if job.Auto && (len(job.Recipients) != 1 || msg.Automated != "auto-submitted") {
 		return fmt.Errorf("%w: not an automatic reply", ErrInvalidJob)
 	}
-	if job.Forward {
-		if err := s.trustForward(ctx, job); err != nil {
+	if job.Forward || job.Confirm {
+		if err := s.trustForward(ctx, job, msg); err != nil {
 			return err
 		}
 	}
@@ -281,17 +281,34 @@ func (s *Sender) trust(ctx context.Context, job Job, msg *mailparse.Message) err
 }
 
 // trustForward allows a forward only to the user's own verified address,
-// and to nobody else: the envelope, not the header, is where SES sends.
-func (s *Sender) trustForward(ctx context.Context, job Job) error {
-	if s.Forwardings == nil || len(job.Recipients) != 1 {
+// and a confirmation code only to the address waiting for it, as an
+// automatic message; never to anybody else, nor to an address the platform
+// hosts. The envelope, not the header, is where SES sends.
+func (s *Sender) trustForward(ctx context.Context, job Job, msg *mailparse.Message) error {
+	if s.Forwardings == nil || len(job.Recipients) != 1 || (job.Forward && job.Confirm) {
 		return fmt.Errorf("%w: not a forward", ErrInvalidJob)
 	}
 	fwd, err := s.Forwardings.GetForwarding(ctx, job.UserID)
 	if err != nil {
 		return fmt.Errorf("outbound: read forwarding: %w", err)
 	}
-	if !fwd.Verified || fwd.Address == "" || !strings.EqualFold(job.Recipients[0], fwd.Address) {
-		return fmt.Errorf("%w: not the user's verified forwarding address", ErrInvalidJob)
+	to := job.Recipients[0]
+	ok := fwd.Address != "" && strings.EqualFold(to, fwd.Address)
+	if job.Forward {
+		ok = ok && fwd.Verified
+	} else {
+		ok = ok && fwd.Pending && msg.Automated == "auto-submitted"
+	}
+	if !ok {
+		return fmt.Errorf("%w: not the user's forwarding address", ErrInvalidJob)
+	}
+	_, domain, _ := strings.Cut(to, "@")
+	hosted, err := s.Mailboxes.GetDomain(ctx, domain)
+	if err != nil {
+		return fmt.Errorf("outbound: look up forwarding domain: %w", err)
+	}
+	if hosted != nil {
+		return fmt.Errorf("%w: forwarding to a hosted domain", ErrInvalidJob)
 	}
 	return nil
 }
