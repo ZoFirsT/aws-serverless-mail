@@ -251,6 +251,8 @@ export class ApiStack extends Stack {
     });
     // BatchGetItem: the admin lists join directory entries with #STATE and SUB# (#15).
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: TABLE_READS, resources: [table.tableArn] }));
+    // GET /api/changes reads the delta-sync index (#75); the code keeps each user to their own partition.
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['dynamodb:Query'], resources: [`${table.tableArn}/index/GSI2`] }));
     grantScopedWrites(fn, table, WEBMAIL_WRITES);
     // Parsed bodies are read; raw messages are signed for download with these credentials.
     fn.addToRolePolicy(
