@@ -415,7 +415,7 @@ tmp/attachments/{sha256(blobKey)[:32 hex]}/{part}   ← ไฟล์แนบท
 | Messages | `GET /folders/{id}/messages?cursor=&limit=`, `GET /messages/{folder}/{uid}`, `GET /messages/{folder}/{uid}/raw` → ลิงก์ presigned อายุ 5 นาที (ดาวน์โหลด `.eml`, ไม่ใช่ redirect เพราะ fetch ที่มี bearer token ตาม redirect ไป S3 ไม่ได้), `PATCH /messages/{folder}/{uid}` (flags, move), `POST /messages/bulk`, `DELETE /messages/{folder}/{uid}` |
 | Attachments | `GET /messages/{folder}/{uid}/parts/{part}` → `{url, expiresIn}` ลิงก์ presigned อายุ 5 นาที (#85) |
 | Sync | `GET /changes?since={state}` คืน created/updated/destroyed + state ใหม่ (แนวคิดจาก JMAP) |
-| Search | `GET /search?q=&folder=` |
+| Search | `GET /folders/{folder}/search?q=&cursor=&limit=` (#23) |
 | Compose | `POST /uploads`, `POST /drafts`, `DELETE /drafts/{uid}`, `POST /send` |
 | Settings | `GET/PUT /settings/{signature,vacation,forwarding,filters}`, `GET/POST/DELETE /app-passwords` |
 | Admin | `GET/POST /admin/domains`, `GET /admin/domains/{d}/dns`, `POST /admin/domains/{d}/verify`, `CRUD /admin/domains/{d}/users`, `CRUD /admin/domains/{d}/aliases`, `GET /admin/domains/{d}/stats` |
@@ -524,7 +524,7 @@ tmp/attachments/{sha256(blobKey)[:32 hex]}/{part}   ← ไฟล์แนบท
 
 | Phase | วิธี | ข้อดี / ข้อเสีย |
 |---|---|---|
-| 1 | Query partition ของผู้ใช้ + filter บน `subject/from/to/snippet` (เก็บแบบ lowercase) แบ่งช่วง UID แล้ว query ขนาน | ไม่มีค่าคงที่, ค้นภาษาไทยแบบ substring ได้ เหมาะกับ mailbox ระดับหมื่นฉบับ |
+| 1 (ทำแล้ว, #23) | Query `USR#{id}` / `MSG#{folder}#` ใหม่สุดก่อน + `contains(searchText, :term)` ทุกคำ (AND) บน `searchText` (lowercase ไม่เกิน 2 KB: หัวเรื่อง ชื่อและที่อยู่ From/To/Cc และต้นเนื้อความ เขียนตอน deliver) อ่านรอบละ 200 ฉบับ ไม่เกิน 10 รอบต่อคำขอ หยุดเมื่อได้ครบ `limit` แล้วคืน `nextCursor` (UID) ให้ค้นต่อ หน้าหนึ่งอาจว่างทั้งที่ยังมีเมลเก่ากว่าให้ค้น เว็บจึงมีปุ่ม "Search older messages" คำค้น 2–100 ตัวอักษร ไม่เกิน 5 คำ | ไม่มีค่าคงที่, ค้นภาษาไทยแบบ substring ได้ เหมาะกับ mailbox ระดับหมื่นฉบับ |
 | 3 | **ดัชนีต่อผู้ใช้ด้วย SQLite FTS5 (tokenizer `trigram`) เก็บบน S3** เขียนผ่าน SQS FIFO (`MessageGroupId = userId` จึงมี writer เดียวต่อผู้ใช้) λ search cache ไฟล์ไว้ใน `/tmp` | full-text ใน body, ค้นภาษาไทยได้ (trigram ไม่ต้องตัดคำ), ค่าใช้จ่ายแทบ 0 |
 
 ไม่ใช้ OpenSearch Serverless เพราะมีค่าขั้นต่ำหลักร้อยดอลลาร์ต่อเดือน ([ADR-009](decisions.md#adr-009))

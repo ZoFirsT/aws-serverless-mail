@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { navigateTo, replaceWith, usePathname } from './navigation'
+import { navigateTo, replaceWith, useLocation, usePathname } from './navigation'
 
 describe('navigation', () => {
   afterEach(() => {
@@ -49,5 +49,15 @@ describe('navigation', () => {
     })
 
     expect(result.current).toBe('/mail/junk')
+  })
+
+  it('keeps the search part of the location, and moves when only it changes', () => {
+    window.history.replaceState(null, '', '/mail/inbox')
+    const { result } = renderHook(() => useLocation())
+
+    act(() => navigateTo('/mail/inbox?q=report'))
+
+    expect(result.current).toEqual({ pathname: '/mail/inbox', search: '?q=report' })
+    expect(window.location.search).toBe('?q=report')
   })
 })
