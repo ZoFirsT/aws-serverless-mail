@@ -187,6 +187,12 @@ aws sqs list-message-move-tasks --source-arn "$DLQ_ARN"
 4. ส่งอีกฉบับไป Gmail ของตัวเอง เปิดเมลแล้วเลือก "Show original" ต้องเห็น `SPF: PASS`, `DKIM: PASS` และ `DMARC: PASS` สำหรับโดเมนผู้ส่ง
 5. ดู dashboard `aws-serverless-mail` ใน CloudWatch: `Sender MessagesSent` เพิ่มขึ้น และ reputation ไม่ขยับ
 
+ผลล่าสุด (2026-12-16, #25): mail-tester **6.6/10** ซึ่งเป็นค่าสูงสุดที่โดเมน `.xyz` ทำได้
+- ผ่านทุกข้อด้านเทคนิค: SPF pass (custom MAIL FROM), DKIM pass (2048-bit, โดเมนผู้ส่งเอง), DMARC pass (`adkim=s`), rDNS ของ SES, ไม่อยู่ใน blocklist (Hostkarma "yellow" คือ IP ร่วมของ SES เป็นปกติ), เนื้อหาปลอดภัย
+- คะแนนที่หัก 3.5 มาจาก SpamAssassin ลงโทษ TLD `.xyz` ล้วนๆ (`FROM_SUSPICIOUS_NTLD`, `FROM_SUSPICIOUS_NTLD_FP`, `PDS_OTHER_BAD_TLD`) แก้ด้วยการตั้งค่าไม่ได้ ถ้าต้องการ 10/10 ต้องใช้โดเมน TLD ทั่วไป (เช่น `.com`)
+- ไม่มี `List-Unsubscribe` ได้ เพราะเป็นเมลส่วนตัว ไม่ใช่ mailing list
+- รายงาน DMARC (`rua`) ส่งเข้า alias `dmarc@` ที่มีอยู่แล้ว ขั้นต่อไปที่เลือกทำได้: ดูรายงานสัก 2 สัปดาห์ แล้วเปลี่ยน DMARC จาก `p=none` เป็น `p=quarantine` (เปลี่ยน DNS ต้องถามเจ้าของก่อน)
+
 ## ลบทุกอย่าง
 
 ```bash
