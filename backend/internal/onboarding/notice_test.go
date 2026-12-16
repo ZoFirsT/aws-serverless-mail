@@ -9,6 +9,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
+	"github.com/aws/smithy-go"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/sesidentity"
@@ -75,7 +76,7 @@ func TestRun_ErrorsCountedPerDomain(t *testing.T) {
 	t.Run("the clock cannot be started", func(t *testing.T) {
 		f := newFixture(store.DomainInfo{Domain: routing.Domain{Name: "gone.example", Status: routing.DomainPendingDNS}})
 		c := f.checker()
-		c.Domains = markFails{f.domains}
+		c.Domains = markThrottled{f.domains}
 
 		if summary, err := c.Run(context.Background()); err != nil || summary.Errors != 1 {
 			t.Errorf("Run = %+v, %v; want one error", summary, err)
@@ -115,3 +116,69 @@ func TestRecordChecks(t *testing.T) {
 		t.Error("an SPF record in capitals fails")
 	}
 }
+
+func TestRun_LogsNoAddressWhenANoticeFails(t *testing.T) {
+	f := newFixture(pendingDomain("example.net", routing.DomainVerifying, now))
+	f.notifier.err = &smithyError{code: "MessageRejected", message: "Email address is not verified: boss@example.net"}
+
+	if _, err := f.checker().Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	logs := f.logs.String()
+	if strings.Contains(logs, "@") || !strings.Contains(logs, "MessageRejected") {
+		t.Errorf("logs = %s; want the error code and no address", logs)
+	}
+}
+
+func TestRun_TellsNoAdderWhoseAddressIsNoLongerTheirs(t *testing.T) {
+	f := newFixture(pendingDomain("example.net", routing.DomainVerifying, now.Add(-80*time.Hour)))
+	f.dns.records = nil
+	f.domains.address["root@example.org"] = &routing.AddressEntry{Email: "root@example.org", Type: routing.AddressUser, UserID: "u-someone-else"}
+
+	if _, err := f.checker().Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	if len(f.notifier.sent) != 0 {
+		t.Errorf("sent = %+v, want nobody told", f.notifier.sent)
+	}
+}
+
+func TestRun_StopsWhenTimeIsUp(t *testing.T) {
+	f := newFixture(
+		pendingDomain("example.net", routing.DomainVerifying, now),
+		pendingDomain("example.org", routing.DomainVerifying, now),
+	)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	summary, err := f.checker().Run(ctx)
+
+	if err != nil || summary.Checked != 0 || len(f.domains.moves) != 0 {
+		t.Errorf("Run = %+v, %v; want nothing checked once the time is up", summary, err)
+	}
+}
+
+func TestRun_ADomainGoneMeanwhileIsNoError(t *testing.T) {
+	f := newFixture(store.DomainInfo{Domain: routing.Domain{Name: "gone.example", Status: routing.DomainPendingDNS}})
+	c := f.checker()
+	c.Domains = markFails{f.domains}
+
+	if summary, err := c.Run(context.Background()); err != nil || summary.Errors != 0 {
+		t.Errorf("Run = %+v, %v; want no error", summary, err)
+	}
+}
+
+type markThrottled struct{ *fakeDomains }
+
+func (markThrottled) MarkChecking(context.Context, string, time.Time) (time.Time, error) {
+	return time.Time{}, errors.New("throttled")
+}
+
+type smithyError struct{ code, message string }
+
+func (e *smithyError) Error() string                 { return e.code + ": " + e.message }
+func (e *smithyError) ErrorCode() string             { return e.code }
+func (e *smithyError) ErrorMessage() string          { return e.message }
+func (e *smithyError) ErrorFault() smithy.ErrorFault { return smithy.FaultClient }

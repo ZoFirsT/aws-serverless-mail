@@ -12,8 +12,12 @@ import { grantScopedWrites, type ScopedWrite, TABLE_READS } from './table-grants
 
 /** How often the domains being set up are checked (architecture section 6). */
 const CHECK_EVERY = Duration.minutes(5);
-/** A round makes a few DNS lookups and SES reads per domain being set up. */
-const CHECKER_TIMEOUT = Duration.minutes(1);
+/**
+ * A round makes a few DNS lookups (at most 5 s each) and an SES read per
+ * domain being set up, one domain after another; it stops starting new ones
+ * 20 s before this, and ends before the next round begins.
+ */
+const CHECKER_TIMEOUT = Duration.minutes(4);
 const CHECKER_MEMORY_MB = 256;
 
 /**

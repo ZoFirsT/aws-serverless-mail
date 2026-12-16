@@ -35,6 +35,11 @@ type fakeDomains struct {
 	actors  []store.Actor
 	users   map[string][]store.UserSummary
 	audit   map[string][]store.AuditEntry
+	address map[string]*routing.AddressEntry
+}
+
+func (f *fakeDomains) GetAddress(_ context.Context, email string) (*routing.AddressEntry, error) {
+	return f.address[email], nil
 }
 
 func (f *fakeDomains) ListDomains(context.Context) ([]store.DomainInfo, error) {
@@ -139,9 +144,12 @@ func newFixture(domains ...store.DomainInfo) *fixture {
 				{Email: "gone@example.net", Role: auth.RoleDomainAdmin, Status: auth.StatusSuspended},
 			}},
 			audit: map[string][]store.AuditEntry{"example.net": {
-				{Action: store.AuditDomainDNS, ActorEmail: "root@example.org"},
-				{Action: store.AuditDomainCreate, ActorEmail: "root@example.org"},
+				{Action: store.AuditDomainDNS, ActorID: "u-root", ActorEmail: "root@example.org"},
+				{Action: store.AuditDomainCreate, ActorID: "u-root", ActorEmail: "root@example.org"},
 			}},
+			address: map[string]*routing.AddressEntry{
+				"root@example.org": {Email: "root@example.org", Type: routing.AddressUser, UserID: "u-root"},
+			},
 		},
 		ses:      fakeSES{"example.net": {DKIM: true, MailFrom: true}},
 		dns:      fakeDNS{records: published("example.net")},
@@ -168,7 +176,7 @@ func TestRun_ActivatesADomainWithEverythingInPlaceAndTellsItsAdmins(t *testing.T
 	if want := []move{{"example.net", routing.DomainVerifying, routing.DomainActive}}; !reflect.DeepEqual(f.domains.moves, want) {
 		t.Errorf("moves = %+v, want %+v", f.domains.moves, want)
 	}
-	if f.domains.actors[0].UserID != CheckerActorID || f.domains.actors[0].Sub != "" {
+	if f.domains.actors[0] != store.DomainCheckerActor {
 		t.Errorf("actor = %+v, want the checker", f.domains.actors[0])
 	}
 	var to []string

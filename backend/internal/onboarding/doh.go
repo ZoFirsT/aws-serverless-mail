@@ -31,8 +31,9 @@ var recordTypes = map[dnsrecords.Type]int{dnsrecords.TypeMX: 15, dnsrecords.Type
 
 var errDoH = errors.New("onboarding: the DNS lookup failed")
 
-// DoH looks records up with DNS over HTTPS, in the JSON form Cloudflare and
-// Google serve. Lambda has no resolver of its own that ignores caches.
+// DoH looks records up with DNS over HTTPS, in the JSON form Cloudflare
+// serves (a TXT record in presentation form, quoted; data without quotes is
+// taken as it is). Lambda has no resolver of its own that ignores caches.
 type DoH struct {
 	URL    string
 	Client *http.Client
@@ -94,8 +95,12 @@ func (d DoH) Lookup(ctx context.Context, name string, recordType dnsrecords.Type
 	return records, nil
 }
 
-// txtValue joins the quoted strings of a TXT record's presentation form.
+// txtValue joins the quoted strings of a TXT record's presentation form;
+// data with no quotes is the value itself.
 func txtValue(data string) string {
+	if !strings.Contains(data, `"`) {
+		return data
+	}
 	var b strings.Builder
 	quoted, escaped := false, false
 	for _, r := range data {
