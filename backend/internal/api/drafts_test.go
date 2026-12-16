@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/drafts"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
@@ -77,6 +78,7 @@ func TestSaveDraft_TellsTheUserWhatWentWrong(t *testing.T) {
 	}{
 		"bad draft":    {outbound.ErrInvalidMessage, http.StatusBadRequest},
 		"a file gone":  {outbound.ErrAttachmentGone, http.StatusGone},
+		"replaced":     {drafts.ErrReplaced, http.StatusConflict},
 		"not yours":    {outbound.ErrFromNotAllowed, http.StatusForbidden},
 		"gone":         {store.ErrNoSuchMessage, http.StatusNotFound},
 		"mailbox full": {store.ErrQuotaExceeded, http.StatusInsufficientStorage},
