@@ -465,7 +465,7 @@ tmp/attachments/{sha256(blobKey)[:32 hex]}/{part}   ← ไฟล์แนบท
 - **เขียนเมล (#18 ส่วนแรก):**
   - ปุ่ม New message และ Reply / Reply all / Forward ในหน้าอ่านเมล เปิด panel ด้านขวา (`OverlayDrawer`) ส่งเป็น plain text จากที่อยู่ของผู้ใช้เองผ่าน `POST /api/send`
   - โหมดมืด (#23): เมนูบัญชี → Appearance เลือก Match system / Light / Dark เก็บใน localStorage (`aws-serverless-mail.colorScheme`) ค่าเริ่มต้นตามระบบและเปลี่ยนตามทันที (`prefers-color-scheme`) เนื้อเมลยังแสดงบนพื้นขาว (`color-scheme: light` ใน iframe) เพื่อให้สีที่ผู้ส่งออกแบบไว้อ่านได้ ส่วนอื่นใช้ token ของ Fluent ทั้งหมด
-  - คีย์ลัดในหน้าเมล (#23): `/` ค้นหาในโฟลเดอร์, `c` เขียนเมลใหม่, `g` แล้ว `i`/`s`/`d` ไป Inbox/Sent/Drafts, `?` แสดงรายการ ไม่ทำงานขณะพิมพ์ในช่อง ใน editor เมื่อมี dialog หรือ drawer เปิด หรือกด Ctrl/Alt/Cmd ค้าง
+  - คีย์ลัดในหน้าเมล (#23): `/` ค้นหาในโฟลเดอร์, `c` เขียนเมลใหม่, `g` แล้ว `i`/`s`/`d` ไป Inbox/Sent/Drafts, `?` แสดงรายการ ไม่ทำงานขณะพิมพ์ในช่อง ใน editor ในเมนูหรือรายการที่รับปุ่มเอง เมื่อมี dialog, drawer หรือเมนูเปิด เมื่อกดค้าง หรือกด Ctrl/Alt/Cmd/Shift (ยกเว้น `?`) ปิดคีย์ลัดได้จากเมนูบัญชี → Keyboard shortcuts (WCAG 2.1.4, เก็บใน localStorage `aws-serverless-mail.shortcuts`)
   - Reply ตอบไปที่ Reply-To ถ้ามี (ไม่งั้น From) อ้างข้อความเดิมด้วย `> ` และใส่ `In-Reply-To` และ `References` (ไม่เกิน 50) จึงต่อ thread ได้
   - Reply all ตัดตัวเองออกและไม่ใส่ที่อยู่ซ้ำ ไม่ใส่ `Re:` ซ้อน Forward แนบ header เดิมไว้ในเนื้อความ (ยังไม่ส่งต่อไฟล์แนบ)
   - ช่องผู้รับรับได้ทั้ง `,` `;` และขึ้นบรรทัด รวมถึงรูปแบบ `Name <address>` ตรวจที่อยู่และจำนวนผู้รับ (ไม่เกิน 50) ก่อนเรียก API และข้อความ error จาก API (เช่น 429 `send_limit`) แสดงใน panel โดยไม่ทิ้งสิ่งที่เขียน

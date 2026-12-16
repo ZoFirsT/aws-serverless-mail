@@ -12,14 +12,19 @@ export const FOLDER_KEYS: Readonly<Record<string, string>> = { i: 'inbox', s: 's
 /** How long g waits for its folder key. */
 const SEQUENCE_MS = 1500
 
-/** Keys typed into a field, or into the editor, are text. */
+/** Keys typed into a field or the editor are text; in a menu, list or grid they are its own. */
 function isTyping(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
+      target.closest('[role^="menu"], [role="listbox"], [role="combobox"], [role="tree"], [role="grid"]') !== null)
+  )
 }
 
-/** A dialog or drawer has the keys: Escape and its own fields. */
-function dialogOpen(): boolean {
-  return document.querySelector('[role="dialog"], [role="alertdialog"]') !== null
+/** A dialog, drawer or open menu has the keys: Escape, typeahead and its own fields. */
+function somethingOpen(): boolean {
+  return document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]') !== null
 }
 
 /**
@@ -27,22 +32,37 @@ function dialogOpen(): boolean {
  * search, c to write, g then i, s or d to go to a folder, ? to list them.
  * None fires while the user types, holds Ctrl, Alt or Cmd, or works in a dialog.
  */
-export function useShortcuts(actions: ShortcutActions): void {
+export function useShortcuts(actions: ShortcutActions, enabled = true): void {
   const latest = useRef(actions)
+  const on = useRef(enabled)
   useEffect(() => {
     latest.current = actions
+    on.current = enabled
   })
 
   useEffect(() => {
     let awaitingFolder = 0
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target) || dialogOpen()) {
+      // Caps Lock still works; Shift does not, but for ?, which needs it.
+      const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
+      if (
+        !on.current ||
+        event.defaultPrevented ||
+        event.repeat ||
+        event.isComposing ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        (event.shiftKey && key !== '?') ||
+        isTyping(event.target) ||
+        somethingOpen()
+      ) {
         return
       }
       const now = Date.now()
       if (awaitingFolder && now - awaitingFolder < SEQUENCE_MS) {
         awaitingFolder = 0
-        const folder = FOLDER_KEYS[event.key]
+        const folder = FOLDER_KEYS[key]
         if (folder) {
           event.preventDefault()
           latest.current.goTo(folder)
@@ -57,7 +77,7 @@ export function useShortcuts(actions: ShortcutActions): void {
         g: () => {
           awaitingFolder = now
         },
-      }[event.key]
+      }[key]
       if (act) {
         event.preventDefault()
         act()

@@ -1,11 +1,13 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { ApiError } from './api/client'
 import { fakeApi, fakeAuth } from './test/fakes'
 
 describe('App', () => {
+  afterEach(() => localStorage.clear())
+
   it('explains when the app cannot start', async () => {
     render(<App boot={vi.fn().mockRejectedValue(new Error('Could not load /config.json: HTTP 404'))} />)
 
@@ -78,7 +80,29 @@ describe('App', () => {
 
     expect(document.documentElement.style.colorScheme).toBe('dark')
     expect(localStorage.getItem('aws-serverless-mail.colorScheme')).toBe('dark')
-    localStorage.clear()
+  })
+
+  it('turns the keyboard shortcuts off from the account menu, and they stay off', async () => {
+    const api = fakeApi({
+      '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
+      '/api/folders': { data: [], meta: {} },
+      '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
+    })
+    render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
+    await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
+
+    // While the menu is open, its keys are the menu's.
+    await userEvent.keyboard('?')
+    expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).not.toBeInTheDocument()
+
+    const toggle = await screen.findByRole('menuitemcheckbox', { name: 'Keyboard shortcuts' })
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(toggle)
+    await userEvent.keyboard('{Escape}')
+    await userEvent.keyboard('?')
+
+    expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).not.toBeInTheDocument()
+    expect(localStorage.getItem('aws-serverless-mail.shortcuts')).toBe('off')
   })
 
   it('returns to sign-in when the API no longer accepts the session', async () => {
