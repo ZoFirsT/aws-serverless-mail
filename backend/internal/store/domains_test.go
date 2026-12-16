@@ -304,3 +304,62 @@ func TestUpdateDomain_AliasNeedsASuperAdmin(t *testing.T) {
 		t.Fatalf("UpdateDomain by a domain admin = %v, want ErrActorNotAllowed", err)
 	}
 }
+
+func TestAliasDomain_TakesNoAddressesOfItsOwn(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	mustCreateUser(t, s, "ceo@company-a.com", 0)
+	host(t, s, "company-a.net")
+	if err := s.UpdateDomain(ctx, testActor, "company-a.net", DomainChange{AliasOf: stringP("company-a.com"), ExpectStatus: routing.DomainActive}); err != nil {
+		t.Fatalf("UpdateDomain: %v", err)
+	}
+
+	if _, err := s.CreateUser(ctx, testActor, NewUser{Email: "ceo@company-a.net"}); !errors.Is(err, ErrNoSuchDomain) {
+		t.Errorf("CreateUser on an alias domain = %v, want ErrNoSuchDomain", err)
+	}
+	if err := s.PutAlias(ctx, testActor, "team@company-a.net", []string{"ceo@company-a.com"}); !errors.Is(err, ErrNoSuchDomain) {
+		t.Errorf("PutAlias on an alias domain = %v, want ErrNoSuchDomain", err)
+	}
+	err := s.UpdateDomain(ctx, testActor, "company-a.net", DomainChange{CatchAll: stringP("ceo@company-a.net"), ExpectStatus: routing.DomainActive})
+	if !errors.Is(err, ErrInvalidChange) && !errors.Is(err, ErrDomainChanged) {
+		t.Errorf("a catch-all on an alias domain = %v, want a refusal", err)
+	}
+}
+
+func TestUpdateDomain_AliasChangeOnStaleTargetIsRefused(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	host(t, s, "company-a.com")
+	host(t, s, "company-b.com")
+	host(t, s, "company-a.net")
+	if err := s.UpdateDomain(ctx, testActor, "company-a.net", DomainChange{AliasOf: stringP("company-a.com"), ExpectStatus: routing.DomainActive}); err != nil {
+		t.Fatalf("UpdateDomain: %v", err)
+	}
+
+	// Read as primary, changed since to an alias of company-a.com.
+	err := s.UpdateDomain(ctx, testActor, "company-a.net", DomainChange{
+		AliasOf: stringP("company-b.com"), ExpectStatus: routing.DomainActive, ExpectAliasOf: stringP(""),
+	})
+
+	if !errors.Is(err, ErrDomainChanged) {
+		t.Fatalf("UpdateDomain on a stale alias = %v, want ErrDomainChanged", err)
+	}
+}
+
+func TestUpdateDomain_PrimaryAgainWithAMissingCatchAllSaysTheCatchAll(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	host(t, s, "company-a.com")
+	host(t, s, "company-a.net")
+	if err := s.UpdateDomain(ctx, testActor, "company-a.net", DomainChange{AliasOf: stringP("company-a.com"), ExpectStatus: routing.DomainActive}); err != nil {
+		t.Fatalf("UpdateDomain: %v", err)
+	}
+
+	err := s.UpdateDomain(ctx, testActor, "company-a.net", DomainChange{
+		AliasOf: stringP(""), CatchAll: stringP("nobody@company-a.net"), ExpectStatus: routing.DomainActive,
+	})
+
+	if !errors.Is(err, ErrNoSuchAddress) {
+		t.Fatalf("UpdateDomain = %v, want ErrNoSuchAddress", err)
+	}
+}

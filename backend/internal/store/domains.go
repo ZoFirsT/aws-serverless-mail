@@ -43,6 +43,9 @@ type DomainChange struct {
 	// a super admin sets it.
 	AliasOf      *string
 	ExpectStatus routing.DomainStatus
+	// ExpectAliasOf, when set, is the target the change was decided on (""
+	// for a primary domain): a domain changed since is refused (ErrDomainChanged).
+	ExpectAliasOf *string
 }
 
 // CreateDomain hosts a new domain. It never replaces one (ErrDomainExists),
@@ -124,7 +127,7 @@ func (s *Store) UpdateDomain(ctx context.Context, by Actor, name string, c Domai
 		return err
 	}
 	items := []types.TransactWriteItem{{Update: s.domainUpdate(name, c)}}
-	check := -1 // the item that checks the catch-all or the alias target
+	check, checksTarget := -1, false // the item that checks the catch-all or the alias target
 	switch {
 	case c.CatchAll != nil && *c.CatchAll != "":
 		check = len(items)
@@ -134,7 +137,7 @@ func (s *Store) UpdateDomain(ctx context.Context, by Actor, name string, c Domai
 		}})
 	case c.AliasOf != nil && *c.AliasOf != "":
 		// The target is hosted and primary: aliases never chain.
-		check = len(items)
+		check, checksTarget = len(items), true
 		items = append(items, types.TransactWriteItem{ConditionCheck: &types.ConditionCheck{
 			TableName: aws.String(s.table), Key: itemKey("DOM#"+*c.AliasOf, domainMetaSK),
 			ConditionExpression:       aws.String("attribute_exists(PK) AND #type <> :alias"),
@@ -152,7 +155,7 @@ func (s *Store) UpdateDomain(ctx context.Context, by Actor, name string, c Domai
 	switch {
 	case cancellationCode(err, 0) == conditionFailed:
 		return ErrDomainChanged
-	case check > 0 && cancellationCode(err, check) == conditionFailed && c.AliasOf != nil:
+	case check > 0 && cancellationCode(err, check) == conditionFailed && checksTarget:
 		return ErrBadAliasTarget
 	case check > 0 && cancellationCode(err, check) == conditionFailed:
 		return fmt.Errorf("%w: the catch-all", ErrNoSuchAddress)
@@ -200,10 +203,24 @@ func (s *Store) domainUpdate(name string, c DomainChange) *types.Update {
 		remove = " REMOVE " + strings.Join(removed, ", ")
 	}
 	expr := strings.TrimSpace(setClause(set) + remove)
+	condition := "attribute_exists(PK) AND #status = :expect"
+	// Decided on a primary domain, or setting a catch-all: an alias domain's
+	// mail goes to its target, so it has no catch-all of its own.
+	stillPrimary := c.ExpectAliasOf != nil && *c.ExpectAliasOf == ""
+	ownCatchAll := c.CatchAll != nil && *c.CatchAll != "" && c.AliasOf == nil
+	if stillPrimary || ownCatchAll {
+		condition += " AND #type <> :aliasType"
+		names["#type"] = "type"
+		values[":aliasType"] = str(string(routing.DomainAlias))
+	}
+	if c.ExpectAliasOf != nil && *c.ExpectAliasOf != "" {
+		condition += " AND aliasOf = :expectAlias"
+		values[":expectAlias"] = str(*c.ExpectAliasOf)
+	}
 	return &types.Update{
 		TableName: aws.String(s.table), Key: itemKey("DOM#"+name, domainMetaSK),
 		UpdateExpression:          aws.String(expr),
-		ConditionExpression:       aws.String("attribute_exists(PK) AND #status = :expect"),
+		ConditionExpression:       aws.String(condition),
 		ExpressionAttributeNames:  names,
 		ExpressionAttributeValues: values,
 	}

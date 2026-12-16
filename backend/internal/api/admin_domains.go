@@ -195,6 +195,11 @@ func (s Server) updateDomain(w http.ResponseWriter, r *http.Request, info store.
 		return
 	}
 	change.ExpectStatus = info.Domain.Status
+	if change.AliasOf != nil {
+		// The checks above read the domain as it was: a change since is refused.
+		was := info.Domain.AliasOf
+		change.ExpectAliasOf = &was
+	}
 	if err := s.Domains.UpdateDomain(r.Context(), actorOf(principalFrom(r.Context())), info.Domain.Name, change); err != nil {
 		s.failDomain(w, r, err)
 		return

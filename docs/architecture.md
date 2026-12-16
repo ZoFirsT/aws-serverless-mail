@@ -337,7 +337,9 @@ stateDiagram-v2
 6. **Alias domain**: super admin ใช้ `PATCH /admin/domains/{d}` กับ `{"aliasOf": "<primary>"}` (`""` = กลับเป็นโดเมนปกติ) เมลถึง `name@d` จะไปที่ `name@<primary>`
    - เปลี่ยนเป็น alias ได้เฉพาะโดเมนที่ไม่มีกล่องจดหมาย ไม่มี alias และไม่มีโดเมนอื่นชี้มาหา (409 `domain_in_use`)
    - ปลายทางต้องเป็นโดเมนปกติที่ host อยู่ จึงซ้อนกันได้แค่ชั้นเดียว store ตรวจใน transaction เดียวกัน
-   - alias domain ไม่มี catch-all ของตัวเอง
+   - alias domain ไม่มี catch-all ของตัวเอง และ store ไม่ให้สร้างกล่องจดหมายหรือ alias บน alias domain (เช็ค `#type` ใน transaction เดียวกับการสร้าง) จึงไม่มีที่อยู่ไหนบน alias domain ที่เมลไปผิดที่
+   - การเปลี่ยนตรวจ `aliasOf` เดิมด้วย ถ้ามีคนเปลี่ยนไปก่อนจะได้ 409
+   - ข้อจำกัดที่รู้: ถ้าทำ `X→B` กับ `B→C` พร้อมกันพอดี อาจได้โซ่ 2 ชั้น เมลถึง X จะ bounce (routing ตามแค่ชั้นเดียว จึงไม่ส่งข้ามไปโดเมนอื่น) แก้ได้โดยตั้ง X ใหม่
    - ยังต้องสร้างด้วย `POST /admin/domains` และต้องตั้ง DNS เหมือนโดเมนปกติ (SES ต้อง verify ก่อนรับเมลได้)
    - routing ส่งเมลเฉพาะเมื่อทั้ง alias domain และปลายทางเป็น `ACTIVE`
 7. โดเมนที่เพิ่มก่อนมี admin API (ด้วย `mailctl domain add`) ไม่มี DKIM token ในตาราง ใช้ `mailctl domain dns-sync <domain>` คัดลอก token ของ Easy DKIM และ label ของ MAIL FROM จาก SES (`GetEmailIdentity`, อ่านอย่างเดียว) มาเก็บใน `#META` เพื่อให้ admin API แสดงตาราง DNS ได้
