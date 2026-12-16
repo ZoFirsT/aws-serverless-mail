@@ -14,19 +14,20 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/aws/smithy-go"
+
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/dnsrecords"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/sesidentity"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
 
-// CheckerActorID is the audit log's actor for the checker's changes.
-const CheckerActorID = "domain-checker"
-
 // MaxCheckingAge is how long a domain may take to be set up before it fails.
 const MaxCheckingAge = 72 * time.Hour
 
-var checkerActor = store.Actor{UserID: CheckerActorID}
+// timeToStop is how long before the round's deadline no new domain is
+// started: one domain takes a few lookups of at most 5 seconds each.
+const timeToStop = 20 * time.Second
 
 // Domains is the part of the store the checker uses.
 type Domains interface {
@@ -35,6 +36,7 @@ type Domains interface {
 	SetOnboardingStatus(ctx context.Context, by store.Actor, name string, from, to routing.DomainStatus) error
 	ListUsers(ctx context.Context, domain, cursor string, limit int) (store.UserPage, error)
 	ListAudit(ctx context.Context, domain, cursor string, limit int) (store.AuditPage, error)
+	GetAddress(ctx context.Context, email string) (*routing.AddressEntry, error)
 }
 
 // Identities says what SES has found of a domain's records.
@@ -82,14 +84,18 @@ func (c Checker) Run(ctx context.Context) (Summary, error) {
 		if !beingSetUp(info.Domain.Status) {
 			continue
 		}
+		if timeIsUp(ctx) {
+			c.Log.WarnContext(ctx, "domain checks stopped before the deadline", "checked", summary.Checked)
+			break
+		}
 		summary.Checked++
 		to, err := c.check(ctx, info)
 		switch {
-		case errors.Is(err, store.ErrDomainChanged):
-			// Changed by a person meanwhile: the next round sees it as it is.
+		case errors.Is(err, store.ErrDomainChanged), errors.Is(err, store.ErrNoSuchDomain):
+			// Changed or removed by a person meanwhile: the next round sees it as it is.
 		case err != nil:
 			summary.Errors++
-			c.Log.WarnContext(ctx, "domain check failed", "error", err.Error())
+			c.Log.WarnContext(ctx, "domain check failed", "cause", cause(err))
 		case to == routing.DomainActive:
 			summary.Activated++
 		case to == routing.DomainFailed:
@@ -101,6 +107,16 @@ func (c Checker) Run(ctx context.Context) (Summary, error) {
 	c.Log.InfoContext(ctx, "domain checks done", "checked", summary.Checked, "verifying", summary.Verifying,
 		"activated", summary.Activated, "failed", summary.Failed, "errors", summary.Errors)
 	return summary, nil
+}
+
+// timeIsUp tells whether the round must stop: its context is done, or its
+// deadline is too near to check another domain.
+func timeIsUp(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	deadline, ok := ctx.Deadline()
+	return ok && time.Until(deadline) < timeToStop
 }
 
 func beingSetUp(status routing.DomainStatus) bool {
@@ -132,7 +148,7 @@ func (c Checker) check(ctx context.Context, info store.DomainInfo) (routing.Doma
 	default:
 		return "", nil
 	}
-	if err := c.Domains.SetOnboardingStatus(ctx, checkerActor, name, from, to); err != nil {
+	if err := c.Domains.SetOnboardingStatus(ctx, store.DomainCheckerActor, name, from, to); err != nil {
 		return "", err
 	}
 	if to != routing.DomainVerifying {
@@ -146,4 +162,21 @@ func noticeKind(status routing.DomainStatus) NoticeKind {
 		return NoticeActive
 	}
 	return NoticeFailed
+}
+
+// cause names why something failed without its text, which for an AWS error
+// can carry an address, an ARN or the account ID: the API error code, or
+// the kind of failure.
+func cause(err error) string {
+	var apiErr smithy.APIError
+	switch {
+	case errors.As(err, &apiErr):
+		return apiErr.ErrorCode()
+	case errors.Is(err, errDoH):
+		return "dns_lookup"
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "timeout"
+	default:
+		return "internal"
+	}
 }

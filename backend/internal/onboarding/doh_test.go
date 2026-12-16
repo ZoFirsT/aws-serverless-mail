@@ -79,3 +79,17 @@ func TestMXHosts(t *testing.T) {
 		t.Errorf("mxHosts = %q, want %q", got, want)
 	}
 }
+
+func TestTXTValue(t *testing.T) {
+	cases := map[string]string{
+		`"v=spf1 -all"`:    "v=spf1 -all",
+		`"a" "b"`:          "ab",
+		`"say \"hi\""`:     `say "hi"`,
+		`v=DMARC1; p=none`: "v=DMARC1; p=none",
+	}
+	for data, want := range cases {
+		if got := txtValue(data); got != want {
+			t.Errorf("txtValue(%s) = %q, want %q", data, got, want)
+		}
+	}
+}

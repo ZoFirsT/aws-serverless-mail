@@ -11,6 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sesv2/types"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
 
@@ -46,12 +47,12 @@ func (c Checker) tell(ctx context.Context, info store.DomainInfo, notice Notice)
 	}
 	to, err := c.recipients(ctx, info.Domain.Name, notice.Kind)
 	if err != nil {
-		c.Log.WarnContext(ctx, "notice not sent", "kind", string(notice.Kind), "error", err.Error())
+		c.Log.WarnContext(ctx, "notice not sent", "kind", string(notice.Kind), "cause", cause(err))
 		return
 	}
 	for _, address := range to {
 		if err := c.Notifier.Notify(ctx, address, notice); err != nil {
-			c.Log.WarnContext(ctx, "notice not sent", "kind", string(notice.Kind), "error", err.Error())
+			c.Log.WarnContext(ctx, "notice not sent", "kind", string(notice.Kind), "cause", cause(err))
 		}
 	}
 }
@@ -90,7 +91,9 @@ func (c Checker) recipients(ctx context.Context, domain string, kind NoticeKind)
 	return to, nil
 }
 
-// adder is the address of whoever added the domain, from its audit log.
+// adder is the address of whoever added the domain, from its audit log,
+// while that address is still their mailbox: one changed or given to
+// someone else since is not told. "" when there is none.
 func (c Checker) adder(ctx context.Context, domain string) (string, error) {
 	cursor := ""
 	for range auditPages {
@@ -100,7 +103,7 @@ func (c Checker) adder(ctx context.Context, domain string) (string, error) {
 		}
 		for _, e := range page.Entries {
 			if e.Action == store.AuditDomainCreate {
-				return e.ActorEmail, nil
+				return c.stillTheirs(ctx, e)
 			}
 		}
 		if cursor = page.NextCursor; cursor == "" {
@@ -108,6 +111,20 @@ func (c Checker) adder(ctx context.Context, domain string) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+func (c Checker) stillTheirs(ctx context.Context, e store.AuditEntry) (string, error) {
+	if e.ActorEmail == "" {
+		return "", nil
+	}
+	entry, err := c.Domains.GetAddress(ctx, e.ActorEmail)
+	if err != nil {
+		return "", fmt.Errorf("onboarding: look the adder up: %w", err)
+	}
+	if entry == nil || entry.Type != routing.AddressUser || entry.UserID != e.ActorID {
+		return "", nil
+	}
+	return e.ActorEmail, nil
 }
 
 // SendEmailAPI is the part of the SES v2 client the notifier uses.

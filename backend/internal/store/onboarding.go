@@ -14,6 +14,10 @@ import (
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 )
 
+// DomainCheckerActor is the audit log's actor for the domain checker's
+// changes (#16): the one actor without a sign-in SetOnboardingStatus takes.
+var DomainCheckerActor = Actor{UserID: "domain-checker"}
+
 // onboardingMoves are the status changes of domain onboarding (architecture
 // section 6) that the domain checker, or a super admin's "check again", makes.
 var onboardingMoves = map[routing.DomainStatus][]routing.DomainStatus{
@@ -50,6 +54,9 @@ func (s *Store) MarkChecking(ctx context.Context, name string, now time.Time) (t
 func (s *Store) SetOnboardingStatus(ctx context.Context, by Actor, name string, from, to routing.DomainStatus) error {
 	if err := by.validate(); err != nil {
 		return err
+	}
+	if by.Sub == "" && by != DomainCheckerActor {
+		return ErrActorNotAllowed
 	}
 	if !onboardingMove(from, to) {
 		return fmt.Errorf("%w: %s to %s is not an onboarding step", ErrInvalidChange, from, to)
