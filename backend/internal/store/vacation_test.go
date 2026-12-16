@@ -81,3 +81,44 @@ func TestClaimAutoReply_OncePerSenderPerWindow(t *testing.T) {
 		t.Errorf("claim after the window = %v, %v; want true even before TTL removes the old one", expired, err)
 	}
 }
+
+func TestReleaseAutoReply_LetsTheSenderBeAnsweredAgain(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	if ok, err := s.ClaimAutoReply(ctx, "u1", "alice@example.org", time.Hour); err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+
+	if err := s.ReleaseAutoReply(ctx, "u1", "ALICE@example.org"); err != nil {
+		t.Fatalf("ReleaseAutoReply: %v", err)
+	}
+
+	if ok, err := s.ClaimAutoReply(ctx, "u1", "alice@example.org", time.Hour); err != nil || !ok {
+		t.Errorf("claim after release = %v, %v; want true", ok, err)
+	}
+}
+
+func TestCountAutoReply_StopsAtTheDailyLimit(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+
+	for i := range 2 {
+		if ok, err := s.CountAutoReply(ctx, "u1", 2); err != nil || !ok {
+			t.Fatalf("reply %d: %v, %v; want counted", i+1, ok, err)
+		}
+	}
+	if ok, err := s.CountAutoReply(ctx, "u1", 2); err != nil || ok {
+		t.Errorf("third reply: %v, %v; want refused", ok, err)
+	}
+	if ok, err := s.CountAutoReply(ctx, "u2", 2); err != nil || !ok {
+		t.Errorf("another user: %v, %v; want counted", ok, err)
+	}
+	tomorrow := s.now().Add(24 * time.Hour)
+	s.now = func() time.Time { return tomorrow }
+	if ok, err := s.CountAutoReply(ctx, "u1", 2); err != nil || !ok {
+		t.Errorf("next day: %v, %v; want counted", ok, err)
+	}
+	if _, err := s.CountAutoReply(ctx, "bad#id", 2); !errors.Is(err, ErrInvalidKey) {
+		t.Errorf("bad user: err = %v", err)
+	}
+}

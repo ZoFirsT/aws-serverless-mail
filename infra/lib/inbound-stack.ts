@@ -23,7 +23,6 @@ import {
   RAW_MAIL_PREFIX,
   RECEIPT_RULE_NAME,
   RECEIPT_RULE_SET_NAME,
-  SEND_LIMITS,
 } from './names';
 
 const INGEST_TIMEOUT = Duration.seconds(60);
@@ -107,8 +106,6 @@ export class InboundStack extends Stack {
         TABLE_NAME: props.table.tableName,
         BUCKET_NAME: props.bucket.bucketName,
         OUTBOUND_QUEUE_URL: props.outboundQueue.queueUrl,
-        SEND_LIMIT_PER_USER: String(SEND_LIMITS.perUser),
-        SEND_LIMIT_PER_DOMAIN: String(SEND_LIMITS.perDomain),
       },
     });
     const raw = `${RAW_MAIL_PREFIX}*`;

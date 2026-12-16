@@ -21,6 +21,9 @@ func TestParse_SaysWhyAMessageIsAutomatedOrBulk(t *testing.T) {
 		"X-Auto-Response-Suppress: All\r\n":            "suppressed",
 		"X-Auto-Response-Suppress: DR\r\n":             "",
 		"X-Autoreply: yes\r\n":                         "auto-reply",
+		"Content-Type: multipart/report; report-type=delivery-status; boundary=b\r\n": "report",
+		"Auto-Submitted: No (comment)\r\n":                                            "",
+		"X-Auto-Response-Suppress: DR, oof\r\n":                                       "suppressed",
 	}
 	for header, want := range cases {
 		raw := "From: Alice <alice@example.org>\r\nTo: bob@example.net\r\nSubject: hi\r\n" + header + "\r\nbody\r\n"

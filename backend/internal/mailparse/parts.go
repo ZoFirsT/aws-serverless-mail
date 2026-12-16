@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"strconv"
 	"strings"
 	"unicode"
@@ -88,8 +89,10 @@ var listHeaders = []string{"List-Id", "List-Unsubscribe", "List-Post", "List-Hel
 
 // automated says why a message comes from a program or a list, or "".
 func automated(h mail.Header) string {
+	// The value's first word, without parameters or comments (RFC 3834: "no (comment)").
 	value := func(key string) string {
 		v, _, _ := strings.Cut(h.Get(key), ";")
+		v, _, _ = strings.Cut(v, "(")
 		return strings.ToLower(strings.TrimSpace(v))
 	}
 	if v := value("Auto-Submitted"); v != "" && v != "no" {
@@ -111,6 +114,10 @@ func automated(h mail.Header) string {
 	}
 	if h.Get("X-Autoreply") != "" || h.Get("X-Autorespond") != "" {
 		return "auto-reply"
+	}
+	// Delivery and read reports (RFC 6522), some sent with a sender.
+	if media, _, _ := mime.ParseMediaType(h.Get("Content-Type")); media == "multipart/report" {
+		return "report"
 	}
 	return ""
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/mail"
 	"reflect"
 	"strings"
 	"testing"
@@ -363,7 +364,13 @@ func TestSend_CountsWhatItSentAsMetrics(t *testing.T) {
 }
 
 func TestSend_AnAutomaticReplyKeepsNoSentCopyAndGetsNoReport(t *testing.T) {
-	f := newSender(t, "alice@example.org", "nobody@company-a.com")
+	f := newSender(t, "alice@example.org")
+	reply := Message{From: sample().From, To: []mail.Address{{Address: "alice@example.org"}}, Subject: "Automatic reply", Text: "Away.", AutoReply: true}
+	raw, err := Build(reply, "01OUT@company-a.com", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.objects.blobs[OutboxPrefix+"01OUT"] = raw
 	f.job.Auto = true
 
 	if err := f.send(); err != nil {
@@ -372,5 +379,23 @@ func TestSend_AnAutomaticReplyKeepsNoSentCopyAndGetsNoReport(t *testing.T) {
 
 	if len(f.mailer.calls) != 1 || len(f.mailboxes.delivered) != 0 {
 		t.Errorf("SES calls %d, deliveries %v; want the reply sent and nothing stored", len(f.mailer.calls), folders(f.mailboxes.delivered))
+	}
+}
+
+func TestSend_RefusesAnAutoJobThatIsNotAnAutomaticReply(t *testing.T) {
+	// The sample message has no Auto-Submitted header.
+	f := newSender(t, "alice@example.org")
+	f.job.Auto = true
+	if err := f.send(); !errors.Is(err, ErrInvalidJob) || len(f.mailer.calls) != 0 {
+		t.Errorf("a plain message as an Auto job: err %v, SES calls %d", err, len(f.mailer.calls))
+	}
+
+	two := newSender(t, "alice@example.org", "carol@example.org")
+	reply := Message{From: sample().From, To: []mail.Address{{Address: "alice@example.org"}, {Address: "carol@example.org"}}, Subject: "x", Text: "x", AutoReply: true}
+	raw, _ := Build(reply, "01OUT@company-a.com", time.Now())
+	two.objects.blobs[OutboxPrefix+"01OUT"] = raw
+	two.job.Auto = true
+	if err := two.send(); !errors.Is(err, ErrInvalidJob) {
+		t.Errorf("an Auto job to two recipients: err %v", err)
 	}
 }

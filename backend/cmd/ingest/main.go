@@ -43,10 +43,6 @@ func newHandler(ctx context.Context, log *slog.Logger) (ingest.Handler, error) {
 	if table == "" || bucket == "" || queueURL == "" {
 		return ingest.Handler{}, errors.New("TABLE_NAME, BUCKET_NAME and OUTBOUND_QUEUE_URL must be set")
 	}
-	limits, err := store.ParseSendLimits(os.Getenv("SEND_LIMIT_PER_USER"), os.Getenv("SEND_LIMIT_PER_DOMAIN"))
-	if err != nil {
-		return ingest.Handler{}, err
-	}
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
 		return ingest.Handler{}, fmt.Errorf("load AWS config: %w", err)
@@ -59,7 +55,7 @@ func newHandler(ctx context.Context, log *slog.Logger) (ingest.Handler, error) {
 		Bouncer:   ingest.SESBouncer{Client: ses.NewFromConfig(cfg)},
 		// Automatic replies go through the outbox, as mail the user writes (#23).
 		Replies: autoreply.Responder{
-			Settings: db, Limits: db, SendLimits: limits,
+			Settings: db, Directory: db,
 			Outbox: outbound.QueueOutbox{S3: s3Client, Bucket: bucket, SQS: sqs.NewFromConfig(cfg), QueueURL: queueURL},
 			Now:    time.Now,
 			NewID:  func() string { return ulid.Make().String() },

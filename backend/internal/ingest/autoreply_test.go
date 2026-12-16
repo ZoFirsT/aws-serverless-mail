@@ -17,11 +17,11 @@ type fakeReplies struct {
 		userID string
 		in     autoreply.Incoming
 	}
-	outcome string
+	outcome autoreply.Outcome
 	err     error
 }
 
-func (f *fakeReplies) Respond(_ context.Context, userID string, in autoreply.Incoming) (string, error) {
+func (f *fakeReplies) Respond(_ context.Context, userID string, in autoreply.Incoming) (autoreply.Outcome, error) {
 	f.calls = append(f.calls, struct {
 		userID string
 		in     autoreply.Incoming

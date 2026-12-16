@@ -255,6 +255,11 @@ func (s *Sender) trust(ctx context.Context, job Job, msg *mailparse.Message) err
 	if len(msg.From) != 1 || !strings.EqualFold(msg.From[0].Email, job.From) {
 		return fmt.Errorf("%w: the message's From is not the envelope's", ErrInvalidJob)
 	}
+	// An automatic reply keeps no Sent copy, so only a real one may say it is
+	// one: a single recipient and the Auto-Submitted header (#23).
+	if job.Auto && (len(job.Recipients) != 1 || msg.Automated != "auto-submitted") {
+		return fmt.Errorf("%w: not an automatic reply", ErrInvalidJob)
+	}
 	err := MaySendAs(ctx, s.Mailboxes, job.UserID, job.From)
 	if errors.Is(err, ErrFromNotAllowed) || errors.Is(err, ErrDomainNotActive) {
 		return fmt.Errorf("%w: %w", ErrInvalidJob, err)

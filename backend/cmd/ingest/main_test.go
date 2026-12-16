@@ -20,8 +20,6 @@ func TestNewHandler_WiresTheProcessor(t *testing.T) {
 	t.Setenv("TABLE_NAME", "aws-serverless-mail-data")
 	t.Setenv("BUCKET_NAME", "store")
 	t.Setenv("OUTBOUND_QUEUE_URL", "https://sqs.ap-southeast-1.amazonaws.com/111122223333/q")
-	t.Setenv("SEND_LIMIT_PER_USER", "200")
-	t.Setenv("SEND_LIMIT_PER_DOMAIN", "1000")
 	t.Setenv("AWS_REGION", "ap-southeast-1")
 
 	h, err := newHandler(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -34,16 +32,9 @@ func TestNewHandler_WiresTheProcessor(t *testing.T) {
 	}
 }
 
-func TestNewHandler_RequiresTheQueueAndSendLimits(t *testing.T) {
+func TestNewHandler_RequiresTheQueue(t *testing.T) {
 	t.Setenv("TABLE_NAME", "aws-serverless-mail-data")
 	t.Setenv("BUCKET_NAME", "store")
-	t.Setenv("OUTBOUND_QUEUE_URL", "https://sqs.ap-southeast-1.amazonaws.com/111122223333/q")
-	t.Setenv("SEND_LIMIT_PER_USER", "0")
-	t.Setenv("SEND_LIMIT_PER_DOMAIN", "1000")
-
-	if _, err := newHandler(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
-		t.Error("newHandler() with a zero send limit returned nil error")
-	}
 	t.Setenv("OUTBOUND_QUEUE_URL", "")
 	if _, err := newHandler(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
 		t.Error("newHandler() without a queue returned nil error")

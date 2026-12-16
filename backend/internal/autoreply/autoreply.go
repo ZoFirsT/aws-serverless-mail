@@ -5,6 +5,7 @@ package autoreply
 
 import (
 	"net/mail"
+	"regexp"
 	"strings"
 	"time"
 
@@ -14,59 +15,79 @@ import (
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
 
-// Window is how long a sender waits for another reply (RFC 3834 suggests days).
-const Window = 4 * 24 * time.Hour
+const (
+	// Window is how long a sender waits for another reply (RFC 3834 suggests days).
+	Window = 4 * 24 * time.Hour
+	// DailyLimit bounds one user's automatic replies a day, apart from what
+	// they may send, so mail cannot turn the replies into a flood (#23).
+	DailyLimit = 50
+	// DefaultSubject is the reply's subject when the user sets none. The
+	// incoming subject is never echoed: a sender could choose it.
+	DefaultSubject = "Automatic reply"
+)
+
+// Outcome says what became of a message offered for a reply. It never
+// names an address, so it can be logged.
+type Outcome string
+
+// The outcomes besides the reasons Skip gives.
+const (
+	Sent        Outcome = "sent"
+	Off         Outcome = "off"
+	Recent      Outcome = "recent"
+	Limit       Outcome = "limit"
+	NotSendable Outcome = "not-sendable"
+	Invalid     Outcome = "invalid"
+)
 
 // Incoming is a message just delivered to one mailbox.
 type Incoming struct {
 	// Recipient is the envelope address it came to: the mailbox or an alias.
 	Recipient string
 	Folder    routing.Folder
-	// ReturnPath is the envelope sender, where RFC 3834 sends a reply.
+	// ReturnPath is the envelope sender; a null one marks a bounce.
 	ReturnPath string
 	Verdicts   routing.Verdicts
 	Message    *mailparse.Message
 }
 
 // programs are local parts that belong to programs, not people.
-var programs = []string{"noreply", "no-reply", "donotreply", "do-not-reply", "mailer-daemon", "postmaster", "listserv", "majordomo", "bounce", "bounces"}
+var programs = map[string]bool{
+	"noreply": true, "no-reply": true, "donotreply": true, "do-not-reply": true, "mailer-daemon": true,
+	"postmaster": true, "listserv": true, "majordomo": true, "bounce": true, "bounces": true,
+}
 
 func fromProgram(address string) bool {
 	local, _, _ := strings.Cut(strings.ToLower(address), "@")
-	for _, p := range programs {
-		if local == p || strings.HasPrefix(local, p+"+") {
-			return true
-		}
-	}
-	return strings.HasPrefix(local, "owner-") || strings.HasSuffix(local, "-request") ||
+	base, _, _ := strings.Cut(local, "+")
+	return programs[base] || strings.HasPrefix(local, "owner-") || strings.HasSuffix(local, "-request") ||
 		strings.HasSuffix(local, "-bounces") || strings.HasPrefix(local, "bounce-")
 }
 
-// Skip says why a message gets no reply, or "" when it may. It never names
-// an address, so it can be logged.
-func Skip(in Incoming) string {
-	msg := in.Message
+// Skip says why a message gets no reply, or "" when it may. A reply goes to
+// the From address, so only mail whose From domain vouches for it (DMARC
+// pass) is answered: a sender cannot point a reply at someone else.
+func Skip(in Incoming) Outcome {
+	msg, v := in.Message, in.Verdicts
 	switch {
 	case in.Folder != routing.FolderInbox:
 		return "folder"
-	case !in.Verdicts.ShouldBounce():
-		// The same test as a bounce: a reply to a forged sender is backscatter (ADR-008).
+	case v.DMARC != routing.VerdictPass || v.Spam == routing.VerdictFail || v.Virus == routing.VerdictFail:
 		return "unverified"
 	case in.ReturnPath == "" || fromProgram(in.ReturnPath):
 		return "program"
 	case msg == nil:
 		return "unparsed"
 	case msg.Automated != "":
-		return msg.Automated
-	case strings.EqualFold(in.ReturnPath, in.Recipient):
+		return Outcome(msg.Automated)
+	case len(msg.From) != 1:
+		return "from"
+	case fromProgram(msg.From[0].Email):
+		return "program"
+	case strings.EqualFold(msg.From[0].Email, in.Recipient):
 		return "self"
 	case !addressed(msg, in.Recipient):
 		return "not-addressed"
-	}
-	for _, from := range msg.From {
-		if fromProgram(from.Email) {
-			return "program"
-		}
 	}
 	return ""
 }
@@ -84,32 +105,36 @@ func addressed(msg *mailparse.Message, recipient string) bool {
 	return false
 }
 
-// Reply writes the automatic reply to in, from the address the sender wrote
-// to, as the user's name.
-func Reply(v store.Vacation, in Incoming, name string) outbound.Message {
+// safeID is a Message-ID fit to quote: printable, without spaces or brackets.
+var safeID = regexp.MustCompile(`^[!-;=?-~]{1,250}@[!-;=?-~]{1,250}$`)
+
+// Reply writes the automatic reply to a message Skip passed: from the address
+// written to, to the From address, with the user's subject or DefaultSubject.
+// It is nil-safe, but a message Skip refuses gets a reply with no recipient,
+// which Validate refuses.
+func Reply(v store.Vacation, in Incoming) outbound.Message {
 	m := outbound.Message{
-		From:      mail.Address{Name: name, Address: strings.ToLower(in.Recipient)},
-		To:        []mail.Address{{Address: in.ReturnPath}},
+		From:      mail.Address{Address: strings.ToLower(in.Recipient)},
 		Subject:   v.Subject,
 		Text:      v.Text,
 		AutoReply: true,
 	}
 	if m.Subject == "" {
-		m.Subject = replySubject(in.Message.Subject)
+		m.Subject = DefaultSubject
 	}
-	if id := in.Message.MessageID; id != "" {
-		m.InReplyTo = "<" + id + ">"
-		for _, ref := range in.Message.References {
-			m.References = append(m.References, "<"+ref+">")
+	msg := in.Message
+	if msg == nil || len(msg.From) != 1 {
+		return m
+	}
+	m.To = []mail.Address{{Address: strings.ToLower(msg.From[0].Email)}}
+	if safeID.MatchString(msg.MessageID) {
+		m.InReplyTo = "<" + msg.MessageID + ">"
+		for _, ref := range msg.References {
+			if safeID.MatchString(ref) {
+				m.References = append(m.References, "<"+ref+">")
+			}
 		}
 		m.References = append(m.References, m.InReplyTo)
 	}
 	return m
-}
-
-func replySubject(subject string) string {
-	if len(subject) >= 3 && strings.EqualFold(subject[:3], "re:") {
-		return subject
-	}
-	return strings.TrimSpace("Re: " + subject)
 }
