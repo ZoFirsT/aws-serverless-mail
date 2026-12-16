@@ -182,4 +182,41 @@ describe('useDraftSaver', () => {
 
     expect(api.send).toHaveBeenCalledWith('POST', '/api/drafts', { ...request('A').request, replaces: 0 })
   })
+
+  it('counts the request the files became after a save as saved, and the one it posted too (#86)', async () => {
+    const withUpload = { request: { ...request('A').request, attachments: [{ uploadId: 'up1', filename: 'a.pdf', contentType: 'application/pdf' }] } }
+    const asParts = { request: { ...request('A').request, forward: { folder: 'drafts', uid: 5, parts: ['2'] } } }
+    const api = fakeApi({ 'POST /api/drafts': SAVED(5) })
+    const onSaved = vi.fn(() => asParts.request)
+    const client = new QueryClient()
+    const wrapper = ({ children }: { readonly children: ReactNode }) => (
+      <QueryClientProvider client={client}>
+        <ApiProvider api={api}>{children}</ApiProvider>
+      </QueryClientProvider>
+    )
+    const hook = renderHook(({ pending }: { pending: Pending }) => useDraftSaver(pending, undefined, { delayMs: 8000, onSaved }), {
+      wrapper,
+      initialProps: { pending: undefined as Pending },
+    })
+
+    hook.rerender({ pending: withUpload })
+    await wait(AUTOSAVE_MS)
+    expect(api.send).not.toHaveBeenCalled()
+    await wait(8000)
+    expect(api.send).toHaveBeenCalledTimes(1)
+    expect(onSaved).toHaveBeenCalledWith({ uid: 5, modseq: 50 }, withUpload.request)
+
+    hook.rerender({ pending: asParts })
+    await wait(8000)
+    await act(async () => {
+      await hook.result.current.flush()
+    })
+    hook.rerender({ pending: withUpload })
+    await act(async () => {
+      await hook.result.current.flush()
+    })
+
+    expect(api.send).toHaveBeenCalledTimes(1)
+  })
 })
+

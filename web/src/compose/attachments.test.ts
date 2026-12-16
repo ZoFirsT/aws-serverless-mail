@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attachmentsOf, checkNewFiles, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, mediaType, type AttachedFile } from './attachments'
+import { attachmentsOf, checkNewFiles, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, mediaType, type AttachedFile, rebaseFiles } from './attachments'
 
 function file(name: string, size = 10, type = 'text/plain'): File {
   const f = new File(['x'], name, { type })
@@ -59,5 +59,44 @@ describe('mediaType', () => {
     expect(mediaType(file('a.pdf', 1, 'application/PDF'))).toBe('application/pdf')
     expect(mediaType(file('a.eml', 1, 'message/rfc822'))).toBe('application/octet-stream')
     expect(mediaType(file('a.bin', 1, ''))).toBe('application/octet-stream')
+  })
+})
+
+describe('rebaseFiles', () => {
+  const upload = (key: string, name: string, size: number, uploadId?: string): AttachedFile => ({
+    key, filename: name, contentType: 'application/pdf', size,
+    source: { kind: 'upload', state: uploadId ? 'ready' : 'uploading', progress: uploadId ? 1 : 0.5, uploadId },
+  })
+  const part = (key: string, name: string, size: number, p: string): AttachedFile => ({
+    key, filename: name, contentType: 'image/jpeg', size, source: { kind: 'forward', part: p },
+  })
+
+  it('turns the saved files into parts of the new draft, matching by name and size', () => {
+    const files = [part('p', 'photo.jpg', 4, '2'), upload('u1', 'report.pdf', 15, 'up1'), upload('u2', 'later.pdf', 9)]
+    const saved = [
+      { part: '3', filename: 'report.pdf', contentType: 'application/pdf', size: 15 },
+      { part: '2', filename: 'photo.jpg', contentType: 'image/jpeg', size: 4 },
+    ]
+
+    const rebased = rebaseFiles(files, { folder: 'inbox', uid: 4 }, 12, saved)
+
+    expect(rebased?.forwardOf).toEqual({ folder: 'drafts', uid: 12 })
+    expect(rebased?.files.map((f) => [f.key, f.source])).toEqual([
+      ['p', { kind: 'forward', part: '2' }],
+      ['u1', { kind: 'forward', part: '3' }],
+      ['u2', files[2]?.source],
+    ])
+  })
+
+  it('gives up when a saved file cannot be found in the draft', () => {
+    const files = [upload('u1', 'report.pdf', 15, 'up1')]
+
+    expect(rebaseFiles(files, undefined, 12, [{ part: '2', filename: 'other.pdf', contentType: 'application/pdf', size: 15 }])).toBeUndefined()
+  })
+
+  it('leaves a list with nothing saved as it is', () => {
+    const files = [upload('u2', 'later.pdf', 9)]
+
+    expect(rebaseFiles(files, undefined, 12, [])).toEqual({ files, forwardOf: undefined })
   })
 })

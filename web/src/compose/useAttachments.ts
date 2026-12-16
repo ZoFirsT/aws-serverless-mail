@@ -2,12 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import { useApi } from '../api/ApiContext'
 import { errorMessage } from '../api/client'
 import { putFile, type UploadTicket } from '../api/upload'
-import { type AttachedFile, checkNewFiles, mediaType } from './attachments'
+import { type AttachedFile, checkNewFiles, mediaType, type ForwardOf, rebaseFiles, type SavedPart } from './attachments'
 import { useI18n } from '../i18n/useI18n'
 import type { Messages } from '../i18n/messages'
 
 export interface Attachments {
   readonly files: readonly AttachedFile[]
+  /** The message the forwarded files are parts of: the original, or the last saved draft (#86). */
+  readonly forwardOf: ForwardOf | undefined
+  /**
+   * After a draft save, makes the files it kept parts of the new draft; says
+   * the files as they now are, or undefined when the draft did not match.
+   */
+  readonly rebase: (uid: number, saved: readonly SavedPart[]) => { files: readonly AttachedFile[]; forwardOf: ForwardOf | undefined } | undefined
   /** Checks the files, then uploads each; a file that cannot go says why in problem. */
   readonly add: (files: readonly File[]) => void
   /** Takes a file off the message, stopping its upload. */
@@ -37,10 +44,12 @@ type UploadChange =
   | { progress: number }
 
 /** The files of the message being written (#18); a forward starts with the original's. */
-export function useAttachments(initial: readonly AttachedFile[] = []): Attachments {
+export function useAttachments(initial: readonly AttachedFile[] = [], initialForwardOf?: ForwardOf): Attachments {
   const api = useApi()
   const { t } = useI18n()
   const [files, setFiles] = useState<readonly AttachedFile[]>(initial)
+  const [forwardOf, setForwardOf] = useState<ForwardOf | undefined>(initialForwardOf)
+  const currentForwardOf = useRef<ForwardOf | undefined>(initialForwardOf)
   const [problem, setProblem] = useState<string | undefined>()
   const uploads = useRef(new Map<string, AbortController>())
   // The list as it is now, for checks between renders: two picks in a row both count.
@@ -117,6 +126,17 @@ export function useAttachments(initial: readonly AttachedFile[] = []): Attachmen
     }
   }
 
+  function rebase(uid: number, saved: readonly SavedPart[]) {
+    const rebased = rebaseFiles(current.current, currentForwardOf.current, uid, saved)
+    if (rebased) {
+      current.current = rebased.files
+      currentForwardOf.current = rebased.forwardOf
+      setFiles(rebased.files)
+      setForwardOf(rebased.forwardOf)
+    }
+    return rebased
+  }
+
   const state = (s: string) => files.some((f) => f.source.kind === 'upload' && f.source.state === s)
-  return { files, add, remove, retry, uploading: state('uploading'), failed: state('failed'), problem }
+  return { files, forwardOf, rebase, add, remove, retry, uploading: state('uploading'), failed: state('failed'), problem }
 }

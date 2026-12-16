@@ -1,4 +1,4 @@
-import type { MessageDetail, MessageSummary } from '../api/types'
+import type { Attachment, MessageDetail, MessageSummary } from '../api/types'
 import { type Address, formatFullDate } from '../mail/format'
 import { en, type Messages } from '../i18n/messages'
 import type { AttachedFile, AttachmentFields, ForwardOf } from './attachments'
@@ -299,6 +299,25 @@ export function savedDraft(detail: MessageDetail): Draft {
     text: lines(body?.text ?? ''),
     ...(body?.html ? { html: body.html } : {}),
     ...thread,
+    ...draftFiles(message.folder, message.uid, body?.attachments ?? []),
+  }
+}
+
+/** A saved draft's files, as parts of it: the next save and the send name them so (#86). */
+function draftFiles(folder: string, uid: number, attachments: readonly Attachment[]): Pick<Draft, 'attachments' | 'forwardOf'> {
+  const files = attachments.filter((a) => !a.inline)
+  if (files.length === 0) {
+    return {}
+  }
+  return {
+    attachments: files.map((a) => ({
+      key: `part-${a.part}`,
+      filename: a.filename || 'attachment',
+      contentType: a.contentType,
+      size: a.size,
+      source: { kind: 'forward', part: a.part } as const,
+    })),
+    forwardOf: { folder, uid },
   }
 }
 

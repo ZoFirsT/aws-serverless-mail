@@ -590,17 +590,29 @@ describe('Compose attachments', () => {
     )
   })
 
-  it('asks before closing a message with files, as drafts do not keep them', async () => {
-    const { user, drawer } = await newMessage()
+  it('keeps the files in the draft, then names them as parts of it instead of uploading them again (#86)', async () => {
+    const api = fakeApi(routes({ 'POST /api/uploads': TICKET }))
+    api.send.mockImplementation(async (method: string, path: string, body: Record<string, unknown>) => {
+      if (method === 'POST' && path === '/api/uploads') {
+        return TICKET
+      }
+      if (method === 'POST' && path === '/api/drafts') {
+        return { data: { uid: 31, modseq: 2, attachments: [{ part: '2', filename: 'report.pdf', contentType: 'application/pdf', size: 4 }] }, meta: {} }
+      }
+      throw new ApiError(404, 'not_found', `${method} ${path} ${JSON.stringify(body)}`)
+    })
+    const { user, drawer } = await newMessage(renderAt('/mail/inbox', api))
     attach(drawer, new File(['%PDF'], 'report.pdf', { type: 'application/pdf' }))
     await within(drawer).findByText('report.pdf')
+    await user.type(within(drawer).getByRole('textbox', { name: 'Subject' }), 'Report')
 
     await user.click(within(drawer).getByRole('button', { name: 'Close' }))
-    const ask = await screen.findByRole('alertdialog', { name: 'Close this message?' })
-    expect(ask).toHaveTextContent('Drafts keep what you wrote, but not the attached files.')
-    await user.click(within(ask).getByRole('button', { name: 'Close' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New message' })).not.toBeInTheDocument())
+    const saves = api.send.mock.calls.filter((c: unknown[]) => c[1] === '/api/drafts')
+    expect(saves).toHaveLength(1)
+    expect(saves[0]?.[2]).toMatchObject({ subject: 'Report', attachments: [{ uploadId: UPLOAD_ID, filename: 'report.pdf' }] })
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
   it('says why an upload failed in the app’s words, by the error’s name', async () => {

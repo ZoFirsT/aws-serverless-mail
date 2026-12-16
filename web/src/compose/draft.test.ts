@@ -271,6 +271,27 @@ describe('savedDraft', () => {
     }
   }
 
+  it('opens a saved draft with its files, as parts of it (#86)', () => {
+    const d = saved()
+    const withFiles = {
+      ...d,
+      body: {
+        ...d.body!,
+        attachments: [
+          { part: '2', filename: 'report.pdf', contentType: 'application/pdf', size: 15 },
+          { part: '3', filename: 'logo.png', contentType: 'image/png', size: 9, inline: true },
+        ],
+      },
+    }
+
+    const draft = savedDraft(withFiles)
+
+    expect(draft.forwardOf).toEqual({ folder: 'drafts', uid: 9 })
+    expect(draft.attachments).toEqual([
+      { key: 'part-2', filename: 'report.pdf', contentType: 'application/pdf', size: 15, source: { kind: 'forward', part: '2' } },
+    ])
+  })
+
   it('opens a saved draft as it was, to go on writing it', () => {
     expect(savedDraft(saved())).toEqual({
       kind: 'draft',
