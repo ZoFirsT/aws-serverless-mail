@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -20,11 +21,13 @@ type fakeDrafts struct {
 	replaces int64
 	uid      int64
 	err      error
+	// attachments are the parts the saved draft has.
+	attachments []mailparse.Attachment
 }
 
 func (d *fakeDrafts) Save(_ context.Context, userID string, m outbound.Message, replaces int64) (store.SavedDraft, error) {
 	d.userID, d.message, d.replaces = userID, m, replaces
-	return store.SavedDraft{UID: 12, ModSeq: 99}, d.err
+	return store.SavedDraft{UID: 12, ModSeq: 99, Attachments: d.attachments}, d.err
 }
 
 func (d *fakeDrafts) Discard(_ context.Context, userID string, uid int64) error {
@@ -73,6 +76,7 @@ func TestSaveDraft_TellsTheUserWhatWentWrong(t *testing.T) {
 		code int
 	}{
 		"bad draft":    {outbound.ErrInvalidMessage, http.StatusBadRequest},
+		"a file gone":  {outbound.ErrAttachmentGone, http.StatusGone},
 		"not yours":    {outbound.ErrFromNotAllowed, http.StatusForbidden},
 		"gone":         {store.ErrNoSuchMessage, http.StatusNotFound},
 		"mailbox full": {store.ErrQuotaExceeded, http.StatusInsufficientStorage},
@@ -97,8 +101,6 @@ func TestSaveDraft_RefusesABadRequest(t *testing.T) {
 	cases := map[string]string{
 		"negative replaces": `{"from":{"address":"bob@company-a.com"},"replaces":-1}`,
 		"unknown field":     `{"from":{"address":"bob@company-a.com"},"nonsense":[]}`,
-		"attachments":       `{"from":{"address":"bob@company-a.com"},"attachments":[{"uploadId":"01JFQ8Z5T3E6V9W2X4Y7A1B0CD"}]}`,
-		"forward":           `{"from":{"address":"bob@company-a.com"},"forward":{"folder":"inbox","uid":1,"parts":["2"]}}`,
 		"too large":         `{"text":"` + strings.Repeat("x", maxSendBodyBytes) + `"}`,
 	}
 	for name, body := range cases {
@@ -169,5 +171,30 @@ func TestDeleteMessage_MovesMailThatIsNotADraftToTheTrash(t *testing.T) {
 
 	if rec.Code != http.StatusOK || len(changes.calls) != 1 || changes.calls[0].op != "move" || changes.calls[0].to != "trash" {
 		t.Errorf("status = %d, calls = %+v; want a move to the trash", rec.Code, changes.calls)
+	}
+}
+
+func TestSaveDraft_KeepsAttachmentsAndListsTheDraftsParts(t *testing.T) {
+	drafts, h := draftsFixture()
+	drafts.attachments = []mailparse.Attachment{{PartPath: "2", Filename: "report.pdf", ContentType: "application/pdf", Size: 15}}
+	body := `{"from":{"address":"bob@company-a.com"},"attachments":[{"uploadId":"01JFQ8Z5T3E6V9W2X4Y7A1B0CD","filename":"report.pdf","contentType":"application/pdf"}],` +
+		`"forward":{"folder":"drafts","uid":4,"parts":["3"]},"replaces":4}`
+
+	rec := change(t, h, http.MethodPost, "/api/drafts", body)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
+	}
+	m := drafts.message
+	if len(m.Attachments) != 1 || m.Forward == nil || m.Forward.Folder != "drafts" || m.Forward.UID != 4 {
+		t.Errorf("saved %+v", m)
+	}
+	var got struct {
+		Data struct {
+			Attachments []mailparse.Attachment `json:"attachments"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || len(got.Data.Attachments) != 1 || got.Data.Attachments[0].PartPath != "2" {
+		t.Errorf("body = %s (%v)", rec.Body, err)
 	}
 }

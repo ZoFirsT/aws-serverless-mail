@@ -121,7 +121,7 @@ func TestBuild_SendsAttachmentsAfterTheText(t *testing.T) {
 	}
 }
 
-func TestBuildDraft_KeepsNoAttachments(t *testing.T) {
+func TestBuildDraft_KeepsItsAttachmentsAndBcc(t *testing.T) {
 	m := sample()
 	m.Attachments = []Attachment{{Filename: "a.txt", ContentType: "text/plain", Data: []byte("x")}}
 
@@ -130,8 +130,12 @@ func TestBuildDraft_KeepsNoAttachments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildDraft: %v", err)
 	}
-	if msg, _ := mailparse.ParseDraft(bytes.NewReader(raw)); msg == nil || len(msg.Attachments) != 0 {
-		t.Errorf("draft attachments = %+v, want none", msg)
+	msg, _ := mailparse.ParseDraft(bytes.NewReader(raw))
+	if msg == nil || len(msg.Attachments) != 1 || msg.Attachments[0].Filename != "a.txt" || len(msg.Bcc) != 1 {
+		t.Errorf("draft = %+v; want its attachment and its Bcc (#86)", msg)
+	}
+	if sent, _ := Build(m, "m-1@company-a.com", time.Now()); bytes.Contains(sent, []byte("Bcc:")) {
+		t.Errorf("a message to send keeps its Bcc")
 	}
 }
 

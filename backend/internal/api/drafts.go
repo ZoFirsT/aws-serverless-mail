@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -27,6 +28,9 @@ type draftRequest struct {
 type draftView struct {
 	UID    int64 `json:"uid"`
 	ModSeq int64 `json:"modseq"`
+	// Attachments are the saved draft's files as its parts, which the next
+	// save names in forward (#86).
+	Attachments []mailparse.Attachment `json:"attachments"`
 }
 
 // saveDraft stores a draft in the Drafts folder and answers 201 with its UID,
@@ -40,17 +44,12 @@ func (s Server) saveDraft(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid draft to replace")
 		return
 	}
-	// A draft keeps its text only, for now (#86).
-	if len(req.Attachments) > 0 || req.Forward != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "drafts do not keep attachments")
-		return
-	}
 	saved, err := s.Drafts.Save(r.Context(), principalFrom(r.Context()).UserID, req.message(), req.Replaces)
 	if err != nil {
 		s.failDraft(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, envelope{Data: draftView{UID: saved.UID, ModSeq: saved.ModSeq}})
+	writeJSON(w, http.StatusCreated, envelope{Data: draftView{UID: saved.UID, ModSeq: saved.ModSeq, Attachments: nonNil(saved.Attachments)}})
 }
 
 // discardDraft deletes a draft for good (204), as once it has been sent.
@@ -79,6 +78,8 @@ func (s Server) failDraft(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusNotFound, "not_found", "no such draft")
 	case errors.Is(err, store.ErrQuotaExceeded):
 		writeError(w, http.StatusInsufficientStorage, "mailbox_full", "your mailbox is full; delete some mail to save drafts")
+	case errors.Is(err, outbound.ErrAttachmentGone):
+		writeError(w, http.StatusGone, "attachment_gone", "an attachment is no longer there; attach it again")
 	default:
 		s.failChange(w, r, err)
 	}

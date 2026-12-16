@@ -284,3 +284,84 @@ func TestSave_KeepsItsObjectsWhenTheDraftMayHaveBeenSaved(t *testing.T) {
 		t.Errorf("deleted = %v, objects = %d; want both kept", objs.deleted, len(objs.objects))
 	}
 }
+
+type fakeFiles struct {
+	uploads   map[string][]byte
+	forwarded []outbound.Attachment
+	forwards  []outbound.Forward
+}
+
+func (f *fakeFiles) Upload(_ context.Context, _, id string, budget int64) ([]byte, error) {
+	data, ok := f.uploads[id]
+	if !ok {
+		return nil, outbound.ErrAttachmentGone
+	}
+	if int64(len(data)) > budget {
+		return nil, errors.New("over budget")
+	}
+	return data, nil
+}
+
+func (f *fakeFiles) Forwarded(_ context.Context, _ string, fwd outbound.Forward, _ int64) ([]outbound.Attachment, error) {
+	f.forwards = append(f.forwards, fwd)
+	return f.forwarded, nil
+}
+
+func TestSave_KeepsTheAttachmentsInTheDraftAndListsThem(t *testing.T) {
+	svc, objs, boxes := newService()
+	files := &fakeFiles{
+		uploads:   map[string][]byte{"up1": []byte("%PDF-1.7 report")},
+		forwarded: []outbound.Attachment{{Filename: "photo.jpg", ContentType: "image/jpeg", Ref: "part:drafts/5/2", Data: []byte("JFIF")}},
+	}
+	svc.Files = files
+	m := message()
+	m.Attachments = []outbound.Attachment{{Filename: "report.pdf", ContentType: "application/pdf", Ref: outbound.UploadRefPrefix + "up1"}}
+	m.Forward = &outbound.Forward{Folder: "drafts", UID: 5, Parts: []string{"2"}}
+
+	saved, err := svc.Save(context.Background(), "u-bob", m, 5)
+
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	msg, err := mailparse.ParseDraft(bytes.NewReader(objs.objects["drafts/01DRAFT"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, a := range msg.Attachments {
+		names = append(names, a.Filename)
+	}
+	if len(names) != 2 || names[0] != "photo.jpg" || names[1] != "report.pdf" || len(msg.Bcc) != 1 {
+		t.Errorf("draft attachments %v, Bcc %v; want the forwarded file, then the upload, and the Bcc kept", names, msg.Bcc)
+	}
+	if len(saved.Attachments) != 2 || saved.Attachments[0].PartPath == "" || saved.Attachments[1].Filename != "report.pdf" {
+		t.Errorf("saved.Attachments = %+v; want the draft's parts", saved.Attachments)
+	}
+	if boxes.saved[0].Size != int64(len(objs.objects["drafts/01DRAFT"])) {
+		t.Errorf("the draft's size does not count its attachments")
+	}
+	if len(files.forwards) != 1 || files.forwards[0].Folder != "drafts" || files.forwards[0].UID != 5 {
+		t.Errorf("forwards = %+v", files.forwards)
+	}
+}
+
+func TestSave_RefusesAttachmentsItCannotRead(t *testing.T) {
+	svc, _, boxes := newService()
+	m := message()
+	m.Attachments = []outbound.Attachment{{Filename: "a.pdf", ContentType: "application/pdf", Ref: outbound.UploadRefPrefix + "up1"}}
+	if _, err := svc.Save(context.Background(), "u-bob", m, 0); !errors.Is(err, outbound.ErrInvalidMessage) {
+		t.Errorf("no file store: err %v", err)
+	}
+
+	svc.Files = &fakeFiles{uploads: map[string][]byte{}}
+	if _, err := svc.Save(context.Background(), "u-bob", m, 0); !errors.Is(err, outbound.ErrAttachmentGone) {
+		t.Errorf("an expired upload: err %v", err)
+	}
+	m.Attachments[0].Ref = "elsewhere:up1"
+	if _, err := svc.Save(context.Background(), "u-bob", m, 0); !errors.Is(err, outbound.ErrInvalidMessage) {
+		t.Errorf("a ref that is not an upload: err %v", err)
+	}
+	if len(boxes.saved) != 0 {
+		t.Errorf("saved %d drafts", len(boxes.saved))
+	}
+}
