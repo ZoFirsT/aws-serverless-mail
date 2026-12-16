@@ -22,6 +22,43 @@ type body struct {
 	html        string
 	attachments []Attachment
 	warnings    []string
+	roles       bodyRoles
+}
+
+// bodyRoles decides, leaf by leaf in walking order, which parts are the
+// message's text: the first inline text/plain and text/html without a
+// name. Parse and ExtractParts share it, so the attachments one lists are
+// the parts the other extracts.
+type bodyRoles struct {
+	tookText, tookHTML bool
+}
+
+// leaf is a part's media type, and whether it is the message's text.
+func (r *bodyRoles) leaf(part *message.Entity) (mediaType string, isBody bool) {
+	mediaType, _, _ = part.Header.ContentType()
+	if mediaType == "" || strings.HasPrefix(mediaType, "multipart/") {
+		mediaType = defaultMediaType // a multipart leaf has no boundary: read it as text
+	}
+	disposition, _, _ := part.Header.ContentDisposition()
+	rawName, _ := (&mail.AttachmentHeader{Header: part.Header}).Filename()
+	if disposition == "attachment" || rawName != "" {
+		return mediaType, false
+	}
+	switch {
+	case mediaType == "text/plain" && !r.tookText:
+		r.tookText = true
+		return mediaType, true
+	case mediaType == "text/html" && !r.tookHTML:
+		r.tookHTML = true
+		return mediaType, true
+	}
+	return mediaType, false
+}
+
+// isContainer reports a multipart part with a boundary, which holds parts.
+func isContainer(part *message.Entity) bool {
+	mediaType, params, _ := part.Header.ContentType()
+	return strings.HasPrefix(mediaType, "multipart/") && params["boundary"] != ""
 }
 
 func parseHeaders(h mail.Header) *Message {
@@ -131,14 +168,10 @@ func parseBody(root *message.Entity) (body, error) {
 		if parts > maxParts || len(path) > maxDepth {
 			return ErrTooComplex
 		}
-		mediaType, params, _ := part.Header.ContentType()
-		if strings.HasPrefix(mediaType, "multipart/") {
-			if params["boundary"] != "" {
-				return nil
-			}
-			mediaType = defaultMediaType // no boundary: read it as text
+		if isContainer(part) {
+			return nil
 		}
-		b.addLeaf(path, part, mediaType)
+		b.addLeaf(path, part)
 		return nil
 	})
 	switch {
@@ -154,26 +187,22 @@ func parseBody(root *message.Entity) (body, error) {
 
 // addLeaf keeps the first inline text/plain and text/html parts as the body;
 // every other leaf, and any text part with a filename, becomes an attachment.
-func (b *body) addLeaf(path []int, part *message.Entity, mediaType string) {
-	if mediaType == "" {
-		mediaType = defaultMediaType
-	}
-	disposition, _, _ := part.Header.ContentDisposition()
-	rawName, _ := (&mail.AttachmentHeader{Header: part.Header}).Filename()
-	isBodyCandidate := disposition != "attachment" && rawName == ""
-
+func (b *body) addLeaf(path []int, part *message.Entity) {
+	mediaType, isBody := b.roles.leaf(part)
 	switch {
-	case isBodyCandidate && mediaType == "text/plain" && b.text == "":
+	case isBody && mediaType == "text/plain":
 		text, err := readText(part.Body)
 		b.text = text
 		b.warn(path, err)
 		return
-	case isBodyCandidate && mediaType == "text/html" && b.html == "":
+	case isBody:
 		html, err := readText(part.Body)
 		b.html = sanitizeHTML(html)
 		b.warn(path, err)
 		return
 	}
+	disposition, _, _ := part.Header.ContentDisposition()
+	rawName, _ := (&mail.AttachmentHeader{Header: part.Header}).Filename()
 
 	size, err := io.Copy(io.Discard, part.Body)
 	b.warn(path, err)

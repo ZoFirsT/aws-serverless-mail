@@ -125,6 +125,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   const [asking, setAsking] = useState<'discard' | 'close' | 'files' | undefined>()
   const files = useAttachments(initial.attachments)
   const fileInput = useRef<HTMLInputElement>(null)
+  const attachButton = useRef<HTMLButtonElement>(null)
   // Drafts keep the text only (#86): closing with files asks once.
   const filesConfirmed = useRef(false)
   const [notSaved, setNotSaved] = useState('')
@@ -221,7 +222,8 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
     })
   }
 
-  const error = problem ?? files.problem ?? (send.isError ? errorMessage(send.error) : undefined)
+  // Each says what to fix: the files picked, and the message as sent.
+  const errors = [files.problem, problem ?? (send.isError ? errorMessage(send.error) : undefined)].filter((e) => e !== undefined)
   return (
     <OverlayDrawer position="end" size="large" open onOpenChange={(_, data) => !data.open && void requestClose()}>
       <DrawerHeader>
@@ -266,12 +268,20 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
           autoFocus={initial.kind === 'reply'}
           onChange={setBody}
         />
-        <AttachmentList files={files.files} onRemove={files.remove} />
-        {error && (
-          <MessageBar intent="error" politeness="assertive">
+        <AttachmentList
+          files={files.files}
+          onRetry={files.retry}
+          onRemove={(key) => {
+            files.remove(key)
+            // The removed file's button is gone; focus goes back to attaching.
+            attachButton.current?.focus()
+          }}
+        />
+        {errors.map((error) => (
+          <MessageBar key={error} intent="error" politeness="assertive">
             <MessageBarBody>{error}</MessageBarBody>
           </MessageBar>
-        )}
+        ))}
       </DrawerBody>
       <DrawerFooter className={styles.footer}>
         <Button
@@ -282,7 +292,13 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
         >
           {send.isPending ? 'Sending' : 'Send'}
         </Button>
-        <Button icon={<Attach20Regular />} disabled={send.isPending} onClick={() => fileInput.current?.click()}>
+        <Button
+          ref={attachButton}
+          icon={<Attach20Regular />}
+          disabled={send.isPending}
+          disabledFocusable={closing}
+          onClick={() => fileInput.current?.click()}
+        >
           Attach
         </Button>
         <input

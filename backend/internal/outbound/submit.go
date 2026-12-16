@@ -43,8 +43,9 @@ var idempotencyKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 
 // Files reads the files a message sends (#18).
 type Files interface {
-	Upload(ctx context.Context, userID, id string) ([]byte, error)
-	Forwarded(ctx context.Context, userID string, f Forward) ([]Attachment, error)
+	// Each reads at most budget bytes, and refuses files over it.
+	Upload(ctx context.Context, userID, id string, budget int64) ([]byte, error)
+	Forwarded(ctx context.Context, userID string, f Forward, budget int64) ([]Attachment, error)
 }
 
 // SendKeys remembers which message each idempotency key sent.
@@ -218,10 +219,15 @@ func (s Submitter) load(ctx context.Context, userID string, m Message) (Message,
 		return Message{}, invalid("attachments cannot be sent")
 	}
 	var files []Attachment
+	// Reading stops at the limit, so twenty large uploads never all come into memory.
+	budget := int64(MaxAttachmentBytes)
 	if m.Forward != nil {
-		forwarded, err := s.Files.Forwarded(ctx, userID, *m.Forward)
+		forwarded, err := s.Files.Forwarded(ctx, userID, *m.Forward, budget)
 		if err != nil {
 			return Message{}, err
+		}
+		for _, f := range forwarded {
+			budget -= int64(len(f.Data))
 		}
 		files = append(files, forwarded...)
 	}
@@ -230,10 +236,11 @@ func (s Submitter) load(ctx context.Context, userID string, m Message) (Message,
 		if !ok {
 			return Message{}, invalid("attachment is not an upload")
 		}
-		data, err := s.Files.Upload(ctx, userID, id)
+		data, err := s.Files.Upload(ctx, userID, id, budget)
 		if err != nil {
 			return Message{}, err
 		}
+		budget -= int64(len(data))
 		files = append(files, Attachment{Filename: a.Filename, ContentType: a.ContentType, Ref: a.Ref, Data: data})
 	}
 	m.Attachments, m.Forward = files, nil

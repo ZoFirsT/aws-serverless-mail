@@ -377,7 +377,13 @@ func writeWithAttachments(w io.Writer, h gomail.Header, m Message) error {
 	}
 	for _, a := range m.Attachments {
 		var ah gomail.AttachmentHeader
-		ah.SetContentType(a.ContentType, nil)
+		var params map[string]string
+		if a.Charset != "" {
+			params = map[string]string{"charset": a.Charset}
+		}
+		ah.SetContentType(a.ContentType, params)
+		// Always base64: any bytes, and no line over SMTP's limit.
+		ah.Set("Content-Transfer-Encoding", "base64")
 		ah.SetFilename(a.Filename)
 		body, err := mixed.CreateAttachment(ah)
 		if err != nil {

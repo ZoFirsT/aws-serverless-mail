@@ -547,7 +547,7 @@ describe('Compose attachments', () => {
     await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
 
     attach(drawer, new File(['x'], 'odd.txt', { type: 'text/plain' }))
-    expect(await within(drawer).findByText('attachment name: has a control character')).toBeInTheDocument()
+    expect(await within(drawer).findByRole('alert')).toHaveTextContent('odd.txt: attachment name: has a control character')
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))
     expect(await within(drawer).findByText(/Remove the files that could not be uploaded/)).toBeInTheDocument()
 
@@ -590,6 +590,37 @@ describe('Compose attachments', () => {
     await user.click(within(ask).getByRole('button', { name: 'Close' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New message' })).not.toBeInTheDocument())
+  })
+
+  it('uploads a failed file again on Retry', async () => {
+    const api = fakeApi(routes({ 'POST /api/uploads': TICKET }))
+    api.send.mockRejectedValueOnce(new ApiError(503, 'unavailable', 'try again'))
+    const { user, drawer } = await newMessage(renderAt('/mail/inbox', api))
+
+    attach(drawer, new File(['%PDF'], 'report.pdf', { type: 'application/pdf' }))
+    expect(await within(drawer).findByRole('alert')).toHaveTextContent('report.pdf')
+    await user.click(within(drawer).getByRole('button', { name: 'Upload report.pdf again' }))
+
+    await waitFor(() => expect(within(drawer).queryByRole('alert')).not.toBeInTheDocument())
+    expect(api.send.mock.calls.filter((call) => call[1] === '/api/uploads')).toHaveLength(2)
+  })
+
+  it('retries a send with the same files under the same key', async () => {
+    const api = fakeApi(routes({ 'POST /api/uploads': TICKET }))
+    const { user, drawer } = await newMessage(renderAt('/mail/inbox', api))
+    await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
+    attach(drawer, new File(['%PDF'], 'report.pdf', { type: 'application/pdf' }))
+    await waitFor(() => expect(within(drawer).queryByRole('progressbar')).not.toBeInTheDocument())
+    api.send.mockRejectedValueOnce(new ApiError(0, 'unavailable', 'Could not reach the mail service.'))
+
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+    await within(drawer).findByText(/Could not reach/)
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+
+    expect(await screen.findByText('Message sent')).toBeInTheDocument()
+    const keys = api.send.mock.calls.filter((call) => call[1] === '/api/send').map((call) => call[3]?.idempotencyKey)
+    expect(keys).toHaveLength(2)
+    expect(keys[0]).toBe(keys[1])
   })
 })
 

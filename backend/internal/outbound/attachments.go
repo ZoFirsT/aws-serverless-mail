@@ -24,8 +24,11 @@ const (
 type Attachment struct {
 	Filename    string
 	ContentType string
-	Ref         string
-	Data        []byte `json:"-"`
+	// Charset is set on text whose charset must be declared, as on a
+	// forwarded text file, which was read as UTF-8.
+	Charset string
+	Ref     string
+	Data    []byte `json:"-"`
 }
 
 // Forward names a message of the user's whose attachments, the parts given,
@@ -66,13 +69,24 @@ func CheckAttachment(filename, contentType string) error {
 	if err := checkHeaderText(filename, maxFilenameBytes, maxFilenameBytes); err != nil {
 		return invalid("attachment name: %v", err)
 	}
-	if i := strings.LastIndex(filename, "."); i >= 0 && blockedExtensions[strings.ToLower(filename[i+1:])] {
-		return invalid("files of type .%s cannot be sent", strings.ToLower(filename[i+1:]))
+	// Readers drop trailing dots and spaces, so "a.exe." is an .exe.
+	trimmed := strings.TrimRight(filename, ". ")
+	if i := strings.LastIndex(trimmed, "."); i >= 0 && blockedExtensions[strings.ToLower(trimmed[i+1:])] {
+		return invalid("files of type .%s cannot be sent", strings.ToLower(trimmed[i+1:]))
 	}
 	if !contentTypePattern.MatchString(contentType) {
 		return invalid("attachment type is not a media type")
 	}
+	// These hold parts of their own: they would be written as they are,
+	// not in base64.
+	if holdsParts(contentType) {
+		return invalid("attachment type cannot be %s", contentType)
+	}
 	return nil
+}
+
+func holdsParts(contentType string) bool {
+	return strings.HasPrefix(contentType, "multipart/") || strings.HasPrefix(contentType, "message/")
 }
 
 // checkAttachmentRefs checks the files a message names, before they are
@@ -88,7 +102,12 @@ func (m Message) checkAttachmentRefs() error {
 	if n > MaxAttachments {
 		return invalid("%d attachments; at most %d", n, MaxAttachments)
 	}
+	refs := make(map[string]bool, len(m.Attachments))
 	for _, a := range m.Attachments {
+		if refs[a.Ref] {
+			return invalid("the same file is attached twice")
+		}
+		refs[a.Ref] = true
 		if err := CheckAttachment(a.Filename, a.ContentType); err != nil {
 			return err
 		}

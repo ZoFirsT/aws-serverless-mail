@@ -45,3 +45,38 @@ func TestExtractParts_StopsAtTheSizeLimit(t *testing.T) {
 		t.Errorf("ExtractParts = %v, want ErrPartsTooLarge", err)
 	}
 }
+
+// A second inline text part is an attachment to Parse, so it can be forwarded.
+const twoTexts = "From: a@example.com\r\nSubject: t\r\nMIME-Version: 1.0\r\n" +
+	"Content-Type: multipart/mixed; boundary=b1\r\n\r\n" +
+	"--b1\r\nContent-Type: text/plain\r\n\r\nThe text.\r\n" +
+	"--b1\r\nContent-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\ncaf=E9\r\n" +
+	"--b1\r\nContent-Type: multipart/alternative\r\n\r\nno boundary\r\n" +
+	"--b1--\r\n"
+
+func TestExtractParts_FindsEveryAttachmentParseLists(t *testing.T) {
+	for _, raw := range []string{withFiles, twoTexts} {
+		msg, err := Parse(strings.NewReader(raw))
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		var paths []string
+		for _, a := range msg.Attachments {
+			paths = append(paths, a.PartPath)
+		}
+
+		parts, err := ExtractParts(strings.NewReader(raw), paths, 1<<20)
+
+		if err != nil || len(parts) != len(paths) {
+			t.Errorf("ExtractParts(%v) = %+v, %v", paths, parts, err)
+		}
+	}
+}
+
+func TestExtractParts_DeclaresTextItConvertedToUTF8(t *testing.T) {
+	parts, err := ExtractParts(strings.NewReader(twoTexts), []string{"2"}, 1<<20)
+
+	if err != nil || len(parts) != 1 || string(parts[0].Data) != "café" || parts[0].Charset != "utf-8" {
+		t.Errorf("ExtractParts = %+v, %v; want café as UTF-8", parts, err)
+	}
+}

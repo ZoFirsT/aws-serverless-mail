@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
@@ -17,6 +18,9 @@ import (
 // UploadPrefix holds the files users upload to send (#18); the bucket's
 // lifecycle deletes them after a day.
 const UploadPrefix = "tmp/uploads/"
+
+// genericType is what a file goes as when its own type cannot.
+const genericType = "application/octet-stream"
 
 // UploadRefPrefix marks an attachment's Ref as an upload's ID.
 const UploadRefPrefix = "upload:"
@@ -56,7 +60,7 @@ type S3Files struct {
 }
 
 // Upload reads one of the user's uploads.
-func (f S3Files) Upload(ctx context.Context, userID, id string) ([]byte, error) {
+func (f S3Files) Upload(ctx context.Context, userID, id string, budget int64) ([]byte, error) {
 	if !ValidUploadID(id) {
 		return nil, invalid("attachment is not an upload")
 	}
@@ -65,19 +69,25 @@ func (f S3Files) Upload(ctx context.Context, userID, id string) ([]byte, error) 
 		return nil, err
 	}
 	defer func() { _ = body.Close() }()
-	if size > MaxAttachmentBytes {
-		return nil, invalid("attachments are over %d MB together", MaxAttachmentBytes>>20)
+	if size > budget {
+		return nil, tooLarge()
 	}
-	data, err := io.ReadAll(io.LimitReader(body, MaxAttachmentBytes+1))
+	data, err := io.ReadAll(io.LimitReader(body, budget+1))
 	if err != nil {
 		return nil, fmt.Errorf("outbound: read upload: %w", err)
+	}
+	if int64(len(data)) > budget {
+		return nil, tooLarge()
 	}
 	return data, nil
 }
 
 // Forwarded reads the parts of a message of the user's being forwarded.
-func (f S3Files) Forwarded(ctx context.Context, userID string, fwd Forward) ([]Attachment, error) {
+func (f S3Files) Forwarded(ctx context.Context, userID string, fwd Forward, budget int64) ([]Attachment, error) {
 	msg, err := f.Messages.GetMessage(ctx, userID, fwd.Folder, fwd.UID)
+	if errors.Is(err, store.ErrInvalidKey) {
+		return nil, invalid("forwarded message is not a message")
+	}
 	if err != nil {
 		return nil, fmt.Errorf("outbound: look up forwarded message: %w", err)
 	}
@@ -89,28 +99,40 @@ func (f S3Files) Forwarded(ctx context.Context, userID string, fwd Forward) ([]A
 		return nil, err
 	}
 	defer func() { _ = body.Close() }()
-	parts, err := mailparse.ExtractParts(body, fwd.Parts, MaxAttachmentBytes)
+	parts, err := mailparse.ExtractParts(body, fwd.Parts, budget)
 	switch {
 	case errors.Is(err, mailparse.ErrNoSuchPart):
 		return nil, ErrAttachmentGone
 	case errors.Is(err, mailparse.ErrPartsTooLarge):
-		return nil, invalid("attachments are over %d MB together", MaxAttachmentBytes>>20)
+		return nil, tooLarge()
 	case err != nil:
 		return nil, fmt.Errorf("outbound: read forwarded message: %w", err)
 	}
 	files := make([]Attachment, len(parts))
 	for i, p := range parts {
 		ref := "part:" + fwd.Folder + "/" + strconv.FormatInt(fwd.UID, 10) + "/" + p.Path
-		files[i] = Attachment{Filename: p.Filename, ContentType: p.ContentType, Ref: ref, Data: p.Data}
+		contentType := p.ContentType
+		if holdsParts(contentType) {
+			// A message attached to the original goes on as a file.
+			contentType = genericType
+		}
+		files[i] = Attachment{Filename: p.Filename, ContentType: contentType, Charset: p.Charset, Ref: ref, Data: p.Data}
 	}
 	return files, nil
+}
+
+func tooLarge() error {
+	return invalid("attachments are over %d MB together", MaxAttachmentBytes>>20)
 }
 
 func (f S3Files) open(ctx context.Context, key string) (io.ReadCloser, int64, error) {
 	body, size, err := f.Blobs.Get(ctx, key)
 	var missing *types.NoSuchKey
+	var apiErr smithy.APIError
 	switch {
-	case errors.As(err, &missing):
+	// Without ListBucket, which this role need not have, S3 answers a
+	// missing key with AccessDenied; these keys are all the role's to read.
+	case errors.As(err, &missing), errors.As(err, &apiErr) && apiErr.ErrorCode() == "AccessDenied":
 		return nil, 0, ErrAttachmentGone
 	case err != nil:
 		return nil, 0, fmt.Errorf("outbound: read attachment: %w", err)

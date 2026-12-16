@@ -28,6 +28,8 @@ func TestCheckAttachment_RefusesWhatSESOrMailCannotCarry(t *testing.T) {
 		{"setup.exe", "application/octet-stream"},
 		{"Script.JS", "text/javascript"},
 		{"run.bat", "application/octet-stream"},
+		{"trick.exe.", "application/octet-stream"},
+		{"trick.exe  ", "application/octet-stream"},
 		{"", "text/plain"},
 		{"a/b.txt", "text/plain"},
 		{`a\b.txt`, "text/plain"},
@@ -130,5 +132,50 @@ func TestBuildDraft_KeepsNoAttachments(t *testing.T) {
 	}
 	if msg, _ := mailparse.ParseDraft(bytes.NewReader(raw)); msg == nil || len(msg.Attachments) != 0 {
 		t.Errorf("draft attachments = %+v, want none", msg)
+	}
+}
+
+func TestCheckAttachment_RefusesTypesThatHoldParts(t *testing.T) {
+	for _, ct := range []string{"multipart/mixed", "message/rfc822", "message/partial"} {
+		if err := CheckAttachment("a.eml", ct); !errors.Is(err, ErrInvalidMessage) {
+			t.Errorf("CheckAttachment(%q) = %v, want ErrInvalidMessage", ct, err)
+		}
+	}
+}
+
+func TestValidate_RefusesTheSameUploadTwice(t *testing.T) {
+	m := sample()
+	file := Attachment{Filename: "a.txt", ContentType: "text/plain", Ref: UploadRefPrefix + uploadID}
+	m.Attachments = []Attachment{file, file}
+
+	if err := m.Validate(); !errors.Is(err, ErrInvalidMessage) {
+		t.Errorf("Validate = %v, want ErrInvalidMessage", err)
+	}
+}
+
+func TestBuild_KeepsEveryLineWithinSMTPsLimit(t *testing.T) {
+	m := sample()
+	long := strings.Repeat("ไฟล์", 20) + ".pdf" // 244 bytes of UTF-8, near the 255-byte limit
+	m.Attachments = []Attachment{
+		{Filename: long, ContentType: "application/pdf", Data: bytes.Repeat([]byte{0xff, 0, '\n'}, 5000)},
+		{Filename: "a.csv", ContentType: "text/csv", Charset: "utf-8", Data: []byte(strings.Repeat("x", 3000) + "\n")},
+	}
+
+	raw, err := Build(m, "01OUT@company-a.com", time.Now())
+
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	for i, line := range strings.Split(string(raw), "\r\n") {
+		if len(line) > 998 {
+			t.Fatalf("line %d is %d bytes", i, len(line))
+		}
+	}
+	msg, err := mailparse.Parse(bytes.NewReader(raw))
+	if err != nil || len(msg.Attachments) != 2 || msg.Attachments[1].Size != 3001 {
+		t.Errorf("parsed = %+v, %v", msg, err)
+	}
+	if !strings.Contains(string(raw), "text/csv; charset=utf-8") {
+		t.Error("the CSV lost its charset")
 	}
 }

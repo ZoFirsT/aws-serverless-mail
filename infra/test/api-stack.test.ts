@@ -272,8 +272,8 @@ describe('ApiStack send function', () => {
     // Files to send: the user's uploads, and the mail a forward takes attachments from.
     const get = statements.find((s) => actionsOf(s).includes('s3:GetObject'));
     const getResources = JSON.stringify(get?.Resource);
-    expect(['/tmp/uploads/*', '/inbound/*', '/outbound/*', '/dsn/*'].map((p) => getResources.includes(p))).toEqual([true, true, true, true]);
-    expect(getResources).not.toMatch(/parsed|envelopes|drafts|"\/\*"/);
+    expect(['/tmp/uploads/*', '/inbound/*', '/outbound/*'].map((p) => getResources.includes(p))).toEqual([true, true, true]);
+    expect(getResources).not.toMatch(/parsed|envelopes|drafts|dsn|"\/\*"/);
     const queue = statements.find((s) => actionsOf(s).includes('sqs:SendMessage'));
     // The queue comes from the outbound stack, as a cross-stack import of its ARN.
     expect(JSON.stringify(queue?.Resource)).toMatch(/Fn::ImportValue.*Outbound.*Arn/);
