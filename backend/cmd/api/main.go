@@ -60,6 +60,7 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		Blobs: api.S3Blobs{
 			Client: s3Client, Presigner: s3.NewPresignClient(s3Client), Bucket: bucket, MaxBodyBytes: maxBodyBytes,
 		},
+		Parts:    api.S3Parts{Client: s3Client, Presigner: s3.NewPresignClient(s3Client), Bucket: bucket},
 		ClientID: clientID,
 		Issuer:   fmt.Sprintf("https://cognito-idp.%s.amazonaws.com/%s", cfg.Region, poolID),
 		Log:      log,
