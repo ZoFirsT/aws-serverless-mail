@@ -1,0 +1,107 @@
+import { FluentProvider, webLightTheme } from '@fluentui/react-components'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import { ApiProvider } from '../api/ApiContext'
+import { ApiError } from '../api/client'
+import { fakeApi } from '../test/fakes'
+import { ForwardingPanel } from './ForwardingPanel'
+
+const NONE = { data: { verified: false, pending: false }, meta: {} }
+const PENDING = { data: { address: 'me@elsewhere.org', verified: false, pending: true }, meta: {} }
+const ON = { data: { address: 'me@elsewhere.org', verified: true, pending: false }, meta: {} }
+
+function renderPanel(api: ReturnType<typeof fakeApi>) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <FluentProvider theme={webLightTheme}>
+      <QueryClientProvider client={queryClient}>
+        <ApiProvider api={api}>
+          <ForwardingPanel open onClose={vi.fn()} />
+        </ApiProvider>
+      </QueryClientProvider>
+    </FluentProvider>,
+  )
+}
+
+async function panel() {
+  return screen.findByRole('dialog', { name: 'Forwarding' })
+}
+
+describe('ForwardingPanel', () => {
+  it('sends a code to the address, then starts forwarding with it', async () => {
+    const user = userEvent.setup()
+    const api = fakeApi({ '/api/settings/forwarding': NONE, 'PUT /api/settings/forwarding': PENDING, 'POST /api/settings/forwarding/verify': ON })
+    renderPanel(api)
+
+    const dialog = await panel()
+    await user.type(await within(dialog).findByRole('textbox', { name: 'Forward to' }), '  me@elsewhere.org ')
+    await user.click(within(dialog).getByRole('button', { name: 'Send a code' }))
+
+    expect(api.send).toHaveBeenCalledWith('PUT', '/api/settings/forwarding', { address: 'me@elsewhere.org' })
+    expect(await within(dialog).findByText('We sent an eight-digit code to me@elsewhere.org. Enter it here to start forwarding.')).toBeInTheDocument()
+
+    await user.type(within(dialog).getByRole('textbox', { name: 'Code' }), '12345678')
+    await user.click(within(dialog).getByRole('button', { name: 'Start forwarding' }))
+
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/settings/forwarding/verify', { code: '12345678' })
+    expect(await within(dialog).findByText('Forwarding new Inbox mail to me@elsewhere.org.')).toBeInTheDocument()
+  })
+
+  it('asks for a plain address and an eight-digit code before calling the API', async () => {
+    const user = userEvent.setup()
+    const api = fakeApi({ '/api/settings/forwarding': NONE })
+    renderPanel(api)
+
+    const dialog = await panel()
+    await user.type(await within(dialog).findByRole('textbox', { name: 'Forward to' }), 'not an address')
+
+    expect(within(dialog).getByText('Enter one email address.')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Send a code' })).toBeDisabled()
+    expect(api.send).not.toHaveBeenCalled()
+  })
+
+  it('says why a code was refused, and can send a new one', async () => {
+    const user = userEvent.setup()
+    const api = fakeApi({
+      '/api/settings/forwarding': PENDING,
+      'POST /api/settings/forwarding/verify': new ApiError(400, 'wrong_code', 'the code is wrong, used up or expired; ask for a new one'),
+      'PUT /api/settings/forwarding': PENDING,
+    })
+    renderPanel(api)
+
+    const dialog = await panel()
+    const code = await within(dialog).findByRole('textbox', { name: 'Code' })
+    await user.type(code, '1234')
+    expect(within(dialog).getByText('The code is eight digits.')).toBeInTheDocument()
+    await user.type(code, '5678')
+    await user.click(within(dialog).getByRole('button', { name: 'Start forwarding' }))
+    expect(await within(dialog).findByText('the code is wrong, used up or expired; ask for a new one')).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Send a new code' }))
+    expect(api.send).toHaveBeenLastCalledWith('PUT', '/api/settings/forwarding', { address: 'me@elsewhere.org' })
+  })
+
+  it('stops forwarding', async () => {
+    const user = userEvent.setup()
+    const api = fakeApi({ '/api/settings/forwarding': ON, 'DELETE /api/settings/forwarding': { data: null, meta: {} } })
+    renderPanel(api)
+
+    const dialog = await panel()
+    await user.click(await within(dialog).findByRole('button', { name: 'Stop forwarding' }))
+
+    expect(api.send).toHaveBeenCalledWith('DELETE', '/api/settings/forwarding')
+    expect(await within(dialog).findByRole('textbox', { name: 'Forward to' })).toHaveValue('')
+  })
+
+  it('changes the address from a running forward', async () => {
+    const user = userEvent.setup()
+    renderPanel(fakeApi({ '/api/settings/forwarding': ON }))
+
+    const dialog = await panel()
+    await user.click(await within(dialog).findByRole('button', { name: 'Change the address' }))
+
+    await waitFor(() => expect(within(dialog).getByRole('textbox', { name: 'Forward to' })).toHaveValue('me@elsewhere.org'))
+  })
+})

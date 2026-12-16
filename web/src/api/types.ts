@@ -94,6 +94,14 @@ export interface Vacation {
   readonly updatedAt?: string
 }
 
+/** Where my new mail is copied, outside the platform (#23). */
+export interface Forwarding {
+  readonly address?: string
+  readonly verified: boolean
+  /** A code was sent and waits to be entered. */
+  readonly pending: boolean
+}
+
 export interface Signature {
   readonly text: string
   /** Missing until the signature is first saved. */
