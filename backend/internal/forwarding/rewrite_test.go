@@ -45,7 +45,7 @@ func TestRewrite_SendsAsTheUserWithRepliesToTheSender(t *testing.T) {
 	if len(msg.ReplyTo) != 1 || msg.ReplyTo[0].Email != "alice@example.org" {
 		t.Errorf("Reply-To = %+v", msg.ReplyTo)
 	}
-	if msg.Subject != "Lunch?" || msg.MessageID != "m1@example.org" || len(msg.To) != 1 || msg.To[0].Email != "bob@example.net" {
+	if msg.Subject != "Lunch?" || msg.MessageID != "" || len(msg.To) != 1 || msg.To[0].Email != "bob@example.net" {
 		t.Errorf("kept headers: %+v", msg)
 	}
 	if !bytes.HasSuffix(out, []byte("\r\n\r\nAre you free at noon?\r\n")) {
@@ -116,5 +116,97 @@ func TestRewrite_TheFromNameIsSafe(t *testing.T) {
 	}
 	if _, err := mail.ReadMessage(bytes.NewReader(out)); err != nil {
 		t.Errorf("not a message: %v", err)
+	}
+}
+
+func headerOf(t *testing.T, out []byte) (string, []byte) {
+	t.Helper()
+	for _, sep := range []string{"\r\n\r\n", "\n\n"} {
+		if head, body, ok := bytes.Cut(out, []byte(sep)); ok {
+			return string(head), body
+		}
+	}
+	t.Fatalf("no header end:\n%q", out)
+	return "", nil
+}
+
+func TestRewrite_SplitsTheHeaderAsReceiversDo(t *testing.T) {
+	// A blank line written \n\r\n ends the header, whatever follows.
+	out := rewrite(t, "From: a@x.com\nSubject: s\n\r\nHello\n\nmore")
+
+	header, body := headerOf(t, out)
+	if !strings.Contains(header, "X-Mailbox-Forwarded: u1x") || !strings.Contains(header, "via example.net") {
+		t.Errorf("the new fields are not in the header:\n%q", out)
+	}
+	if string(body) != "Hello\n\nmore" {
+		t.Errorf("body = %q, want it byte for byte", body)
+	}
+}
+
+func TestRewrite_ABareLineFeedEndsAFieldSoNothingIsSmuggled(t *testing.T) {
+	cases := map[string]string{
+		"a second From":             "From: a@x.com\r\nSubject: hi\nFrom: boss@v.com\r\n\r\nbody\r\n",
+		"a forged verdict":          "From: a@x.com\r\nX-Foo: a\nAuthentication-Results: spf=pass\r\n\r\nbody\r\n",
+		"a Bcc after a bare LF":     "From: a@x.com\r\nX-Foo: a\nBcc: v@v.com\r\n\r\nbody\r\n",
+		"an SES verdict after a LF": "From: a@x.com\r\nX-Foo: a\nX-SES-Spam-Verdict: PASS\r\n\r\nbody\r\n",
+	}
+	for name, raw := range cases {
+		out, err := Rewrite(strings.NewReader(raw), Options{From: "bob@example.net", Marker: "m"})
+		if err != nil {
+			continue // refusing is fine too
+		}
+		header, _ := headerOf(t, out)
+		lower := strings.ToLower(header)
+		if strings.Count(lower, "\nfrom:")+strings.Count(lower[:min(5, len(lower))], "from:") > 1 ||
+			strings.Contains(lower, "boss@") || strings.Contains(lower, "authentication-results") ||
+			strings.Contains(lower, "bcc:") || strings.Contains(lower, "x-ses-") {
+			t.Errorf("%s: smuggled through:\n%q", name, header)
+		}
+	}
+}
+
+func TestRewrite_RefusesHostileHeaders(t *testing.T) {
+	for name, raw := range map[string]string{
+		"a NUL":              "From: a@x.com\r\nX: a\x00b\r\n\r\nbody",
+		"a bare CR":          "From: a@x.com\r\nX: a\rBcc: v@v.com\r\n\r\nbody",
+		"two Subjects":       "From: a@x.com\r\nSubject: a\r\nSubject: b\r\n\r\nbody",
+		"two From fields":    "From: a@x.com\r\nFrom: b@x.com\r\n\r\nbody",
+		"a line not a field": "From: a@x.com\r\ngarbage line\r\n\r\nbody",
+		"a huge header":      "From: a@x.com\r\nX: " + strings.Repeat("a\r\n x", maxHeaderBytes/4) + "\r\n\r\nbody",
+	} {
+		if _, err := Rewrite(strings.NewReader(raw), Options{From: "bob@example.net", Marker: "m"}); err == nil {
+			t.Errorf("%s: forwarded", name)
+		}
+	}
+}
+
+func TestRewrite_DropsReceiptRequestsAndOtherHopsHeaders(t *testing.T) {
+	raw := "From: a@x.com\r\nMessage-ID: <m@x.com>\r\nBcc: v@v.com\r\nDisposition-Notification-To: a@x.com\r\n" +
+		"Return-Receipt-To: a@x.com\r\nX-Original-Authentication-Results: x\r\nX-Spam-Status: No\r\nResent-From: r@x.com\r\n" +
+		"X-Google-Smtp-Source: z\r\nList-Id: <l.x.com>\r\n\r\nbody"
+
+	header, _ := headerOf(t, rewrite(t, raw))
+
+	for _, gone := range []string{"Message-ID", "Bcc", "Disposition-Notification-To", "Return-Receipt-To", "Authentication-Results", "X-Spam-", "Resent-", "X-Google-"} {
+		if strings.Contains(header, gone) {
+			t.Errorf("still has %s:\n%s", gone, header)
+		}
+	}
+	if !strings.Contains(header, "List-Id: <l.x.com>") {
+		t.Errorf("a list header was dropped:\n%s", header)
+	}
+}
+
+func TestRewrite_BoundsAndCleansTheFromName(t *testing.T) {
+	raw := "From: \"" + strings.Repeat("ก", 300) + "\u202e\" <alice@example.org>\r\n\r\nbody"
+
+	msg, err := mailparse.Parse(bytes.NewReader(rewrite(t, raw)))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := []rune(msg.From[0].Name)
+	if len(name) > maxNameRunes+len(" via example.net") || strings.ContainsRune(msg.From[0].Name, '\u202e') {
+		t.Errorf("name of %d runes, or with a bidi override: %q", len(name), msg.From[0].Name)
 	}
 }

@@ -3,6 +3,9 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -82,8 +85,10 @@ func TestForwarding_StopsAndRefusesBadInput(t *testing.T) {
 	if _, err := s.StartForwarding(ctx, "bad#id", "me@example.org", "123456"); !errors.Is(err, ErrInvalidKey) {
 		t.Errorf("bad user: %v", err)
 	}
-	if _, err := s.StartForwarding(ctx, "u1", "", "123456"); !errors.Is(err, ErrInvalidKey) {
-		t.Errorf("no address: %v", err)
+	for _, bad := range []string{"", "Name <me@example.org>", "a@b.com, c@d.com", "not an address", "me@example.org\r\nBcc: x@y"} {
+		if _, err := s.StartForwarding(ctx, "u1", bad, "123456"); !errors.Is(err, ErrInvalidKey) {
+			t.Errorf("address %q: %v", bad, err)
+		}
 	}
 }
 
@@ -99,5 +104,61 @@ func TestCountForward_HasItsOwnDailyLimit(t *testing.T) {
 	}
 	if ok, _ := s.CountAutoReply(ctx, "u1", 1); !ok {
 		t.Error("forwards used up the automatic replies")
+	}
+}
+
+func TestVerifyForwarding_GuessesAtOnceStillCountEach(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.StartForwarding(ctx, "u1", "me@example.org", "123456"); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = s.VerifyForwarding(ctx, "u1", fmt.Sprintf("%06d", i))
+		}()
+	}
+	wg.Wait()
+
+	if ok, _ := s.VerifyForwarding(ctx, "u1", "123456"); ok {
+		t.Errorf("the right code verified after 20 wrong guesses at once")
+	}
+}
+
+func TestVerifyForwarding_TheRightCodeAtOnceVerifiesOnce(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.StartForwarding(ctx, "u1", "me@example.org", "123456"); err != nil {
+		t.Fatal(err)
+	}
+	var wins atomic.Int32
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if ok, _ := s.VerifyForwarding(ctx, "u1", "123456"); ok {
+				wins.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if wins.Load() != 1 {
+		t.Errorf("verified %d times, want once", wins.Load())
+	}
+}
+
+func TestCountForwardingStart_BoundsTheCodesSent(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	if ok, _ := s.CountForwardingStart(ctx, "u1", 1); !ok {
+		t.Fatal("the first start was refused")
+	}
+	if ok, _ := s.CountForwardingStart(ctx, "u1", 1); ok {
+		t.Error("a start over the limit was counted")
 	}
 }

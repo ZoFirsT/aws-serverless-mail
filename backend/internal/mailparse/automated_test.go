@@ -38,3 +38,17 @@ func TestParse_SaysWhyAMessageIsAutomatedOrBulk(t *testing.T) {
 		}
 	}
 }
+
+func TestParse_KeepsEveryWellFormedLoopMarker(t *testing.T) {
+	junk := strings.Repeat("X-Mailbox-Forwarded: junk!\r\n", 25) + strings.Repeat("X-Mailbox-Forwarded: a1\r\n", 25)
+	raw := "From: alice@example.org\r\n" + junk + "X-Mailbox-Forwarded: u1x\r\nX-Mailbox-Forwarded:  \r\n\r\nbody\r\n"
+
+	msg, err := Parse(strings.NewReader(raw))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.Forwarded) != 2 || msg.Forwarded[0] != "a1" || msg.Forwarded[1] != "u1x" {
+		t.Errorf("Forwarded = %v; want a1 and u1x, once each", msg.Forwarded)
+	}
+}
