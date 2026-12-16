@@ -74,6 +74,10 @@ type Server struct {
 	Changes Changes
 	// SignatureEdits saves the user's signature; the mailbox function has it.
 	SignatureEdits SignatureWriter
+	// Vacations reads the user's automatic reply (#23), for the webmail function.
+	Vacations VacationReader
+	// VacationEdits saves it; the mailbox function has it.
+	VacationEdits VacationWriter
 	// Drafts saves and discards the user's drafts; the mailbox function has it.
 	Drafts Drafts
 	// Region is the SES region, for the DNS records a domain must publish.
@@ -121,6 +125,9 @@ func (s Server) Handler() http.Handler {
 		}
 		if s.Signatures != nil {
 			mux.HandleFunc("GET /api/settings/signature", s.signature)
+		}
+		if s.Vacations != nil {
+			mux.HandleFunc("GET /api/settings/vacation", s.vacation)
 		}
 		if s.Admin != nil {
 			s.registerAdmin(mux)

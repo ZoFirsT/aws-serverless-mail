@@ -361,3 +361,16 @@ func TestSend_CountsWhatItSentAsMetrics(t *testing.T) {
 		}
 	}
 }
+
+func TestSend_AnAutomaticReplyKeepsNoSentCopyAndGetsNoReport(t *testing.T) {
+	f := newSender(t, "alice@example.org", "nobody@company-a.com")
+	f.job.Auto = true
+
+	if err := f.send(); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	if len(f.mailer.calls) != 1 || len(f.mailboxes.delivered) != 0 {
+		t.Errorf("SES calls %d, deliveries %v; want the reply sent and nothing stored", len(f.mailer.calls), folders(f.mailboxes.delivered))
+	}
+}

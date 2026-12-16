@@ -81,6 +81,9 @@ type Job struct {
 	From        string    `json:"from"`
 	Recipients  []string  `json:"recipients"`
 	SubmittedAt time.Time `json:"submittedAt"`
+	// Auto is an automatic reply (#23): it keeps no Sent copy and gets no
+	// delivery report, as nobody wrote it.
+	Auto bool `json:"auto,omitempty"`
 }
 
 // Receipt tells the user what was queued.

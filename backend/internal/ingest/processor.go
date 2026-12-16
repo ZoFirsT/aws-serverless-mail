@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/autoreply"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/metrics"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
@@ -65,6 +66,11 @@ type BouncedRecipient struct {
 	Reason string
 }
 
+// Replies answers a delivered message for a user who is away (#23).
+type Replies interface {
+	Respond(ctx context.Context, userID string, in autoreply.Incoming) (string, error)
+}
+
 // Processor handles one notification at a time. It is safe to run again for
 // the same message: delivery is idempotent per mailbox and a bounce is claimed
 // once. Bucket and Prefix pin which objects a notification may refer to.
@@ -72,9 +78,11 @@ type Processor struct {
 	Mailboxes Mailboxes
 	Objects   Objects
 	Bouncer   Bouncer
-	Log       *slog.Logger
-	Bucket    string
-	Prefix    string
+	// Replies, when set, is offered each new Inbox delivery.
+	Replies Replies
+	Log     *slog.Logger
+	Bucket  string
+	Prefix  string
 }
 
 // Process routes, stores and bounces one received message. Errors that may be
@@ -178,6 +186,8 @@ func (p *Processor) deliver(ctx context.Context, n Notification, targets []routi
 			return nil, fmt.Errorf("ingest: deliver to user %s: %w", t.UserID, err)
 		case res.Duplicate:
 			log.Info("already delivered", "userId", t.UserID)
+		default:
+			p.offerReply(ctx, n, t, msg, log)
 		}
 	}
 	return overQuota, nil
@@ -291,4 +301,34 @@ func truncate(s string, n int) string {
 		n--
 	}
 	return s[:n]
+}
+
+// offerReply asks for an automatic reply to a new Inbox delivery. A failure
+// is only logged: the message is stored, and a retry would not deliver it
+// again to ask once more.
+func (p *Processor) offerReply(ctx context.Context, n Notification, t routing.Target, msg *mailparse.Message, log *slog.Logger) {
+	if p.Replies == nil || t.Folder != routing.FolderInbox {
+		return
+	}
+	outcome, err := p.Replies.Respond(ctx, t.UserID, autoreply.Incoming{
+		Recipient: t.Recipient, Folder: t.Folder, ReturnPath: returnPath(n.Mail.Source),
+		Verdicts: n.Verdicts(), Message: msg,
+	})
+	if err != nil {
+		log.Warn("automatic reply failed", "userId", t.UserID, "error", err.Error())
+		return
+	}
+	if outcome == autoreply.Sent {
+		log.Info("automatic reply queued", "userId", t.UserID)
+		metrics.Emit(ctx, log, "Ingest", metrics.Count("AutoReplies", 1))
+	}
+}
+
+// returnPath is the envelope sender, or "" for a null sender (<>).
+func returnPath(source string) string {
+	source = strings.TrimSpace(source)
+	if source == "<>" {
+		return ""
+	}
+	return strings.Trim(source, "<>")
 }

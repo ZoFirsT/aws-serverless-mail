@@ -9,14 +9,19 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/ses"
+	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	"github.com/oklog/ulid/v2"
 
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/autoreply"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/ingest"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
 
@@ -34,21 +39,34 @@ func main() {
 }
 
 func newHandler(ctx context.Context, log *slog.Logger) (ingest.Handler, error) {
-	table, bucket := os.Getenv("TABLE_NAME"), os.Getenv("BUCKET_NAME")
-	if table == "" || bucket == "" {
-		return ingest.Handler{}, errors.New("TABLE_NAME and BUCKET_NAME must be set")
+	table, bucket, queueURL := os.Getenv("TABLE_NAME"), os.Getenv("BUCKET_NAME"), os.Getenv("OUTBOUND_QUEUE_URL")
+	if table == "" || bucket == "" || queueURL == "" {
+		return ingest.Handler{}, errors.New("TABLE_NAME, BUCKET_NAME and OUTBOUND_QUEUE_URL must be set")
+	}
+	limits, err := store.ParseSendLimits(os.Getenv("SEND_LIMIT_PER_USER"), os.Getenv("SEND_LIMIT_PER_DOMAIN"))
+	if err != nil {
+		return ingest.Handler{}, err
 	}
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
 		return ingest.Handler{}, fmt.Errorf("load AWS config: %w", err)
 	}
+	db := store.New(dynamodb.NewFromConfig(cfg), table)
+	s3Client := s3.NewFromConfig(cfg)
 	processor := &ingest.Processor{
-		Mailboxes: store.New(dynamodb.NewFromConfig(cfg), table),
-		Objects:   ingest.S3Objects{Client: s3.NewFromConfig(cfg), Bucket: bucket},
+		Mailboxes: db,
+		Objects:   ingest.S3Objects{Client: s3Client, Bucket: bucket},
 		Bouncer:   ingest.SESBouncer{Client: ses.NewFromConfig(cfg)},
-		Log:       log,
-		Bucket:    bucket,
-		Prefix:    rawPrefix,
+		// Automatic replies go through the outbox, as mail the user writes (#23).
+		Replies: autoreply.Responder{
+			Settings: db, Limits: db, SendLimits: limits,
+			Outbox: outbound.QueueOutbox{S3: s3Client, Bucket: bucket, SQS: sqs.NewFromConfig(cfg), QueueURL: queueURL},
+			Now:    time.Now,
+			NewID:  func() string { return ulid.Make().String() },
+		},
+		Log:    log,
+		Bucket: bucket,
+		Prefix: rawPrefix,
 	}
 	return ingest.Handler{Processor: processor, Log: log}, nil
 }

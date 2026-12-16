@@ -55,6 +55,7 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		Mailbox:    db,
 		Search:     db,
 		Feed:       db,
+		Vacations:  db,
 		Admin:      db,
 		SendAs:     db,
 		Signatures: db,

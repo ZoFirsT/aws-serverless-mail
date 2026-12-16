@@ -85,6 +85,10 @@ type Message struct {
 	Snippet     string       `json:"snippet"`
 	Attachments []Attachment `json:"attachments,omitempty"`
 	Warnings    []string     `json:"warnings,omitempty"`
+	// Automated says why the message was sent by a program or to a list
+	// (RFC 3834 and common practice), or is empty: an auto-reply must not
+	// answer it. It is not kept with the parsed message.
+	Automated string `json:"-"`
 }
 
 // Parse reads one raw message. Bad header values, unknown charsets, corrupt

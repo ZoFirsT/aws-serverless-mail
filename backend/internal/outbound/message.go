@@ -71,6 +71,9 @@ type Message struct {
 	// attachments of a message being forwarded (#18).
 	Attachments []Attachment
 	Forward     *Forward
+	// AutoReply marks a message the system sends for the user while away
+	// (#23): Auto-Submitted stops other programs from answering it.
+	AutoReply bool
 }
 
 func invalid(format string, args ...any) error {
@@ -225,6 +228,10 @@ func build(m Message, id string, date time.Time, keepBcc bool) ([]byte, error) {
 		setAddresses(&h, "Bcc", m.Bcc)
 	}
 	h.Set("Subject", encodeText(m.Subject))
+	if m.AutoReply {
+		h.Set("Auto-Submitted", "auto-replied") // RFC 3834
+		h.Set("X-Auto-Response-Suppress", "All")
+	}
 	if m.InReplyTo != "" {
 		h.SetMsgIDList("In-Reply-To", []string{bare(m.InReplyTo)})
 	}

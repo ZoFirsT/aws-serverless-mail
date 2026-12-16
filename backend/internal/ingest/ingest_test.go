@@ -35,6 +35,7 @@ type fakeMailboxes struct {
 	lookupErr  error
 	markErr    error
 	claims     map[string]bool
+	duplicate  map[string]bool
 }
 
 func newMailboxes() *fakeMailboxes {
@@ -83,6 +84,9 @@ func (f *fakeMailboxes) ClaimBounce(_ context.Context, id string) (bool, error) 
 func (f *fakeMailboxes) Deliver(_ context.Context, d store.Delivery) (store.Delivered, error) {
 	if err := f.deliverErr[d.UserID]; err != nil {
 		return store.Delivered{}, err
+	}
+	if f.duplicate[d.UserID] {
+		return store.Delivered{Duplicate: true}, nil
 	}
 	f.deliveries = append(f.deliveries, d)
 	return store.Delivered{UID: int64(len(f.deliveries))}, nil

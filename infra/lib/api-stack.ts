@@ -25,6 +25,7 @@ import {
   DRAFTS_PREFIX,
   DSN_PREFIX,
   ENVELOPE_PREFIX,
+  SEND_LIMITS,
   HTTP_API_ID_PARAMETER,
   HTTP_API_NAME,
   MAILBOX_FUNCTION_NAME,
@@ -142,11 +143,6 @@ const SEND_WRITES: readonly ScopedWrite[] = [
   // Idempotency keys of sends (#18): claimed, then marked done or released.
   { keys: ['SNDK#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'] },
 ];
-/**
- * Daily recipients one user, and one domain, may send to (#19). The domain's
- * limit stays well above the user's, so one mailbox cannot use it all.
- */
-const SEND_LIMITS = { perUser: 200, perDomain: 1000 };
 
 const COGNITO_USER_ACTIONS = [
   'cognito-idp:AdminCreateUser',
@@ -178,6 +174,7 @@ const MAILBOX_ROUTES: readonly Route[] = [
   // Up to 50 messages at once (#75).
   { path: '/api/messages/{folder}/bulk', method: apigw.HttpMethod.POST },
   { path: '/api/settings/signature', method: apigw.HttpMethod.PUT },
+  { path: '/api/settings/vacation', method: apigw.HttpMethod.PUT },
   { path: '/api/drafts', method: apigw.HttpMethod.POST },
   { path: '/api/drafts/{uid}', method: apigw.HttpMethod.DELETE },
 ];
@@ -381,7 +378,7 @@ export class ApiStack extends Stack {
     });
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: TABLE_READS, resources: [table.tableArn] }));
     grantScopedWrites(fn, table, SEND_WRITES);
-    // Only this role writes the outbox and the envelopes, so the sender may trust them.
+    // This role and ingest's (automatic replies, #23) write the outbox and the envelopes; the sender checks every job again.
     fn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['s3:PutObject'],

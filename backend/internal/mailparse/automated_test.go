@@ -1,0 +1,37 @@
+package mailparse
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestParse_SaysWhyAMessageIsAutomatedOrBulk(t *testing.T) {
+	cases := map[string]string{
+		"":                                 "",
+		"Auto-Submitted: no\r\n":           "",
+		"Auto-Submitted: auto-replied\r\n": "auto-submitted",
+		"Auto-Submitted: Auto-Generated; x=1\r\n":      "auto-submitted",
+		"Precedence: bulk\r\n":                         "precedence",
+		"Precedence: LIST\r\n":                         "precedence",
+		"Precedence: junk\r\n":                         "precedence",
+		"Precedence: first-class\r\n":                  "",
+		"List-Id: <news.example.org>\r\n":              "list",
+		"List-Unsubscribe: <mailto:u@example.org>\r\n": "list",
+		"X-Auto-Response-Suppress: OOF, AutoReply\r\n": "suppressed",
+		"X-Auto-Response-Suppress: All\r\n":            "suppressed",
+		"X-Auto-Response-Suppress: DR\r\n":             "",
+		"X-Autoreply: yes\r\n":                         "auto-reply",
+	}
+	for header, want := range cases {
+		raw := "From: Alice <alice@example.org>\r\nTo: bob@example.net\r\nSubject: hi\r\n" + header + "\r\nbody\r\n"
+
+		msg, err := Parse(strings.NewReader(raw))
+
+		if err != nil {
+			t.Fatalf("%q: %v", header, err)
+		}
+		if msg.Automated != want {
+			t.Errorf("%q: Automated = %q, want %q", header, msg.Automated, want)
+		}
+	}
+}

@@ -78,3 +78,10 @@ export function mailStoreBucketName(account: string, region: string): string {
 export function webBucketName(account: string, region: string): string {
   return `${PROJECT_NAME}-web-${account}-${region}`;
 }
+
+/**
+ * Daily recipients one user, and one domain, may send to (#19), mail they
+ * write and automatic replies together (#23). The domain's limit stays well
+ * above the user's, so one mailbox cannot use it all.
+ */
+export const SEND_LIMITS = { perUser: 200, perDomain: 1000 };

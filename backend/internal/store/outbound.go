@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -25,6 +26,18 @@ const sendCounterTTL = 48 * time.Hour
 type SendLimits struct {
 	PerUser   int
 	PerDomain int
+}
+
+// ParseSendLimits reads the daily recipient limits from their text (the
+// environment): both must be positive, since a limit of 0 would stop all
+// mail, and the domain's at least the user's.
+func ParseSendLimits(perUser, perDomain string) (SendLimits, error) {
+	user, errUser := strconv.Atoi(perUser)
+	domain, errDomain := strconv.Atoi(perDomain)
+	if errUser != nil || errDomain != nil || user < 1 || domain < user {
+		return SendLimits{}, errors.New("SEND_LIMIT_PER_USER and SEND_LIMIT_PER_DOMAIN must be positive numbers, the domain's at least the user's")
+	}
+	return SendLimits{PerUser: user, PerDomain: domain}, nil
 }
 
 // CountSend adds n recipients to today's counters of the user and the domain,

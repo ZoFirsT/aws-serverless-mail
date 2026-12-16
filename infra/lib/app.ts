@@ -54,20 +54,21 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     uploadOrigins: config.web ? [`https://${config.web.domain}`] : [],
   });
 
-  new InboundStack(app, STACK_IDS.inbound, {
-    env,
-    description: 'Inbound mail: SES receipt rule, SNS, SQS and the ingest Lambda for aws-serverless-mail',
-    table: data.table,
-    bucket: data.bucket,
-    alarmTopic: foundation.alarmTopic,
-  });
-
   const outbound = new OutboundStack(app, STACK_IDS.outbound, {
     env,
     description: 'Outbound mail: SQS, the sender Lambda and the SES configuration set for aws-serverless-mail',
     table: data.table,
     bucket: data.bucket,
     alarmTopic: foundation.alarmTopic,
+  });
+
+  new InboundStack(app, STACK_IDS.inbound, {
+    env,
+    description: 'Inbound mail: SES receipt rule, SNS, SQS and the ingest Lambda for aws-serverless-mail',
+    table: data.table,
+    bucket: data.bucket,
+    alarmTopic: foundation.alarmTopic,
+    outboundQueue: outbound.queue,
   });
 
   const auth = new AuthStack(app, STACK_IDS.auth, {

@@ -175,7 +175,19 @@ sequenceDiagram
 - **ความทนทาน**: ingest ตรวจว่า object ต้องเป็น `inbound/{messageId}` ของ bucket เราเท่านั้น, error ชั่วคราวให้ SQS retry (5 ครั้ง แล้วเข้า DLQ ซึ่งมี alarm ส่งอีเมล), ใกล้หมดเวลา Lambda ก็คืน record ที่เหลือ, ingest รันพร้อมกันได้ 2 ตัว (memory 1024 MB)
 - **Dedupe**: SES เขียน object เดียวต่อฉบับไม่ว่าผู้รับกี่คน ทุก mailbox อ้างถึง object เดียวกันผ่าน `BLOB#` refcount
 - **Filters (Sieve-lite)**: เงื่อนไข from/to/subject/header → move/flag/forward/discard ทำงานก่อนเขียน message
-- **Auto-reply** ตาม RFC 3834: ไม่ตอบ `Auto-Submitted`, `Precedence: bulk/list` และตอบผู้ส่งเดิมไม่เกิน 1 ครั้งต่อ N วัน (record มี TTL)
+- **Auto-reply (#23)** ตาม RFC 3834 (`internal/autoreply`): หลังส่งเมลใหม่เข้า Inbox สำเร็จ (ไม่ใช่การส่งซ้ำ) ingest ถาม `Responder` ซึ่งทำตามลำดับ:
+  1. อ่าน `SET#vacation` ของผู้ใช้ ต้องเปิดอยู่และอยู่ในช่วงวันที่
+  2. `Skip` ไม่ตอบเมลต่อไปนี้:
+     - เมลที่ไม่ผ่านกฎเดียวกับ bounce (`ShouldBounce`: SPF ผ่าน, DMARC ไม่ fail, ไม่ใช่สแปม) เพื่อไม่ให้เกิด backscatter
+     - Return-Path ว่าง หรือเป็นของโปรแกรม (`noreply`, `mailer-daemon`, `owner-*`, `*-request`, `*-bounces` ฯลฯ)
+     - เมลอัตโนมัติหรือเมลมวลชน (`Auto-Submitted`, `Precedence: bulk/list/junk`, `List-*`, `X-Auto-Response-Suppress`) ซึ่ง parser จดไว้ใน `Message.Automated`
+     - เมลที่ไม่ได้ใส่ที่อยู่ของผู้รับใน To หรือ Cc
+     - เมลจากตัวผู้ใช้เอง
+  3. `ClaimAutoReply` จองผู้ส่ง (`VAC#{userId}` / sha256 ของที่อยู่ผู้ส่ง, TTL 4 วัน) ตอบผู้ส่งคนเดิมไม่เกิน 1 ครั้งต่อ 4 วัน
+  4. นับรวมในโควตาส่งรายวัน (`SNDC#`)
+  5. สร้างข้อความ `Re: …` พร้อม `Auto-Submitted: auto-replied` และ `X-Auto-Response-Suppress: All` ส่งจากที่อยู่ที่ผู้ส่งเขียนถึง ไปยัง Return-Path แล้วใส่ใน outbox (`Job.Auto`) sender ตรวจงานซ้ำเหมือนทุกงาน ไม่เก็บสำเนาใน Sent และไม่สร้างรายงานส่งไม่ถึง
+
+  ถ้าตอบกลับไม่สำเร็จ จะบันทึก log เป็นคำเตือนเท่านั้น ไม่ทำให้การรับเมลล้มเหลว ค่าตั้งอ่านผ่าน `GET /api/settings/vacation` (webmail) และบันทึกผ่าน `PUT` (mailbox function)
 - **Forwarding ไปภายนอก**: SES ส่งได้เฉพาะ From ที่ verify แล้ว จึงต้อง rewrite เป็น `"Original Sender via Mail" <forwarder@domain>` + `Reply-To` ต้นฉบับ (ข้อจำกัดที่ต้องบอกผู้ใช้)
 - **Thai charset**: รองรับ TIS-620 / windows-874 ที่ระบบเมลไทยรุ่นเก่ายังส่งมา แปลงเป็น UTF-8 ตอน parse
 
