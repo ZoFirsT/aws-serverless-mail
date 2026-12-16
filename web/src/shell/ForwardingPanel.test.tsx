@@ -40,7 +40,9 @@ describe('ForwardingPanel', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Send a code' }))
 
     expect(api.send).toHaveBeenCalledWith('PUT', '/api/settings/forwarding', { address: 'me@elsewhere.org' })
-    expect(await within(dialog).findByText('We sent an eight-digit code to me@elsewhere.org. Enter it here to start forwarding.')).toBeInTheDocument()
+    const status = await within(dialog).findByText('We sent an eight-digit code to me@elsewhere.org. Enter it here within an hour to start forwarding.')
+    await waitFor(() => expect(within(dialog).getByRole('status')).toHaveFocus())
+    expect(status).toBeInTheDocument()
 
     await user.type(within(dialog).getByRole('textbox', { name: 'Code' }), '12345678')
     await user.click(within(dialog).getByRole('button', { name: 'Start forwarding' }))
@@ -77,10 +79,12 @@ describe('ForwardingPanel', () => {
     expect(within(dialog).getByText('The code is eight digits.')).toBeInTheDocument()
     await user.type(code, '5678')
     await user.click(within(dialog).getByRole('button', { name: 'Start forwarding' }))
-    expect(await within(dialog).findByText('the code is wrong, used up or expired; ask for a new one')).toBeInTheDocument()
+    expect(await within(dialog).findByText('The code is wrong, used up or expired. Send a new one.')).toBeInTheDocument()
+    expect(code).toHaveValue('')
 
     await user.click(within(dialog).getByRole('button', { name: 'Send a new code' }))
     expect(api.send).toHaveBeenLastCalledWith('PUT', '/api/settings/forwarding', { address: 'me@elsewhere.org' })
+    await waitFor(() => expect(within(dialog).queryByText('The code is wrong, used up or expired. Send a new one.')).not.toBeInTheDocument())
   })
 
   it('stops forwarding', async () => {
@@ -95,7 +99,7 @@ describe('ForwardingPanel', () => {
     expect(await within(dialog).findByRole('textbox', { name: 'Forward to' })).toHaveValue('')
   })
 
-  it('changes the address from a running forward', async () => {
+  it('changes the address from a running forward, warns it stops the old one, and can go back', async () => {
     const user = userEvent.setup()
     renderPanel(fakeApi({ '/api/settings/forwarding': ON }))
 
@@ -103,5 +107,33 @@ describe('ForwardingPanel', () => {
     await user.click(await within(dialog).findByRole('button', { name: 'Change the address' }))
 
     await waitFor(() => expect(within(dialog).getByRole('textbox', { name: 'Forward to' })).toHaveValue('me@elsewhere.org'))
+    expect(within(dialog).getByRole('status')).toHaveTextContent('stops forwarding to me@elsewhere.org until the new one is confirmed')
+    await user.click(within(dialog).getByRole('button', { name: 'Back' }))
+    expect(await within(dialog).findByText('Forwarding new Inbox mail to me@elsewhere.org.')).toBeInTheDocument()
+  })
+
+  it('takes a pasted code with spaces, and Enter submits it', async () => {
+    const user = userEvent.setup()
+    const api = fakeApi({ '/api/settings/forwarding': PENDING, 'POST /api/settings/forwarding/verify': ON })
+    renderPanel(api)
+
+    const dialog = await panel()
+    const code = await within(dialog).findByRole('textbox', { name: 'Code' })
+    await user.click(code)
+    await user.paste('1234 5678')
+    expect(code).toHaveValue('12345678')
+    await user.keyboard('{Enter}')
+
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/settings/forwarding/verify', { code: '12345678' })
+  })
+
+  it('says a refusal of too many codes in plain words', async () => {
+    const user = userEvent.setup()
+    renderPanel(fakeApi({ '/api/settings/forwarding': NONE, 'PUT /api/settings/forwarding': new ApiError(429, 'too_many', 'too many') }))
+
+    const dialog = await panel()
+    await user.type(await within(dialog).findByRole('textbox', { name: 'Forward to' }), 'me@elsewhere.org{Enter}')
+
+    expect(await within(dialog).findByText('Too many codes today. Try again tomorrow.')).toBeInTheDocument()
   })
 })
