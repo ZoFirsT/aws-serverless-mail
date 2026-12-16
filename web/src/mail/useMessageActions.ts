@@ -12,31 +12,27 @@ function messagePath(folder: string, uid: number): string {
   return `/api/messages/${encodeURIComponent(folder)}/${uid}`
 }
 
-/** Shows a message's new flags in the open folder's list and in the reading pane. */
+type Rows = (messages: readonly MessageSummary[]) => readonly MessageSummary[]
+
+/** Changes the rows of the folder's list and of every search in it (#23), where they are cached. */
+function updateLists(client: QueryClient, folder: string, rows: Rows): void {
+  const update = (data: InfiniteData<MessagePage> | undefined) =>
+    data ? { ...data, pages: data.pages.map((page) => ({ ...page, messages: rows(page.messages) })) } : data
+  client.setQueryData<InfiniteData<MessagePage>>(['messages', folder], update)
+  client.setQueriesData<InfiniteData<MessagePage>>({ queryKey: ['search', folder] }, update)
+}
+
+/** Shows a message's new flags in the open folder's lists and in the reading pane. */
 function showFlags(client: QueryClient, folder: string, uid: number, flags: readonly string[]): void {
-  client.setQueryData<InfiniteData<MessagePage>>(['messages', folder], (data) =>
-    data
-      ? {
-          ...data,
-          pages: data.pages.map((page) => ({
-            ...page,
-            messages: page.messages.map((m) => (m.uid === uid ? { ...m, flags } : m)),
-          })),
-        }
-      : data,
-  )
+  updateLists(client, folder, (messages) => messages.map((m) => (m.uid === uid ? { ...m, flags } : m)))
   client.setQueryData<MessageDetail>(['message', folder, uid], (detail) =>
     detail ? { ...detail, message: { ...detail.message, flags } } : detail,
   )
 }
 
-/** Takes a message that moved away out of its folder's list. */
+/** Takes a message that moved away out of its folder's lists. */
 function dropFromList(client: QueryClient, folder: string, uid: number): void {
-  client.setQueryData<InfiniteData<MessagePage>>(['messages', folder], (data) =>
-    data
-      ? { ...data, pages: data.pages.map((page) => ({ ...page, messages: page.messages.filter((m) => m.uid !== uid) })) }
-      : data,
-  )
+  updateLists(client, folder, (messages) => messages.filter((m) => m.uid !== uid))
   client.removeQueries({ queryKey: ['message', folder, uid] })
 }
 

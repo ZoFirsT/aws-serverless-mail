@@ -63,7 +63,7 @@ func TestSearch_FindsTheUsersMessagesByEveryWord(t *testing.T) {
 
 func TestSearch_RefusesQueriesItCannotRun(t *testing.T) {
 	search, h := searchFixture()
-	for _, q := range []string{"", "   ", "a", strings.Repeat("x", 101), "a b c d e f g"} {
+	for _, q := range []string{"", "   ", "a", strings.Repeat("x", 101), "a b c d e f g", "\xff\xfe"} {
 		rec := getPart(t, h, "/api/folders/inbox/search?q="+url.QueryEscape(q), "sub-alice")
 
 		if rec.Code != http.StatusBadRequest {
@@ -86,5 +86,14 @@ func TestSearch_SaysWhenItFails(t *testing.T) {
 
 	if rec := getPart(t, h, "/api/folders/inbox/search?q=hi", "sub-alice"); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("status %d, want 503", rec.Code)
+	}
+}
+
+func TestSearch_CountsALongThaiWordInCharacters(t *testing.T) {
+	search, h := searchFixture()
+	thai := strings.Repeat("ก", 100) // 300 bytes, 100 characters
+
+	if rec := getPart(t, h, "/api/folders/inbox/search?q="+url.QueryEscape(thai), "sub-alice"); rec.Code != http.StatusOK || len(search.terms) != 1 {
+		t.Errorf("status %d, terms %d; want a 100-character Thai word searched", rec.Code, len(search.terms))
 	}
 }

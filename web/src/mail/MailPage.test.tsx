@@ -298,5 +298,24 @@ describe('MailPage', () => {
     expect(await screen.findByText('Invoice')).toBeInTheDocument()
     expect(api.get).toHaveBeenCalledWith('/api/folders/inbox/search?q=invoice&limit=50&cursor=400', expect.anything())
   })
+
+  it('takes a deleted message out of the search results', async () => {
+    const user = userEvent.setup()
+    renderAt(
+      '/mail/inbox/2?q=lunch',
+      fakeApi(
+        routes({
+          '/api/folders/inbox/search?q=lunch&limit=50': { data: [message(2, 'Lunch')], meta: { scanned: 2 } },
+          'DELETE /api/messages/inbox/2': { data: null, meta: {} },
+          'PATCH /api/messages/inbox/2': { data: message(2, 'Lunch', ['\\Seen']), meta: {} },
+        }),
+      ),
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent('1 message found')
+
+    await user.click(await screen.findByRole('button', { name: 'Delete' }))
+
+    expect(await screen.findByText('No messages in Inbox match “lunch”.')).toBeInTheDocument()
+  })
 })
 

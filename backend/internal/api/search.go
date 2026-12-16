@@ -14,8 +14,8 @@ import (
 const (
 	// maxSearchTerms bounds the filter of one search.
 	maxSearchTerms = 5
-	// maxSearchTermBytes is longer than anything worth typing into a box.
-	maxSearchTermBytes = 100
+	// maxSearchTermRunes is longer than anything worth typing into a box.
+	maxSearchTermRunes = 100
 	// minSearchRunes keeps a lone letter from matching nearly everything.
 	minSearchRunes = 2
 )
@@ -52,13 +52,17 @@ func (s Server) search(w http.ResponseWriter, r *http.Request) {
 // searchTerms splits q into its distinct lowercase words, as the search
 // text is kept.
 func searchTerms(q string) ([]string, bool) {
+	// Checked before lowercasing, which would turn bad bytes into U+FFFD.
+	if !utf8.ValidString(q) {
+		return nil, false
+	}
 	q = strings.ToLower(strings.TrimSpace(q))
-	if utf8.RuneCountInString(q) < minSearchRunes || !utf8.ValidString(q) {
+	if utf8.RuneCountInString(q) < minSearchRunes {
 		return nil, false
 	}
 	var terms []string
 	for _, word := range strings.Fields(q) {
-		if len(word) > maxSearchTermBytes {
+		if utf8.RuneCountInString(word) > maxSearchTermRunes {
 			return nil, false
 		}
 		if !slices.Contains(terms, word) {
