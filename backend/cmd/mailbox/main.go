@@ -56,6 +56,7 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		Principals:     api.NewPrincipalCache(db, principalTTL),
 		Changes:        db,
 		SignatureEdits: db,
+		VacationEdits:  db,
 		Drafts: drafts.Service{
 			Directory: db, Mailboxes: db,
 			Objects: ingest.S3Objects{Client: s3.NewFromConfig(cfg), Bucket: bucket},

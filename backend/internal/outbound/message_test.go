@@ -252,3 +252,23 @@ func TestBuildDraft_WritesAnEmptyDraft(t *testing.T) {
 		t.Errorf("empty draft = %+v, %v", msg, err)
 	}
 }
+
+func TestBuild_MarksAnAutomaticReply(t *testing.T) {
+	m := Message{
+		From: mail.Address{Address: "bob@example.net"}, To: []mail.Address{{Address: "alice@example.org"}},
+		Subject: "Re: hi", Text: "Away.", AutoReply: true,
+	}
+
+	raw, err := Build(m, "a1@example.net", time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC))
+
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if !strings.Contains(string(raw), "Auto-Submitted: auto-replied\r\n") || !strings.Contains(string(raw), "X-Auto-Response-Suppress: All\r\n") {
+		t.Errorf("headers missing:\n%s", raw)
+	}
+	plain, _ := Build(Message{From: m.From, To: m.To, Subject: "hi", Text: "x"}, "a2@example.net", time.Now())
+	if strings.Contains(string(plain), "Auto-Submitted") {
+		t.Errorf("an ordinary message is marked automatic")
+	}
+}

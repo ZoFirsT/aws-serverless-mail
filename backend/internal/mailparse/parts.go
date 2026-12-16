@@ -79,7 +79,40 @@ func parseHeaders(h mail.Header) *Message {
 	if date, err := h.Date(); err == nil {
 		msg.Date = date.UTC()
 	}
+	msg.Automated = automated(h)
 	return msg
+}
+
+// listHeaders mark mail sent to a list (RFC 2369, RFC 2919).
+var listHeaders = []string{"List-Id", "List-Unsubscribe", "List-Post", "List-Help", "List-Subscribe", "List-Owner", "List-Archive"}
+
+// automated says why a message comes from a program or a list, or "".
+func automated(h mail.Header) string {
+	value := func(key string) string {
+		v, _, _ := strings.Cut(h.Get(key), ";")
+		return strings.ToLower(strings.TrimSpace(v))
+	}
+	if v := value("Auto-Submitted"); v != "" && v != "no" {
+		return "auto-submitted"
+	}
+	switch value("Precedence") {
+	case "bulk", "list", "junk", "auto_reply":
+		return "precedence"
+	}
+	for _, key := range listHeaders {
+		if h.Get(key) != "" {
+			return "list"
+		}
+	}
+	for _, flag := range strings.Split(strings.ToLower(h.Get("X-Auto-Response-Suppress")), ",") {
+		if f := strings.TrimSpace(flag); f == "all" || f == "oof" {
+			return "suppressed"
+		}
+	}
+	if h.Get("X-Autoreply") != "" || h.Get("X-Autorespond") != "" {
+		return "auto-reply"
+	}
+	return ""
 }
 
 // messageID falls back to the raw value when it lacks the <id@host> brackets.

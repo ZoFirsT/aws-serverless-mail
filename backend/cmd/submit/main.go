@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"strconv"
 	"time"
 
 	"github.com/aws/aws-lambda-go/lambda"
@@ -48,7 +47,7 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 	if table == "" || poolID == "" || clientID == "" || bucket == "" || queueURL == "" {
 		return api.Server{}, errors.New("TABLE_NAME, USER_POOL_ID, CLIENT_ID, BUCKET_NAME and OUTBOUND_QUEUE_URL must be set")
 	}
-	limits, err := sendLimits()
+	limits, err := store.ParseSendLimits(os.Getenv("SEND_LIMIT_PER_USER"), os.Getenv("SEND_LIMIT_PER_DOMAIN"))
 	if err != nil {
 		return api.Server{}, err
 	}
@@ -80,15 +79,4 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		Issuer:   fmt.Sprintf("https://cognito-idp.%s.amazonaws.com/%s", cfg.Region, poolID),
 		Log:      log,
 	}, nil
-}
-
-// sendLimits reads the daily recipient limits; both must be positive, since
-// a limit of 0 would stop all mail.
-func sendLimits() (store.SendLimits, error) {
-	perUser, errUser := strconv.Atoi(os.Getenv("SEND_LIMIT_PER_USER"))
-	perDomain, errDomain := strconv.Atoi(os.Getenv("SEND_LIMIT_PER_DOMAIN"))
-	if errUser != nil || errDomain != nil || perUser < 1 || perDomain < perUser {
-		return store.SendLimits{}, errors.New("SEND_LIMIT_PER_USER and SEND_LIMIT_PER_DOMAIN must be positive numbers, the domain's at least the user's")
-	}
-	return store.SendLimits{PerUser: perUser, PerDomain: perDomain}, nil
 }

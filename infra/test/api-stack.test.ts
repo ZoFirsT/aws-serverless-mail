@@ -382,11 +382,12 @@ describe('ApiStack mailbox function', () => {
       'POST /api/messages/{folder}/bulk',
       'POST /api/messages/{folder}/{uid}/move',
       'PUT /api/settings/signature',
+      'PUT /api/settings/vacation',
     ]);
     const permissions = Object.values(template.findResources('AWS::Lambda::Permission')).filter((p) =>
       JSON.stringify(p.Properties.FunctionName).includes('MailboxFunction'),
     );
-    expect(permissions).toHaveLength(7);
+    expect(permissions).toHaveLength(8);
   });
 });
 

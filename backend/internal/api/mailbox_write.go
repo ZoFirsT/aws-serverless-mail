@@ -37,6 +37,9 @@ func (s Server) registerChanges(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/messages/{folder}/{uid}/move", s.moveMessage)
 	mux.HandleFunc("DELETE /api/messages/{folder}/{uid}", s.deleteMessage)
 	mux.HandleFunc("POST /api/messages/{folder}/bulk", s.bulk)
+	if s.VacationEdits != nil {
+		mux.HandleFunc("PUT /api/settings/vacation", s.setVacation)
+	}
 	if s.SignatureEdits != nil {
 		mux.HandleFunc("PUT /api/settings/signature", s.setSignature)
 	}

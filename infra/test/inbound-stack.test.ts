@@ -3,6 +3,7 @@ import { Match, Template } from 'aws-cdk-lib/assertions';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sns from 'aws-cdk-lib/aws-sns';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { describe, expect, it } from 'vitest';
 import { InboundStack } from '../lib/inbound-stack';
 
@@ -18,7 +19,8 @@ function synth(): Template {
   });
   const bucket = new s3.Bucket(support, 'Bucket', { bucketName: 'aws-serverless-mail-store-123456789012-ap-southeast-1' });
   const alarmTopic = new sns.Topic(support, 'Alarms');
-  return Template.fromStack(new InboundStack(app, 'TestInbound', { env: ENV, table, bucket, alarmTopic }));
+  const outboundQueue = new sqs.Queue(support, 'Outbound', { queueName: 'aws-serverless-mail-outbound' });
+  return Template.fromStack(new InboundStack(app, 'TestInbound', { env: ENV, table, bucket, alarmTopic, outboundQueue }));
 }
 
 type Statement = { Action: string | string[]; Resource: unknown; Condition?: unknown };
@@ -83,7 +85,14 @@ describe('InboundStack ingest Lambda', () => {
       MemorySize: 1024,
       Timeout: 60,
       Environment: {
-        Variables: Match.objectLike({ TABLE_NAME: Match.anyValue(), BUCKET_NAME: Match.anyValue() }),
+        Variables: Match.objectLike({
+          TABLE_NAME: Match.anyValue(),
+          BUCKET_NAME: Match.anyValue(),
+          // Automatic replies go through the outbox, within the send limits (#23).
+          OUTBOUND_QUEUE_URL: Match.anyValue(),
+          SEND_LIMIT_PER_USER: '200',
+          SEND_LIMIT_PER_DOMAIN: '1000',
+        }),
       },
     });
   });
@@ -96,17 +105,24 @@ describe('InboundStack ingest Lambda', () => {
     });
   });
 
-  it('touches S3 objects only under inbound/ and parsed/', () => {
+  it('touches S3 objects only under inbound/ and parsed/, and writes only to the outbox and envelopes', () => {
     const statements = policyStatements(synth(), 'IngestFunction');
 
-    const s3Resources = statements
-      .filter((s) => actions(s).some((a) => a.startsWith('s3:')))
-      .map((s) => JSON.stringify(s.Resource));
-
-    expect(s3Resources.length).toBeGreaterThan(0);
-    for (const resource of s3Resources) {
+    const s3Statements = statements.filter((s) => actions(s).some((a) => a.startsWith('s3:')));
+    expect(s3Statements.length).toBeGreaterThan(0);
+    for (const s of s3Statements) {
+      const resource = JSON.stringify(s.Resource);
+      if (resource.includes('/outbound/') || resource.includes('/envelopes/')) {
+        expect(actions(s)).toEqual(['s3:PutObject']);
+        expect(resource).not.toMatch(/\/(inbound|parsed)\//);
+        continue;
+      }
       expect(resource).toMatch(/\/(inbound|parsed)\/\*/);
     }
+    const outbox = s3Statements.find((s) => JSON.stringify(s.Resource).includes('/outbound/'));
+    expect(JSON.stringify(outbox?.Resource)).toContain('/envelopes/*');
+    const send = statements.find((s) => actions(s).includes('sqs:SendMessage'));
+    expect(JSON.stringify(send?.Resource)).toContain('Outbound');
     const all = statements.flatMap(actions);
     for (const action of ['s3:PutObjectTagging', 's3:DeleteObjectTagging', 'ses:SendBounce']) {
       expect(all).toContain(action);

@@ -14,13 +14,16 @@ import { alarmOnErrors } from './alarms';
 import { goFunction } from './go-code';
 import {
   ACTIVATOR_FUNCTION_NAME,
+  ENVELOPE_PREFIX,
   INBOUND_DLQ_NAME,
   INBOUND_QUEUE_NAME,
   INBOUND_TOPIC_NAME,
   INGEST_FUNCTION_NAME,
+  OUTBOUND_PREFIX,
   RAW_MAIL_PREFIX,
   RECEIPT_RULE_NAME,
   RECEIPT_RULE_SET_NAME,
+  SEND_LIMITS,
 } from './names';
 
 const INGEST_TIMEOUT = Duration.seconds(60);
@@ -39,6 +42,8 @@ export interface InboundStackProps extends StackProps {
   readonly table: dynamodb.ITable;
   readonly bucket: s3.IBucket;
   readonly alarmTopic: sns.ITopic;
+  /** Where ingest puts automatic replies (#23), as the send API does. */
+  readonly outboundQueue: sqs.IQueue;
 }
 
 /**
@@ -98,7 +103,13 @@ export class InboundStack extends Stack {
       description: 'Stores inbound mail from SES receipt notifications',
       memorySize: INGEST_MEMORY_MB,
       timeout: INGEST_TIMEOUT,
-      environment: { TABLE_NAME: props.table.tableName, BUCKET_NAME: props.bucket.bucketName },
+      environment: {
+        TABLE_NAME: props.table.tableName,
+        BUCKET_NAME: props.bucket.bucketName,
+        OUTBOUND_QUEUE_URL: props.outboundQueue.queueUrl,
+        SEND_LIMIT_PER_USER: String(SEND_LIMITS.perUser),
+        SEND_LIMIT_PER_DOMAIN: String(SEND_LIMITS.perDomain),
+      },
     });
     const raw = `${RAW_MAIL_PREFIX}*`;
     props.table.grantReadWriteData(fn);
@@ -117,6 +128,14 @@ export class InboundStack extends Stack {
         resources: [this.formatArn({ service: 'ses', resource: 'identity', resourceName: '*' })],
       }),
     );
+    // Automatic replies (#23): into the outbox, as the send API puts mail; the sender checks every job again.
+    fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['s3:PutObject'],
+        resources: [props.bucket.arnForObjects(`${OUTBOUND_PREFIX}*`), props.bucket.arnForObjects(`${ENVELOPE_PREFIX}*`)],
+      }),
+    );
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['sqs:SendMessage'], resources: [props.outboundQueue.queueArn] }));
     alarmOnErrors(this, fn, INGEST_FUNCTION_NAME, props.alarmTopic, 'inbound mail waits in the queue');
     fn.addEventSource(
       new SqsEventSource(queue, {

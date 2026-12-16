@@ -192,6 +192,11 @@ func (s *Sender) deliver(ctx context.Context, job Job, raw []byte, msg *mailpars
 	case err != nil:
 		return outcome{}, err
 	}
+	if job.Auto {
+		// Nobody wrote an automatic reply: no Sent copy, and no report a
+		// reply to it would only add to (#23).
+		return res, nil
+	}
 	if err := s.keepSentCopy(ctx, job, delivery, log); err != nil {
 		return outcome{}, err
 	}
