@@ -13,7 +13,16 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components'
-import { DarkTheme20Regular, Keyboard20Regular, LocalLanguage20Regular, Navigation20Regular, Shield20Regular, Signature20Regular, SignOut20Regular } from '@fluentui/react-icons'
+import {
+  CalendarArrowRight20Regular,
+  DarkTheme20Regular,
+  Keyboard20Regular,
+  LocalLanguage20Regular,
+  Navigation20Regular,
+  Shield20Regular,
+  Signature20Regular,
+  SignOut20Regular,
+} from '@fluentui/react-icons'
 import { useMe } from '../api/queries'
 import { handleInAppClick } from '../links'
 import { navigateTo } from '../navigation'
@@ -55,11 +64,12 @@ interface TopBarProps {
   readonly onToggleNav: () => void
   readonly onOpenSecurity: () => void
   readonly onOpenSignature: () => void
+  readonly onOpenVacation: () => void
   readonly onSignOut: () => void
 }
 
 /** The dark, thin bar of a cloud console: menu, product name, account. */
-export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity, onOpenSignature, onSignOut }: TopBarProps) {
+export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity, onOpenSignature, onOpenVacation, onSignOut }: TopBarProps) {
   const shortcutsOn = useShortcutsEnabled()
   const { t } = useI18n()
   const styles = useStyles()
@@ -116,6 +126,11 @@ export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity
               {email && (
                 <MenuItem icon={<Signature20Regular />} onClick={onOpenSignature}>
                   {t.shell.signature}
+                </MenuItem>
+              )}
+              {email && (
+                <MenuItem icon={<CalendarArrowRight20Regular />} onClick={onOpenVacation}>
+                  {t.vacation.menu}
                 </MenuItem>
               )}
               {email && (
