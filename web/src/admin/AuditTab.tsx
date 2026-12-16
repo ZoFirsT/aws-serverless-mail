@@ -14,8 +14,8 @@ const SHORT_ID = 6
  * admin of another domain or by the operator; those, and an actor with no
  * email, are set apart from real addresses.
  */
-function Actor({ entry, mutedClass }: { readonly entry: AuditEntry; readonly mutedClass: string }) {  const { t } = useI18n()
-
+function Actor({ entry, mutedClass }: { readonly entry: AuditEntry; readonly mutedClass: string }) {
+  const { t } = useI18n()
   if (entry.actorEmail) {
     return <>{plainText(entry.actorEmail)}</>
   }
@@ -23,8 +23,8 @@ function Actor({ entry, mutedClass }: { readonly entry: AuditEntry; readonly mut
   return <em className={mutedClass}>{label}</em>
 }
 
-export function AuditTab({ domain }: { readonly domain: string }) {  const { t } = useI18n()
-
+export function AuditTab({ domain }: { readonly domain: string }) {
+  const { t, locale } = useI18n()
   const styles = useTabStyles()
   const audit = useAudit(domain)
   const rows = audit.data?.pages.flatMap((page) => page.items) ?? []
@@ -50,7 +50,7 @@ export function AuditTab({ domain }: { readonly domain: string }) {  const { t }
             {rows.map((entry) => (
               // The time has nanoseconds, so with the action and target it names one entry.
               <TableRow key={`${entry.at}|${entry.action}|${entry.target}`}>
-                <TableCell>{formatAuditTime(entry.at)}</TableCell>
+                <TableCell>{formatAuditTime(entry.at, locale)}</TableCell>
                 <TableCell className={styles.wrap}>
                   <Actor entry={entry} mutedClass={styles.muted} />
                 </TableCell>

@@ -69,8 +69,8 @@ interface DnsTableProps {
   readonly bind: string
 }
 
-function DnsTable({ name, records, bind }: DnsTableProps) {  const { t } = useI18n()
-
+function DnsTable({ name, records, bind }: DnsTableProps) {
+  const { t } = useI18n()
   const styles = useStyles()
   const [copied, setCopied] = useState<string | undefined>()
   const [copyFailed, setCopyFailed] = useState(false)
@@ -155,8 +155,8 @@ function DnsTable({ name, records, bind }: DnsTableProps) {  const { t } = useI1
   )
 }
 
-function DnsPending({ name, isSuperAdmin }: { readonly name: string; readonly isSuperAdmin: boolean }) {  const { t } = useI18n()
-
+function DnsPending({ name, isSuperAdmin }: { readonly name: string; readonly isSuperAdmin: boolean }) {
+  const { t } = useI18n()
   const styles = useStyles()
   const provision = useProvisionDomain(name)
   return (

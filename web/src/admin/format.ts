@@ -24,7 +24,8 @@ export function formatBytes(bytes: number): string {
 
 /** A quota of 0 means no limit. */
 export function formatUsage(usedBytes: number, quotaBytes: number, words: Messages['admin'] = en.admin): string {
-  return words.users.usage(formatBytes(usedBytes), quotaBytes === 0 ? words.users.unlimited : formatBytes(quotaBytes))
+  const used = formatBytes(usedBytes)
+  return quotaBytes === 0 ? words.users.usageUnlimited(used) : words.users.usage(used, formatBytes(quotaBytes))
 }
 
 /** What a quota field shows for a stored quota, in GiB. */

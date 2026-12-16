@@ -19,8 +19,8 @@ interface CatchAllDialogProps {
   readonly onClose: () => void
 }
 
-export function CatchAllDialog({ domain, onClose }: CatchAllDialogProps) {  const { t } = useI18n()
-
+export function CatchAllDialog({ domain, onClose }: CatchAllDialogProps) {
+  const { t } = useI18n()
   const update = useUpdateDomain(domain.name)
   const [address, setAddress] = useState(domain.catchAll ?? '')
   const [invalid, setInvalid] = useState(false)

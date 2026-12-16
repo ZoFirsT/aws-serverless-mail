@@ -35,8 +35,8 @@ interface UsersTabProps {
 /** Which dialog is open; a user is named by id, so the dialog always shows the row as listed now. */
 type Open = { readonly kind: 'add' } | { readonly kind: 'invite' | 'edit'; readonly userId: string }
 
-export function UsersTab({ domain, viewer }: UsersTabProps) {  const { t } = useI18n()
-
+export function UsersTab({ domain, viewer }: UsersTabProps) {
+  const { t } = useI18n()
   const styles = useTabStyles()
   const users = useUsers(domain.name)
   const [open, setOpen] = useState<Open | undefined>()
@@ -118,8 +118,8 @@ interface UserRowProps {
   readonly onEdit: () => void
 }
 
-function UserRow({ user, viewer, canWrite, onInvite, onEdit }: UserRowProps) {  const { t } = useI18n()
-
+function UserRow({ user, viewer, canWrite, onInvite, onEdit }: UserRowProps) {
+  const { t } = useI18n()
   const styles = useTabStyles()
   const permissions = userPermissions(viewer, user)
   return (
@@ -148,8 +148,8 @@ function UserRow({ user, viewer, canWrite, onInvite, onEdit }: UserRowProps) {  
   )
 }
 
-function UserStatusBadge({ user }: { readonly user: DirectoryUser }) {  const { t } = useI18n()
-
+function UserStatusBadge({ user }: { readonly user: DirectoryUser }) {
+  const { t } = useI18n()
   if (!user.signIn) {
     return (
       <Badge appearance="tint" color="warning">

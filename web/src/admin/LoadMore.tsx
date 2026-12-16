@@ -8,8 +8,8 @@ interface LoadMoreProps {
 }
 
 /** The next page of a paged list, on request. */
-export function LoadMore({ hasMore, isLoading, onLoad }: LoadMoreProps) {  const { t } = useI18n()
-
+export function LoadMore({ hasMore, isLoading, onLoad }: LoadMoreProps) {
+  const { t } = useI18n()
   if (!hasMore) {
     return null
   }

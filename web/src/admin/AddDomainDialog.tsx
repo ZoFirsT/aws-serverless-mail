@@ -16,8 +16,8 @@ interface AddDomainDialogProps {
 }
 
 /** Adds a domain; on success its DNS records are the next thing the admin needs. */
-export function AddDomainDialog({ onClose }: AddDomainDialogProps) {  const { t } = useI18n()
-
+export function AddDomainDialog({ onClose }: AddDomainDialogProps) {
+  const { t } = useI18n()
   const create = useCreateDomain()
   const [name, setName] = useState('')
   const [invalid, setInvalid] = useState(false)

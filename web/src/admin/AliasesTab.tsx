@@ -32,8 +32,8 @@ interface AliasesTabProps {
 
 type Editing = { readonly kind: 'new' } | { readonly kind: 'edit'; readonly alias: Alias }
 
-export function AliasesTab({ domain, viewer }: AliasesTabProps) {  const { t } = useI18n()
-
+export function AliasesTab({ domain, viewer }: AliasesTabProps) {
+  const { t } = useI18n()
   const styles = useTabStyles()
   const aliases = useAliases(domain.name)
   const remove = useDeleteAlias(domain.name)

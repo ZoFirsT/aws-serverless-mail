@@ -11,8 +11,8 @@ import type { DirectoryUser, GrantableRole, NewUser, UserChange, UserStatus, Vie
 import { useI18n } from '../i18n/useI18n'
 
 
-function RoleField({ value, onChange }: { readonly value: GrantableRole; readonly onChange: (role: GrantableRole) => void }) {  const { t } = useI18n()
-
+function RoleField({ value, onChange }: { readonly value: GrantableRole; readonly onChange: (role: GrantableRole) => void }) {
+  const { t } = useI18n()
   return (
     <Field label={t.admin.users.role} hint={t.admin.users.roleHint}>
       <Select value={value} onChange={(_, data) => onChange(parseRole(data.value))}>
@@ -31,8 +31,8 @@ interface AddUserDialogProps {
   readonly onInviteFailed: (email: string) => void
 }
 
-export function AddUserDialog({ domain, viewer, onClose, onInviteFailed }: AddUserDialogProps) {  const { t } = useI18n()
-
+export function AddUserDialog({ domain, viewer, onClose, onInviteFailed }: AddUserDialogProps) {
+  const { t } = useI18n()
   const create = useCreateUser(domain)
   const [local, setLocal] = useState('')
   const [role, setRole] = useState<GrantableRole>('USER')
@@ -101,8 +101,8 @@ interface InviteUserDialogProps {
 }
 
 /** Creates the sign-in a mailbox lacks, with the role it should have. */
-export function InviteUserDialog({ domain, user, onClose }: InviteUserDialogProps) {  const { t } = useI18n()
-
+export function InviteUserDialog({ domain, user, onClose }: InviteUserDialogProps) {
+  const { t } = useI18n()
   const invite = useInviteUser(domain)
   const [role, setRole] = useState<GrantableRole>('USER')
   return (
@@ -128,8 +128,8 @@ interface EditUserDialogProps {
   readonly onClose: () => void
 }
 
-export function EditUserDialog({ domain, viewer, user, onClose }: EditUserDialogProps) {  const { t } = useI18n()
-
+export function EditUserDialog({ domain, viewer, user, onClose }: EditUserDialogProps) {
+  const { t } = useI18n()
   const update = useUpdateUser(domain)
   const permissions = userPermissions(viewer, user)
   const currentRole = parseRole(user.role ?? 'USER')
