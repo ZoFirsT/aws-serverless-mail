@@ -47,7 +47,11 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
   const api = useApi()
   const client = useQueryClient()
   const { t } = useI18n()
-  const mailboxFull = t.compose.mailboxFull
+  // Read when a save fails: a change of language must not remake save, which would flush the draft early.
+  const mailboxFull = useRef(t.compose.mailboxFull)
+  useEffect(() => {
+    mailboxFull.current = t.compose.mailboxFull
+  })
   const [state, setState] = useState<SaveState>({ kind: 'idle' })
   const uid = useRef(savedUid)
   const savedKey = useRef<string | undefined>(undefined)
@@ -92,7 +96,7 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
           refresh()
           return undefined
         } catch (error) {
-          const reason = failure(error, mailboxFull)
+          const reason = failure(error, mailboxFull.current)
           setState({ kind: 'failed', reason })
           return reason
         }
@@ -100,7 +104,7 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
       chain.current = chain.current.then(run)
       return chain.current
     },
-    [post, refresh, mailboxFull],
+    [post, refresh],
   )
 
   useEffect(() => {

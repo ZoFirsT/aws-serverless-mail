@@ -603,6 +603,16 @@ describe('Compose attachments', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New message' })).not.toBeInTheDocument())
   })
 
+  it('says why an upload failed in the app’s words, by the error’s name', async () => {
+    const { putFile } = await import('../api/upload')
+    vi.mocked(putFile).mockRejectedValueOnce(Object.assign(new Error('raw text'), { name: 'UploadOffline' }))
+    const { drawer } = await newMessage()
+
+    attach(drawer, new File(['%PDF'], 'report.pdf', { type: 'application/pdf' }))
+
+    expect(await within(drawer).findByRole('alert')).toHaveTextContent('report.pdf: The file could not be uploaded. Check your connection.')
+  })
+
   it('uploads a failed file again on Retry', async () => {
     const api = fakeApi(routes({ 'POST /api/uploads': TICKET }))
     api.send.mockRejectedValueOnce(new ApiError(503, 'unavailable', 'try again'))

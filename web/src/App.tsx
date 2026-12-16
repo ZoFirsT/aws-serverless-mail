@@ -29,7 +29,8 @@ const useStyles = makeStyles({
 
 type State =
   | { readonly kind: 'starting' }
-  | { readonly kind: 'failed'; readonly message: string }
+  /** No message: the app could not start, said in the chosen language. */
+  | { readonly kind: 'failed'; readonly message?: string }
   | { readonly kind: 'signedOut'; readonly services: Services }
   | { readonly kind: 'signedIn'; readonly services: Services; readonly queryClient: QueryClient }
 
@@ -108,7 +109,7 @@ export default function App({ boot }: { boot: () => Promise<Services> }) {
         }
       } catch (error) {
         if (!cancelled) {
-          setState({ kind: 'failed', message: error instanceof Error ? error.message : 'The app could not start.' })
+          setState({ kind: 'failed', message: error instanceof Error ? error.message : undefined })
         }
       }
     }
@@ -134,7 +135,7 @@ export default function App({ boot }: { boot: () => Promise<Services> }) {
         return (
           <div className={styles.center} role="alert">
             <MessageBar intent="error">
-              <MessageBarBody>{state.message}</MessageBarBody>
+              <MessageBarBody>{state.message ?? <CouldNotStart />}</MessageBarBody>
             </MessageBar>
           </div>
         )
@@ -212,4 +213,8 @@ function Busy({ label }: { readonly label: 'starting' | 'loading' }) {
   const styles = useStyles()
   const { t } = useI18n()
   return <Spinner className={styles.center} label={t.app[label]} />
+}
+
+function CouldNotStart() {
+  return <>{useI18n().t.app.couldNotStart}</>
 }
