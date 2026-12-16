@@ -114,3 +114,24 @@ func TestSearchMessages_RefusesBadInput(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchMessages_ReturnsNoMoreThanTheLimit(t *testing.T) {
+	subjects := make([]string, 6)
+	for i := range subjects {
+		subjects[i] = "invoice"
+	}
+	s, user := searchBox(t, subjects...)
+
+	first, err := s.SearchMessages(context.Background(), user, "inbox", []string{"invoice"}, 0, 4)
+	if err != nil {
+		t.Fatalf("SearchMessages: %v", err)
+	}
+	rest, err := s.SearchMessages(context.Background(), user, "inbox", []string{"invoice"}, first.NextUID, 4)
+	if err != nil {
+		t.Fatalf("SearchMessages: %v", err)
+	}
+
+	if !slices.Equal(uids(first.Messages), []int64{6, 5, 4, 3}) || first.NextUID != 3 || !slices.Equal(uids(rest.Messages), []int64{2, 1}) {
+		t.Errorf("pages %v (next %d) then %v", uids(first.Messages), first.NextUID, uids(rest.Messages))
+	}
+}

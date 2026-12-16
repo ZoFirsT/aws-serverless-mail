@@ -1,4 +1,4 @@
-import { Body1, Button, SearchBox, Spinner, makeStyles, tokens } from '@fluentui/react-components'
+import { Body1, Button, Caption1, SearchBox, Spinner, makeStyles, tokens } from '@fluentui/react-components'
 import { useState } from 'react'
 import { useSearch } from '../api/queries'
 import { ErrorState } from './ErrorState'
@@ -9,6 +9,7 @@ const useStyles = makeStyles({
   box: { width: '100%', maxWidth: 'none' },
   note: { display: 'grid', gap: tokens.spacingVerticalS, justifyItems: 'start', padding: tokens.spacingHorizontalL },
   muted: { color: tokens.colorNeutralForeground3 },
+  count: { padding: `0 ${tokens.spacingHorizontalL} ${tokens.spacingVerticalXS}`, color: tokens.colorNeutralForeground3 },
 })
 
 interface FolderSearchProps {
@@ -82,7 +83,7 @@ export function SearchResults({ folder, folderName, query, selectedUid, onOpen }
   if (found.length === 0) {
     return (
       <div className={styles.note}>
-        <Body1 className={styles.muted}>
+        <Body1 className={styles.muted} role="status">
           {search.hasNextPage ? `No match in the newest ${scanned} messages of ${folderName}.` : `No messages in ${folderName} match “${query}”.`}
         </Body1>
         {search.hasNextPage && (
@@ -95,17 +96,23 @@ export function SearchResults({ folder, folderName, query, selectedUid, onOpen }
     )
   }
   return (
-    <MessageList
-      label={`Search results in ${folderName}`}
-      folder={folder}
-      query={query}
-      messages={found}
-      selectedUid={selectedUid}
-      hasMore={search.hasNextPage}
-      loadingMore={search.isFetchingNextPage}
-      onOpen={onOpen}
-      onLoadMore={() => void search.fetchNextPage()}
-      footer={search.isFetchNextPageError && <ErrorState error={search.error} onRetry={() => void search.fetchNextPage()} />}
-    />
+    <>
+      <Caption1 className={styles.count} role="status">
+        {found.length === 1 ? '1 message found' : `${found.length} messages found`}
+        {search.hasNextPage ? ' so far' : ''}
+      </Caption1>
+      <MessageList
+        label={`Search results in ${folderName}`}
+        folder={folder}
+        query={query}
+        messages={found}
+        selectedUid={selectedUid}
+        hasMore={search.hasNextPage}
+        loadingMore={search.isFetchingNextPage}
+        onOpen={onOpen}
+        onLoadMore={() => void search.fetchNextPage()}
+        footer={search.isFetchNextPageError && <ErrorState error={search.error} onRetry={() => void search.fetchNextPage()} />}
+      />
+    </>
   )
 }

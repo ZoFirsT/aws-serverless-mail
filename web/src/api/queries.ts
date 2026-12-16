@@ -3,6 +3,7 @@ import { useApi } from './ApiContext'
 import type { Folder, Identity, Me, MessageBody, MessageDetail, MessageSummary, Signature } from './types'
 
 const PAGE_SIZE = '50'
+const SEARCH_STALE_MS = 5 * 60 * 1000
 
 export interface MessagePage {
   readonly messages: readonly MessageSummary[]
@@ -59,6 +60,8 @@ export function useSearch(folder: string, query: string) {
     queryKey: ['search', folder, query],
     initialPageParam: undefined as string | undefined,
     refetchOnWindowFocus: false,
+    // A search reads much of the folder; going back to it uses the results it has, which actions keep current.
+    staleTime: SEARCH_STALE_MS,
     queryFn: async ({ pageParam, signal }): Promise<SearchPage> => {
       const params = new URLSearchParams({ q: query, limit: PAGE_SIZE })
       if (pageParam) {

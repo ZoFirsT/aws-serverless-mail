@@ -63,8 +63,16 @@ func (s *Store) SearchMessages(ctx context.Context, userID, folder string, terms
 			page.Messages = append(page.Messages, withEmptyLists(m))
 		}
 		page.Scanned += int(out.ScannedCount)
-		page.NextUID = uidOf(out.LastEvaluatedKey)
-		if page.NextUID == 0 || len(page.Messages) >= int(limit) {
+		if page.NextUID, err = uidOf(out.LastEvaluatedKey); err != nil {
+			return SearchPage{}, err
+		}
+		if len(page.Messages) >= int(limit) {
+			// The rest of this round is read again next time, from the last match kept.
+			page.Messages = page.Messages[:limit]
+			page.NextUID = page.Messages[limit-1].UID
+			break
+		}
+		if page.NextUID == 0 {
 			break
 		}
 		in.ExclusiveStartKey = out.LastEvaluatedKey
@@ -113,17 +121,20 @@ func (s *Store) searchPages() int {
 	return defaultSearchMaxPages
 }
 
-// uidOf is the UID in a message key, or 0 when there is none: the folder
+// uidOf is the UID in a message key, or 0 when there is no key: the folder
 // was read to its end.
-func uidOf(key map[string]types.AttributeValue) int64 {
+func uidOf(key map[string]types.AttributeValue) (int64, error) {
+	if key == nil {
+		return 0, nil
+	}
 	sk, ok := key["SK"].(*types.AttributeValueMemberS)
 	if !ok {
-		return 0
+		return 0, fmt.Errorf("store: search stopped at a key without SK")
 	}
 	i := strings.LastIndexByte(sk.Value, '#')
 	uid, err := strconv.ParseInt(sk.Value[i+1:], 10, 64)
-	if err != nil {
-		return 0
+	if err != nil || uid <= 0 {
+		return 0, fmt.Errorf("store: search stopped at a key that is not a message: %q", sk.Value)
 	}
-	return uid
+	return uid, nil
 }
