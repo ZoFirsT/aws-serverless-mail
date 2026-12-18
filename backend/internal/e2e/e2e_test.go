@@ -14,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/api"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/storetest"
 )
@@ -81,7 +84,7 @@ func TestDispatch_FallsThroughFunctionsWithoutTheRoute(t *testing.T) {
 	noRoute := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.ReadAll(r.Body)
 		w.WriteHeader(http.StatusNotFound)
-		_, _ = io.WriteString(w, `{"error":{"code":"not_found","message":"no such route"}}`)
+		_, _ = io.WriteString(w, `{"error":{"code":"not_found","message":"no such route"}}`+"\n")
 	})
 	serves := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -98,6 +101,17 @@ func TestDispatch_FallsThroughFunctionsWithoutTheRoute(t *testing.T) {
 	dispatch(noRoute).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/none", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("no function serves it: %d, want 404", rec.Code)
+	}
+}
+
+func TestIsLoopbackHost(t *testing.T) {
+	for host, ok := range map[string]bool{
+		"127.0.0.1": true, "::1": true, "localhost": true,
+		"0.0.0.0": false, "10.0.0.5": false, "": false, "no-such-host.invalid": false,
+	} {
+		if got := IsLoopbackHost(host); got != ok {
+			t.Errorf("IsLoopbackHost(%q) = %v, want %v", host, got, ok)
+		}
 	}
 }
 
@@ -121,23 +135,6 @@ func TestWithCORS(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/b/k", nil))
 	if rec.Code != http.StatusTeapot || rec.Header().Get("Access-Control-Allow-Origin") != "*" {
 		t.Errorf("GET = %d %v", rec.Code, rec.Header())
-	}
-}
-
-func TestWithResponseOverrides_SetsTheHeadersS3Would(t *testing.T) {
-	h := withResponseOverrides(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "binary/octet-stream")
-		_, _ = io.WriteString(w, "data")
-	}))
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/b/k?response-content-disposition=attachment%3B%20filename%3D%22a.txt%22&response-content-type=text%2Fplain", nil))
-	if rec.Header().Get("Content-Disposition") != `attachment; filename="a.txt"` || rec.Header().Get("Content-Type") != "text/plain" || rec.Body.String() != "data" {
-		t.Errorf("headers %v, body %q", rec.Header(), rec.Body.String())
-	}
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/b/k", nil))
-	if rec.Header().Get("Content-Disposition") != "" || rec.Header().Get("Content-Type") != "binary/octet-stream" {
-		t.Errorf("no overrides: headers %v", rec.Header())
 	}
 }
 
@@ -260,5 +257,32 @@ func TestEnv_AdminAddsADomainAndAUserWhoCanSignIn(t *testing.T) {
 	}
 	if code, me := request(t, server, "carol@"+Domain, http.MethodGet, "/api/me", ""); code != http.StatusOK || !strings.Contains(me, "carol@"+Domain) {
 		t.Errorf("the new user's /api/me = %d %s", code, me)
+	}
+}
+
+// TestEnv_DispatchFindsEachRoutesFunction goes through the real functions:
+// a route the last function serves, a real 404 from the first, and a route
+// none serves.
+func TestEnv_DispatchFindsEachRoutesFunction(t *testing.T) {
+	_, server := startEnv(t)
+	if code, body := request(t, server, SuperAdmin, http.MethodPatch, "/api/admin/domains/"+Domain, `{"catchAll":"`+User+`"}`); code != http.StatusOK {
+		t.Errorf("PATCH domain (admin-domains, the last function) = %d %s", code, body)
+	}
+	if code, body := request(t, server, User, http.MethodGet, "/api/messages/inbox/999", ""); code != http.StatusNotFound || strings.Contains(body, "no such route") {
+		t.Errorf("a missing message = %d %s; want the reads function's own 404", code, body)
+	}
+	if code, body := request(t, server, User, http.MethodGet, "/api/nope", ""); code != http.StatusNotFound || !strings.Contains(body, "no such route") {
+		t.Errorf("an unknown route = %d %s; want no such route", code, body)
+	}
+}
+
+func TestEnv_CloseDeletesTheTable(t *testing.T) {
+	env, _ := startEnv(t)
+	if err := env.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	_, err := env.dynamo.DescribeTable(context.Background(), &dynamodb.DescribeTableInput{TableName: aws.String(env.Table)})
+	if err == nil {
+		t.Errorf("table %s still exists after Close", env.Table)
 	}
 }

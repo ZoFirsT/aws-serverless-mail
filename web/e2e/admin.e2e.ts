@@ -1,7 +1,7 @@
-import { expect, test } from '@playwright/test'
-import { domain, signInToMail, superAdmin } from './session'
+import { expect } from '@playwright/test'
+import { domain, signInToMail, superAdmin, test } from './session'
 
-test('a super admin adds a domain, then a mailbox whose owner can sign in', async ({ page, browser }) => {
+test('a super admin adds a domain, then a mailbox whose owner can sign in', async ({ page, signedInAs }) => {
   const newDomain = `d${Date.now().toString(36)}.example`
   const local = `carol${Date.now().toString(36)}`
   await signInToMail(page, superAdmin)
@@ -11,8 +11,10 @@ test('a super admin adds a domain, then a mailbox whose owner can sign in', asyn
   const add = page.getByRole('dialog', { name: 'Add domain' })
   await add.getByLabel('Domain name').fill(newDomain)
   await add.getByRole('button', { name: 'Add', exact: true }).click()
-  await expect(page.getByText(newDomain).first()).toBeVisible()
-  await expect(page.getByText('Waiting for DNS').first()).toBeVisible()
+  // Adding opens the new domain's page.
+  const detail = page.getByRole('region', { name: newDomain })
+  await expect(detail.getByRole('heading', { name: newDomain })).toBeVisible()
+  await expect(detail).toContainText('Waiting for DNS')
 
   await page.goto('/')
   await page.getByRole('link', { name: 'Admin' }).click()
@@ -24,7 +26,6 @@ test('a super admin adds a domain, then a mailbox whose owner can sign in', asyn
   await mailbox.getByRole('button', { name: 'Add', exact: true }).click()
   await expect(page.getByRole('table', { name: 'Mailboxes' }).getByText(`${local}@${domain}`)).toBeVisible()
 
-  const carol = await (await browser.newContext()).newPage()
-  await signInToMail(carol, `${local}@${domain}`)
+  const carol = await signedInAs(`${local}@${domain}`)
   await expect(carol.getByText('No messages in this folder.')).toBeVisible()
 })

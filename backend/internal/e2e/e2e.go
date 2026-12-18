@@ -65,13 +65,23 @@ type Env struct {
 	s3        *http.Server
 	// s3Local is the in-process S3's endpoint, http://host:port.
 	s3Local string
+	dynamo  *dynamodb.Client
 }
 
 // s3Addr is where the in-process S3 listens, host:port.
 func (e *Env) s3Addr() string { return strings.TrimPrefix(e.s3Local, "http://") }
 
-// Close stops the in-process S3.
-func (e *Env) Close() error { return e.s3.Close() }
+// Close deletes the table and stops the in-process S3.
+func (e *Env) Close() error {
+	var errs []error
+	if e.dynamo != nil && e.Table != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, err := e.dynamo.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: aws.String(e.Table)})
+		errs = append(errs, err)
+	}
+	return errors.Join(append(errs, e.s3.Close())...)
+}
 
 // Start creates a fresh table and the bucket, and seeds them (seed.go).
 func Start(ctx context.Context, cfg Config) (*Env, error) {
@@ -100,7 +110,7 @@ func Start(ctx context.Context, cfg Config) (*Env, error) {
 	s3Client := s3For(s3Endpoint)
 	env := &Env{
 		S3: s3Client, downloads: s3.NewPresignClient(s3For(PublicS3Origin)),
-		Mailer: &Mailer{}, log: cfg.Log, s3: s3Server, s3Local: s3Endpoint,
+		Mailer: &Mailer{}, log: cfg.Log, s3: s3Server, s3Local: s3Endpoint, dynamo: db,
 	}
 	env.Table = fmt.Sprintf("e2e-%d", time.Now().UnixNano())
 	if err := storetest.Create(ctx, db, env.Table); err != nil {
@@ -126,14 +136,32 @@ func localOnly(endpoint string) error {
 	if err != nil || u.Scheme != "http" {
 		return fmt.Errorf("e2e: endpoint %q must be an http URL on this machine", endpoint)
 	}
-	host := u.Hostname()
-	if host == "localhost" {
-		return nil
+	if !IsLoopbackHost(u.Hostname()) {
+		return fmt.Errorf("e2e: endpoint %q is not on this machine", endpoint)
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return nil
+	return nil
+}
+
+// IsLoopbackHost reports whether host is a loopback IP, or a name that
+// resolves only to loopback IPs (a hosts file could point "localhost"
+// elsewhere).
+func IsLoopbackHost(host string) bool {
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback()
 	}
-	return fmt.Errorf("e2e: endpoint %q is not on this machine", endpoint)
+	if host == "" {
+		return false
+	}
+	addrs, err := net.LookupHost(host)
+	if err != nil || len(addrs) == 0 {
+		return false
+	}
+	for _, a := range addrs {
+		if ip := net.ParseIP(a); ip == nil || !ip.IsLoopback() {
+			return false
+		}
+	}
+	return true
 }
 
 // serveS3 starts an in-memory S3 on addr, a loopback address, and returns
@@ -148,7 +176,7 @@ func serveS3(addr string) (*http.Server, string, error) {
 		return nil, "", fmt.Errorf("e2e: listen for S3: %w", err)
 	}
 	fake := gofakes3.New(s3mem.New())
-	server := &http.Server{Handler: withCORS(withResponseOverrides(fake.Server())), ReadHeaderTimeout: 10 * time.Second}
+	server := &http.Server{Handler: withCORS(fake.Server()), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = server.Serve(listener) }()
 	return server, "http://" + listener.Addr().String(), nil
 }
@@ -166,48 +194,6 @@ func withCORS(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// responseOverrides are the query parameters of a presigned GET that S3
-// turns into response headers; gofakes3 ignores them. The API signs part and
-// original downloads with Content-Disposition: attachment, which is what
-// makes the browser save the file.
-var responseOverrides = map[string]string{
-	"response-content-disposition": "Content-Disposition",
-	"response-content-type":        "Content-Type",
-}
-
-func withResponseOverrides(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(&overridingWriter{ResponseWriter: w, query: r.URL.Query()}, r)
-	})
-}
-
-// overridingWriter sets the overridden headers just before the status line,
-// after the fake S3 has set its own.
-type overridingWriter struct {
-	http.ResponseWriter
-	query url.Values
-	wrote bool
-}
-
-func (w *overridingWriter) WriteHeader(status int) {
-	if !w.wrote {
-		w.wrote = true
-		for param, header := range responseOverrides {
-			if v := w.query.Get(param); v != "" {
-				w.Header().Set(header, v)
-			}
-		}
-	}
-	w.ResponseWriter.WriteHeader(status)
-}
-
-func (w *overridingWriter) Write(b []byte) (int, error) {
-	if !w.wrote {
-		w.WriteHeader(http.StatusOK)
-	}
-	return w.ResponseWriter.Write(b)
 }
 
 func createBucket(ctx context.Context, client *s3.Client) error {

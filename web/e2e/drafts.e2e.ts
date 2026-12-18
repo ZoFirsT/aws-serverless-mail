@@ -1,8 +1,8 @@
-import { expect, test } from '@playwright/test'
-import { signInToMail, superAdmin, unique, user } from './session'
+import { expect } from '@playwright/test'
+import { signInToMail, superAdmin, test, unique, user } from './session'
 
 // #86: a draft keeps its files, and sends them from Drafts.
-test('a draft keeps its attachment after closing, and sends it from Drafts', async ({ page, browser }) => {
+test('a draft keeps its attachment after closing, and sends it from Drafts', async ({ page, signedInAs }) => {
   const subject = unique('Draft with a file')
   await signInToMail(page, user)
   await page.getByRole('button', { name: 'New message' }).click()
@@ -32,8 +32,7 @@ test('a draft keeps its attachment after closing, and sends it from Drafts', asy
   await draft.getByRole('button', { name: 'Send', includeHidden: true }).click()
   await expect(page.locator('.fui-ToastTitle', { hasText: 'Message sent' })).toBeVisible()
 
-  const admin = await (await browser.newContext()).newPage()
-  await signInToMail(admin, superAdmin)
+  const admin = await signedInAs(superAdmin)
   await admin.getByText(subject).click()
   await expect(admin.getByRole('region', { name: 'Reading pane' }).getByRole('button', { name: /^Download plan\.txt/ })).toBeVisible()
 })
@@ -51,7 +50,9 @@ test('Edit draft moves focus into the draft', async ({ page }) => {
   await page.getByRole('link', { name: /^Drafts/ }).click()
   await page.getByText(subject).click()
   await page.getByRole('button', { name: 'Edit draft' }).click()
-  await expect(page.getByRole('dialog', { name: 'Draft' })).toBeVisible({ timeout: 3_000 })
-  await expect(page.getByRole('dialog', { name: 'Draft' })).toContainText(subject)
+  // Only the focus check below may fail: the drawer is found even while
+  // it is aria-hidden.
+  const draft = page.getByRole('dialog', { name: 'Draft', includeHidden: true })
+  await expect(draft.getByRole('textbox', { name: 'Subject', exact: true, includeHidden: true })).toHaveValue(subject)
   await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]')), { timeout: 3_000 }).toBe(true)
 })

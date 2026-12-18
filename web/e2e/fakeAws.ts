@@ -35,7 +35,7 @@ function jwt(payload: object): string {
 /** The tokens of email; its sub is the one the E2E server links (e2e.SubFor). */
 export function tokensFor(email: string) {
   const now = Math.floor(Date.now() / 1000)
-  const sub = `e2e-${email}`
+  const sub = `e2e-${email.toLowerCase()}`
   const common = { sub, iss: issuer, iat: now, auth_time: now, exp: now + 3600 }
   return {
     AccessToken: jwt({ ...common, token_use: 'access', client_id: clientId, username: sub, scope: 'aws.cognito.signin.user.admin' }),

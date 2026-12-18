@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -24,10 +25,9 @@ import (
 )
 
 func main() {
-	// Request logs go to stdout, which Playwright hides; errors to stderr.
-	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, log, os.Getenv)
+	// Request logs go to stdout, which Playwright hides; errors to stderr.
+	err := run(ctx, os.Stdout, os.Getenv)
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "e2e-server stopped:", err)
@@ -56,14 +56,15 @@ func loopback(addr string) error {
 	if err != nil {
 		return fmt.Errorf("listen address %q: %w", addr, err)
 	}
-	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+	if !e2e.IsLoopbackHost(host) {
 		return errors.New("the E2E server listens only on loopback")
 	}
 	return nil
 }
 
 // run serves until ctx ends.
-func run(ctx context.Context, log *slog.Logger, getenv func(string) string) error {
+func run(ctx context.Context, logs io.Writer, getenv func(string) string) error {
+	log := slog.New(slog.NewTextHandler(logs, nil))
 	cfg, addr := settings(getenv)
 	cfg.Log = log
 	if err := loopback(addr); err != nil {
@@ -83,7 +84,7 @@ func run(ctx context.Context, log *slog.Logger, getenv func(string) string) erro
 		<-ctx.Done()
 		_ = server.Close()
 	}()
-	log.Info("e2e-server ready", "addr", listener.Addr().String(), "table", env.Table)
+	log.Info("e2e-server ready", "addr", listener.Addr().String(), "dynamodb", cfg.DynamoDBEndpoint, "table", env.Table)
 	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
