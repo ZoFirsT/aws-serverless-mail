@@ -1,0 +1,264 @@
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/api"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/storetest"
+)
+
+func TestLocalOnly(t *testing.T) {
+	for endpoint, ok := range map[string]bool{
+		"http://localhost:8000":                        true,
+		"http://127.0.0.1:8000":                        true,
+		"http://[::1]:8000":                            true,
+		"https://localhost:8000":                       false,
+		"http://dynamodb.ap-southeast-1.amazonaws.com": false,
+		"http://10.0.0.5:8000":                         false,
+		"":                                             false,
+		"::not a url":                                  false,
+	} {
+		if err := localOnly(endpoint); (err == nil) != ok {
+			t.Errorf("localOnly(%q) = %v, want ok=%v", endpoint, err, ok)
+		}
+	}
+}
+
+// token makes an unsigned JWT with claims, as the fake Cognito does.
+func token(claims map[string]any) string {
+	enc := func(v any) string {
+		b, _ := json.Marshal(v)
+		return base64.RawURLEncoding.EncodeToString(b)
+	}
+	return enc(map[string]string{"alg": "none"}) + "." + enc(claims) + ".sig"
+}
+
+func TestClaimsOf(t *testing.T) {
+	got := claimsOf("Bearer " + token(map[string]any{"sub": "s", "exp": 1700000000, "nested": map[string]any{}}))
+	if got["sub"] != "s" || got["exp"] != "1700000000" || len(got) != 2 {
+		t.Errorf("claims = %v", got)
+	}
+	for _, header := range []string{"", "Bearer", "Basic abc", "Bearer a.b", "Bearer a.!!.c", "Bearer a." + base64.RawURLEncoding.EncodeToString([]byte("[]")) + ".c"} {
+		if c := claimsOf(header); c != nil {
+			t.Errorf("claimsOf(%q) = %v, want nil", header, c)
+		}
+	}
+}
+
+func TestAuthorizer_PassesOnlyTheFakePoolsTokens(t *testing.T) {
+	var seen map[string]string
+	h := authorizer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		seen = map[string]string{"sub": api.ClaimsFrom(r.Context())["sub"]}
+	}))
+	for header, want := range map[string]int{
+		"Bearer " + token(map[string]any{"iss": Issuer, "sub": "s"}):                              http.StatusOK,
+		"Bearer " + token(map[string]any{"iss": "https://cognito-idp.example/other", "sub": "s"}): http.StatusUnauthorized,
+		"": http.StatusUnauthorized,
+	} {
+		seen = nil
+		r := httptest.NewRequest(http.MethodGet, "/api/me", nil)
+		r.Header.Set("Authorization", header)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != want || (want == http.StatusOK) != (seen != nil && seen["sub"] == "s") {
+			t.Errorf("header %q: %d, seen %v; want %d", header, rec.Code, seen, want)
+		}
+	}
+}
+
+func TestDispatch_FallsThroughFunctionsWithoutTheRoute(t *testing.T) {
+	noRoute := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"error":{"code":"not_found","message":"no such route"}}`)
+	})
+	serves := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("X-Served", "yes")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write(body)
+	})
+	rec := httptest.NewRecorder()
+	dispatch(noRoute, serves, noRoute).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/x", strings.NewReader("payload")))
+	if rec.Code != http.StatusCreated || rec.Body.String() != "payload" || rec.Header().Get("X-Served") != "yes" {
+		t.Errorf("dispatch = %d %q %v", rec.Code, rec.Body.String(), rec.Header())
+	}
+	rec = httptest.NewRecorder()
+	dispatch(noRoute).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/none", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("no function serves it: %d, want 404", rec.Code)
+	}
+}
+
+func TestServeS3_RefusesAnAddressOffLoopback(t *testing.T) {
+	if _, _, err := serveS3("0.0.0.0:0"); err == nil {
+		t.Error("serveS3 on every interface succeeded")
+	}
+	if _, _, err := serveS3("127.0.0.1:notaport"); err == nil {
+		t.Error("serveS3 on a bad port succeeded")
+	}
+}
+
+func TestWithCORS(t *testing.T) {
+	h := withCORS(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodOptions, "/b/k", nil))
+	if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Methods") == "" {
+		t.Errorf("preflight = %d %v", rec.Code, rec.Header())
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/b/k", nil))
+	if rec.Code != http.StatusTeapot || rec.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Errorf("GET = %d %v", rec.Code, rec.Header())
+	}
+}
+
+func TestWithResponseOverrides_SetsTheHeadersS3Would(t *testing.T) {
+	h := withResponseOverrides(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "binary/octet-stream")
+		_, _ = io.WriteString(w, "data")
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/b/k?response-content-disposition=attachment%3B%20filename%3D%22a.txt%22&response-content-type=text%2Fplain", nil))
+	if rec.Header().Get("Content-Disposition") != `attachment; filename="a.txt"` || rec.Header().Get("Content-Type") != "text/plain" || rec.Body.String() != "data" {
+		t.Errorf("headers %v, body %q", rec.Header(), rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/b/k", nil))
+	if rec.Header().Get("Content-Disposition") != "" || rec.Header().Get("Content-Type") != "binary/octet-stream" {
+		t.Errorf("no overrides: headers %v", rec.Header())
+	}
+}
+
+func TestStart_RefusesDynamoDBOffThisMachine(t *testing.T) {
+	_, err := Start(context.Background(), Config{DynamoDBEndpoint: "https://dynamodb.ap-southeast-1.amazonaws.com", S3Addr: "127.0.0.1:0"})
+	if err == nil {
+		t.Fatal("Start against a real endpoint succeeded")
+	}
+}
+
+// startEnv runs a whole local deployment, or skips without DynamoDB Local.
+func startEnv(t *testing.T) (*Env, *httptest.Server) {
+	t.Helper()
+	endpoint := os.Getenv(storetest.EndpointEnv)
+	if endpoint == "" {
+		t.Skipf("%s not set", storetest.EndpointEnv)
+	}
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	env, err := Start(context.Background(), Config{DynamoDBEndpoint: endpoint, S3Addr: "127.0.0.1:0", Log: quiet})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	server := httptest.NewServer(env.Handler())
+	t.Cleanup(func() {
+		server.Close()
+		_ = env.Close()
+	})
+	return env, server
+}
+
+func request(t *testing.T, server *httptest.Server, email, method, path, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(context.Background(), method, server.URL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if email != "" {
+		claims := map[string]any{"iss": Issuer, "sub": SubFor(email), "token_use": "access", "client_id": ClientID, "exp": time.Now().Add(time.Hour).Unix()}
+		req.Header.Set("Authorization", "Bearer "+token(claims))
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "e2e-test-key-"+strings.ReplaceAll(time.Now().Format("150405.000000000"), ".", "-"))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	out, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(out)
+}
+
+func TestEnv_ServesTheSeededWorld(t *testing.T) {
+	env, server := startEnv(t)
+
+	if code, body := request(t, server, "", http.MethodGet, "/config.json", ""); code != http.StatusOK || !strings.Contains(body, PoolID) {
+		t.Errorf("config = %d %s", code, body)
+	}
+	if code, _ := request(t, server, "", http.MethodGet, "/api/me", ""); code != http.StatusUnauthorized {
+		t.Errorf("no token = %d, want 401", code)
+	}
+	code, body := request(t, server, User, http.MethodGet, "/api/folders/inbox/messages", "")
+	if code != http.StatusOK || !strings.Contains(body, WelcomeTitle) {
+		t.Fatalf("inbox = %d %s", code, body)
+	}
+	// The attachment's link is served by the in-process S3, to a browser.
+	code, body = request(t, server, User, http.MethodGet, "/api/messages/inbox/1/parts/2", "")
+	var part struct {
+		Data struct {
+			URL string `json:"url"`
+		} `json:"data"`
+	}
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &part) != nil {
+		t.Fatalf("part = %d %s", code, body)
+	}
+	if !strings.HasPrefix(part.Data.URL, PublicS3Origin+"/") {
+		t.Fatalf("part link %s is not signed for %s", part.Data.URL, PublicS3Origin)
+	}
+	// Fetch it where the browser tests route it: the in-process S3.
+	local := strings.Replace(part.Data.URL, PublicS3Origin, "http://"+env.s3Addr(), 1)
+	resp, err := http.Get(local) //nolint:gosec,noctx // the link the API just made, to the local S3
+	if err != nil {
+		t.Fatalf("GET part link: %v", err)
+	}
+	file, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if !bytes.Contains(file, []byte("Read mail")) {
+		t.Errorf("part link served %q", file)
+	}
+}
+
+func TestEnv_SendsDeliverLocallyAndThroughTheFakeSES(t *testing.T) {
+	env, server := startEnv(t)
+	body := `{"from":{"address":"` + SuperAdmin + `"},"to":[{"address":"` + User + `"},{"address":"friend@example.info"}],"subject":"hello alice","text":"hi"}`
+	if code, out := request(t, server, SuperAdmin, http.MethodPost, "/api/send", body); code != http.StatusAccepted {
+		t.Fatalf("send = %d %s", code, out)
+	}
+	if _, inbox := request(t, server, User, http.MethodGet, "/api/folders/inbox/messages", ""); !strings.Contains(inbox, "hello alice") {
+		t.Errorf("Alice's inbox lacks the message: %s", inbox)
+	}
+	if _, sent := request(t, server, SuperAdmin, http.MethodGet, "/api/folders/sent/messages", ""); !strings.Contains(sent, "hello alice") {
+		t.Errorf("the Sent copy is missing: %s", sent)
+	}
+	out := env.Mailer.Outgoing()
+	if len(out) != 1 || len(out[0].To) != 1 || out[0].To[0] != "friend@example.info" {
+		t.Errorf("SES got %+v; want one message to the outside recipient", out)
+	}
+	if code, sent := request(t, server, "", http.MethodGet, "/__e2e/sent", ""); code != http.StatusOK || !strings.Contains(sent, "friend@example.info") {
+		t.Errorf("/__e2e/sent = %d %s", code, sent)
+	}
+}
+
+func TestEnv_AdminAddsADomainAndAUserWhoCanSignIn(t *testing.T) {
+	_, server := startEnv(t)
+	if code, out := request(t, server, SuperAdmin, http.MethodPost, "/api/admin/domains", `{"name":"example.org"}`); code != http.StatusCreated && code != http.StatusOK {
+		t.Fatalf("add domain = %d %s", code, out)
+	}
+	code, out := request(t, server, SuperAdmin, http.MethodPost, "/api/admin/domains/"+Domain+"/users", `{"local":"carol"}`)
+	if code != http.StatusCreated && code != http.StatusOK {
+		t.Fatalf("add user = %d %s", code, out)
+	}
+	if code, me := request(t, server, "carol@"+Domain, http.MethodGet, "/api/me", ""); code != http.StatusOK || !strings.Contains(me, "carol@"+Domain) {
+		t.Errorf("the new user's /api/me = %d %s", code, me)
+	}
+}

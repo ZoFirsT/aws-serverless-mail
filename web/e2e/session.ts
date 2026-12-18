@@ -1,0 +1,29 @@
+import { expect, type Page } from '@playwright/test'
+import { fakeCognito, localS3Downloads } from './fakeAws'
+
+/** The seeded deployment (backend/internal/e2e/seed.go). */
+export const domain = 'example.com'
+export const superAdmin = `root@${domain}`
+export const user = `alice@${domain}`
+export const welcomeTitle = 'Welcome to the E2E mailbox'
+export const welcomeFile = 'agenda.txt'
+export const apiOrigin = 'http://127.0.0.1:8787'
+
+/** Signs in through the sign-in page, as email. */
+export async function signIn(page: Page, email: string) {
+  await fakeCognito(page)
+  await localS3Downloads(page)
+  await page.goto('/')
+  await page.getByLabel('Email').fill(email)
+  await page.getByLabel('Password').fill('any-password-the-fake-pool-accepts')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+}
+
+/** Signs in and waits for the mailbox. */
+export async function signInToMail(page: Page, email: string) {
+  await signIn(page, email)
+  await expect(page.getByRole('button', { name: 'New message' })).toBeVisible()
+}
+
+/** A subject no other test uses. */
+export const unique = (what: string) => `${what} ${Date.now().toString(36)}`
