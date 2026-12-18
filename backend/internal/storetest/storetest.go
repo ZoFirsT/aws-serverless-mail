@@ -42,7 +42,9 @@ func Table(t testing.TB) (*dynamodb.Client, string) {
 		t.Fatalf("create table: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = client.DeleteTable(context.Background(), &dynamodb.DeleteTableInput{TableName: aws.String(name)})
+		if _, err := client.DeleteTable(context.Background(), &dynamodb.DeleteTableInput{TableName: aws.String(name)}); err != nil {
+			t.Logf("delete table %s: %v", name, err)
+		}
 	})
 	return client, name
 }
