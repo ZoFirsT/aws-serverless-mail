@@ -132,7 +132,7 @@ func claimsOf(header string) map[string]string {
 // serve a route answers its "no such route" 404.
 func dispatch(functions ...http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 		if err != nil {
 			http.Error(w, "bad body", http.StatusBadRequest)
 			return
@@ -142,7 +142,7 @@ func dispatch(functions ...http.Handler) http.Handler {
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			last = httptest.NewRecorder()
 			fn.ServeHTTP(last, r)
-			if last.Code != http.StatusNotFound || !strings.Contains(last.Body.String(), "no such route") {
+			if !noSuchRoute(last) {
 				break
 			}
 		}
@@ -152,4 +152,19 @@ func dispatch(functions ...http.Handler) http.Handler {
 		w.WriteHeader(last.Code)
 		_, _ = w.Write(last.Body.Bytes())
 	})
+}
+
+// noSuchRoute reports whether a function answered the 404 of its catch-all
+// route (api.Server.Handler), not a 404 about a missing message or domain.
+func noSuchRoute(rec *httptest.ResponseRecorder) bool {
+	if rec.Code != http.StatusNotFound {
+		return false
+	}
+	var env struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	return json.Unmarshal(rec.Body.Bytes(), &env) == nil && env.Error.Code == "not_found" && env.Error.Message == "no such route"
 }

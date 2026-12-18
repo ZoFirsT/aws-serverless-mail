@@ -46,7 +46,8 @@ func (m *Mailer) Outgoing() []Sent {
 }
 
 // localQueue stands in for SQS: it hands each message to the sender at
-// once, so a send has finished when the API answers.
+// once, so a send has finished when the API answers. Unlike SQS, a message
+// the sender fails is not retried: the send answers an error instead.
 type localQueue struct{ handler outbound.Handler }
 
 func (q localQueue) SendMessage(ctx context.Context, in *sqs.SendMessageInput, _ ...func(*sqs.Options)) (*sqs.SendMessageOutput, error) {

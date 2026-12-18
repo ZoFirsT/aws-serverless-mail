@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import { test as base, expect, type BrowserContext, type Page } from '@playwright/test'
 import { fakeCognito, localS3Downloads } from './fakeAws'
 
 /** The seeded deployment (backend/internal/e2e/seed.go). */
@@ -27,3 +27,22 @@ export async function signInToMail(page: Page, email: string) {
 
 /** A subject no other test uses. */
 export const unique = (what: string) => `${what} ${Date.now().toString(36)}`
+
+/**
+ * The test API with signedInAs: a page for another person, in its own
+ * browser context (traced like the main page, as every context the browser
+ * fixture makes is), closed after the test.
+ */
+export const test = base.extend<{ signedInAs: (email: string) => Promise<Page> }>({
+  signedInAs: async ({ browser }, provide) => {
+    const contexts: BrowserContext[] = []
+    await provide(async (email) => {
+      const context = await browser.newContext()
+      contexts.push(context)
+      const page = await context.newPage()
+      await signInToMail(page, email)
+      return page
+    })
+    await Promise.all(contexts.map((context) => context.close()))
+  },
+})

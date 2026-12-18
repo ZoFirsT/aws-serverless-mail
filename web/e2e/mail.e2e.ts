@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test'
-import { apiOrigin, signInToMail, superAdmin, unique, user, welcomeFile, welcomeTitle } from './session'
+import { expect } from '@playwright/test'
+import { apiOrigin, signInToMail, superAdmin, test, unique, user, welcomeFile, welcomeTitle } from './session'
 
 test('a user reads a message and downloads its attachment', async ({ page }) => {
   await signInToMail(page, user)
@@ -18,7 +18,7 @@ test('a user reads a message and downloads its attachment', async ({ page }) => 
   expect(Buffer.concat(chunks).toString()).toContain('1. Read mail')
 })
 
-test('a message with an attachment goes to a local mailbox and to the outside', async ({ page, browser, request }) => {
+test('a message with an attachment goes to a local mailbox and to the outside', async ({ page, request, signedInAs }) => {
   const subject = unique('Quarterly report')
   await signInToMail(page, user)
   await page.getByRole('button', { name: 'New message' }).click()
@@ -40,8 +40,7 @@ test('a message with an attachment goes to a local mailbox and to the outside', 
   await expect(page.getByText(subject)).toBeVisible()
 
   // The local recipient gets it, with the file.
-  const admin = await (await browser.newContext()).newPage()
-  await signInToMail(admin, superAdmin)
+  const admin = await signedInAs(superAdmin)
   await admin.getByText(subject).click()
   await expect(admin.getByRole('region', { name: 'Reading pane' }).getByRole('button', { name: /^Download report\.txt/ })).toBeVisible()
 

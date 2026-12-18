@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"io"
-	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"testing"
 	"time"
@@ -34,12 +34,11 @@ func TestLoopback(t *testing.T) {
 }
 
 func TestRun_RefusesUnsafeSettings(t *testing.T) {
-	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for name, env := range map[string]map[string]string{
 		"every interface": {"E2E_ADDR": "0.0.0.0:8787"},
 		"a real DynamoDB": {"DYNAMODB_ENDPOINT": "https://dynamodb.ap-southeast-1.amazonaws.com", "E2E_S3_ADDR": "127.0.0.1:0"},
 	} {
-		if err := run(context.Background(), quiet, func(k string) string { return env[k] }); err == nil {
+		if err := run(context.Background(), io.Discard, func(k string) string { return env[k] }); err == nil {
 			t.Errorf("%s: run succeeded", name)
 		}
 	}
@@ -50,11 +49,37 @@ func TestRun_ServesUntilTheContextEnds(t *testing.T) {
 	if endpoint == "" {
 		t.Skip("DYNAMODB_ENDPOINT not set")
 	}
-	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	env := map[string]string{"DYNAMODB_ENDPOINT": endpoint, "E2E_S3_ADDR": "127.0.0.1:0", "E2E_ADDR": "127.0.0.1:0"}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if err := run(ctx, quiet, func(k string) string { return env[k] }); err != nil {
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := free.Addr().String()
+	_ = free.Close()
+	env := map[string]string{"DYNAMODB_ENDPOINT": endpoint, "E2E_S3_ADDR": "127.0.0.1:0", "E2E_ADDR": addr}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, io.Discard, func(k string) string { return env[k] }) }()
+
+	// Wait until it serves, however long setting up the table takes.
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		resp, err := http.Get("http://" + addr + "/config.json") //nolint:noctx // a local test server
+		if err == nil {
+			_ = resp.Body.Close()
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("run stopped before serving: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the server never answered")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
 		t.Errorf("run = %v, want nil when the context ends", err)
 	}
 }
@@ -69,9 +94,8 @@ func TestRun_FailsWhenTheAddressIsTaken(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = taken.Close() }()
-	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	env := map[string]string{"DYNAMODB_ENDPOINT": endpoint, "E2E_S3_ADDR": "127.0.0.1:0", "E2E_ADDR": taken.Addr().String()}
-	if err := run(context.Background(), quiet, func(k string) string { return env[k] }); err == nil {
+	if err := run(context.Background(), io.Discard, func(k string) string { return env[k] }); err == nil {
 		t.Error("run on a taken address succeeded")
 	}
 }

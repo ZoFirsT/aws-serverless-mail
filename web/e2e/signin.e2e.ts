@@ -9,7 +9,7 @@ test('a user signs in and sees their inbox', async ({ page }) => {
 
 test('a refused sign-in stays on the sign-in page with an error', async ({ page }) => {
   await signIn(page, unknownUser)
-  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page.getByRole('alert')).toContainText('Incorrect email or password.')
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
 })
 
