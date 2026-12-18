@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"sort"
 	"strconv"
@@ -14,73 +13,26 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/storetest"
 )
 
 // Integration tests against DynamoDB Local. Run it with:
 //
 //	docker run --rm -p 8000:8000 amazon/dynamodb-local -jar DynamoDBLocal.jar -inMemory
 //	DYNAMODB_ENDPOINT=http://localhost:8000 go test ./internal/store/
-const endpointEnv = "DYNAMODB_ENDPOINT"
-
-var tableCounter atomic.Int64
-
 func newTestStore(t *testing.T) (*Store, *dynamodb.Client) {
 	t.Helper()
-	endpoint := os.Getenv(endpointEnv)
-	if endpoint == "" {
-		t.Skipf("%s not set; skipping DynamoDB integration test", endpointEnv)
-	}
-	client := dynamodb.New(dynamodb.Options{
-		Region:       "ap-southeast-1",
-		BaseEndpoint: aws.String(endpoint),
-		Credentials:  credentials.NewStaticCredentialsProvider("local", "local", ""),
-	})
-	table := fmt.Sprintf("test-%d-%d", time.Now().UnixNano(), tableCounter.Add(1))
-	createTable(t, client, table)
-	t.Cleanup(func() {
-		_, _ = client.DeleteTable(context.Background(), &dynamodb.DeleteTableInput{TableName: aws.String(table)})
-	})
-
+	client, table := storetest.Table(t)
 	ids := atomic.Int64{}
 	s := New(client, table)
 	s.now = func() time.Time { return time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC) }
 	s.newID = func() string { return fmt.Sprintf("id-%03d", ids.Add(1)) }
 	return s, client
-}
-
-// createTable mirrors the CDK DataStack schema (infra/lib/data-stack.ts).
-func createTable(t *testing.T, client *dynamodb.Client, name string) {
-	t.Helper()
-	keys := func(pk, sk string) []types.KeySchemaElement {
-		return []types.KeySchemaElement{
-			{AttributeName: aws.String(pk), KeyType: types.KeyTypeHash},
-			{AttributeName: aws.String(sk), KeyType: types.KeyTypeRange},
-		}
-	}
-	var attrs []types.AttributeDefinition
-	for _, a := range []string{"PK", "SK", "GSI1PK", "GSI1SK", "GSI2PK", "GSI2SK"} {
-		attrs = append(attrs, types.AttributeDefinition{AttributeName: aws.String(a), AttributeType: types.ScalarAttributeTypeS})
-	}
-	all := &types.Projection{ProjectionType: types.ProjectionTypeAll}
-	_, err := client.CreateTable(context.Background(), &dynamodb.CreateTableInput{
-		TableName:            aws.String(name),
-		BillingMode:          types.BillingModePayPerRequest,
-		AttributeDefinitions: attrs,
-		KeySchema:            keys("PK", "SK"),
-		GlobalSecondaryIndexes: []types.GlobalSecondaryIndex{
-			{IndexName: aws.String("GSI1"), KeySchema: keys("GSI1PK", "GSI1SK"), Projection: all},
-			{IndexName: aws.String("GSI2"), KeySchema: keys("GSI2PK", "GSI2SK"), Projection: all},
-		},
-	})
-	if err != nil {
-		t.Fatalf("create table: %v", err)
-	}
 }
 
 func getItem(t *testing.T, client *dynamodb.Client, table, pk, sk string) map[string]types.AttributeValue {
