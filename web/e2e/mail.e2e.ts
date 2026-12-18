@@ -1,0 +1,53 @@
+import { expect, test } from '@playwright/test'
+import { apiOrigin, signInToMail, superAdmin, unique, user, welcomeFile, welcomeTitle } from './session'
+
+test('a user reads a message and downloads its attachment', async ({ page }) => {
+  await signInToMail(page, user)
+  await page.getByText(welcomeTitle).click()
+
+  const reading = page.getByRole('region', { name: 'Reading pane' })
+  // The body renders in a sandboxed frame.
+  await expect(reading.frameLocator('iframe').getByText('Hello from the end-to-end tests.')).toBeVisible()
+  const download = page.waitForEvent('download')
+  await reading.getByRole('button', { name: new RegExp(`^Download ${welcomeFile}`) }).click()
+  const file = await download
+  expect(file.suggestedFilename()).toBe(welcomeFile)
+  const body = await file.createReadStream()
+  const chunks: Buffer[] = []
+  for await (const chunk of body) chunks.push(chunk as Buffer)
+  expect(Buffer.concat(chunks).toString()).toContain('1. Read mail')
+})
+
+test('a message with an attachment goes to a local mailbox and to the outside', async ({ page, browser, request }) => {
+  const subject = unique('Quarterly report')
+  await signInToMail(page, user)
+  await page.getByRole('button', { name: 'New message' }).click()
+  const compose = page.getByRole('dialog', { name: 'New message' })
+  await compose.getByRole('textbox', { name: 'To', exact: true }).fill(`${superAdmin}, partner@example.info`)
+  await compose.getByRole('textbox', { name: 'Subject', exact: true }).fill(subject)
+  await compose.getByRole('textbox', { name: 'Message' }).fill('The report is attached.')
+  await compose.locator('input[type="file"]').setInputFiles({
+    name: 'report.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('revenue up'),
+  })
+  await expect(compose.getByText('report.txt')).toBeVisible()
+  await compose.getByRole('button', { name: 'Send' }).click()
+  await expect(page.locator('.fui-ToastTitle', { hasText: 'Message sent' })).toBeVisible()
+
+  // The sender's Sent folder keeps a copy.
+  await page.getByRole('link', { name: /^Sent/ }).click()
+  await expect(page.getByText(subject)).toBeVisible()
+
+  // The local recipient gets it, with the file.
+  const admin = await (await browser.newContext()).newPage()
+  await signInToMail(admin, superAdmin)
+  await admin.getByText(subject).click()
+  await expect(admin.getByRole('region', { name: 'Reading pane' }).getByRole('button', { name: /^Download report\.txt/ })).toBeVisible()
+
+  // The outside recipient's copy went to SES.
+  const sent = (await (await request.get(`${apiOrigin}/__e2e/sent`)).json()) as { to: string[]; raw: string }[]
+  const outside = sent.find((m) => m.raw.includes(subject))
+  expect(outside?.to).toEqual(['partner@example.info'])
+  expect(outside?.raw).toContain('report.txt')
+})

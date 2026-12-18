@@ -1,6 +1,7 @@
 // Package storetest creates throwaway tables on DynamoDB Local for tests
-// that need the real table: the store's own tests and the integration tests.
-// It does not import store, so the store's internal tests can use it.
+// that need the real table: the store's own tests, the integration tests and
+// the local E2E server. It does not import store, so the store's internal
+// tests can use it.
 package storetest
 
 import (
@@ -38,7 +39,7 @@ func Table(t testing.TB) (*dynamodb.Client, string) {
 		Credentials:  credentials.NewStaticCredentialsProvider("local", "local", ""),
 	})
 	name := fmt.Sprintf("test-%d-%d", time.Now().UnixNano(), tableCounter.Add(1))
-	if _, err := client.CreateTable(context.Background(), schema(name)); err != nil {
+	if err := Create(context.Background(), client, name); err != nil {
 		t.Fatalf("create table: %v", err)
 	}
 	t.Cleanup(func() {
@@ -47,6 +48,12 @@ func Table(t testing.TB) (*dynamodb.Client, string) {
 		}
 	})
 	return client, name
+}
+
+// Create creates a table named name with the DataStack schema.
+func Create(ctx context.Context, client *dynamodb.Client, name string) error {
+	_, err := client.CreateTable(ctx, schema(name))
+	return err
 }
 
 func schema(name string) *dynamodb.CreateTableInput {

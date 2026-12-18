@@ -15,13 +15,14 @@ Multi-domain, serverless mail platform on AWS (SES, S3, SQS, Lambda in Go, Dynam
 
 | Path | What |
 |---|---|
-| `backend/` | Go module. `internal/` has `api` (webmail HTTP handlers), `auth`, `dnsrecords`, `mailparse`, `routing`, `store` (DynamoDB), `ingest` and `rulesets`; `storetest` makes DynamoDB Local tables, and `integration` tests the handlers on the real store (tenant isolation, #24). `cmd/` holds Lambdas (`api`, `ingest`, `ruleset-activator`, `signin-guard`, `domain-checker` and others) and `mailctl` (operator CLI) |
+| `backend/` | Go module. `internal/` has `api` (webmail HTTP handlers), `auth`, `dnsrecords`, `mailparse`, `routing`, `store` (DynamoDB), `ingest` and `rulesets`; `storetest` makes DynamoDB Local tables, `integration` tests the handlers on the real store (tenant isolation, #24), and `e2e` runs the whole API locally for the browser tests in `web/e2e`. `cmd/` holds Lambdas (`api`, `ingest`, `ruleset-activator`, `signin-guard`, `domain-checker` and others) and `mailctl` (operator CLI) |
 | `infra/` | CDK app. Stacks: `MailGithubOidc`, `MailFoundation`, `MailData`, `MailInbound`, `MailOutbound`, `MailAuth`, `MailApi`, `MailWeb` (CloudFront; `cdk synth` needs `web/dist`), and `MailAccess` (manual deploy only). Physical names live in `lib/names.ts`; Go Lambdas are built by `lib/go-code.ts` |
 | `web/` | React + Vite webmail (a placeholder until #17) |
 
 ```bash
 make test lint build                        # everything CI runs
 make ddb-local                              # DynamoDB Local on :8000 (needs Docker/OrbStack: `orb start`)
+make e2e                                    # Playwright on the whole local stack (backend/cmd/e2e-server, never deployed; needs ddb-local)
 DYNAMODB_ENDPOINT=http://localhost:8000 make backend-test   # store integration tests (skipped without the env)
 cd backend && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run ./...
 go run github.com/rhysd/actionlint/cmd/actionlint@latest -no-color   # after editing .github/workflows

@@ -1,0 +1,87 @@
+package e2e
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+
+	"github.com/aws/aws-lambda-go/events"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/sqs"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/cognito"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
+)
+
+// Sent is one message the fake SES accepted for a recipient off this system.
+type Sent struct {
+	From string   `json:"from"`
+	To   []string `json:"to"`
+	Raw  string   `json:"raw"`
+}
+
+// Mailer stands in for SES: it keeps what it was asked to send.
+type Mailer struct {
+	mu   sync.Mutex
+	sent []Sent
+}
+
+// SendRaw implements outbound.Mailer.
+func (m *Mailer) SendRaw(_ context.Context, id, from string, to []string, raw []byte) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sent = append(m.sent, Sent{From: from, To: append([]string(nil), to...), Raw: string(raw)})
+	return "ses-" + id, nil
+}
+
+// Outgoing returns what was sent so far.
+func (m *Mailer) Outgoing() []Sent {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]Sent(nil), m.sent...)
+}
+
+// localQueue stands in for SQS: it hands each message to the sender at
+// once, so a send has finished when the API answers.
+type localQueue struct{ handler outbound.Handler }
+
+func (q localQueue) SendMessage(ctx context.Context, in *sqs.SendMessageInput, _ ...func(*sqs.Options)) (*sqs.SendMessageOutput, error) {
+	event := events.SQSEvent{Records: []events.SQSMessage{{MessageId: "local", Body: aws.ToString(in.MessageBody)}}}
+	resp, err := q.handler.Handle(context.WithoutCancel(ctx), event)
+	if err != nil {
+		return nil, err
+	}
+	if len(resp.BatchItemFailures) > 0 {
+		return nil, fmt.Errorf("e2e: the sender failed the message")
+	}
+	return &sqs.SendMessageOutput{MessageId: aws.String("local")}, nil
+}
+
+// logins stands in for Cognito's admin API: every new sign-in gets the sub
+// the fake Cognito in the browser tests issues for its email.
+type logins struct{}
+
+func (logins) CreateLogin(_ context.Context, email, _ string) (cognito.Login, error) {
+	return cognito.Login{Sub: SubFor(strings.ToLower(email)), Created: true}, nil
+}
+
+func (logins) SignOut(context.Context, string) error { return nil }
+
+// identities stands in for SES identities: a new domain gets fixed DKIM
+// tokens and counts as verified.
+type identities struct{}
+
+func (identities) Provision(context.Context, string) (store.DomainDNS, error) {
+	return store.DomainDNS{DKIMTokens: []string{"e2etokenaaaaaaaaaaaa", "e2etokenbbbbbbbbbbbb", "e2etokencccccccccccc"}, MailFromLabel: "bounce"}, nil
+}
+
+func (identities) Verified(context.Context, string) (bool, error) { return true, nil }
+
+// writeJSON answers v as JSON.
+func writeJSON(w io.Writer, v any) error {
+	return json.NewEncoder(w).Encode(v)
+}
