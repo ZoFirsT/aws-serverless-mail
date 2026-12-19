@@ -386,9 +386,10 @@ func (s *Sender) split(ctx context.Context, recipients []string) (local, externa
 }
 
 // deliverLocal stores a copy per local mailbox, through the same routing as
-// inbound mail, and offers each new Inbox copy (offer). Recipients with no mailbox here (or on an inactive domain),
-// mailboxes that are full and mailboxes deleted meanwhile are counted and
-// reported to the sender (reportFailures).
+// inbound mail, and offers each new Inbox copy (offer). Recipients with no
+// mailbox here (or on an inactive domain), mailboxes that are full and
+// mailboxes deleted meanwhile are counted and reported to the sender
+// (reportFailures).
 func (s *Sender) deliverLocal(ctx context.Context, job Job, recipients []string, d store.Delivery, log *slog.Logger) (outcome, error) {
 	if len(recipients) == 0 {
 		return outcome{}, nil
@@ -426,8 +427,10 @@ func (s *Sender) deliverLocal(ctx context.Context, job Job, recipients []string,
 
 // offer gives a new local delivery to automatic replies and forwarding. An
 // automatic reply is never offered, so two away users cannot answer each
-// other forever (RFC 3834); forwards and confirmations have no local
-// recipients.
+// other forever (RFC 3834). Forwards and confirmations never get here
+// (trustForward refuses hosted domains); the check only keeps it so. Like
+// ingest, an offer that fails is logged and not retried: a retry finds the
+// copy stored (Duplicate) and offers nothing.
 func (s *Sender) offer(ctx context.Context, job Job, t routing.Target, d store.Delivery, log *slog.Logger) {
 	if s.Arrivals == nil || job.Auto || job.Forward || job.Confirm {
 		return

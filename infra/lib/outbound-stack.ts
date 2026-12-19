@@ -163,8 +163,9 @@ export class OutboundStack extends Stack {
     // this is every identity of the account and region, the shared account's
     // other workloads' included (ADR-012). The sender sends only as an
     // address the user may use on a hosted, active domain (MaySendAs), from
-    // data this role cannot write, for envelopes only the send function
-    // writes. Its code always names the configuration set; IAM cannot
+    // data this role cannot write, and checks every envelope again, whoever
+    // wrote it (the send API, ingest or this function, for automatic replies
+    // and forwards). Its code always names the configuration set; IAM cannot
     // require that.
     fn.addToRolePolicy(
       new iam.PolicyStatement({
