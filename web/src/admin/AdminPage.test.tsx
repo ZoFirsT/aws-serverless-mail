@@ -222,6 +222,68 @@ describe('AdminPage: domain status', () => {
   })
 })
 
+describe('AdminPage: deleting a domain', () => {
+  const openDialog = async () => {
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete domain' }))
+    return screen.findByRole('dialog', { name: 'Delete new.example?' })
+  }
+
+  it('deletes a domain once its name is typed, and goes back to a list without it', async () => {
+    const answers = { ...routes() }
+    const api = fakeApi(answers)
+    api.send.mockImplementationOnce(async () => {
+      answers['/api/admin/domains'] = { data: [ACTIVE], meta: {} }
+      delete answers['/api/admin/domains/new.example']
+      return { data: undefined, meta: {} }
+    })
+    renderAt('/admin/domains/new.example', 'SUPER_ADMIN', api)
+
+    const dialog = await openDialog()
+    expect(dialog).toHaveTextContent('This cannot be undone.')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Type new.example to confirm' }), ' New.Example ')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete domain' }))
+
+    const table = await screen.findByRole('table', { name: 'Domains' })
+    expect(window.location.pathname).toBe('/admin')
+    expect(api.send).toHaveBeenCalledWith('DELETE', '/api/admin/domains/new.example')
+    expect(within(table).queryByRole('link', { name: 'new.example' })).not.toBeInTheDocument()
+    expect(await within(table).findByRole('link', { name: 'example.net' })).toBeInTheDocument()
+    // The page that is closing does not ask for the domain again.
+    expect(api.get.mock.calls.filter(([path]) => path === '/api/admin/domains/new.example')).toHaveLength(1)
+  })
+
+  it('asks nothing of the API until the name matches', async () => {
+    const api = fakeApi(routes())
+    renderAt('/admin/domains/new.example', 'SUPER_ADMIN', api)
+
+    const dialog = await openDialog()
+    await userEvent.type(within(dialog).getByRole('textbox'), 'example.net')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete domain' }))
+
+    expect(within(dialog).getByText('That is not the name of this domain.')).toBeInTheDocument()
+    expect(api.send).not.toHaveBeenCalled()
+  })
+
+  it('says why a domain in use stays, and keeps the dialog open', async () => {
+    const api = fakeApi(routes({ 'DELETE /api/admin/domains/new.example': new ApiError(409, 'domain_in_use', 'in use') }))
+    renderAt('/admin/domains/new.example', 'SUPER_ADMIN', api)
+
+    const dialog = await openDialog()
+    await userEvent.type(within(dialog).getByRole('textbox'), 'new.example')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete domain' }))
+
+    expect(await within(dialog).findByText(/This domain still has mailboxes or aliases/)).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/admin/domains/new.example')
+  })
+
+  it('is not offered to a domain admin', async () => {
+    renderAt('/admin/domains/example.net', 'DOMAIN_ADMIN')
+
+    expect(await screen.findByRole('heading', { name: 'Status' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete domain' })).not.toBeInTheDocument()
+  })
+})
+
 describe('AdminPage: catch-all', () => {
   it('changes the catch-all', async () => {
     const changed = { ...ACTIVE, catchAll: 'sales@example.net' }

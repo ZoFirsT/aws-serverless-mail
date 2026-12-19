@@ -43,6 +43,7 @@ var covered = map[string]string{
 	"POST /api/admin/domains":                                       "OnlyASuperAdminAddsOrProvisionsDomains",
 	"GET /api/admin/domains/{domain}":                               "ADomainAdminCannotReachAnotherDomain",
 	"PATCH /api/admin/domains/{domain}":                             "ADomainAdminCannotReachAnotherDomain, OnlyASuperAdminAddsOrProvisionsDomains",
+	"DELETE /api/admin/domains/{domain}":                            "OnlyASuperAdminAddsOrProvisionsDomains",
 	"POST /api/admin/domains/{domain}/identity":                     "OnlyASuperAdminAddsOrProvisionsDomains",
 	"POST /api/admin/domains/{domain}/check":                        "ADomainAdminCannotReachAnotherDomain",
 	"GET /api/admin/domains/{domain}/users":                         "ADomainAdminCannotReachAnotherDomain",

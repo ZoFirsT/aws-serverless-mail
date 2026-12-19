@@ -74,6 +74,21 @@ export function useUpdateDomain(name: string) {
   })
 }
 
+/** Deletes an empty domain (super admins). `onDeleted` leaves its page first, so nothing asks for it again. */
+export function useDeleteDomain(name: string, onDeleted: () => void) {
+  const api = useApi()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.send<undefined>('DELETE', domainPath(name)),
+    onSuccess: () => {
+      client.setQueryData<DomainSummary[]>(DOMAINS_KEY, (domains) => domains?.filter((d) => d.name !== name))
+      void client.invalidateQueries({ queryKey: DOMAINS_KEY })
+      onDeleted()
+      client.removeQueries({ queryKey: domainKey(name) })
+    },
+  })
+}
+
 /** Sets up the domain's SES identity again, after an attempt that did not finish. */
 export function useProvisionDomain(name: string) {
   const api = useApi()

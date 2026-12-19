@@ -53,3 +53,27 @@ test('a super admin adds a domain, then a mailbox whose owner can sign in', asyn
   const carol = await signedInAs(`${local}@${domain}`)
   await expect(carol.getByText('No messages in this folder.')).toBeVisible()
 })
+
+test('a super admin deletes a domain nobody uses, by typing its name', async ({ page }) => {
+  const unused = `x${Date.now().toString(36)}.example`
+  await signInToMail(page, superAdmin)
+  await page.getByRole('link', { name: 'Admin' }).click()
+  await page.getByRole('button', { name: 'Add domain' }).click()
+  const add = page.getByRole('dialog', { name: 'Add domain' })
+  await add.getByLabel('Domain name').fill(unused)
+  await add.getByRole('button', { name: 'Add', exact: true }).click()
+  await page.getByRole('tab', { name: 'Overview' }).click()
+
+  await page.getByRole('button', { name: 'Delete domain' }).click()
+  const dialog = page.getByRole('dialog', { name: `Delete ${unused}?` })
+  await dialog.getByLabel(`Type ${unused} to confirm`).fill(unused)
+  await dialog.getByRole('button', { name: 'Delete domain' }).click()
+
+  const domains = page.getByRole('table', { name: 'Domains' })
+  await expect(domains.getByRole('link', { name: domain, exact: true })).toBeVisible()
+  await expect(domains.getByRole('link', { name: unused })).toHaveCount(0)
+  // The server has it no more either.
+  await page.reload()
+  await expect(domains.getByRole('link', { name: domain, exact: true })).toBeVisible()
+  await expect(domains.getByRole('link', { name: unused })).toHaveCount(0)
+})

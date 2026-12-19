@@ -143,7 +143,8 @@ func TestTenantIsolation_AUserCannotUseAdminRoutes(t *testing.T) {
 	routes := append(domainRoutes(domainA),
 		route{"reads", http.MethodGet, "/api/admin/domains", ""},
 		route{"domains", http.MethodPost, "/api/admin/domains", `{"name":"new.example"}`},
-		route{"domains", http.MethodPost, "/api/admin/domains/" + domainA + "/identity", ""})
+		route{"domains", http.MethodPost, "/api/admin/domains/" + domainA + "/identity", ""},
+		route{"domains", http.MethodDelete, "/api/admin/domains/" + domainA, ""})
 	for _, r := range routes {
 		got := call(t, w.handlerFor(r.fn), w.alice, r.method, r.path, r.body)
 		if got.status != http.StatusForbidden || got.errorCode() != "forbidden" {
@@ -165,6 +166,8 @@ func TestTenantIsolation_OnlyASuperAdminAddsOrProvisionsDomains(t *testing.T) {
 		{"domains", http.MethodPost, "/api/admin/domains/" + domainA + "/identity", ""},
 		{"domains", http.MethodPatch, "/api/admin/domains/" + domainA, `{"status":"SUSPENDED"}`},
 		{"domains", http.MethodPatch, "/api/admin/domains/" + domainA, `{"aliasOf":"` + domainB + `"}`},
+		{"domains", http.MethodDelete, "/api/admin/domains/" + domainA, ""},
+		{"domains", http.MethodDelete, "/api/admin/domains/" + domainB, ""},
 	} {
 		got := call(t, w.handlerFor(r.fn), w.adminA, r.method, r.path, r.body)
 		if got.status != http.StatusForbidden || got.errorCode() != "forbidden" {
@@ -173,6 +176,22 @@ func TestTenantIsolation_OnlyASuperAdminAddsOrProvisionsDomains(t *testing.T) {
 	}
 	if after := w.snapshot(t); !reflect.DeepEqual(before, after) {
 		t.Error("a refused super-admin request changed the table")
+	}
+}
+
+// TestADomainWithMailboxesIsNotDeleted: not even a super admin takes a domain
+// away from under its users, and its SES identity is not touched.
+func TestADomainWithMailboxesIsNotDeleted(t *testing.T) {
+	w := newWorld(t)
+	before := w.snapshot(t)
+
+	got := call(t, w.domains, w.super, http.MethodDelete, "/api/admin/domains/"+domainA, "")
+
+	if got.status != http.StatusConflict || got.errorCode() != "domain_in_use" {
+		t.Errorf("DELETE = %d %s, want 409 domain_in_use", got.status, got.body)
+	}
+	if after := w.snapshot(t); !reflect.DeepEqual(before, after) {
+		t.Error("the refused deletion changed the table")
 	}
 }
 

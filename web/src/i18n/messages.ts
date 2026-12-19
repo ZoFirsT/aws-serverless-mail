@@ -349,6 +349,16 @@ export const en = {
       'The domain is checked every 5 minutes and becomes active by itself once its DNS records, the MX record aside, are in place. You can also activate it yourself once SES has verified it.',
     checkAgain: 'Check again',
     checkAgainHint: 'The DNS records were not all in place within 72 hours. Publish them, then check again.',
+    deleteDomain: 'Delete domain',
+    deleteDomainExplain:
+      'Only a domain with no mailboxes or aliases, that no other domain is an alias of, can be deleted. A mailbox cannot be deleted yet: suspend a domain that has one instead.',
+    deleteDomainDialog: {
+      title: (name: string) => `Delete ${name}?`,
+      body: 'The domain and its SES identity are removed, and it can no longer send or receive mail here. This cannot be undone. Remove its DNS records afterwards. If you add the domain again, its records may be different.',
+      confirm: (name: string) => `Type ${name} to confirm`,
+      mismatch: 'That is not the name of this domain.',
+      deleting: 'Deleting…',
+    },
     suspendDomainTitle: (name: string) => `Suspend ${name}?`,
     suspendDomainBody: 'Mail to the domain stops being delivered, and its admins can no longer change it. You can lift the suspension later.',
     suspendedNotice: 'The domain is suspended. Lift the suspension to change mailboxes and aliases.',
@@ -893,6 +903,16 @@ export const th: Messages = {
     activateHint: 'ระบบตรวจโดเมนทุก 5 นาที และเปิดใช้งานเองเมื่อรายการ DNS ครบ โดยไม่ต้องรอ MX หรือกดเปิดใช้งานเองได้เมื่อ SES ตรวจสอบผ่านแล้ว',
     checkAgain: 'ตรวจอีกครั้ง',
     checkAgainHint: 'DNS records ไม่ครบภายใน 72 ชั่วโมง ตั้งให้ครบแล้วกดตรวจอีกครั้ง',
+    deleteDomain: 'ลบโดเมน',
+    deleteDomainExplain:
+      'ลบได้เฉพาะโดเมนที่ไม่มีกล่องจดหมายหรือชื่อแฝง และไม่มีโดเมนอื่นเป็นโดเมนแฝงของโดเมนนี้ ตอนนี้ยังลบกล่องจดหมายไม่ได้ ถ้าโดเมนมีกล่องอยู่ให้ระงับโดเมนแทน',
+    deleteDomainDialog: {
+      title: (name: string) => `ลบ ${name} ใช่ไหม`,
+      body: 'ระบบจะลบโดเมนและ identity ของโดเมนใน SES โดเมนนี้จะส่งและรับเมลที่นี่ไม่ได้อีก และย้อนกลับไม่ได้ หลังลบแล้วให้ลบรายการ DNS ของโดเมนด้วย ถ้าเพิ่มโดเมนนี้อีกครั้ง รายการ DNS อาจไม่เหมือนเดิม',
+      confirm: (name: string) => `พิมพ์ ${name} เพื่อยืนยัน`,
+      mismatch: 'ชื่อไม่ตรงกับโดเมนนี้',
+      deleting: 'กำลังลบ…',
+    },
     suspendDomainTitle: (name: string) => `ระงับ ${name} ใช่ไหม`,
     suspendDomainBody: 'เมลที่ส่งถึงโดเมนนี้จะไม่ถูกส่งเข้ากล่องอีก และผู้ดูแลโดเมนจะแก้ไขอะไรไม่ได้ ยกเลิกการระงับได้ภายหลัง',
     suspendedNotice: 'โดเมนนี้ถูกระงับอยู่ ยกเลิกการระงับก่อนจึงจะแก้ไขกล่องจดหมายและชื่อแฝงได้',
