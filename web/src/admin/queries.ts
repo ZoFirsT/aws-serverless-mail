@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useApi } from '../api/ApiContext'
 import type { ApiResult } from '../api/client'
+import { isSettling } from './dnsSetup'
 import type { DomainChange, DomainDetail, DomainDns, DomainSummary } from './types'
 
 interface DomainWire {
@@ -22,11 +23,20 @@ function toDetail({ data, meta }: ApiResult<DomainWire>): DomainDetail {
   return { domain: data.domain, dns: data.dns ?? null, dnsPending: meta.dnsPending === true }
 }
 
-/** Every write answers with the domain as it now is: show that, and refresh the list. */
-function remember(client: QueryClient, detail: DomainDetail): void {
-  client.setQueryData(domainKey(detail.domain.name), detail)
+/**
+ * Every write answers with the domain as it now is: show that, and refresh
+ * the list. A read still on its way may be older than the write, so it is
+ * dropped first.
+ */
+async function remember(client: QueryClient, detail: DomainDetail): Promise<void> {
+  const queryKey = domainKey(detail.domain.name)
+  await client.cancelQueries({ queryKey })
+  client.setQueryData(queryKey, detail)
   void client.invalidateQueries({ queryKey: DOMAINS_KEY })
 }
+
+/** How often a domain being set up is read again, to show what the checker found since. */
+const SETTLING_INTERVAL_MS = 30_000
 
 export function useDomains() {
   const api = useApi()
@@ -41,6 +51,7 @@ export function useDomain(name: string) {
   return useQuery({
     queryKey: domainKey(name),
     queryFn: async ({ signal }) => toDetail(await api.get<DomainWire>(domainPath(name), signal)),
+    refetchInterval: (query) => (isSettling(query.state.data) ? SETTLING_INTERVAL_MS : false),
   })
 }
 
@@ -69,6 +80,16 @@ export function useProvisionDomain(name: string) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: async () => toDetail(await api.send<DomainWire>('POST', `${domainPath(name)}/identity`, {})),
+    onSuccess: (detail) => remember(client, detail),
+  })
+}
+
+/** Looks the domain's DNS records up now, not at the checker's next round. */
+export function useCheckDomain(name: string) {
+  const api = useApi()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async () => toDetail(await api.send<DomainWire>('POST', `${domainPath(name)}/check`, {})),
     onSuccess: (detail) => remember(client, detail),
   })
 }

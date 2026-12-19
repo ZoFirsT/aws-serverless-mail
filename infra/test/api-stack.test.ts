@@ -474,6 +474,7 @@ describe('ApiStack HTTP API', () => {
     expect(toDomains).toEqual([
       'PATCH /api/admin/domains/{domain}',
       'POST /api/admin/domains',
+      'POST /api/admin/domains/{domain}/check',
       'POST /api/admin/domains/{domain}/identity',
     ]);
     const integration = Object.entries(template.findResources('AWS::ApiGatewayV2::Integration')).find(([id]) =>
@@ -484,8 +485,13 @@ describe('ApiStack HTTP API', () => {
     const permissions = Object.values(template.findResources('AWS::Lambda::Permission'))
       .filter((p) => JSON.stringify(p.Properties.FunctionName).includes('AdminDomainsFunction'))
       .map((p) => JSON.stringify(p.Properties.SourceArn));
-    expect(permissions).toHaveLength(3);
-    for (const route of ['/api/admin/domains"', '/api/admin/domains/{domain}/identity"', '/api/admin/domains/{domain}"']) {
+    expect(permissions).toHaveLength(4);
+    for (const route of [
+      '/api/admin/domains"',
+      '/api/admin/domains/{domain}/check"',
+      '/api/admin/domains/{domain}/identity"',
+      '/api/admin/domains/{domain}"',
+    ]) {
       expect(permissions.some((arn) => arn.includes(route))).toBe(true);
     }
   });

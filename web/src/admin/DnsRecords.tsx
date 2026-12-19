@@ -1,9 +1,11 @@
 import {
+  Badge,
   Button,
   Caption1,
   MessageBar,
   MessageBarActions,
   MessageBarBody,
+  Subtitle2,
   Table,
   TableBody,
   TableCell,
@@ -15,6 +17,8 @@ import {
 } from '@fluentui/react-components'
 import { ArrowDownload20Regular, Checkmark16Regular, Copy16Regular, Copy20Regular } from '@fluentui/react-icons'
 import { saveTextFile } from '../browser'
+import { isInbound, stateLabel } from './dnsSetup'
+import { DnsSetupBar } from './DnsSetupBar'
 import { adminErrorMessage, purposeLabel } from './labels'
 import { isHostname } from './routes'
 import { useProvisionDomain } from './queries'
@@ -25,10 +29,15 @@ import { useCopy } from '../ui/useCopy'
 const BIND_KEY = 'bind'
 
 const useStyles = makeStyles({
-  stack: { display: 'grid', gap: tokens.spacingVerticalM },
+  stack: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: tokens.spacingVerticalL },
+  // minmax(0, …): the table scrolls in its own box, not the page.
+  step: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: tokens.spacingVerticalS },
+  scroll: { overflowX: 'auto' },
+  table: { minWidth: '880px' },
+  state: { display: 'grid', justifyItems: 'start', gap: tokens.spacingVerticalXXS, padding: `${tokens.spacingVerticalXS} 0` },
   toolbar: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS, flexWrap: 'wrap' },
-  hint: { color: tokens.colorNeutralForeground3, flexGrow: 1 },
-  value: { fontFamily: tokens.fontFamilyMonospace, wordBreak: 'break-all' },
+  hint: { color: tokens.colorNeutralForeground3 },
+  value: { fontFamily: tokens.fontFamilyMonospace, overflowWrap: 'anywhere' },
   narrow: { width: '72px' },
   copy: { width: '48px' },
   srOnly: {
@@ -55,44 +64,69 @@ interface DnsRecordsProps {
   readonly isSuperAdmin: boolean
 }
 
+/**
+ * The records in two steps. The MX record comes last: the platform refuses a
+ * domain's mail until the domain is active, so mail moved earlier is lost.
+ */
 export function DnsRecords({ detail, isSuperAdmin }: DnsRecordsProps) {
-  if (!detail.dns) {
-    return <DnsPending name={detail.domain.name} isSuperAdmin={isSuperAdmin} />
-  }
-  return <DnsTable name={detail.domain.name} records={detail.dns.records} bind={detail.dns.bind} />
-}
-
-interface DnsTableProps {
-  readonly name: string
-  readonly records: readonly DnsRecord[]
-  readonly bind: string
-}
-
-function DnsTable({ name, records, bind }: DnsTableProps) {
   const { t } = useI18n()
   const styles = useStyles()
   const { copied, copyFailed, copy } = useCopy()
-
+  const { domain, dns } = detail
+  if (!dns) {
+    return <DnsPending name={domain.name} isSuperAdmin={isSuperAdmin} />
+  }
+  const takesMail = domain.status === 'ACTIVE' || domain.status === 'SUSPENDED'
   return (
     <div className={styles.stack}>
-      <div className={styles.toolbar}>
-        <Caption1 className={styles.hint}>{t.admin.dns.publish}</Caption1>
-        <Button icon={copied === BIND_KEY ? <Checkmark16Regular /> : <Copy20Regular />} onClick={() => void copy(BIND_KEY, bind)}>
-          {copied === BIND_KEY ? t.admin.dns.copied : t.admin.dns.copyBind}
-        </Button>
-        <Button icon={<ArrowDownload20Regular />} onClick={() => saveTextFile(zoneFileName(name), bind)}>
-          {t.admin.dns.downloadBind}
-        </Button>
-      </div>
-      <span role="status" className={styles.srOnly}>
-        {copied === undefined ? '' : t.admin.dns.copiedToClipboard}
-      </span>
+      <DnsSetupBar detail={detail} isSuperAdmin={isSuperAdmin} />
       {copyFailed && (
         <MessageBar intent="warning">
           <MessageBarBody>{t.admin.dns.copyFailed}</MessageBarBody>
         </MessageBar>
       )}
-      <Table aria-label={t.admin.tabs.dns} size="small">
+      <span role="status" className={styles.srOnly}>
+        {copied === undefined ? '' : t.admin.dns.copiedToClipboard}
+      </span>
+      <section className={styles.step}>
+        <Subtitle2 as="h2">{t.admin.dns.steps.verify}</Subtitle2>
+        <Caption1 className={styles.hint}>
+          {t.admin.dns.publish} {!takesMail && t.admin.dns.keepMx}
+        </Caption1>
+        <DnsTable label={t.admin.dns.steps.verify} records={dns.records.filter((r) => !isInbound(r))} copied={copied} copy={copy} />
+      </section>
+      <section className={styles.step}>
+        <Subtitle2 as="h2">{t.admin.dns.steps.move}</Subtitle2>
+        <Caption1 className={styles.hint}>{takesMail ? t.admin.dns.steps.moveNow : t.admin.dns.steps.moveLater}</Caption1>
+        <DnsTable label={t.admin.dns.steps.move} records={dns.records.filter(isInbound)} copied={copied} copy={copy} />
+      </section>
+      <div className={styles.toolbar}>
+        <Button icon={copied === BIND_KEY ? <Checkmark16Regular /> : <Copy20Regular />} onClick={() => void copy(BIND_KEY, dns.bind)}>
+          {copied === BIND_KEY ? t.admin.dns.copied : t.admin.dns.copyBind}
+        </Button>
+        <Button icon={<ArrowDownload20Regular />} onClick={() => saveTextFile(zoneFileName(domain.name), dns.bind)}>
+          {t.admin.dns.downloadBind}
+        </Button>
+        {!takesMail && <Caption1 className={styles.hint}>{t.admin.dns.bindWithoutMx}</Caption1>}
+      </div>
+    </div>
+  )
+}
+
+interface DnsTableProps {
+  readonly label: string
+  readonly records: readonly DnsRecord[]
+  /** The key of the value copied last, and a way to copy one. */
+  readonly copied: string | undefined
+  readonly copy: (key: string, value: string) => Promise<void>
+}
+
+function DnsTable({ label, records, copied, copy }: DnsTableProps) {
+  const { t } = useI18n()
+  const styles = useStyles()
+  return (
+    <div className={styles.scroll}>
+      <Table aria-label={label} size="small" className={styles.table}>
         <TableHeader>
           <TableRow>
             <TableHeaderCell className={styles.narrow}>{t.admin.type}</TableHeaderCell>
@@ -100,6 +134,7 @@ function DnsTable({ name, records, bind }: DnsTableProps) {
             <TableHeaderCell>{t.admin.dns.value}</TableHeaderCell>
             <TableHeaderCell className={styles.narrow}>{t.admin.dns.priority}</TableHeaderCell>
             <TableHeaderCell>{t.admin.dns.purpose}</TableHeaderCell>
+            <TableHeaderCell>{t.admin.status}</TableHeaderCell>
             <TableHeaderCell className={styles.copy}>
               <span className={styles.srOnly}>{t.admin.dns.copy}</span>
             </TableHeaderCell>
@@ -110,6 +145,7 @@ function DnsTable({ name, records, bind }: DnsTableProps) {
             const key = recordKey(record)
             const isCopied = copied === key
             const target = `${record.type} ${record.name}`
+            const state = stateLabel(record, t.admin.dns)
             return (
               <TableRow key={key}>
                 <TableCell>{record.type}</TableCell>
@@ -117,6 +153,14 @@ function DnsTable({ name, records, bind }: DnsTableProps) {
                 <TableCell className={styles.value}>{record.value}</TableCell>
                 <TableCell>{record.priority ?? ''}</TableCell>
                 <TableCell>{purposeLabel(record.purpose, t.admin)}</TableCell>
+                <TableCell>
+                  <div className={styles.state}>
+                    <Badge appearance="tint" color={state.color}>
+                      {state.text}
+                    </Badge>
+                    {state.hint && <Caption1>{state.hint}</Caption1>}
+                  </div>
+                </TableCell>
                 <TableCell>
                   <Button
                     appearance="subtle"
@@ -143,8 +187,7 @@ function DnsPending({ name, isSuperAdmin }: { readonly name: string; readonly is
     <div className={styles.stack}>
       <MessageBar intent="info">
         <MessageBarBody>
-          SES has not given this domain its DKIM records yet, so there is nothing to publish.
-          {isSuperAdmin ? ' Set up its SES identity again to finish.' : ' Ask a platform admin to finish setting it up.'}
+          {t.admin.dns.pending} {isSuperAdmin ? t.admin.dns.pendingSetUp : t.admin.dns.pendingAsk}
         </MessageBarBody>
         {isSuperAdmin && (
           <MessageBarActions>

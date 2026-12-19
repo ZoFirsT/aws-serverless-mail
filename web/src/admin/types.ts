@@ -15,17 +15,27 @@ export interface DomainSummary {
 
 export type DnsPurpose = 'inbound' | 'spf' | 'dkim' | 'mail-from' | 'dmarc'
 
+/**
+ * What the last check found where a record should be: `waiting` is published
+ * but not yet seen by SES, `different` another value, `duplicate` more
+ * records than there may be.
+ */
+export type DnsState = 'found' | 'waiting' | 'missing' | 'different' | 'duplicate'
+
 export interface DnsRecord {
   readonly type: string
   readonly name: string
   readonly value: string
   readonly priority?: number
   readonly purpose: DnsPurpose
+  /** Absent until the record is checked. */
+  readonly state?: DnsState
 }
 
 export interface DomainDns {
   readonly records: readonly DnsRecord[]
   readonly bind: string
+  readonly checkedAt?: string
 }
 
 /** A domain and the DNS records it must publish; `dns` is null until SES gives it DKIM tokens. */

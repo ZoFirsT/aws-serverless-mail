@@ -15,6 +15,14 @@ test('a super admin adds a domain, then a mailbox whose owner can sign in', asyn
   const detail = page.getByRole('region', { name: newDomain })
   await expect(detail.getByRole('heading', { name: newDomain })).toBeVisible()
   await expect(detail).toContainText('Waiting for DNS')
+  // Its records but the MX one are in place, so a check activates it: its mail can move next.
+  await expect(detail.getByRole('table', { name: 'Step 1: verify the domain' }).getByText('Not checked')).toHaveCount(7)
+  await detail.getByRole('button', { name: 'Check now' }).click()
+  await expect(detail).toContainText('One step left: move the mail here')
+  await expect(detail.getByText('Active', { exact: true })).toBeVisible()
+  await expect(detail.getByRole('table', { name: 'Step 1: verify the domain' }).getByText('Found', { exact: true })).toHaveCount(7)
+  await expect(detail.getByRole('table', { name: 'Step 2: move the mail here' })).toContainText('Points elsewhere')
+  await expect(detail.getByRole('button', { name: 'Check now' })).toBeDisabled()
 
   await page.goto('/')
   await page.getByRole('link', { name: 'Admin' }).click()

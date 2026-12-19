@@ -23,7 +23,11 @@ import { AddDomainDialog } from './AddDomainDialog'
 import { domainStatusLabel, typeLabel } from './labels'
 import { useDomains } from './queries'
 import { formatAdminRoute, isHostname } from './routes'
+import type { DomainStatus } from './types'
 import { useI18n } from '../i18n/useI18n'
+
+/** A domain being set up opens at its DNS records: they are what it waits for. */
+const SETTING_UP: readonly DomainStatus[] = ['PENDING_DNS', 'VERIFYING', 'FAILED']
 
 const useStyles = makeStyles({
   header: {
@@ -77,7 +81,7 @@ export function DomainList({ isSuperAdmin }: DomainListProps) {
             <TableBody>
               {domains.data.map((domain) => {
                 const status = domainStatusLabel(domain, t.admin)
-                const href = formatAdminRoute({ domain: domain.name, tab: 'overview' })
+                const href = formatAdminRoute({ domain: domain.name, tab: SETTING_UP.includes(domain.status) ? 'dns' : 'overview' })
                 return (
                   <TableRow key={domain.name}>
                     <TableCell>
