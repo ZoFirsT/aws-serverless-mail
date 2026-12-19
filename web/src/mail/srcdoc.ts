@@ -1,4 +1,5 @@
 import DOMPurify from 'dompurify'
+import { contentIdOf } from './inlineImages'
 
 /** The parts of a parsed message that the reading pane renders. */
 export interface MessageContent {
@@ -6,12 +7,19 @@ export interface MessageContent {
   readonly text?: string
 }
 
+/** A link to each image inside the message, by Content-ID. */
+export type InlineImages = ReadonlyMap<string, string>
+
+const NO_IMAGES: InlineImages = new Map()
+
 /**
  * The message's own policy. The iframe also inherits the page's policy and can
  * only narrow it, so this is what actually blocks tracking images by default.
+ * The message's own images come from our mail bucket, which tells the sender nothing.
  */
-function policy(allowRemoteImages: boolean): string {
-  const images = allowRemoteImages ? 'img-src data: cid: https:' : 'img-src data: cid:'
+function policy(allowRemoteImages: boolean, inlineImages: InlineImages): string {
+  const origins = new Set([...inlineImages.values()].map((link) => new URL(link).origin))
+  const images = ['img-src data: cid:', ...(allowRemoteImages ? ['https:'] : origins)].join(' ')
   // form-action, base-uri and frame-src do not fall back to default-src.
   return `default-src 'none'; ${images}; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'; frame-src 'none'`
 }
@@ -33,7 +41,7 @@ const BASE_STYLE =
   ':root{color-scheme:light}body{margin:0;padding:16px;color:#000;background:#fff;font-family:system-ui,"Segoe UI","Noto Sans Thai",sans-serif;font-size:14px;' +
   'line-height:1.5;word-wrap:break-word}pre{white-space:pre-wrap;font:inherit;margin:0}img{max-width:100%;height:auto}'
 
-function sanitize(html: string): string {
+function sanitize(html: string, inlineImages: InlineImages): string {
   const fragment = DOMPurify.sanitize(html, { ...SANITIZE_OPTIONS, RETURN_DOM_FRAGMENT: true })
   if (!fragment) {
     return ''
@@ -42,14 +50,22 @@ function sanitize(html: string): string {
     link.setAttribute('target', '_blank')
     link.setAttribute('rel', 'noopener noreferrer')
   }
-  const holder = document.createElement('div')
+  for (const image of fragment.querySelectorAll('img')) {
+    const link = inlineImages.get(contentIdOf(image.getAttribute('src') ?? '') ?? '')
+    if (link) {
+      image.setAttribute('src', link)
+    }
+  }
+  // In the fragment's own document, which loads nothing: in the page's, a
+  // browser may fetch the images before the message's policy applies.
+  const holder = fragment.ownerDocument.createElement('div')
   holder.append(fragment)
   return holder.innerHTML
 }
 
-function bodyHtml(content: MessageContent): string {
+function bodyHtml(content: MessageContent, inlineImages: InlineImages): string {
   if (content.html) {
-    return sanitize(content.html)
+    return sanitize(content.html, inlineImages)
   }
   const pre = document.createElement('pre')
   pre.textContent = content.text ?? ''
@@ -69,12 +85,12 @@ export function hasRemoteContent(html: string): boolean {
 }
 
 /** Builds the srcdoc for the sandboxed reading pane, with the policy before any of the message. */
-export function buildSrcdoc(content: MessageContent, allowRemoteImages: boolean): string {
+export function buildSrcdoc(content: MessageContent, allowRemoteImages: boolean, inlineImages: InlineImages = NO_IMAGES): string {
   return (
     '<!doctype html><html><head>' +
-    `<meta http-equiv="Content-Security-Policy" content="${policy(allowRemoteImages)}">` +
+    `<meta http-equiv="Content-Security-Policy" content="${policy(allowRemoteImages, inlineImages)}">` +
     '<meta charset="utf-8">' +
     `<style>${BASE_STYLE}</style>` +
-    `</head><body>${bodyHtml(content)}</body></html>`
+    `</head><body>${bodyHtml(content, inlineImages)}</body></html>`
   )
 }

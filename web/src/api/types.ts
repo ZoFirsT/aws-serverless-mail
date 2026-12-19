@@ -47,6 +47,8 @@ export interface Attachment {
   readonly part: string
   readonly filename?: string
   readonly contentType: string
+  /** Without angle brackets; the HTML refers to it as cid:. */
+  readonly contentId?: string
   readonly inline?: boolean
   readonly size: number
 }

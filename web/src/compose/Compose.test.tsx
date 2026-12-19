@@ -582,9 +582,10 @@ describe('Compose attachments', () => {
   }
   const FILES_BODY = {
     ...BODY,
+    html: '<p>See you at noon. <img src="cid:logo"></p>',
     attachments: [
       { part: '2', filename: 'report.pdf', contentType: 'application/pdf', size: 2048 },
-      { part: '3', filename: 'logo.png', contentType: 'image/png', size: 10, inline: true },
+      { part: '3', filename: 'logo.png', contentType: 'image/png', contentId: 'logo', size: 10, inline: true },
       { part: '4', filename: 'notes.txt', contentType: 'text/plain', size: 5 },
     ],
   }

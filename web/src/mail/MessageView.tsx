@@ -29,7 +29,7 @@ import {
   MailRead20Regular,
   MailUnread20Regular,
 } from '@fluentui/react-icons'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { errorMessage } from '../api/client'
 import { useFolders, useIdentities, useMe, useMessage, useRawLink } from '../api/queries'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -42,6 +42,7 @@ import { DeliveryStatus } from './DeliveryStatus'
 import { ErrorState } from './ErrorState'
 import { AttachmentDownloads } from './AttachmentDownloads'
 import { formatAddresses, formatFullDate, isFlagged, isUnread } from './format'
+import { splitAttachments } from './inlineImages'
 import { MessageBody } from './MessageBody'
 import { folderLabel, useI18n } from '../i18n/useI18n'
 
@@ -247,7 +248,7 @@ function MessageContent({ detail }: { detail: MessageDetail }) {
   const styles = useStyles()
   const { t, locale } = useI18n()
   const { message, body } = detail
-  const attachments = body?.attachments?.filter((a) => !a.inline) ?? []
+  const { shown, files } = useMemo(() => splitAttachments(body ?? {}), [body])
   return (
     <>
       <header className={styles.header}>
@@ -264,12 +265,12 @@ function MessageContent({ detail }: { detail: MessageDetail }) {
           </Caption1>
         )}
         <Caption1 className={styles.muted}>{formatFullDate(message.internalDate, locale)}</Caption1>
-        <AttachmentDownloads folder={message.folder} uid={message.uid} files={attachments} />
+        <AttachmentDownloads folder={message.folder} uid={message.uid} files={files} />
       </header>
       <DeliveryStatus delivery={message.delivery} />
       {detail.bodyTooLarge && <Notice text={t.message.tooLarge} />}
       {detail.bodyMissing && <Notice text={t.message.missing} />}
-      {body && <MessageBody body={body} />}
+      {body && <MessageBody folder={message.folder} uid={message.uid} body={body} images={shown} />}
     </>
   )
 }
