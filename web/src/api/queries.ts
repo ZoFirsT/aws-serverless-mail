@@ -1,6 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useApi } from './ApiContext'
-import type { Attachment, Folder, Identity, Me, MessageBody, MessageDetail, MessageSummary, Signature, Vacation, Forwarding } from './types'
+import type { Attachment, ConfirmedAddress, Folder, Forwarding, Identity, Me, MessageBody, MessageDetail, MessageSummary, Signature, Vacation } from './types'
 
 const PAGE_SIZE = '50'
 const SEARCH_STALE_MS = 5 * 60 * 1000
@@ -45,13 +45,26 @@ export function useSignature() {
 }
 
 export const FORWARDING_KEY = ['forwarding'] as const
+export const FORWARDING_PATH = '/api/settings/forwarding'
 
 /** Where my mail is forwarded; the ForwardingPanel's actions update this query. */
 export function useForwarding() {
   const api = useApi()
   return useQuery({
     queryKey: FORWARDING_KEY,
-    queryFn: async ({ signal }) => (await api.get<Forwarding>('/api/settings/forwarding', signal)).data,
+    queryFn: async ({ signal }) => (await api.get<Forwarding>(FORWARDING_PATH, signal)).data,
+  })
+}
+
+export const RECOVERY_KEY = ['recovery'] as const
+export const RECOVERY_PATH = '/api/settings/recovery'
+
+/** Where a code for a forgotten password goes; the RecoveryPanel's actions update this query. */
+export function useRecovery() {
+  const api = useApi()
+  return useQuery({
+    queryKey: RECOVERY_KEY,
+    queryFn: async ({ signal }) => (await api.get<ConfirmedAddress>(RECOVERY_PATH, signal)).data,
   })
 }
 

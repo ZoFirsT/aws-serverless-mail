@@ -55,12 +55,17 @@ function reply(route: Route, status: number, body: object, errorType?: string) {
   })
 }
 
+export interface FakeCognitoOptions {
+  /** Has the next password sign-in ask for a new password, as after a reset. */
+  readonly temporaryPassword?: boolean
+}
+
 /**
  * Answers the Cognito calls Amplify makes. SRP sign-in needs no real
  * verifier: the server side never checks the client's proof, so any B and
  * salt let Amplify finish, and the second step returns tokens for the user.
  */
-export async function fakeCognito(page: Page) {
+export async function fakeCognito(page: Page, { temporaryPassword = false }: FakeCognitoOptions = {}) {
   await page.route(`https://cognito-idp.${region}.amazonaws.com/**`, async (route) => {
     const target = route.request().headers()['x-amz-target']?.split('.').pop()
     const body = route.request().postDataJSON() as Record<string, any>
@@ -82,6 +87,17 @@ export async function fakeCognito(page: Page) {
         })
       }
       case 'RespondToAuthChallenge':
+        if (temporaryPassword && body.ChallengeName === 'PASSWORD_VERIFIER') {
+          return reply(route, 200, {
+            ChallengeName: 'NEW_PASSWORD_REQUIRED',
+            Session: 'e2e-session',
+            ChallengeParameters: {
+              USER_ID_FOR_SRP: String(body.ChallengeResponses?.USERNAME ?? ''),
+              requiredAttributes: '[]',
+              userAttributes: '{}',
+            },
+          })
+        }
         return reply(route, 200, {
           AuthenticationResult: tokensFor(String(body.ChallengeResponses?.USERNAME ?? '')),
           ChallengeParameters: {},

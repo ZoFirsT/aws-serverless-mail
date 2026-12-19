@@ -1,9 +1,11 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../api/client'
 import { I18nProvider } from '../i18n/I18n'
 import { LANGUAGE_KEY } from '../i18n/useI18n'
-import { fakeAuth } from '../test/fakes'
+import { fakeAuth, fakeRecovery } from '../test/fakes'
+import type { PasswordRecovery } from './recovery'
 import { SignInPage } from './SignInPage'
 
 async function signIn(email = 'hello@example.net', password = 'Correct-Horse-1') {
@@ -26,15 +28,72 @@ describe('SignInPage', () => {
     expect(onSignedIn).toHaveBeenCalledOnce()
   })
 
-  it('tells someone who forgot the password whom to ask', async () => {
-    render(<SignInPage auth={fakeAuth()} onSignedIn={vi.fn()} />)
-    const help = screen.getByRole('button', { name: 'Forgot your password?' })
-    expect(help).toHaveAttribute('aria-expanded', 'false')
+  describe('with a forgotten password', () => {
+    async function askForCode(recovery: PasswordRecovery, auth = fakeAuth()) {
+      const onSignedIn = vi.fn()
+      render(<SignInPage auth={auth} recovery={recovery} onSignedIn={onSignedIn} />)
+      await userEvent.type(screen.getByLabelText('Email'), ' Alice@example.net')
+      await userEvent.click(screen.getByRole('button', { name: 'Forgot your password?' }))
+      await userEvent.click(await screen.findByRole('button', { name: 'Send a code' }))
+      return onSignedIn
+    }
 
-    await userEvent.click(help)
+    it('takes a code from the recovery address, then asks for a new password', async () => {
+      const auth = fakeAuth({ signIn: vi.fn().mockResolvedValue({ kind: 'newPassword' }) })
+      const recovery = fakeRecovery()
+      const onSignedIn = await askForCode(recovery, auth)
 
-    expect(help).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByText(/Ask the person who manages your mail domain/)).toBeInTheDocument()
+      expect(recovery.requestCode).toHaveBeenCalledWith('alice@example.net')
+      // It does not say that the address has an account.
+      expect(await screen.findByText(/If alice@example\.net has a recovery address/)).toBeInTheDocument()
+      await userEvent.type(screen.getByLabelText('Code from the email'), '01ab-cd23-wxyz')
+      await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+
+      expect(recovery.redeem).toHaveBeenCalledWith('alice@example.net', '01ABCD23WXYZ')
+      expect(auth.signIn).toHaveBeenCalledWith('alice@example.net', 'Temp-1')
+      await userEvent.type(await screen.findByLabelText('New password'), 'A-much-better-pw-1')
+      await userEvent.type(screen.getByLabelText('Confirm new password'), 'A-much-better-pw-1')
+      await userEvent.click(screen.getByRole('button', { name: 'Set password' }))
+      expect(auth.confirmNewPassword).toHaveBeenCalledWith('A-much-better-pw-1')
+      expect(onSignedIn).toHaveBeenCalledOnce()
+    })
+
+    it('says whom to ask without a recovery address, and goes back', async () => {
+      render(<SignInPage auth={fakeAuth()} recovery={fakeRecovery()} onSignedIn={vi.fn()} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Forgot your password?' }))
+
+      expect(await screen.findByText(/Ask the person who manages your mail domain/)).toBeInTheDocument()
+      expect(screen.getByLabelText('Email')).toHaveFocus()
+      await userEvent.click(screen.getByRole('button', { name: 'Back to sign in' }))
+      expect(await screen.findByLabelText('Password')).toBeInTheDocument()
+    })
+
+    it('says a wrong code in plain words, keeps the form, and can send a new one', async () => {
+      const recovery = fakeRecovery({ redeem: vi.fn().mockRejectedValue(new ApiError(400, 'wrong_code', 'the code is wrong')) })
+      const auth = fakeAuth()
+      await askForCode(recovery, auth)
+
+      const code = await screen.findByLabelText('Code from the email')
+      expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
+      await userEvent.type(code, '01AB')
+      expect(screen.getByText('The code is 12 letters and digits.')).toBeInTheDocument()
+      await userEvent.type(code, 'CD23WXYZ{Enter}')
+
+      expect(await screen.findByText('The code is wrong, used up or expired. Send a new one.')).toBeInTheDocument()
+      expect(auth.signIn).not.toHaveBeenCalled()
+      await userEvent.click(screen.getByRole('button', { name: 'Send a new code' }))
+      expect(recovery.requestCode).toHaveBeenCalledTimes(2)
+      expect(await screen.findByText('Asked for a new code.')).toBeInTheDocument()
+      expect(screen.queryByText('The code is wrong, used up or expired. Send a new one.')).not.toBeInTheDocument()
+      expect(screen.getByLabelText('Code from the email')).toHaveValue('')
+    })
+
+    it('stays where it is when the mail service cannot be reached', async () => {
+      await askForCode(fakeRecovery({ requestCode: vi.fn().mockRejectedValue(new ApiError(429, 'unavailable', 'slow down')) }))
+
+      expect(await screen.findByText('The mail service is not available. Try again later.')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Send a code' })).toBeEnabled()
+    })
   })
 
   it('shows every step in Thai when the browser asks for it', async () => {

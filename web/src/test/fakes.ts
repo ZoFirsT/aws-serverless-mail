@@ -1,5 +1,6 @@
 import { vi } from 'vitest'
 import { ApiError, type ApiClient, type ApiResult } from '../api/client'
+import type { PasswordRecovery } from '../auth/recovery'
 import type { AuthService, SignInStep } from '../auth/types'
 
 export function fakeAuth(overrides: Partial<AuthService> = {}): AuthService {
@@ -15,6 +16,14 @@ export function fakeAuth(overrides: Partial<AuthService> = {}): AuthService {
     startTotpSetup: vi.fn().mockResolvedValue({ secret: 'ABCDEFGHIJKLMNOP', uri: 'otpauth://totp/x?secret=ABCDEFGHIJKLMNOP' }),
     verifyTotpSetup: vi.fn().mockResolvedValue(undefined),
     preferTotp: vi.fn().mockResolvedValue(undefined),
+    ...overrides,
+  }
+}
+
+export function fakeRecovery(overrides: Partial<PasswordRecovery> = {}): PasswordRecovery {
+  return {
+    requestCode: vi.fn().mockResolvedValue(undefined),
+    redeem: vi.fn().mockResolvedValue('Temp-1'),
     ...overrides,
   }
 }
