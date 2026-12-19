@@ -18,6 +18,7 @@ import type { Construct } from 'constructs';
 import { alarmOnErrors } from './alarms';
 import { createDomainChecker } from './domain-checker';
 import { goFunction } from './go-code';
+import { createJanitor } from './janitor';
 import {
   ADMIN_DOMAINS_FUNCTION_NAME,
   ATTACHMENT_COPIES_PREFIX,
@@ -238,6 +239,7 @@ export class ApiStack extends Stack {
     const mailbox = this.createMailboxFunction(props);
     createDomainChecker(this, props);
     createTrashPurger(this, props);
+    createJanitor(this, props);
     this.httpApi = this.createHttpApi(webmail, props.userPool, props.userPoolClient);
     addRoutes(this.httpApi, 'UsersIntegration', users, USER_ROUTES);
     addRoutes(this.httpApi, 'DomainsIntegration', domains, DOMAIN_ROUTES);
