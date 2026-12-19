@@ -11,6 +11,7 @@ function detail(status: DomainStatus, states: { readonly mx?: DnsState; readonly
   return {
     domain: { name: 'example.net', status, type: 'PRIMARY' },
     dns: { records, bind: '', checkedAt: states.checkedAt ?? '2026-12-19T09:30:00Z' },
+    hosts: null,
     dnsPending: false,
   }
 }

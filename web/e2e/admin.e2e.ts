@@ -23,6 +23,11 @@ test('a super admin adds a domain, then a mailbox whose owner can sign in', asyn
   await expect(detail.getByRole('table', { name: 'Step 1: verify the domain' }).getByText('Found', { exact: true })).toHaveCount(7)
   await expect(detail.getByRole('table', { name: 'Step 2: move the mail here' })).toContainText('Points elsewhere')
   await expect(detail.getByRole('button', { name: 'Checked just now' })).toBeDisabled()
+  // Once active, it can also have names of its own.
+  const addresses = detail.getByRole('table', { name: 'Addresses' })
+  await expect(addresses).toContainText(`mail.${newDomain}`)
+  await expect(addresses).toContainText(`mta-sts.${newDomain}`)
+  await expect(detail).toContainText('Not set up yet')
 
   await page.goto('/')
   await page.getByRole('link', { name: 'Admin' }).click()

@@ -1,29 +1,23 @@
 import {
-  Badge,
   Button,
   Caption1,
   MessageBar,
   MessageBarActions,
   MessageBarBody,
   Subtitle2,
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableHeaderCell,
-  TableRow,
   makeStyles,
   tokens,
 } from '@fluentui/react-components'
-import { ArrowDownload20Regular, Checkmark16Regular, Copy16Regular, Copy20Regular } from '@fluentui/react-icons'
+import { ArrowDownload20Regular, Checkmark16Regular, Copy20Regular } from '@fluentui/react-icons'
 import { errorMessage } from '../api/client'
 import { saveTextFile } from '../browser'
-import { isInbound, stateLabel } from './dnsSetup'
+import { isInbound } from './dnsSetup'
 import { DnsSetupBar } from './DnsSetupBar'
-import { purposeLabel } from './labels'
+import { DnsTable } from './DnsTable'
+import { DomainHostsSection } from './DomainHostsSection'
 import { isHostname } from './routes'
 import { useProvisionDomain } from './queries'
-import type { DnsRecord, DomainDetail } from './types'
+import type { DomainDetail } from './types'
 import type { Messages } from '../i18n/messages'
 import { useI18n } from '../i18n/useI18n'
 import { useCopy } from '../ui/useCopy'
@@ -34,14 +28,8 @@ const useStyles = makeStyles({
   stack: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: tokens.spacingVerticalL },
   // minmax(0, …): the table scrolls in its own box, not the page.
   step: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: tokens.spacingVerticalS },
-  scroll: { overflowX: 'auto' },
-  table: { minWidth: '880px' },
-  state: { display: 'grid', justifyItems: 'start', gap: tokens.spacingVerticalXXS, padding: `${tokens.spacingVerticalXS} 0` },
   toolbar: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS, flexWrap: 'wrap' },
   hint: { color: tokens.colorNeutralForeground3 },
-  value: { fontFamily: tokens.fontFamilyMonospace, overflowWrap: 'anywhere' },
-  narrow: { width: '72px' },
-  copy: { width: '48px' },
   srOnly: {
     position: 'absolute',
     width: '1px',
@@ -51,10 +39,6 @@ const useStyles = makeStyles({
     whiteSpace: 'nowrap',
   },
 })
-
-function recordKey(record: DnsRecord): string {
-  return `${record.type} ${record.name} ${record.priority ?? ''} ${record.value}`
-}
 
 /** The domain names the file when it is a plain host name, as it always should be. */
 function zoneFileName(name: string): string {
@@ -111,6 +95,7 @@ export function DnsRecords({ detail, isSuperAdmin }: DnsRecordsProps) {
         </Button>
         {!takesMail && <Caption1 className={styles.hint}>{t.admin.dns.bindWithoutMx}</Caption1>}
       </div>
+      <DomainHostsSection detail={detail} copied={copied} copy={copy} />
     </div>
   )
 }
@@ -126,72 +111,6 @@ function moveAdvice({ domain, dns }: DomainDetail, steps: Messages['admin']['dns
   }
   const isHere = dns?.records.filter(isInbound).every((r) => r.state === 'found')
   return isHere ? steps.keepOld : `${mailboxes} ${steps.moveNow} ${steps.keepOld}`
-}
-
-interface DnsTableProps {
-  readonly label: string
-  readonly records: readonly DnsRecord[]
-  /** The key of the value copied last, and a way to copy one. */
-  readonly copied: string | undefined
-  readonly copy: (key: string, value: string) => Promise<void>
-}
-
-function DnsTable({ label, records, copied, copy }: DnsTableProps) {
-  const { t } = useI18n()
-  const styles = useStyles()
-  return (
-    <div className={styles.scroll}>
-      <Table aria-label={label} size="small" className={styles.table}>
-        <TableHeader>
-          <TableRow>
-            <TableHeaderCell className={styles.narrow}>{t.admin.type}</TableHeaderCell>
-            <TableHeaderCell>{t.admin.dns.name}</TableHeaderCell>
-            <TableHeaderCell>{t.admin.dns.value}</TableHeaderCell>
-            <TableHeaderCell className={styles.narrow}>{t.admin.dns.priority}</TableHeaderCell>
-            <TableHeaderCell>{t.admin.dns.purpose}</TableHeaderCell>
-            <TableHeaderCell>{t.admin.status}</TableHeaderCell>
-            <TableHeaderCell className={styles.copy}>
-              <span className={styles.srOnly}>{t.admin.dns.copy}</span>
-            </TableHeaderCell>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {records.map((record) => {
-            const key = recordKey(record)
-            const isCopied = copied === key
-            const target = `${record.type} ${record.name}`
-            const state = stateLabel(record, t.admin.dns)
-            return (
-              <TableRow key={key}>
-                <TableCell>{record.type}</TableCell>
-                <TableCell className={styles.value}>{record.name}</TableCell>
-                <TableCell className={styles.value}>{record.value}</TableCell>
-                <TableCell>{record.priority ?? ''}</TableCell>
-                <TableCell>{purposeLabel(record.purpose, t.admin)}</TableCell>
-                <TableCell>
-                  <div className={styles.state}>
-                    <Badge appearance="tint" color={state.color}>
-                      {state.text}
-                    </Badge>
-                    {state.hint && <Caption1>{state.hint}</Caption1>}
-                  </div>
-                </TableCell>
-                <TableCell>
-                  <Button
-                    appearance="subtle"
-                    size="small"
-                    icon={isCopied ? <Checkmark16Regular /> : <Copy16Regular />}
-                    aria-label={isCopied ? t.admin.dns.copiedValue(target) : t.admin.dns.copyValue(target)}
-                    onClick={() => void copy(key, record.value)}
-                  />
-                </TableCell>
-              </TableRow>
-            )
-          })}
-        </TableBody>
-      </Table>
-    </div>
-  )
 }
 
 function DnsPending({ name, isSuperAdmin }: { readonly name: string; readonly isSuperAdmin: boolean }) {

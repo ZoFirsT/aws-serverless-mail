@@ -59,7 +59,7 @@ export function setupTitle({ phase, found, total, checkedAt }: DnsSetup, { setup
 /** Whether the platform still checks the domain by itself, so what it shows may change. */
 export function isSettling(detail: DomainDetail | undefined): boolean {
   const phase = detail && dnsSetup(detail)?.phase
-  return phase !== undefined && phase !== 'done' && phase !== 'failed'
+  return (phase !== undefined && phase !== 'done' && phase !== 'failed') || detail?.hosts?.status === 'issuing'
 }
 
 export interface StateLabel {

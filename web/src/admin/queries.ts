@@ -2,11 +2,13 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import { useApi } from '../api/ApiContext'
 import type { ApiResult } from '../api/client'
 import { isSettling } from './dnsSetup'
-import type { DomainChange, DomainDetail, DomainDns, DomainSummary } from './types'
+import type { DomainChange, DomainDetail, DomainDns, DomainHosts, DomainSummary } from './types'
 
 interface DomainWire {
   readonly domain: DomainSummary
   readonly dns: DomainDns | null
+  /** Absent from an older API. */
+  readonly hosts?: DomainHosts | null
 }
 
 const DOMAINS_KEY = ['admin', 'domains'] as const
@@ -20,7 +22,7 @@ function domainPath(name: string): string {
 }
 
 function toDetail({ data, meta }: ApiResult<DomainWire>): DomainDetail {
-  return { domain: data.domain, dns: data.dns ?? null, dnsPending: meta.dnsPending === true }
+  return { domain: data.domain, dns: data.dns ?? null, hosts: data.hosts ?? null, dnsPending: meta.dnsPending === true }
 }
 
 /**
