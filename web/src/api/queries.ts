@@ -1,11 +1,11 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useApi } from './ApiContext'
 import type { Attachment, Folder, Identity, Me, MessageBody, MessageDetail, MessageSummary, Signature, Vacation, Forwarding } from './types'
 
 const PAGE_SIZE = '50'
 const SEARCH_STALE_MS = 5 * 60 * 1000
 /** The API runs few requests at a time; a message full of images must not take them all. */
-const IMAGES_AT_ONCE = 3
+const IMAGES_AT_ONCE = 2
 
 export interface MessagePage {
   readonly messages: readonly MessageSummary[]
@@ -144,28 +144,31 @@ export function useMessage(folder: string, uid: number | undefined) {
 /** A short-lived link that downloads one of a message's attachments (#85). */
 export function useAttachmentLink() {
   const api = useApi()
-  return async (folder: string, uid: number, part: string): Promise<string> =>
-    (await api.get<{ url: string }>(`/api/messages/${folderPath(folder)}/${uid}/parts/${encodeURIComponent(part)}`)).data.url
+  return async (folder: string, uid: number, part: string, signal?: AbortSignal): Promise<string> =>
+    (await api.get<{ url: string }>(`/api/messages/${folderPath(folder)}/${uid}/parts/${encodeURIComponent(part)}`, signal)).data.url
 }
 
 /**
  * Short-lived links to the images inside a message, by Content-ID. An image
- * whose link fails is left out: the rest of the message is still worth reading.
- * `visit` asks for new links, as old ones expire in minutes.
+ * whose link fails is left out, and the caller lists it as a file. Showing the
+ * remote images reloads the message, so it gets new links: old ones expire in
+ * minutes. Until they come, the data is the old links (isPlaceholderData).
  */
-export function useInlineImages(folder: string, uid: number, images: readonly Attachment[], visit: string) {
+export function useInlineImages(folder: string, uid: number, images: readonly Attachment[], withRemote: boolean) {
   const attachmentLink = useAttachmentLink()
   return useQuery({
-    queryKey: ['inline-images', folder, uid, visit],
+    queryKey: ['inline-images', folder, uid, withRemote],
     enabled: images.length > 0,
     // New links would reload the message under the reader; a message opened again needs new ones.
     staleTime: Infinity,
     gcTime: 0,
-    queryFn: async (): Promise<ReadonlyMap<string, string>> => {
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }): Promise<ReadonlyMap<string, string>> => {
       const links = new Map<string, string>()
       for (let i = 0; i < images.length; i += IMAGES_AT_ONCE) {
+        signal.throwIfAborted()
         const batch = images.slice(i, i + IMAGES_AT_ONCE)
-        const answers = await Promise.allSettled(batch.map((image) => attachmentLink(folder, uid, image.part)))
+        const answers = await Promise.allSettled(batch.map((image) => attachmentLink(folder, uid, image.part, signal)))
         answers.forEach((answer, n) => {
           const id = batch[n]?.contentId
           if (id && answer.status === 'fulfilled') {

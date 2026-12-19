@@ -4,10 +4,10 @@ import type { Attachment, MessageBody } from '../api/types'
 export const MAX_INLINE_IMAGES = 20
 
 /**
- * The images a browser shows from our links: the API serves every other type as
- * a plain file. SVG stays a download, because it is a document of its own.
+ * The types the API serves as images (keptTypes in backend/internal/api/parts.go);
+ * every other one, such as SVG, is a plain file.
  */
-const SHOWN_TYPES = /^image\/(?:png|jpeg|jpg|gif|webp|bmp)$/i
+const SHOWN_TYPES = /^image\/(?:png|jpe?g|gif|webp)$/
 
 const CID_URL = /^\s*cid:/i
 
@@ -47,6 +47,8 @@ export function splitAttachments({ html, attachments = [] }: Pick<MessageBody, '
   const referred = html ? referredIds(html) : new Set<string>()
   const shown = attachments
     .filter((a) => a.inline && a.contentId && SHOWN_TYPES.test(a.contentType) && referred.has(a.contentId))
+    // A cid: URL names one image; another with the same ID can only be a file.
+    .filter((a, i, images) => images.findIndex((other) => other.contentId === a.contentId) === i)
     .slice(0, MAX_INLINE_IMAGES)
   return { shown, files: attachments.filter((a) => !shown.includes(a)) }
 }

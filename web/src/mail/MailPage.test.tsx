@@ -176,7 +176,7 @@ describe('MailPage', () => {
     expect(openDownload).toHaveBeenCalledWith('https://s3.example/part')
   })
 
-  it('shows the images inside a message, lists those it does not refer to, and skips one that fails', async () => {
+  it('shows the images inside a message, and lists those it does not refer to or cannot get', async () => {
     const inline = (part: string, contentId: string) => ({ part, contentId, filename: `${contentId}.png`, contentType: 'image/png', inline: true, size: 2048 })
     const body = {
       ...BODY,
@@ -197,7 +197,35 @@ describe('MailPage', () => {
     await waitFor(() => expect(screen.getByTitle('Message content').getAttribute('srcdoc')).toContain('src="https://s3.example/logo"'))
     expect(screen.getByTitle('Message content').getAttribute('srcdoc')).toContain('src="cid:broken"')
     expect(screen.getByRole('button', { name: 'Download photo.png, 2 KB' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Download broken.png, 2 KB' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Download logo/ })).not.toBeInTheDocument()
+  })
+
+  it('gets new links with the remote images, and reloads the message once', async () => {
+    const body = {
+      ...BODY,
+      html: '<p><img src="cid:logo"><img src="https://example.org/p.gif"></p>',
+      attachments: [{ part: '2', contentId: 'logo', filename: 'logo.png', contentType: 'image/png', inline: true, size: 2048 }],
+    }
+    const links = ['https://s3.example/first', 'https://s3.example/second']
+    const api = fakeApi(routes({ '/api/messages/inbox/2': { data: { message: message(2, 'Lunch'), body }, meta: {} } }))
+    const get = api.get
+    api.get = vi.fn(async (path: string, signal?: AbortSignal) =>
+      path.endsWith('/parts/2') ? { data: { url: links.shift() }, meta: {} } : get(path, signal),
+    ) as typeof api.get
+    renderAt('/mail/inbox/2', api)
+    const frame = await screen.findByTitle('Message content')
+    await waitFor(() => expect(frame.getAttribute('srcdoc')).toContain('https://s3.example/first'))
+    const seen = new Set<string | null>()
+    const observer = new MutationObserver(() => seen.add(frame.getAttribute('srcdoc')))
+    observer.observe(frame, { attributes: true, attributeFilter: ['srcdoc'] })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Show images' }))
+
+    await waitFor(() => expect(frame.getAttribute('srcdoc')).toContain('https://s3.example/second'))
+    expect(frame.getAttribute('srcdoc')).toContain('img-src data: cid: https:')
+    expect(seen.size).toBe(1)
+    observer.disconnect()
   })
 
   it('says so when an attachment cannot be downloaded', async () => {

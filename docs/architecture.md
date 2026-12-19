@@ -549,7 +549,7 @@ Every endpoint is under `/api` (CloudFront → HTTP API → λ api)
   - The iframe uses `sandbox="allow-popups allow-popups-to-escape-sandbox"` (no `allow-scripts` and no `allow-same-origin`)
   - Rendered in an `<iframe sandbox srcdoc>` without `allow-scripts` + a strict CSP
   - External images are blocked by default (to stop tracking pixels), with a "Show images" button
-  - Images inside the message (`cid:`) always show, because loading them tells the sender nothing. The webmail asks for a presigned link to each one, 3 at a time and at most 20, and puts the links in the srcdoc. SVG and other types a browser may not show, an inline image the HTML does not refer to, and images past the limit are listed as files instead, and forwarded like files
+  - Images inside the message (`cid:`) always show, because loading them tells the sender nothing. The webmail asks for a presigned link to each one, 2 at a time and at most 20, and puts the links in the srcdoc. An inline image is listed as a file instead if its type is not served as an image (such as SVG), the HTML does not refer to it, it is past the limit, or its link fails
   - Attachments download with `Content-Disposition: attachment` from a presigned URL
 - The admin panel lives in the same SPA, with menus shown by role
 

@@ -1,8 +1,7 @@
 import { Button, MessageBar, MessageBarActions, MessageBarBody, makeStyles } from '@fluentui/react-components'
-import { useMemo, useState } from 'react'
-import { useInlineImages } from '../api/queries'
-import type { Attachment, MessageBody as Body } from '../api/types'
-import { buildSrcdoc, hasRemoteContent } from './srcdoc'
+import { useMemo } from 'react'
+import type { MessageBody as Body } from '../api/types'
+import { buildSrcdoc, hasRemoteContent, type InlineImages } from './srcdoc'
 import { useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
@@ -10,11 +9,11 @@ const useStyles = makeStyles({
 })
 
 interface MessageBodyProps {
-  readonly folder: string
-  readonly uid: number
   readonly body: Body
-  /** The images that the message shows in its text. */
-  readonly images: readonly Attachment[]
+  /** Links to the images that the message shows in its text. */
+  readonly inlineImages?: InlineImages
+  readonly showRemoteImages: boolean
+  readonly onShowRemoteImages: () => void
 }
 
 /**
@@ -22,23 +21,21 @@ interface MessageBodyProps {
  * may open new tabs. Remote images stay blocked until the reader asks, so
  * opening a message does not tell the sender it was read.
  */
-export function MessageBody({ folder, uid, body, images }: MessageBodyProps) {
+export function MessageBody({ body, inlineImages, showRemoteImages, onShowRemoteImages }: MessageBodyProps) {
   const styles = useStyles()
   const { t } = useI18n()
-  const [showImages, setShowImages] = useState(false)
   const hasRemoteImages = useMemo(() => Boolean(body.html && hasRemoteContent(body.html)), [body.html])
-  const { data: inlineImages } = useInlineImages(folder, uid, images, showImages ? 'remote' : 'blocked')
   const srcdoc = useMemo(
-    () => buildSrcdoc({ html: body.html, text: body.text }, showImages, inlineImages),
-    [body, showImages, inlineImages],
+    () => buildSrcdoc({ html: body.html, text: body.text }, showRemoteImages, inlineImages),
+    [body, showRemoteImages, inlineImages],
   )
   return (
     <>
-      {hasRemoteImages && !showImages && (
+      {hasRemoteImages && !showRemoteImages && (
         <MessageBar intent="info">
           <MessageBarBody>{t.message.remoteImagesBlocked}</MessageBarBody>
           <MessageBarActions>
-            <Button size="small" onClick={() => setShowImages(true)}>
+            <Button size="small" onClick={onShowRemoteImages}>
               {t.message.showImages}
             </Button>
           </MessageBarActions>

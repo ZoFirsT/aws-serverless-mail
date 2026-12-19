@@ -31,7 +31,7 @@ import {
 } from '@fluentui/react-icons'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { errorMessage } from '../api/client'
-import { useFolders, useIdentities, useMe, useMessage, useRawLink } from '../api/queries'
+import { useFolders, useIdentities, useInlineImages, useMe, useMessage, useRawLink } from '../api/queries'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { useMessageActions } from './useMessageActions'
 import { useCompose } from '../compose/ComposeContext'
@@ -249,6 +249,9 @@ function MessageContent({ detail }: { detail: MessageDetail }) {
   const { t, locale } = useI18n()
   const { message, body } = detail
   const { shown, files } = useMemo(() => splitAttachments(body ?? {}), [body])
+  const [askedRemote, setAskedRemote] = useState(false)
+  const { data: inlineImages, isPlaceholderData } = useInlineImages(message.folder, message.uid, shown, askedRemote)
+  const unavailable = inlineImages ? shown.filter((a) => !inlineImages.has(a.contentId ?? '')) : []
   return (
     <>
       <header className={styles.header}>
@@ -265,12 +268,20 @@ function MessageContent({ detail }: { detail: MessageDetail }) {
           </Caption1>
         )}
         <Caption1 className={styles.muted}>{formatFullDate(message.internalDate, locale)}</Caption1>
-        <AttachmentDownloads folder={message.folder} uid={message.uid} files={files} />
+        <AttachmentDownloads folder={message.folder} uid={message.uid} files={[...unavailable, ...files]} />
       </header>
       <DeliveryStatus delivery={message.delivery} />
       {detail.bodyTooLarge && <Notice text={t.message.tooLarge} />}
       {detail.bodyMissing && <Notice text={t.message.missing} />}
-      {body && <MessageBody folder={message.folder} uid={message.uid} body={body} images={shown} />}
+      {body && (
+        <MessageBody
+          body={body}
+          inlineImages={inlineImages}
+          // Together with the new links, so the message reloads once.
+          showRemoteImages={askedRemote && !isPlaceholderData}
+          onShowRemoteImages={() => setAskedRemote(true)}
+        />
+      )}
     </>
   )
 }

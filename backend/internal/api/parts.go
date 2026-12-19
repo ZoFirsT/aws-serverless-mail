@@ -34,8 +34,9 @@ const (
 
 var (
 	// keptTypes are served as they are: none of them is a page or a script,
-	// or a format a browser parses as markup.
-	keptTypes = regexp.MustCompile(`^(application/pdf|image/(png|jpeg|gif|webp)|text/(plain|csv))$`)
+	// or a format a browser parses as markup. The webmail shows the images
+	// among them inside a message (web/src/mail/inlineImages.ts).
+	keptTypes = regexp.MustCompile(`^(application/pdf|image/(png|jpe?g|gif|webp)|text/(plain|csv))$`)
 	// partPathPattern is a part path as Parse writes it; nothing else names
 	// a cached copy.
 	partPathPattern = regexp.MustCompile(`^[1-9][0-9]{0,3}(\.[1-9][0-9]{0,3}){0,9}$`)

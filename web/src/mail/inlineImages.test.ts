@@ -35,6 +35,22 @@ describe('splitAttachments', () => {
     expect(splitAttachments({})).toEqual({ shown: [], files: [] })
   })
 
+  it('lists the second of two images with the same Content-ID, as the message can show only one', () => {
+    const images = [image('2', 'logo'), image('3', 'logo')]
+
+    expect(splitAttachments({ html: '<img src="cid:logo">', attachments: images })).toEqual({ shown: [images[0]], files: [images[1]] })
+  })
+
+  it.each([
+    ['image/jpg', true],
+    ['image/svg+xml', false],
+    ['image/bmp', false],
+  ])('shows only types the API serves as images: %s', (contentType, shown) => {
+    const picture = { ...image('2', 'logo'), contentType }
+
+    expect(splitAttachments({ html: '<img src="cid:logo">', attachments: [picture] }).shown).toHaveLength(shown ? 1 : 0)
+  })
+
   it('shows only so many, and lists the rest', () => {
     const images = Array.from({ length: MAX_INLINE_IMAGES + 1 }, (_, i) => image(String(i + 2), `i${i}`))
     const html = images.map((a) => `<img src="cid:${a.contentId}">`).join('')
