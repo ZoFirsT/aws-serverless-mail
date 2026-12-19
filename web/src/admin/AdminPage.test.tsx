@@ -358,15 +358,15 @@ describe('AdminPage: DNS records', () => {
     const user = userEvent.setup()
     renderAt('/admin/domains/example.net/dns')
 
-    const table = await screen.findByRole('table', { name: 'DNS records' })
-    const rows = within(table).getAllByRole('row')
-    expect(rows[1]).toHaveTextContent('MX')
-    expect(rows[1]).toHaveTextContent('10')
-    expect(rows[1]).toHaveTextContent('Receives mail')
-    await user.click(within(rows[2]!).getByRole('button', { name: 'Copy value of CNAME tok1._domainkey.example.net' }))
+    const move = within(await screen.findByRole('table', { name: 'Step 2: move the mail here' })).getAllByRole('row')
+    expect(move[1]).toHaveTextContent('MX')
+    expect(move[1]).toHaveTextContent('10')
+    expect(move[1]).toHaveTextContent('Receives mail')
+    const verify = within(screen.getByRole('table', { name: 'Step 1: verify the domain' })).getAllByRole('row')
+    await user.click(within(verify[1]!).getByRole('button', { name: 'Copy value of CNAME tok1._domainkey.example.net' }))
 
     expect(await navigator.clipboard.readText()).toBe('tok1.dkim.amazonses.com')
-    expect(await within(rows[2]!).findByRole('button', { name: /Copied/ })).toBeInTheDocument()
+    expect(await within(verify[1]!).findByRole('button', { name: /Copied/ })).toBeInTheDocument()
   })
 
   it('copies or downloads the whole zone as a BIND file', async () => {
@@ -386,14 +386,14 @@ describe('AdminPage: DNS records', () => {
     await userEvent.click(await screen.findByRole('tab', { name: 'DNS records' }))
 
     expect(window.location.pathname).toBe('/admin/domains/example.net/dns')
-    expect(await screen.findByRole('table', { name: 'DNS records' })).toBeInTheDocument()
+    expect(await screen.findByRole('table', { name: 'Step 1: verify the domain' })).toBeInTheDocument()
     expect(screen.getByRole('tabpanel', { name: 'DNS records' })).toBeInTheDocument()
   })
 
   it('says so when the browser refuses to copy', async () => {
     const user = userEvent.setup()
     renderAt('/admin/domains/example.net/dns')
-    const table = await screen.findByRole('table', { name: 'DNS records' })
+    const table = await screen.findByRole('table', { name: 'Step 1: verify the domain' })
     vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'))
 
     await user.click(within(table).getAllByRole('button', { name: /Copy value of/ })[0]!)
@@ -406,7 +406,7 @@ describe('AdminPage: DNS records', () => {
     try {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
       renderAt('/admin/domains/example.net/dns')
-      const table = await screen.findByRole('table', { name: 'DNS records' })
+      const table = await screen.findByRole('table', { name: 'Step 1: verify the domain' })
 
       await user.click(within(table).getAllByRole('button', { name: /Copy value of/ })[0]!)
       await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Copied to the clipboard.'))
@@ -430,7 +430,7 @@ describe('AdminPage: DNS records', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Set up SES identity' }))
 
     expect(api.send).toHaveBeenCalledWith('POST', '/api/admin/domains/new.example/identity', {})
-    expect(await screen.findByRole('table', { name: 'DNS records' })).toBeInTheDocument()
+    expect(await screen.findByRole('table', { name: 'Step 1: verify the domain' })).toBeInTheDocument()
   })
 
   it('says when SES still has no records after setting it up again', async () => {

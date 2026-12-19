@@ -219,7 +219,7 @@ Short format: **Context → Decision → Consequences → Revisit when**
   - SES: the identity's own DKIM and MAIL FROM (`GetEmailIdentity`)
   - MX, SPF and DMARC through Cloudflare DNS-over-HTTPS
 - Outcomes:
-  - All checks pass and a DKIM token exists → `ACTIVE`
+  - Everything but the MX record is in place → `ACTIVE` (changed 2026-12-19, see below)
   - Some checks pass → `VERIFYING`
   - More than 72 hours since the first check (`checkingSince`) → `FAILED`
   - A super admin can click "Check again" (`FAILED → VERIFYING`), which restarts the clock
@@ -237,6 +237,12 @@ Short format: **Context → Decision → Consequences → Revisit when**
 - Notifications are sent from the same address that Cognito uses for invitations (`authMailFrom`). If it is not configured, no notifications are sent.
   - `ACTIVE`: notify the person who added the domain and the domain admins of that domain
   - `FAILED`: notify only the person who added the domain, because mailboxes on that domain cannot receive mail yet
+
+**Update (2026-12-19): the MX record comes last**
+- At first a domain also needed its MX record to become `ACTIVE`. The platform bounces mail for a domain that is not `ACTIVE`, so a domain with mail in use elsewhere lost whatever arrived between the MX change and the next check.
+- Now everything else activates the domain, and the MX record is the last step. DKIM still proves who controls the domain.
+- An `ACTIVE` domain can therefore have its mail elsewhere. The checker follows it, without changing its status, until every record is in place, and the admin pages show what is left.
+- "Check now" in the admin pages runs the same check at once, in `λ admin-domains`.
 
 ---
 

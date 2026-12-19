@@ -18,7 +18,9 @@ Users on every domain open webmail at `https://<web-host>.example.net` and log i
 
 ## 1. Mail domain: records to set per domain
 
-The system shows the real values (DKIM tokens) on the admin page after you add the domain, along with a BIND zone file you can import right away.
+The system shows the real values (DKIM tokens) on the admin page after you add the domain, along with a BIND zone file you can import right away. The page also shows what was found of each record. It is checked every 5 minutes, or at once with "Check now".
+
+**Publish record 1 (MX) last.** The domain becomes active by itself once records 2–8 are in place. Mail that arrives before that is returned to its sender, so the zone file leaves the MX record out until the domain is active.
 
 | # | Type | Name | Content | Purpose |
 |---|---|---|---|---|
@@ -35,6 +37,16 @@ The system shows the real values (DKIM tokens) on the admin page after you add t
 - Gmail/Yahoo/Outlook require senders to pass aligned SPF + DKIM + DMARC. Records #3–5 align DKIM with `company-a.com`, and #6–7 align SPF through `bounce.company-a.com`
 - If other services also send mail on behalf of the domain (for example, a marketing system), merge SPF into a single record, e.g. `v=spf1 include:amazonses.com include:other.example ~all`
 - Once you are sure every system sends through SES, change `~all` to `-all`
+
+### Moving a domain that has mail in use
+
+1. Add the domain and publish records 2–8. Leave its MX records as they are. If it has an SPF record, add `include:amazonses.com` to that one; two SPF records make both invalid. If it has a DMARC record, keep it and do not add record 8.
+2. Create a mailbox or an alias for every address in use.
+3. Wait until the domain is active. It can now send mail; incoming mail still goes to the old service.
+4. Replace all of its MX records with record 1.
+5. Keep the old service for a few days: some senders use the old MX record until it expires from their cache. Mail already stored there is not moved.
+
+A BIND import adds records and replaces none, so for such a domain add the SPF and DMARC records by hand.
 
 ### Optional (Phase 2–3)
 

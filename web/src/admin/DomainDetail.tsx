@@ -85,7 +85,8 @@ export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {
   if (domain.isPending) {
     return <Spinner className={styles.body} label={t.admin.loadingDomain} />
   }
-  if (domain.isError) {
+  // A failed refresh keeps the page: the next one will tell.
+  if (domain.data === undefined) {
     return (
       <div className={styles.body}>
         <ErrorState error={domain.error} onRetry={() => void domain.refetch()} />

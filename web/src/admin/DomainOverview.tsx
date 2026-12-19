@@ -2,6 +2,7 @@ import {
   Body1,
   Button,
   Caption1,
+  Link,
   MessageBar,
   MessageBarBody,
   Subtitle2,
@@ -9,11 +10,15 @@ import {
   tokens,
 } from '@fluentui/react-components'
 import { useState } from 'react'
+import { handleInAppClick } from '../links'
+import { navigateTo } from '../navigation'
 import { AliasOfDialog } from './AliasOfDialog'
 import { CatchAllDialog } from './CatchAllDialog'
+import { dnsSetup, setupTitle } from './dnsSetup'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { adminErrorMessage, domainStatusLabel, typeLabel } from './labels'
 import { useUpdateDomain } from './queries'
+import { formatAdminRoute } from './routes'
 import type { DomainDetail } from './types'
 import { useI18n } from '../i18n/useI18n'
 
@@ -47,6 +52,7 @@ export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
         <Body1>
           {domainStatusLabel(domain, t.admin).text} · {typeLabel(domain, t.admin)}
         </Body1>
+        <SetupStep detail={detail} />
         {domain.sendingPaused && <SendingPaused name={domain.name} isSuperAdmin={isSuperAdmin} />}
         {isSuperAdmin && <StatusActions detail={detail} />}
       </section>
@@ -82,6 +88,24 @@ export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
       {editingCatchAll && <CatchAllDialog domain={domain} onClose={() => setEditingCatchAll(false)} />}
       {editingAlias && <AliasOfDialog domain={domain} onClose={() => setEditingAlias(false)} />}
     </div>
+  )
+}
+
+/** What is left to do before the domain's mail is here, with the way to its DNS records. */
+function SetupStep({ detail }: { readonly detail: DomainDetail }) {
+  const { t } = useI18n()
+  const setup = dnsSetup(detail)
+  if (!setup || setup.phase === 'done' || setup.phase === 'unchecked') {
+    return null
+  }
+  const href = formatAdminRoute({ domain: detail.domain.name, tab: 'dns' })
+  return (
+    <Body1>
+      {setupTitle(setup, t.admin.dns)} ·{' '}
+      <Link href={href} onClick={(event) => handleInAppClick(event, () => navigateTo(href))}>
+        {t.admin.dns.setup.seeRecords}
+      </Link>
+    </Body1>
   )
 }
 

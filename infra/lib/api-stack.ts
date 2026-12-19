@@ -212,6 +212,8 @@ const SEND_ROUTES: readonly Route[] = [
 const DOMAIN_ROUTES: readonly Route[] = [
   { path: '/api/admin/domains', method: apigw.HttpMethod.POST },
   { path: '/api/admin/domains/{domain}/identity', method: apigw.HttpMethod.POST },
+  // Looks the domain's DNS records up at once (#16).
+  { path: '/api/admin/domains/{domain}/check', method: apigw.HttpMethod.POST },
   { path: '/api/admin/domains/{domain}', method: apigw.HttpMethod.PATCH },
 ];
 
