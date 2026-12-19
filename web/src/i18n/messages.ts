@@ -306,6 +306,8 @@ export const en = {
     statuses: { PENDING_DNS: 'Waiting for DNS', VERIFYING: 'Verifying', ACTIVE: 'Active', FAILED: 'Failed', SUSPENDED: 'Suspended' },
     primary: 'Primary',
     aliasOf: (domain: string) => `Alias of ${domain}`,
+    aliasDomainDirectory: (domain: string, target: string) =>
+      `${domain} is an alias domain: mail to name@${domain} goes to name@${target}. It has no mailboxes or aliases of its own; manage them on`,
     roles: { SUPER_ADMIN: 'Super admin', DOMAIN_ADMIN: 'Domain admin', USER: 'User' },
     purposes: {
       inbound: 'Receives mail',
@@ -765,6 +767,8 @@ export const th: Messages = {
     statuses: { PENDING_DNS: 'รอตั้งค่า DNS', VERIFYING: 'กำลังตรวจสอบ', ACTIVE: 'ใช้งานอยู่', FAILED: 'ไม่สำเร็จ', SUSPENDED: 'ระงับอยู่' },
     primary: 'โดเมนหลัก',
     aliasOf: (domain: string) => `ชื่อแฝงของ ${domain}`,
+    aliasDomainDirectory: (domain: string, target: string) =>
+      `${domain} เป็นโดเมนชื่อแฝง: เมลถึง name@${domain} จะไปที่ name@${target} โดเมนนี้จึงไม่มีกล่องจดหมายหรือชื่อแฝงของตัวเอง จัดการได้ที่`,
     roles: { SUPER_ADMIN: 'ผู้ดูแลระบบสูงสุด', DOMAIN_ADMIN: 'ผู้ดูแลโดเมน', USER: 'ผู้ใช้' },
     purposes: {
       inbound: 'รับเมล',

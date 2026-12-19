@@ -1,4 +1,5 @@
-import { Badge, Spinner, Tab, TabList, Title3, makeStyles, tokens } from '@fluentui/react-components'
+import { Badge, Body1, Link, Spinner, Tab, TabList, Title3, makeStyles, tokens } from '@fluentui/react-components'
+import { handleInAppClick } from '../links'
 import { ErrorState } from '../mail/ErrorState'
 import { navigateTo } from '../navigation'
 import { AliasesTab } from './AliasesTab'
@@ -39,7 +40,29 @@ const TAB_LABELS: readonly { readonly tab: AdminTab }[] = [
   { tab: 'audit' },
 ]
 
+/**
+ * An alias domain has no mailboxes or aliases of its own (the API refuses
+ * them): its Users and Aliases tabs point to the domain it is an alias of.
+ */
+function AliasDomainDirectory({ domain, target, tab }: { readonly domain: string; readonly target: string; readonly tab: AdminTab }) {
+  const { t } = useI18n()
+  const href = formatAdminRoute({ domain: target, tab })
+  return (
+    <Body1>
+      {t.admin.aliasDomainDirectory(domain, target)}{' '}
+      <Link href={href} onClick={(event) => handleInAppClick(event, () => navigateTo(href))}>
+        {target}
+      </Link>
+      .
+    </Body1>
+  )
+}
+
 function TabContent({ tab, detail, viewer }: { readonly tab: AdminTab; readonly detail: Detail; readonly viewer: Viewer }) {
+  const target = detail.domain.aliasOf
+  if (target && (tab === 'users' || tab === 'aliases')) {
+    return <AliasDomainDirectory domain={detail.domain.name} target={target} tab={tab} />
+  }
   switch (tab) {
     case 'overview':
       return <DomainOverview detail={detail} isSuperAdmin={viewer.isSuperAdmin} />

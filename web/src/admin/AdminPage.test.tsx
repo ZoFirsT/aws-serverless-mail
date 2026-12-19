@@ -308,6 +308,19 @@ describe('AdminPage: alias domain', () => {
     expect(screen.queryByRole('button', { name: 'Change alias' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Change catch-all' })).not.toBeInTheDocument()
   })
+
+  it.each([
+    ['users', 'Add mailbox'],
+    ['aliases', 'Add alias'],
+  ])('sends the %s of an alias domain to its target, with nothing to add', async (tab, add) => {
+    const aliased: DomainSummary = { ...ACTIVE, type: 'ALIAS', aliasOf: 'other.example', catchAll: undefined }
+    renderAt(`/admin/domains/example.net/${tab}`, 'SUPER_ADMIN', fakeApi(routes({ '/api/admin/domains/example.net': detail(aliased) })))
+
+    const panel = await screen.findByRole('tabpanel')
+    expect(await within(panel).findByText(/name@example\.net goes to name@other\.example/)).toBeInTheDocument()
+    expect(within(panel).getByRole('link', { name: /other\.example/ })).toHaveAttribute('href', `/admin/domains/other.example/${tab}`)
+    expect(within(panel).queryByRole('button', { name: add })).not.toBeInTheDocument()
+  })
 })
 
 describe('AdminPage: DNS records', () => {
