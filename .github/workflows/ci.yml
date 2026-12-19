@@ -169,6 +169,13 @@ jobs:
       - name: Build the web app (MailWeb uploads web/dist)
         working-directory: web
         run: npm ci && npm run build
+      # Mask the account before anything can print it, even a failed role assumption (ADR-013).
+      - name: Mask the AWS account ID
+        env:
+          ROLE_ARN: ${{ secrets.AWS_DIFF_ROLE_ARN }}
+        run: |
+          account=$(cut -d: -f5 <<<"$ROLE_ARN")
+          if [ -n "$account" ]; then echo "::add-mask::$account"; fi
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           # A secret, not a variable: the ARN holds the account ID, and the runner
@@ -195,15 +202,12 @@ jobs:
           npx cdk diff --no-change-set --no-notices -c alertEmail="$ALERT_EMAIL" -c authMailFrom="$AUTH_MAIL_FROM" -c webDomain="$WEB_DOMAIN" -c webCertificateArn="$WEB_CERTIFICATE_ARN" > cdk-diff.txt 2>&1
           status=$?
           set -e
-          # The summary is public once the repo is: hide the account ID and the
-          # web host and mail domain (ADR-013). Unset secrets leave nothing to hide.
-          account=$(aws sts get-caller-identity --query Account --output text)
-          domain_pattern="${mail_domain//./\\.}"
-          web_pattern="${web_domain//./\\.}"
+          # Step summaries are never masked: redact.sh hides the account, hosts,
+          # addresses and IDs (ADR-013).
           {
             echo '### cdk diff'
             echo '```'
-            sed -e "s#${WEB_CERTIFICATE_ARN:-<web-certificate>}#<web-certificate>#g" -e "s/${account}/<account>/g" -e "s/${web_pattern:-<web-host>}/<web-host>/gI" -e "s/${domain_pattern:-<mail-domain>}/<mail-domain>/gI" cdk-diff.txt
+            ../.github/scripts/redact.sh < cdk-diff.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
@@ -241,6 +245,13 @@ jobs:
       - name: Build the web app (MailWeb uploads web/dist)
         working-directory: web
         run: npm ci && npm run build
+      # Mask the account before anything can print it, even a failed role assumption (ADR-013).
+      - name: Mask the AWS account ID
+        env:
+          ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          account=$(cut -d: -f5 <<<"$ROLE_ARN")
+          if [ -n "$account" ]; then echo "::add-mask::$account"; fi
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
@@ -255,14 +266,13 @@ jobs:
         # MailAccess (human access) is never in the CI app: it is deployed only with
         # direct admin credentials (ADR-014), so a merge to main cannot change it.
         run: |
-          # Deploy errors can print ARNs: mask the account, web host and mail domain (ADR-013).
-          echo "::add-mask::$(aws sts get-caller-identity --query Account --output text)"
+          # Deploy errors can print ARNs: mask the web host and mail domain too (ADR-013).
           mail_domain=$(printf '%s' "${AUTH_MAIL_FROM#*@}" | tr '[:upper:]' '[:lower:]')
           if [ -n "$mail_domain" ]; then echo "::add-mask::$mail_domain"; fi
           web_domain=$(printf '%s' "$WEB_DOMAIN" | tr '[:upper:]' '[:lower:]')
           if [ -n "$web_domain" ]; then echo "::add-mask::$web_domain"; fi
           # Stack outputs name the live endpoints (CloudFront and API hosts, the
-          # user pool): hide them in the public log too.
+          # user pool): redact.sh hides them in the public log too.
           set -o pipefail
           npx cdk deploy --all --require-approval never --no-notices -c alertEmail="$ALERT_EMAIL" -c authMailFrom="$AUTH_MAIL_FROM" -c webDomain="$WEB_DOMAIN" -c webCertificateArn="$WEB_CERTIFICATE_ARN" 2>&1 \
-            | sed -E -e 's/[a-z0-9]+\.cloudfront\.net/<cdn-host>/g' -e 's/[a-z0-9]{10}\.execute-api/<api-id>.execute-api/g' -e 's/(ap-southeast-1_)[A-Za-z0-9]+/\1<pool-id>/g' -e 's/[0-9]{12}/<account>/g'
+            | ../.github/scripts/redact.sh
