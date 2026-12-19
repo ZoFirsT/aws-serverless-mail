@@ -9,6 +9,15 @@ Before you start anything large, open an issue so we can agree on it first.
 - Design: [docs/architecture.md](docs/architecture.md). Decisions and their reasons: [docs/decisions.md](docs/decisions.md). Plan: [docs/roadmap.md](docs/roadmap.md). Status is tracked in GitHub milestones and issues.
 - Most docs are in Thai. Code, comments, commit messages and PRs are in English.
 
+## Repository layout
+
+| Path | What |
+|---|---|
+| `backend/` | Go module. `internal/` holds `api` (webmail HTTP handlers), `auth`, `dnsrecords`, `mailparse`, `routing`, `store` (DynamoDB), `ingest` and `rulesets`. `storetest` creates DynamoDB Local tables. `integration` tests the handlers on the real store (tenant isolation). `e2e` runs the whole API locally for the browser tests. `cmd/` holds the Lambdas and `mailctl` (operator CLI). |
+| `infra/` | CDK app, one stack per area (`MailFoundation`, `MailData`, `MailInbound`, `MailOutbound`, `MailAuth`, `MailApi`, `MailWeb`, …). Physical names live in `lib/names.ts`. Every resource uses the `aws-serverless-mail-*` prefix, and `infra/test/app.test.ts` enforces it. |
+| `web/` | React + Vite webmail and admin, with Playwright tests in `web/e2e`. |
+| `docs/` | Design, ADRs, runbooks. |
+
 ## Setup
 
 Requirements:
