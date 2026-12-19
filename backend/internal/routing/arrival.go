@@ -16,4 +16,6 @@ type Arrival struct {
 	// MessageID names the message once, for claims: the SES message ID of
 	// inbound mail, or the outbound ID of mail the platform sent.
 	MessageID string
+	// Again is set when an earlier try stored the message already.
+	Again bool
 }

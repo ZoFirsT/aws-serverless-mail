@@ -31,7 +31,7 @@ func TestParse_TakesACodeHoweverItIsTyped(t *testing.T) {
 }
 
 func TestParse_RefusesWhatCannotBeACode(t *testing.T) {
-	for _, typed := range []string{"", "01ABCD23WXY", "01ABCD23WXYZ0", "01ABCD23WXU!", "01ABCD23WXYU", "กขคงจฉชซฌญฎฏ", strings.Repeat("A", 10_000)} {
+	for _, typed := range []string{"", "01ABCD23WXY", "01ABCD23WXYZ0", "01ABCD23WXU!", "01ABCD23WXYU", "กขคงจฉชซฌญฎฏ", "0\u0131ABCD23WXY", "\u017fABCD23WXYZ0", strings.Repeat("A", 10_000)} {
 		if got, ok := Parse(typed); ok {
 			t.Errorf("Parse(%.20q) = %q, want it refused", typed, got)
 		}

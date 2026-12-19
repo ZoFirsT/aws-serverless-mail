@@ -60,8 +60,10 @@ var (
 
 	outboundIDPattern = regexp.MustCompile(`^[0-9A-Za-z]{1,64}$`)
 	// deadStatus is an RFC 3463 status that is about the address, not the
-	// message: it does not exist or moved (5.1.x), or is turned off (5.2.1).
-	deadStatus = regexp.MustCompile(`^5\.(1\.[0-9]{1,3}|2\.1)$`)
+	// message: no such mailbox, host or syntax, a mailbox that moved, a domain
+	// that takes no mail (5.1.10), or a mailbox turned off (5.2.1). 5.1.7 and
+	// 5.1.8 are about the sender's address.
+	deadStatus = regexp.MustCompile(`^5\.(1\.(1|2|3|6|10)|2\.1)$`)
 )
 
 // platformActor is the author of an automatic pause in the audit log.

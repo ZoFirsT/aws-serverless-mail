@@ -217,7 +217,7 @@ func (p *Processor) deliver(ctx context.Context, n Notification, targets []routi
 		}
 		done.notForwarded = errors.Join(done.notForwarded, offers.Offer(ctx, routing.Arrival{
 			Target: t, ReturnPath: returnPath(n.Mail.Source), Verdicts: n.Verdicts(), Message: msg,
-			RawKey: key, MessageID: id,
+			RawKey: key, MessageID: id, Again: res.Duplicate,
 		}, log))
 	}
 	return done, nil

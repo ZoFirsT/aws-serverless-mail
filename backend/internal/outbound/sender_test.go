@@ -683,7 +683,7 @@ func TestSend_AFailedOfferIsTriedAgainAfterTheRestIsDone(t *testing.T) {
 
 	arrivals.err = nil
 	f.mailboxes.stored = map[string]bool{"u-carol": true, "u-hello": true}
-	if err := f.send(); err != nil || len(arrivals.offered) != 2 || len(f.mailer.calls) != 1 {
+	if err := f.send(); err != nil || len(arrivals.offered) != 2 || arrivals.offered[0].Again || !arrivals.offered[1].Again || len(f.mailer.calls) != 1 {
 		t.Errorf("the retry = %v, offers %d, SES calls %d; want the copy offered again and nothing sent twice", err, len(arrivals.offered), len(f.mailer.calls))
 	}
 }

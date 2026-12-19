@@ -58,6 +58,7 @@ func TestProcess_ABounceFromADeadForwardingAddressTurnsForwardingOff(t *testing.
 		{"on the suppression list", "Bounce", bounce("Permanent", "OnAccountSuppressionList"), "", store.ForwardingRefused},
 		{"no such user, said by its status", "Bounce", bounce("Permanent", "General"), "5.1.1", store.ForwardingRefused},
 		{"a mailbox turned off", "Bounce", bounce("Permanent", "General"), "5.2.1", store.ForwardingRefused},
+		{"a domain that takes no mail", "Bounce", bounce("Permanent", "General"), "5.1.10", store.ForwardingRefused},
 		{"reported as spam", "Complaint", complaint(), "", store.ForwardingComplained},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -97,9 +98,12 @@ func TestProcess_ABounceFromADeadForwardingAddressTurnsForwardingOff(t *testing.
 func TestProcess_ARefusedCopyDoesNotTurnForwardingOff(t *testing.T) {
 	for name, c := range map[string]struct{ bounceType, subType, status string }{
 		"looks like spam": {"Permanent", "General", "5.7.1"},
-		"mailbox full":    {"Transient", "MailboxFull", "4.2.2"},
-		"over quota":      {"Permanent", "General", "5.2.2"},
-		"greylisted":      {"Transient", "General", "4.1.1"},
+		// 5.1.7 and 5.1.8 are about the sender's address, not this one.
+		"a sender it does not like":   {"Permanent", "General", "5.1.8"},
+		"a sender address it refuses": {"Permanent", "General", "5.1.7"},
+		"mailbox full":                {"Transient", "MailboxFull", "4.2.2"},
+		"over quota":                  {"Permanent", "General", "5.2.2"},
+		"greylisted":                  {"Transient", "General", "4.1.1"},
 	} {
 		f := newFixture()
 		f.sentKind(store.SentForward)

@@ -152,6 +152,69 @@ func TestVerifyForwarding_TheRightCodeAtOnceVerifiesOnce(t *testing.T) {
 	}
 }
 
+func TestRefundForward_GivesBackOnlyWhatWasCounted(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	if err := s.RefundForward(ctx, "u1"); err != nil {
+		t.Fatalf("a refund of nothing: %v", err)
+	}
+	if ok, _ := s.CountForward(ctx, "u1", 1); !ok {
+		t.Fatal("the first copy was not counted")
+	}
+
+	for range 2 {
+		if err := s.RefundForward(ctx, "u1"); err != nil {
+			t.Fatalf("RefundForward: %v", err)
+		}
+	}
+
+	if ok, _ := s.CountForward(ctx, "u1", 1); !ok {
+		t.Error("the copy given back is still counted")
+	}
+	if ok, _ := s.CountForward(ctx, "u1", 1); ok {
+		t.Error("giving back twice made room for a copy over the limit")
+	}
+	if err := s.RefundForward(ctx, ""); !errors.Is(err, ErrInvalidKey) {
+		t.Errorf("a refund for no user = %v", err)
+	}
+}
+
+// TestStopForwardingTo_SeveralBouncesAtOnceAreOneStop: the notice is named by
+// the stop, so every caller must get the same one or none.
+func TestStopForwardingTo_SeveralBouncesAtOnceAreOneStop(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	sentAt := confirmForwarding(t, s, "u1", "me@example.org").UpdatedAt.Add(time.Minute)
+	var tick atomic.Int64
+	s.now = func() time.Time { return sentAt.Add(time.Duration(tick.Add(1)) * time.Second) }
+
+	const bounces = 8
+	stops := make([]Forwarding, bounces)
+	var wg sync.WaitGroup
+	for i := range bounces {
+		wg.Go(func() {
+			got, ok, err := s.StopForwardingTo(ctx, "u1", "me@example.org", sentAt, ForwardingRefused)
+			if err != nil {
+				t.Errorf("StopForwardingTo: %v", err)
+			}
+			if ok {
+				stops[i] = got
+			}
+		})
+	}
+	wg.Wait()
+
+	saved, err := s.GetForwarding(ctx, "u1")
+	if err != nil || saved.Stopped != ForwardingRefused {
+		t.Fatalf("after the bounces = %+v, %v", saved, err)
+	}
+	for _, got := range stops {
+		if got != (Forwarding{}) && got != saved {
+			t.Errorf("a caller got the stop %+v, the table has %+v", got, saved)
+		}
+	}
+}
+
 func TestCountForwardingStart_BoundsTheCodesSent(t *testing.T) {
 	s, _ := newTestStore(t)
 	ctx := context.Background()

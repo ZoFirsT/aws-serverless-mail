@@ -22,6 +22,8 @@ type fakeSettings struct {
 	counted  int
 	limit    int
 	err      error
+	// undone holds the contexts of what was given back.
+	undone []context.Context
 }
 
 func (f *fakeSettings) GetForwarding(context.Context, string) (store.Forwarding, error) {
@@ -39,7 +41,8 @@ func (f *fakeSettings) ClaimForward(_ context.Context, userID, key string, windo
 	return true, nil
 }
 
-func (f *fakeSettings) ReleaseForward(_ context.Context, userID, key string) error {
+func (f *fakeSettings) ReleaseForward(ctx context.Context, userID, key string) error {
+	f.undone = append(f.undone, ctx)
 	delete(f.claimed, userID+"|"+key)
 	f.released = append(f.released, key)
 	return nil
@@ -51,6 +54,12 @@ func (f *fakeSettings) CountForward(_ context.Context, _ string, limit int) (boo
 	}
 	f.counted++
 	return f.limit == 0 || f.counted <= f.limit, nil
+}
+
+func (f *fakeSettings) RefundForward(ctx context.Context, _ string) error {
+	f.undone = append(f.undone, ctx)
+	f.counted--
+	return nil
 }
 
 type fakeObjects struct{ raw string }
@@ -111,7 +120,7 @@ func TestForward_QueuesTheRewrittenCopyForTheVerifiedAddressOnce(t *testing.T) {
 		t.Fatalf("queued %d, counted %d", len(outbox.jobs), settings.counted)
 	}
 	job := outbox.jobs[0]
-	if job.ID != copyID("u1", "ses1") || !strings.HasPrefix(job.ID, outbound.ShortLivedPrefix) || job.UserID != "u1" || job.From != "bob@example.net" || !job.Forward || job.Auto ||
+	if job.ID != copyID("u1", "me@elsewhere.org", "ses1") || !strings.HasPrefix(job.ID, outbound.ShortLivedPrefix) || job.UserID != "u1" || job.From != "bob@example.net" || !job.Forward || job.Auto ||
 		len(job.Recipients) != 1 || job.Recipients[0] != "me@elsewhere.org" {
 		t.Errorf("job = %+v", job)
 	}
@@ -185,8 +194,8 @@ func TestForward_GivesTheClaimBackWhenTheCopyIsNotQueued(t *testing.T) {
 
 	f, settings, outbox := forwarder(verified)
 	outbox.err = errors.New("queue down")
-	if _, err := f.Forward(context.Background(), "u1", incoming()); err == nil || len(settings.claimed) != 0 {
-		t.Errorf("a queue failure: err %v, claimed %v", err, settings.claimed)
+	if _, err := f.Forward(context.Background(), "u1", incoming()); err == nil || len(settings.claimed) != 0 || settings.counted != 0 {
+		t.Errorf("a queue failure: err %v, claimed %v, counted %d", err, settings.claimed, settings.counted)
 	}
 	outbox.err = nil
 	if got, err := f.Forward(context.Background(), "u1", incoming()); got != Sent || err != nil {
@@ -205,11 +214,36 @@ func TestForward_GivesTheClaimBackWhenTheCopyIsNotQueued(t *testing.T) {
 	}
 }
 
+// TestForward_GivesTheClaimBackEvenWhenItRanOutOfTime: a claim left behind
+// would make the retry take the copy for sent.
+func TestForward_GivesTheClaimBackEvenWhenItRanOutOfTime(t *testing.T) {
+	f, settings, outbox := forwarder(verified)
+	ctx, cancel := context.WithCancel(context.Background())
+	outbox.err = context.Canceled
+	cancel()
+
+	_, err := f.Forward(ctx, "u1", incoming())
+
+	if !errors.Is(err, context.Canceled) || len(settings.undone) != 2 {
+		t.Fatalf("Forward = %v, gave back %d things; want the claim and the count", err, len(settings.undone))
+	}
+	for _, c := range settings.undone {
+		if _, bounded := c.Deadline(); !bounded {
+			t.Error("gave something back with no time limit")
+		}
+	}
+	if len(settings.claimed) != 0 || settings.counted != 0 {
+		t.Errorf("claimed %v, counted %d after the failure", settings.claimed, settings.counted)
+	}
+}
+
 // TestCopyID_IsTheSameForARetry: if the first try did reach the queue after
 // all, the sender finds the second one sent already.
 func TestCopyID_IsTheSameForARetry(t *testing.T) {
-	first, again := copyID("u1", "ses1"), copyID("u1", "ses1")
-	if first != again || first == copyID("u2", "ses1") || first == copyID("u1", "ses2") || copyID("u", "1x") == copyID("u1", "x") {
+	const to = "me@elsewhere.org"
+	first, again := copyID("u1", to, "ses1"), copyID("u1", to, "ses1")
+	// Another address gets its own copy: the user may change it before a retry.
+	if first != again || first == copyID("u2", to, "ses1") || first == copyID("u1", to, "ses2") || first == copyID("u1", "new@elsewhere.org", "ses1") {
 		t.Errorf("copy IDs %q, %q", first, again)
 	}
 	if !regexp.MustCompile(`^TMP[0-9a-f]{32}$`).MatchString(first) {
