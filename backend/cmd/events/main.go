@@ -2,7 +2,8 @@
 // outbound mail (#20, architecture section 5): EventBridge puts the
 // configuration set's events on a queue, and this function records each
 // recipient's state on the Sent copy, puts delivery reports in the sender's
-// Inbox, and suspends a domain whose bounce or complaint rate is too high.
+// Inbox, and pauses the sending of a domain whose bounce or complaint rate is
+// too high.
 // Configuration comes from the environment, which the CDK outbound stack
 // sets.
 package main

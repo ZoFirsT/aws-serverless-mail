@@ -86,7 +86,7 @@ export interface DeliveryEventsProps {
  * Delivery events (#20, architecture section 5): the configuration set
  * publishes SES's events to the default event bus; a rule queues this
  * project's; the events function records each recipient's state on the Sent
- * copy, reports failures to the sender, and suspends a domain whose bounce
+ * copy, reports failures to the sender, and pauses a domain whose bounce
  * or complaint rate is too high.
  */
 export class DeliveryEvents extends Construct {
