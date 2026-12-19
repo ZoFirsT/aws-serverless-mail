@@ -173,6 +173,7 @@ sequenceDiagram
 - **No recipient in the system** (a domain of another workload, or a nonexistent recipient): the object is not deleted right away, because a retry may still need it, but it is tagged `unrouted=true` so lifecycle deletes it within 30 days. If it is later delivered to a mailbox, the tag is removed.
 - **At most one bounce per message**: reserved with `BNC#{sesMessageId}` before calling `SendBounce`. Each domain uses `MAILER-DAEMON@<that domain>`, and the bounce names the address the sender actually used (it does not reveal which mailbox an alias points to).
 - **Resilience**: ingest accepts only objects at `inbound/{messageId}` in our own bucket; transient errors are left to SQS retries (5 attempts, then the DLQ, which has an email alarm); near the Lambda timeout it returns the remaining records; ingest runs with a concurrency of 2 (1024 MB memory).
+- **Mail probe** (#114, `internal/probe`): every hour `λ mail-prober` sends a message through SES from the platform's address (`authMailFrom`) to a new `mail-probe+{time}` address at the same domain. It must come back through the MX record, the receipt rule, S3, SNS and SQS. Ingest recognizes it (one recipient, the same sender domain, DMARC passed), deletes it and counts `ProbesReceived`. The alarm `mail-stopped` fires when none was counted for 3 hours, and reports again when mail returns. A quiet day is therefore never mistaken for an outage. It covers the platform domain only: another domain whose own MX record is removed is not noticed. The alarm topic must reach an address outside the platform
 - **Dedupe**: SES writes one object per message regardless of the number of recipients. Every mailbox references the same object through a `BLOB#` refcount.
 - **Filters (Sieve-lite)**: from/to/subject/header conditions → move/flag/forward/discard, applied before the message is written.
 - **Auto-reply (#23)** per RFC 3834 (`internal/autoreply`): after a new message is delivered to the Inbox (not a redelivery), ingest calls the `Responder`, which does the following in order. λ sender offers mail between users of the platform the same way (`internal/newmail`, #114), except automatic replies themselves, so two users who are both away cannot answer each other forever:
@@ -622,7 +623,7 @@ OpenSearch Serverless is not used because its minimum cost is hundreds of dollar
 
 - Structured JSON logs with `requestId`, `domain`, `userId` (mail content is never logged), 14-day retention (`goFunction`)
 - Metrics (EMF, #25): `internal/metrics` writes log events in Embedded Metric Format to CloudWatch Logs, and CloudWatch turns them into metrics (no API calls, no extra permissions). Namespace `aws-serverless-mail`, with a single dimension, `Service`
-  - `Ingest`: `MessagesStored`, `MailboxDeliveries`, `MailboxesFull`, `MessagesUnrouted`, `MessagesDropped`, `Bounces`
+  - `Ingest`: `MessagesStored`, `MailboxDeliveries`, `MailboxesFull`, `MessagesUnrouted`, `MessagesDropped`, `Bounces`, `ProbesReceived`
   - `Submit`: `MessagesQueued`, `Recipients`, `AttachmentBytes`
   - `Sender`: `MessagesSent`, `LocalCopies`, `Undeliverable`, `SESRejected`, `GaveUp`
 - Dashboard `aws-serverless-mail` (stack `MailObservability`, which references resource names from `names.ts`; the API ID is read from SSM `/mail/aws-serverless-mail/http-api-id` (SSM reserves names that start with aws), written by MailApi, instead of a stack export, so the API can still be replaced): mail flow from EMF, SES reputation, oldest message age for every queue, DLQ depth, webmail API (count/4xx/5xx/p95), Lambda errors and p95 duration for every function, account-wide concurrency and throttles
@@ -648,6 +649,7 @@ aws-serverless-mail/
 │   │   ├── sender/        # λ outbound
 │   │   ├── events/        # λ SES delivery events
 │   │   ├── domains/       # λ Step Functions steps
+│   │   ├── mail-prober/   # λ hourly message that checks mail still arrives
 │   │   ├── trash-purger/  # λ daily delete of old Trash and Junk mail
 │   │   ├── janitor/       # λ cleanup of unreferenced raw mail (not built yet)
 │   │   ├── notifier/      # λ new-mail notifications (Web Push, webhooks)

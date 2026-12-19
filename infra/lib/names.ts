@@ -11,6 +11,9 @@ export const INBOUND_TOPIC_NAME = `${PROJECT_NAME}-inbound`;
 export const INBOUND_QUEUE_NAME = `${PROJECT_NAME}-inbound`;
 export const INBOUND_DLQ_NAME = `${PROJECT_NAME}-inbound-dlq`;
 export const INGEST_FUNCTION_NAME = `${PROJECT_NAME}-ingest`;
+/** It checks every hour that mail still arrives (#114). */
+export const MAIL_PROBER_FUNCTION_NAME = `${PROJECT_NAME}-mail-prober`;
+export const MAIL_PROBER_RULE_NAME = `${PROJECT_NAME}-mail-prober`;
 export const ACTIVATOR_FUNCTION_NAME = `${PROJECT_NAME}-ruleset-activator`;
 export const ALARM_TOPIC_NAME = `${PROJECT_NAME}-alarms`;
 /** mailctl finds the pool by this name, so exactly one pool may carry it. */

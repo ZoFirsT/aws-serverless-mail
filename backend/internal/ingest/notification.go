@@ -93,3 +93,11 @@ func (n Notification) receivedAt() time.Time {
 	}
 	return n.Mail.Timestamp
 }
+
+// from is the first From address as the message wrote it, or "".
+func (n Notification) from() string {
+	if len(n.Mail.CommonHeaders.From) == 0 {
+		return ""
+	}
+	return n.Mail.CommonHeaders.From[0]
+}

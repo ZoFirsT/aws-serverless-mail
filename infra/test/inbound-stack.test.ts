@@ -9,7 +9,7 @@ import { InboundStack } from '../lib/inbound-stack';
 
 const ENV = { account: '123456789012', region: 'ap-southeast-1' };
 
-function synth(): Template {
+function synth(probeFrom: string | undefined = 'no-reply@example.net'): Template {
   // Skip Go bundling in unit tests; `cdk synth` bundles for real.
   const app = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
   const support = new Stack(app, 'Support', { env: ENV });
@@ -20,7 +20,7 @@ function synth(): Template {
   const bucket = new s3.Bucket(support, 'Bucket', { bucketName: 'aws-serverless-mail-store-123456789012-ap-southeast-1' });
   const alarmTopic = new sns.Topic(support, 'Alarms');
   const outboundQueue = new sqs.Queue(support, 'Outbound', { queueName: 'aws-serverless-mail-outbound' });
-  return Template.fromStack(new InboundStack(app, 'TestInbound', { env: ENV, table, bucket, alarmTopic, outboundQueue }));
+  return Template.fromStack(new InboundStack(app, 'TestInbound', { env: ENV, table, bucket, alarmTopic, outboundQueue, probeFrom }));
 }
 
 type Statement = { Action: string | string[]; Resource: unknown; Condition?: unknown };
@@ -171,5 +171,55 @@ describe('InboundStack receipt rules', () => {
       ComparisonOperator: 'GreaterThanOrEqualToThreshold',
       AlarmActions: Match.anyValue(),
     });
+  });
+});
+
+describe('mail probe (#114)', () => {
+  it('sends a message every hour, half-way through it', () => {
+    const template = synth();
+
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: 'aws-serverless-mail-mail-prober',
+      Environment: { Variables: { PROBE_FROM: 'no-reply@example.net' } },
+    });
+    template.hasResourceProperties('AWS::Events::Rule', {
+      Name: 'aws-serverless-mail-mail-prober',
+      ScheduleExpression: 'cron(30 * * * ? *)',
+      State: 'ENABLED',
+    });
+  });
+
+  it('may do nothing but send as the platform address', () => {
+    expect(policyStatements(synth(), 'MailProberFunction')).toEqual([
+      expect.objectContaining({
+        Action: 'ses:SendEmail',
+        Condition: { StringEquals: { 'ses:FromAddress': 'no-reply@example.net' } },
+      }),
+    ]);
+  });
+
+  it('alarms when no probe has arrived for 3 hours, also when nothing is reported at all', () => {
+    synth().hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'aws-serverless-mail-mail-stopped',
+      Namespace: 'aws-serverless-mail',
+      MetricName: 'ProbesReceived',
+      Dimensions: [{ Name: 'Service', Value: 'Ingest' }],
+      Statistic: 'Sum',
+      Period: 3600,
+      EvaluationPeriods: 3,
+      Threshold: 1,
+      ComparisonOperator: 'LessThanThreshold',
+      TreatMissingData: 'breaching',
+      AlarmActions: Match.anyValue(),
+      OKActions: Match.anyValue(),
+    });
+  });
+
+  it('is left out without a platform address to send from', () => {
+    // An empty string: undefined would take the default.
+    const template = synth('');
+
+    expect(Object.keys(template.findResources('AWS::Events::Rule'))).toEqual([]);
+    expect(JSON.stringify(template.findResources('AWS::CloudWatch::Alarm'))).not.toContain('ProbesReceived');
   });
 });
