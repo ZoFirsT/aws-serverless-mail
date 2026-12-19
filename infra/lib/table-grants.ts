@@ -9,22 +9,25 @@ export const TABLE_READS = ['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamo
 export interface ScopedWrite {
   readonly keys: readonly string[];
   readonly actions: readonly string[];
+  /** The only attributes to write, the keys included; without it, any. */
+  readonly attributes?: readonly string[];
 }
 
 export function grantTableReads(fn: lambda.Function, table: dynamodb.ITable): void {
   fn.addToRolePolicy(new iam.PolicyStatement({ actions: TABLE_READS, resources: [table.tableArn] }));
 }
 
-/** Grants each write only on items whose partition key matches its patterns. */
+/** Grants each write only on items whose partition key matches its patterns, and only the attributes it names. */
 export function grantScopedWrites(fn: lambda.Function, table: dynamodb.ITable, writes: readonly ScopedWrite[]): void {
-  for (const { keys, actions } of writes) {
+  for (const { keys, actions, attributes } of writes) {
     fn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: [...actions],
         resources: [table.tableArn],
         conditions: {
           'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': [...keys] },
-          Null: { 'dynamodb:LeadingKeys': 'false' },
+          ...(attributes && { 'ForAllValues:StringEquals': { 'dynamodb:Attributes': [...attributes] } }),
+          Null: { 'dynamodb:LeadingKeys': 'false', ...(attributes && { 'dynamodb:Attributes': 'false' }) },
         },
       }),
     );

@@ -57,11 +57,12 @@ describe('DomainHostsStack distribution', () => {
     });
   });
 
-  it('gives the domains one endpoint to point to, which a replaced distribution does not change', () => {
-    const template = synth();
-
-    template.hasResourceProperties('AWS::CloudFront::ConnectionGroup', { Name: 'aws-serverless-mail-hosts', Enabled: true, Ipv6Enabled: true });
-    template.hasResource('AWS::CloudFront::ConnectionGroup', { DeletionPolicy: 'RetainExceptOnCreate' });
+  it('gives the domains one endpoint to point to, which outlives a replacement and the stack', () => {
+    synth().hasResource('AWS::CloudFront::ConnectionGroup', {
+      Properties: { Name: 'aws-serverless-mail-hosts', Enabled: true, Ipv6Enabled: true },
+      DeletionPolicy: 'RetainExceptOnCreate',
+      UpdateReplacePolicy: 'Retain',
+    });
   });
 });
 
@@ -71,8 +72,8 @@ describe('what the names answer', () => {
   const handler = new Function(`${hostsHandler(WEB_HOST, 'ap-southeast-1')}; return handler;`)() as (e: { request: Request }) => Response | Request;
   const get = (host: string | undefined, uri: string) => handler({ request: { uri, headers: host === undefined ? {} : { host: { value: host } } } });
 
-  it.each(['/.well-known/mta-sts.txt'])('serves the MTA-STS policy at %s: only the SES servers, over TLS', (uri) => {
-    const response = get('mta-sts.example.net', uri) as Response;
+  it('serves the MTA-STS policy: only the SES servers, over TLS', () => {
+    const response = get('mta-sts.example.net', '/.well-known/mta-sts.txt') as Response;
 
     expect(response.statusCode).toBe(200);
     expect(response.headers['content-type']?.value).toBe('text/plain; charset=utf-8');
@@ -98,6 +99,14 @@ describe('what the names answer', () => {
       expect(get(host, '/.well-known/pki-validation/abc.txt')).toMatchObject({ uri: '/.well-known/pki-validation/abc.txt' });
     }
   });
+
+  it.each(['/.well-known/pki-validation/', '/.well-known/pki-validation/../../api/me', '/.well-known/pki-validation/a/b', '/x/.well-known/pki-validation/a'])(
+    'lets nothing else through to the webmail: %s',
+    (uri) => {
+      expect(get('mail.example.net', uri)).toMatchObject({ statusCode: 302 });
+      expect(get('mta-sts.example.net', uri)).toMatchObject({ statusCode: 404 });
+    },
+  );
 });
 
 describe('domain-hosts function', () => {
@@ -125,23 +134,30 @@ describe('domain-hosts function', () => {
     });
   });
 
-  it('writes only the items of domains', () => {
+  it('writes only what it found, on the items of domains', () => {
     const writes = statements().filter((s) => s.Condition && actionsOf(s).some((a) => a.startsWith('dynamodb:')));
 
     expect(writes.map(actionsOf)).toEqual([['dynamodb:UpdateItem']]);
     expect(writes[0]?.Condition).toEqual({
       'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['DOM#*'] },
-      Null: { 'dynamodb:LeadingKeys': 'false' },
+      // Not the status, the owner or the DKIM tokens of a domain.
+      'ForAllValues:StringEquals': { 'dynamodb:Attributes': ['PK', 'SK', 'hosts'] },
+      Null: { 'dynamodb:LeadingKeys': 'false', 'dynamodb:Attributes': 'false' },
     });
   });
 
   it("creates only tenants with the project's tag, and changes or deletes no others", () => {
     const create = statementWith('cloudfront:CreateDistributionTenant');
-    expect(create && actionsOf(create).sort()).toEqual(['cloudfront:CreateDistributionTenant', 'cloudfront:TagResource']);
-    expect(create?.Condition).toEqual({
-      StringEquals: { 'aws:RequestTag/managed-by': 'aws-serverless-mail' },
-      'ForAllValues:StringEquals': { 'aws:TagKeys': ['managed-by'] },
-    });
+    const tag = statementWith('cloudfront:TagResource');
+    for (const s of [create, tag]) {
+      expect(s && actionsOf(s)).toHaveLength(1);
+      expect(s?.Condition).toEqual({
+        StringEquals: { 'aws:RequestTag/managed-by': 'aws-serverless-mail' },
+        'ForAllValues:StringEquals': { 'aws:TagKeys': ['managed-by'] },
+      });
+    }
+    // The tag opens the way to what carries it, so it goes on nothing but tenants.
+    expect(JSON.stringify(tag?.Resource)).toContain(':distribution-tenant/*');
 
     const change = statementWith('cloudfront:UpdateDistributionTenant');
     expect(change && actionsOf(change).sort()).toEqual([
@@ -160,8 +176,8 @@ describe('domain-hosts function', () => {
     expect(open).toEqual(['cloudfront:ListDistributionTenants', 'dynamodb:BatchGetItem', 'dynamodb:GetItem', 'dynamodb:Query']);
     const acm = statementWith('acm:RequestCertificate');
     expect(acm && actionsOf(acm).sort()).toEqual(['acm:DescribeCertificate', 'acm:RequestCertificate']);
-    // CloudFront certificates live there.
-    expect(acm?.Condition).toEqual({ StringEquals: { 'aws:RequestedRegion': 'us-east-1' } });
+    // Only CloudFront asks, on the function's behalf: it can request none itself.
+    expect(acm?.Condition).toEqual({ StringEquals: { 'aws:CalledViaLast': 'cloudfront.amazonaws.com' } });
   });
 
   it('raises an alarm when two rounds fail within a quarter of an hour', () => {

@@ -111,10 +111,10 @@ describe('CdkGuardStack (#35)', () => {
       }
     });
 
-    it('lets roles ask for certificates only where CloudFront takes them from, and the execution role not at all', () => {
+    it('lets roles ask for certificates only through CloudFront, and the execution role not at all', () => {
       const request = bySid(boundary(), 'DomainHostsRequestCertificates');
       expect(actionsOf(request)).toEqual(['acm:RequestCertificate']);
-      expect(request.Condition).toEqual({ StringEquals: { 'aws:RequestedRegion': 'us-east-1' } });
+      expect(request.Condition).toEqual({ StringEquals: { 'aws:CalledViaLast': 'cloudfront.amazonaws.com' } });
       expect(execution().flatMap(actionsOf)).not.toContain('acm:RequestCertificate');
     });
 
