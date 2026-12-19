@@ -106,10 +106,8 @@ export class CdkGuardStack extends Stack {
   /** What CloudFormation needs to deploy the app: the execution policy, and part of the boundary. */
   private deployStatements(): PolicyStatement[] {
     const projectRoles = PROJECT_ROLE_PATTERNS.map((pattern) => this.arn('iam', 'role', pattern, ''));
-    const projectFunctions = [
-      this.colonArn('lambda', 'function', PREFIX),
-      this.colonArn('lambda', 'function', `${PREFIX}:*`),
-    ];
+    // Also covers versions and aliases (function:name:qualifier).
+    const projectFunctions = [this.colonArn('lambda', 'function', PREFIX)];
     const logGroups = ['/aws/lambda/', '/aws/vendedlogs/'].map((path) =>
       this.colonArn('logs', 'log-group', `${path}${PREFIX}`),
     );
