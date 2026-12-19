@@ -20,6 +20,7 @@ Short format: **Context → Decision → Consequences → Revisit when**
 | [014](#adr-014) | Human access to AWS through IAM Identity Center, permission sets as code | Accepted |
 | [015](#adr-015) | Check domains under setup with a scheduled Lambda, not Step Functions | Accepted |
 | [016](#adr-016) | Restrict the CDK CloudFormation execution role with a project policy and a permissions boundary | Accepted |
+| [017](#adr-017) | Recover passwords with our own code to a confirmed outside address, not Cognito's reset | Accepted |
 
 ---
 
@@ -275,3 +276,25 @@ Short format: **Context → Decision → Consequences → Revisit when**
   - The other CDK bootstrap roles (deploy, file-publishing, lookup) have no boundary, because they must write assets and pass the execution role, which this boundary forbids. These roles have no IAM write permissions anyway.
 - Alternative not yet taken: move the workload to a member account ([ADR-012](#adr-012)), where SCPs would apply.
 - Revisit when: another workload uses CDK in this account, or the project moves to another account.
+
+---
+
+<a id="adr-017"></a>
+## ADR-017: Recover passwords with our own code to a confirmed outside address, not Cognito's reset
+
+**Context**: Until #114 only an admin could reset a forgotten password. Cognito has a self-service reset (`ForgotPassword`), but it sends its code to the user's `email` attribute, which is the mailbox the user cannot open. Pointing that attribute at an outside address would change the sign-in name, and Cognito allows no second address. Its SMS option costs money per message and needs an origination identity.
+
+**Decision**
+- A user sets a recovery address outside the platform and confirms it with a code sent there.
+- Someone who forgot the password gets a code at that address and takes it for a **temporary password** (`AdminSetUserPassword`, not permanent). The browser signs in with it through SRP, and Cognito asks for a new password, then for the TOTP code, as after an admin's reset. Our API never sees the password the user chooses, and the second factor stays as it was.
+- A separate function, `λ recovery`, serves the two routes that need no sign-in. Its role cannot read mail, and cannot remove an authenticator app.
+- The public answers are the same, and take at least the same time, whether the account exists or not. An alarm on the function's log replaces the error the caller does not get.
+- Wrong codes are not counted per user, since a counter would let anyone block a user's real code. A code has 60 random bits instead, and the routes are throttled.
+- An admin's reset removes the recovery address, so that whoever set one in an account they got into cannot come back with it.
+
+**Consequences**
+- The recovery address is as good as the password, though not as good as the account: whoever controls it can set a new password and end the sessions, but cannot sign in without the authenticator app.
+- Users who set no address still need their admin, and so does anyone who lost the phone.
+- Anyone who knows an address can have up to 5 codes a day sent to its recovery address, and so use up that day's codes.
+- The codes leave from the platform address. Without one (`authMailFrom`), the function and its routes do not exist.
+- Revisit when: passkeys or recovery codes for the authenticator app are added, or Cognito gets a separate recovery address.
