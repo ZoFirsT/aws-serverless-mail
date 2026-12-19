@@ -13,18 +13,16 @@ const WORDS: Readonly<Record<string, AuthWord>> = {
   LimitExceededException: 'tooMany',
   TooManyRequestsException: 'tooMany',
   TooManyFailedAttemptsException: 'tooMany',
+  InvalidPasswordException: 'weakPassword',
   PasswordResetRequiredException: 'resetRequired',
   // The sign-in guard (pre token generation) refused; the reason stays on the server.
   UserLambdaValidationException: 'cannotSignIn',
 }
 
-/** A message for the user; Cognito's own text is shown only where it says what to fix. */
+/** A message for the user, never Cognito's own text, which is always English. */
 export function describeAuthError(error: unknown, words: Messages['auth'] = en.auth): string {
   if (!(error instanceof Error)) {
     return words.signInFailed
-  }
-  if (error.name === 'InvalidPasswordException' && error.message) {
-    return error.message
   }
   const word = WORDS[error.name]
   return word ? words[word] : words.signInFailed

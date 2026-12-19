@@ -14,15 +14,14 @@ import {
   tokens,
 } from '@fluentui/react-components'
 import { ArrowDownload20Regular, Checkmark16Regular, Copy16Regular, Copy20Regular } from '@fluentui/react-icons'
-import { useEffect, useState } from 'react'
 import { saveTextFile } from '../browser'
 import { adminErrorMessage, purposeLabel } from './labels'
 import { isHostname } from './routes'
 import { useProvisionDomain } from './queries'
 import type { DnsRecord, DomainDetail } from './types'
 import { useI18n } from '../i18n/useI18n'
+import { useCopy } from '../ui/useCopy'
 
-const COPIED_MS = 2000
 const BIND_KEY = 'bind'
 
 const useStyles = makeStyles({
@@ -72,26 +71,7 @@ interface DnsTableProps {
 function DnsTable({ name, records, bind }: DnsTableProps) {
   const { t } = useI18n()
   const styles = useStyles()
-  const [copied, setCopied] = useState<string | undefined>()
-  const [copyFailed, setCopyFailed] = useState(false)
-
-  useEffect(() => {
-    if (copied === undefined) {
-      return undefined
-    }
-    const timer = setTimeout(() => setCopied(undefined), COPIED_MS)
-    return () => clearTimeout(timer)
-  }, [copied])
-
-  async function copy(key: string, text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopyFailed(false)
-      setCopied(key)
-    } catch {
-      setCopyFailed(true)
-    }
-  }
+  const { copied, copyFailed, copy } = useCopy()
 
   return (
     <div className={styles.stack}>

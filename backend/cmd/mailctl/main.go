@@ -21,8 +21,8 @@
 // It scans the table once and only creates missing entries, so it is safe to
 // run again.
 //
-// "user add" creates the mailbox and its sign-in; Cognito emails the
-// invitation. "user invite" creates the sign-in for a mailbox that has none,
+// "user add" creates the mailbox and its sign-in, and prints the temporary
+// password to pass on. "user invite" creates the sign-in for a mailbox that has none,
 // retries one that failed, or changes the role (without --role the role stays;
 // neither command lifts a suspension). Roles: USER, DOMAIN_ADMIN, SUPER_ADMIN.
 // The domain must exist first. TABLE_NAME and USER_POOL_ID override the
@@ -304,9 +304,9 @@ func invite(ctx context.Context, svc services, userID, email string, role auth.R
 	if p == nil {
 		return fmt.Errorf("the principal of Cognito user %s is missing after the link", l.Sub)
 	}
-	how := "Cognito emailed the invitation with a temporary password"
+	how := "pass on this temporary password: " + l.TemporaryPassword
 	if !l.Created {
-		how = "linked the existing Cognito user; no email sent"
+		how = "linked the existing Cognito user; its password is unchanged (an admin can reset it in the webmail)"
 	}
 	_, err = fmt.Fprintf(out, "sign-in for %s is %s as %s: %s\n", email, p.Status, p.Role, how)
 	return err

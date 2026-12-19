@@ -1,5 +1,6 @@
 import { Field, Input, Select } from '@fluentui/react-components'
 import { useState } from 'react'
+import type { Credential } from './CredentialDialog'
 import { ApiError } from '../api/client'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { useCreateUser, useInviteUser, useUpdateUser } from './directoryQueries'
@@ -29,9 +30,11 @@ interface AddUserDialogProps {
   readonly onClose: () => void
   /** The mailbox was made but its sign-in was not: the dialog closes and the tab says what to do. */
   readonly onInviteFailed: (email: string) => void
+  /** The new sign-in's temporary password, to show once. */
+  readonly onPassword: (credential: Credential) => void
 }
 
-export function AddUserDialog({ domain, viewer, onClose, onInviteFailed }: AddUserDialogProps) {
+export function AddUserDialog({ domain, viewer, onClose, onInviteFailed, onPassword }: AddUserDialogProps) {
   const { t } = useI18n()
   const create = useCreateUser(domain)
   const [local, setLocal] = useState('')
@@ -53,7 +56,10 @@ export function AddUserDialog({ domain, viewer, onClose, onInviteFailed }: AddUs
     setInvalid(undefined)
     const user: NewUser = quotaBytes === undefined ? { local: name, role } : { local: name, role, quotaBytes }
     create.mutate(user, {
-      onSuccess: onClose,
+      onSuccess: (created) => {
+        onClose()
+        onPassword({ email: created.email, password: created.temporaryPassword })
+      },
       onError: (error) => {
         if (error instanceof ApiError && error.code === 'invite_failed') {
           onInviteFailed(`${name}@${domain}`)
@@ -98,21 +104,32 @@ interface InviteUserDialogProps {
   readonly domain: string
   readonly user: DirectoryUser
   readonly onClose: () => void
+  readonly onPassword: (credential: Credential) => void
 }
 
 /** Creates the sign-in a mailbox lacks, with the role it should have. */
-export function InviteUserDialog({ domain, user, onClose }: InviteUserDialogProps) {
+export function InviteUserDialog({ domain, user, onClose, onPassword }: InviteUserDialogProps) {
   const { t } = useI18n()
   const invite = useInviteUser(domain)
   const [role, setRole] = useState<GrantableRole>('USER')
   return (
     <FormDialog
       title={t.admin.users.inviteTitle(user.email)}
-      submitLabel={t.admin.users.sendInvitation}
-      pendingLabel={t.admin.users.sending}
+      submitLabel={t.admin.users.createSignIn}
+      pendingLabel={t.admin.users.creatingSignIn}
       isPending={invite.isPending}
       error={invite.error}
-      onSubmit={() => invite.mutate({ local: localOf(user.email), role }, { onSuccess: onClose })}
+      onSubmit={() =>
+        invite.mutate(
+          { local: localOf(user.email), role },
+          {
+            onSuccess: (invited) => {
+              onClose()
+              onPassword({ email: invited.email, password: invited.temporaryPassword })
+            },
+          },
+        )
+      }
       onClose={onClose}
     >
       <RoleField value={role} onChange={setRole} />

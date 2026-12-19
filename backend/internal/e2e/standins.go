@@ -67,8 +67,15 @@ func (q localQueue) SendMessage(ctx context.Context, in *sqs.SendMessageInput, _
 type logins struct{}
 
 func (logins) CreateLogin(_ context.Context, email, _ string) (cognito.Login, error) {
-	return cognito.Login{Sub: SubFor(strings.ToLower(email)), Created: true}, nil
+	//nolint:gosec // G101: a made-up password for the browser tests; the fake Cognito there accepts any.
+	return cognito.Login{Sub: SubFor(strings.ToLower(email)), Created: true, TemporaryPassword: "Temp-e2e-password-1"}, nil
 }
+
+func (logins) ResetPassword(context.Context, string) (string, error) {
+	return "Temp-e2e-password-2", nil
+}
+
+func (logins) ResetTotp(context.Context, string) error { return nil }
 
 func (logins) SignOut(context.Context, string) error { return nil }
 

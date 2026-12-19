@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { th } from '../i18n/messages'
 import { describeAuthError } from './errors'
 
 function named(name: string, message = ''): Error {
@@ -26,10 +27,11 @@ describe('describeAuthError', () => {
     expect(describeAuthError(error)).toBe('This account cannot sign in. Contact your administrator.')
   })
 
-  it('passes on the password policy message, which tells the user what to fix', () => {
-    const error = named('InvalidPasswordException', 'Password does not conform to policy: Password must have symbol characters')
+  it("gives the password rules in the user's language, not Cognito's English text", () => {
+    const error = named('InvalidPasswordException', 'Password does not conform to policy: Password not long enough')
 
-    expect(describeAuthError(error)).toBe('Password does not conform to policy: Password must have symbol characters')
+    expect(describeAuthError(error)).toBe('That password is too weak. Use at least 12 characters, with upper and lower case letters and a number.')
+    expect(describeAuthError(error, th.auth)).toContain('12')
   })
 
   it('falls back to a generic message for anything else', () => {

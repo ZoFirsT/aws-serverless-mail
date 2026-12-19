@@ -23,6 +23,9 @@ const (
 	AuditUserCreate  = "user.create"
 	AuditUserLink    = "user.link"
 	AuditUserUpdate  = "user.update"
+	// Resets of a sign-in, recorded before Cognito changes (RecordReset).
+	AuditPasswordReset = "user.password_reset"
+	AuditTotpReset     = "user.totp_reset"
 )
 
 const (

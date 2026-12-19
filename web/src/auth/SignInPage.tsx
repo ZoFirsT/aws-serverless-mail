@@ -3,6 +3,7 @@ import {
   Card,
   Field,
   Input,
+  Link,
   MessageBar,
   MessageBarBody,
   Subtitle2,
@@ -11,7 +12,7 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components'
-import { type FormEvent, type ReactNode, useState } from 'react'
+import { type FormEvent, type ReactNode, useId, useState } from 'react'
 import { describeAuthError } from './errors'
 import { TotpSetup } from './TotpSetup'
 import type { AuthService, SignInStep } from './types'
@@ -83,7 +84,7 @@ export function SignInPage({ auth, onSignedIn }: SignInPageProps) {
         {stage.kind === 'totp' && <TotpForm busy={busy} onSubmit={(c) => advance(() => auth.confirmTotp(c))} />}
         {stage.kind === 'totpSetup' && (
           <>
-            <Subtitle2 as="h2">Set up two-step verification</Subtitle2>
+            <Subtitle2 as="h2">{t.auth.setupForm}</Subtitle2>
             <TotpSetup setup={stage.setup} busy={busy} onVerify={(c) => advance(() => auth.confirmTotp(c))} />
           </>
         )}
@@ -117,6 +118,8 @@ function Form({ title, onSubmit, children }: { title: string; onSubmit: () => vo
 function CredentialsForm({ busy, onSubmit }: { busy: boolean; onSubmit: (email: string, password: string) => void }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [helpOpen, setHelpOpen] = useState(false)
+  const helpId = useId()
   const { t } = useI18n()
   return (
     <Form title={t.signIn.title} onSubmit={() => onSubmit(email, password)}>
@@ -135,6 +138,10 @@ function CredentialsForm({ busy, onSubmit }: { busy: boolean; onSubmit: (email: 
       <Button appearance="primary" type="submit" disabled={busy}>
         {t.signIn.submit}
       </Button>
+      <Link as="button" type="button" aria-expanded={helpOpen} aria-controls={helpId} onClick={() => setHelpOpen((shown) => !shown)}>
+        {t.signIn.forgot}
+      </Link>
+      <div id={helpId}>{helpOpen && <Text>{t.signIn.forgotHelp}</Text>}</div>
     </Form>
   )
 }
@@ -158,7 +165,7 @@ function NewPasswordForm({ busy, onMismatch, onSubmit }: NewPasswordFormProps) {
   }
   return (
     <Form title={t.signIn.newPasswordTitle} onSubmit={submit}>
-      <Text>At least 12 characters, with upper and lower case letters and a number.</Text>
+      <Text>{t.signIn.passwordRules}</Text>
       <Field label={t.signIn.newPassword}>
         <Input type="password" autoComplete="new-password" required value={password} onChange={(_, d) => setPassword(d.value)} />
       </Field>

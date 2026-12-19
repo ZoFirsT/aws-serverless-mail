@@ -25,6 +25,10 @@ type fakeCognito struct {
 	noSub      bool              // the created user comes back without a sub
 	signedOut  []string
 	signOutErr error
+	passwords  []*cip.AdminSetUserPasswordInput
+	setErr     error
+	tokensGone []string // pool/username whose authenticator was removed
+	tokenErr   error
 }
 
 func (f *fakeCognito) AdminUserGlobalSignOut(_ context.Context, in *cip.AdminUserGlobalSignOutInput, _ ...func(*cip.Options)) (*cip.AdminUserGlobalSignOutOutput, error) {
@@ -33,6 +37,22 @@ func (f *fakeCognito) AdminUserGlobalSignOut(_ context.Context, in *cip.AdminUse
 	}
 	f.signedOut = append(f.signedOut, aws.ToString(in.UserPoolId)+"/"+aws.ToString(in.Username))
 	return &cip.AdminUserGlobalSignOutOutput{}, nil
+}
+
+func (f *fakeCognito) AdminSetUserPassword(_ context.Context, in *cip.AdminSetUserPasswordInput, _ ...func(*cip.Options)) (*cip.AdminSetUserPasswordOutput, error) {
+	if f.setErr != nil {
+		return nil, f.setErr
+	}
+	f.passwords = append(f.passwords, in)
+	return &cip.AdminSetUserPasswordOutput{}, nil
+}
+
+func (f *fakeCognito) AdminDeleteSoftwareToken(_ context.Context, in *cip.AdminDeleteSoftwareTokenInput, _ ...func(*cip.Options)) (*cip.AdminDeleteSoftwareTokenOutput, error) {
+	if f.tokenErr != nil {
+		return nil, f.tokenErr
+	}
+	f.tokensGone = append(f.tokensGone, aws.ToString(in.UserPoolId)+"/"+aws.ToString(in.Username))
+	return &cip.AdminDeleteSoftwareTokenOutput{}, nil
 }
 
 func (f *fakeCognito) ListUserPools(_ context.Context, in *cip.ListUserPoolsInput, _ ...func(*cip.Options)) (*cip.ListUserPoolsOutput, error) {
@@ -102,10 +122,10 @@ func TestCreateLogin_FindsThePoolByNameAndCreatesTheUser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateLogin: %v", err)
 	}
-	if got != (Login{Sub: "new-sub", Created: true}) {
-		t.Errorf("CreateLogin = %+v", got)
-	}
 	in := fake.created[0]
+	if got.Sub != "new-sub" || !got.Created || got.TemporaryPassword == "" || got.TemporaryPassword != aws.ToString(in.TemporaryPassword) {
+		t.Error("CreateLogin must return the new sub and the temporary password it gave Cognito")
+	}
 	want := map[string]string{"email": "alice@example.com", "email_verified": "true", "custom:domain": "example.com"}
 	if aws.ToString(in.UserPoolId) != "p1" || aws.ToString(in.Username) != "alice@example.com" {
 		t.Errorf("AdminCreateUser pool=%s username=%s", aws.ToString(in.UserPoolId), aws.ToString(in.Username))
@@ -113,8 +133,9 @@ func TestCreateLogin_FindsThePoolByNameAndCreatesTheUser(t *testing.T) {
 	if got := attributes(in); len(got) != len(want) || got["custom:domain"] != want["custom:domain"] || got["email_verified"] != "true" {
 		t.Errorf("attributes = %v, want %v", got, want)
 	}
-	if len(in.DesiredDeliveryMediums) != 1 || in.DesiredDeliveryMediums[0] != types.DeliveryMediumTypeEmail {
-		t.Errorf("invitation is not sent by email: %v", in.DesiredDeliveryMediums)
+	// An invitation would go to the new mailbox, which nobody can open yet.
+	if in.MessageAction != types.MessageActionTypeSuppress || len(in.DesiredDeliveryMediums) != 0 {
+		t.Errorf("message action %q to %v, want no invitation email", in.MessageAction, in.DesiredDeliveryMediums)
 	}
 }
 

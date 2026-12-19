@@ -131,6 +131,16 @@ func (l *logins) CreateLogin(_ context.Context, email, _ string) (cognito.Login,
 	return cognito.Login{Sub: "sub-new-" + email, Created: true}, nil
 }
 
+func (l *logins) ResetPassword(_ context.Context, email string) (string, error) {
+	l.record(email)
+	return "Temp-reset-2", nil
+}
+
+func (l *logins) ResetTotp(_ context.Context, email string) error {
+	l.record(email)
+	return nil
+}
+
 func (l *logins) SignOut(_ context.Context, email string) error {
 	l.record(email)
 	return nil

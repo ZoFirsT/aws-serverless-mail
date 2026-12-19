@@ -182,7 +182,9 @@ describe('ApiStack user-management function', () => {
   it('reads the table and manages users of the project pool only, and never reads mail', () => {
     expect(unscopedActions('AdminUsersFunction')).toEqual([
       'cognito-idp:AdminCreateUser',
+      'cognito-idp:AdminDeleteSoftwareToken',
       'cognito-idp:AdminGetUser',
+      'cognito-idp:AdminSetUserPassword',
       'cognito-idp:AdminUserGlobalSignOut',
       ...TABLE_READS,
     ]);
@@ -453,6 +455,8 @@ describe('ApiStack HTTP API', () => {
       'PATCH /api/admin/domains/{domain}/users/{local}',
       'POST /api/admin/domains/{domain}/users',
       'POST /api/admin/domains/{domain}/users/{local}/invite',
+      'POST /api/admin/domains/{domain}/users/{local}/password-reset',
+      'POST /api/admin/domains/{domain}/users/{local}/totp-reset',
     ]);
     const usersIntegration = Object.entries(template.findResources('AWS::ApiGatewayV2::Integration')).find(([id]) =>
       id.includes('UsersIntegration'),

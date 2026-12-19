@@ -158,7 +158,10 @@ const SEND_WRITES: readonly ScopedWrite[] = [
 
 const COGNITO_USER_ACTIONS = [
   'cognito-idp:AdminCreateUser',
+  // Resets by an admin: the authenticator app, and a temporary password.
+  'cognito-idp:AdminDeleteSoftwareToken',
   'cognito-idp:AdminGetUser',
+  'cognito-idp:AdminSetUserPassword',
   'cognito-idp:AdminUserGlobalSignOut',
 ];
 
@@ -171,6 +174,8 @@ interface Route {
 const USER_ROUTES: readonly Route[] = [
   { path: '/api/admin/domains/{domain}/users', method: apigw.HttpMethod.POST },
   { path: '/api/admin/domains/{domain}/users/{local}/invite', method: apigw.HttpMethod.POST },
+  { path: '/api/admin/domains/{domain}/users/{local}/password-reset', method: apigw.HttpMethod.POST },
+  { path: '/api/admin/domains/{domain}/users/{local}/totp-reset', method: apigw.HttpMethod.POST },
   { path: '/api/admin/domains/{domain}/users/{local}', method: apigw.HttpMethod.PATCH },
 ];
 
