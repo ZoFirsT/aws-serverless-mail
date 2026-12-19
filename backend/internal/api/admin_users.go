@@ -132,7 +132,7 @@ func (s Server) finishInvite(w http.ResponseWriter, r *http.Request, userID, ema
 		writeError(w, http.StatusConflict, "conflict",
 			"the sign-in belongs to another mailbox; an operator must resolve it (mailctl user invite says how)")
 		return
-	case errors.Is(err, store.ErrActorNotAllowed):
+	case errors.Is(err, store.ErrActorNotAllowed), errors.Is(err, store.ErrBusy):
 		s.failUser(w, r, err)
 		return
 	case err != nil:

@@ -178,3 +178,16 @@ func TestAdminWrites_KeepTheirOwnConditionErrors(t *testing.T) {
 		t.Errorf("error = %v, want ErrDomainChanged only", err)
 	}
 }
+
+// A condition that really failed fails again on a retry: it wins over a
+// conflict on another item of the same transaction.
+func TestAdminWrites_PreferTheirOwnConditionErrorToBusy(t *testing.T) {
+	catchAll := "info@a.com"
+	s := New(&conflictDB{reasons: reasons(conditionFailed, "TransactionConflict", "None")}, "t")
+
+	err := s.UpdateDomain(context.Background(), testActor, "a.com", DomainChange{CatchAll: &catchAll, ExpectStatus: routing.DomainActive})
+
+	if !errors.Is(err, ErrDomainChanged) || errors.Is(err, ErrBusy) {
+		t.Errorf("error = %v, want ErrDomainChanged only", err)
+	}
+}
