@@ -25,6 +25,7 @@ type senderFixture struct {
 	logs      *bytes.Buffer
 	job       Job
 	raw       []byte
+	lastTry   bool
 }
 
 func newSender(t *testing.T, recipients ...string) senderFixture {
@@ -55,7 +56,7 @@ func newSender(t *testing.T, recipients ...string) senderFixture {
 func (f *senderFixture) send() error {
 	envelope, _ := json.Marshal(f.job)
 	f.objects.blobs[envelopeKey(f.job.ID)] = envelope
-	return f.sender.Send(context.Background(), f.job.ID)
+	return f.sender.Send(context.Background(), f.job.ID, f.lastTry)
 }
 
 func folders(list []store.Delivery) []string {
@@ -215,8 +216,8 @@ func TestSend_RefusesAJobThatCannotBeTrusted(t *testing.T) {
 			f.job.From = "sales@company-a.com"
 		},
 		"another user's address": func(f *senderFixture) { f.job.UserID = "u-carol" },
-		"a domain suspended since": func(f *senderFixture) {
-			f.mailboxes.domains["company-a.com"].Status = routing.DomainSuspended
+		"a user suspended since": func(f *senderFixture) {
+			f.mailboxes.addresses["hello@company-a.com"].Suspended = true
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -235,16 +236,16 @@ func TestSend_RefusesAJobThatCannotBeTrusted(t *testing.T) {
 
 func TestSend_RefusesABadIDOrAnEnvelopeForAnotherMessage(t *testing.T) {
 	f := newSender(t, "alice@example.org")
-	if err := f.sender.Send(context.Background(), "../x"); !errors.Is(err, ErrInvalidJob) {
+	if err := f.sender.Send(context.Background(), "../x", false); !errors.Is(err, ErrInvalidJob) {
 		t.Errorf("Send(bad id) = %v, want ErrInvalidJob", err)
 	}
 	other, _ := json.Marshal(Job{ID: "02OUT"})
 	f.objects.blobs[envelopeKey("01OUT")] = other
-	if err := f.sender.Send(context.Background(), "01OUT"); !errors.Is(err, ErrInvalidJob) {
+	if err := f.sender.Send(context.Background(), "01OUT", false); !errors.Is(err, ErrInvalidJob) {
 		t.Errorf("Send(envelope for another id) = %v, want ErrInvalidJob", err)
 	}
 	f.objects.blobs[envelopeKey("01OUT")] = []byte("not json")
-	if err := f.sender.Send(context.Background(), "01OUT"); !errors.Is(err, ErrInvalidJob) {
+	if err := f.sender.Send(context.Background(), "01OUT", false); !errors.Is(err, ErrInvalidJob) {
 		t.Errorf("Send(junk envelope) = %v, want ErrInvalidJob", err)
 	}
 }
@@ -267,6 +268,102 @@ func TestSend_KeepsTheSentCopyAndReportsWhenSESRefusesForGood(t *testing.T) {
 	}
 	if !strings.Contains(f.logs.String(), `"sesError":"MessageRejected"`) {
 		t.Errorf("logs = %s", f.logs)
+	}
+}
+
+// The user was told "sent" when the message was queued: they must learn that
+// it never left, and keep the text.
+func TestSend_TellsTheSenderWhenTheDomainMayNoLongerSend(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*routing.Domain)
+		want   string
+	}{
+		"sending paused since":   {func(d *routing.Domain) { d.SendingPaused = true }, "sending is paused"},
+		"domain suspended since": {func(d *routing.Domain) { d.Status = routing.DomainSuspended }, "not active"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSender(t, "alice@example.org", "carol@company-a.com")
+			tc.change(f.mailboxes.domains["company-a.com"])
+
+			if err := f.send(); !errors.Is(err, ErrInvalidJob) {
+				t.Fatalf("Send = %v, want ErrInvalidJob: a retry cannot help", err)
+			}
+			if got := folders(f.mailboxes.delivered); len(f.mailer.calls) != 0 || !reflect.DeepEqual(got, []string{"u-hello/sent", "u-hello/inbox"}) {
+				t.Fatalf("SES calls %d, deliveries %v; want nothing sent, the copy kept and a report", len(f.mailer.calls), got)
+			}
+			report := f.mailboxes.delivered[1].Message.Text
+			for _, want := range []string{"alice@example.org", "carol@company-a.com", "5.7.1", tc.want} {
+				if !strings.Contains(report, want) {
+					t.Errorf("report has no %q:\n%s", want, report)
+				}
+			}
+		})
+	}
+}
+
+func TestSend_ReportsNothingForARefusedAutomaticMessage(t *testing.T) {
+	f := newSender(t, "alice@example.org")
+	reply := Message{From: sample().From, To: []mail.Address{{Address: "alice@example.org"}}, Subject: "Automatic reply", Text: "Away.", AutoReply: true}
+	raw, err := Build(reply, "01OUT@company-a.com", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.objects.blobs[OutboxPrefix+"01OUT"] = raw
+	f.job.Auto = true
+	f.mailboxes.domains["company-a.com"].SendingPaused = true
+
+	if err := f.send(); !errors.Is(err, ErrInvalidJob) || len(f.mailboxes.delivered) != 0 {
+		t.Errorf("Send = %v, deliveries %v; want it dropped quietly", err, folders(f.mailboxes.delivered))
+	}
+}
+
+func TestSend_RetriesWhenTheReportOfARefusalCannotBeStored(t *testing.T) {
+	f := newSender(t, "alice@example.org")
+	f.mailboxes.domains["company-a.com"].SendingPaused = true
+	f.mailboxes.deliverErr = errors.New("table down")
+
+	if err := f.send(); err == nil || errors.Is(err, ErrInvalidJob) {
+		t.Errorf("Send = %v, want an error the queue retries", err)
+	}
+}
+
+// After the last try the message would go to the dead-letter queue, and its
+// sender would never know.
+func TestSend_TellsTheSenderWhenSESStillFailsOnTheLastTry(t *testing.T) {
+	f := newSender(t, "alice@example.org", "carol@company-a.com")
+	f.mailer.err = fmt.Errorf("%w: TooManyRequestsException", errNotAccepted)
+	f.lastTry = true
+
+	if err := f.send(); err != nil {
+		t.Fatalf("Send = %v, want the job finished", err)
+	}
+	if got := folders(f.mailboxes.delivered); !reflect.DeepEqual(got, []string{"u-carol/inbox", "u-hello/sent", "u-hello/inbox"}) {
+		t.Fatalf("deliveries = %v, want the local copy, the Sent copy and a report", got)
+	}
+	report := f.mailboxes.delivered[2].Message.Text
+	if !strings.Contains(report, "alice@example.org") || !strings.Contains(report, "4.4.7") || strings.Contains(report, "carol@company-a.com") {
+		t.Errorf("report = %s; want only the recipient SES did not take", report)
+	}
+	for _, want := range []string{`"GaveUp":1`, "TooManyRequestsException"} {
+		if !strings.Contains(f.logs.String(), want) {
+			t.Errorf("logs have no %s: %s", want, f.logs)
+		}
+	}
+}
+
+// Not knowing whether SES has the message, the sender must not say it failed.
+func TestSend_LeavesAnyOtherFailureOfTheLastTryToTheOperators(t *testing.T) {
+	for name, change := range map[string]func(*senderFixture){
+		"the table is down":  func(f *senderFixture) { f.mailboxes.deliverErr = errors.New("table down") },
+		"SES did not answer": func(f *senderFixture) { f.mailer.err = sesError(errors.New("connection reset")) },
+	} {
+		f := newSender(t, "alice@example.org")
+		change(&f)
+		f.lastTry = true
+
+		if err := f.send(); err == nil {
+			t.Errorf("%s: Send = nil, want an error that moves the job to the dead-letter queue", name)
+		}
 	}
 }
 

@@ -144,7 +144,7 @@ func humanReport(r Report) string {
 		}
 		b.WriteString("\r\n")
 	}
-	b.WriteString("\r\nCheck the addresses, then send the message again.\r\n")
+	b.WriteString("\r\nCheck the reason above before you send the message again.\r\n")
 	return b.String()
 }
 

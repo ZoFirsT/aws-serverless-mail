@@ -77,6 +77,22 @@ describe('ObservabilityStack', () => {
     });
   });
 
+  it('alarms when the sender gave up on a message (#114)', () => {
+    synth().hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'aws-serverless-mail-send-gave-up',
+      Threshold: 1,
+      AlarmActions: Match.anyValue(),
+      Metrics: [
+        Match.objectLike({
+          MetricStat: Match.objectLike({
+            Metric: { Namespace: 'aws-serverless-mail', MetricName: 'GaveUp', Dimensions: [{ Name: 'Service', Value: 'Sender' }] },
+            Stat: 'Sum',
+          }),
+        }),
+      ],
+    });
+  });
+
   it('shows automatic replies and forwarding on the dashboard', () => {
     const dashboards = synth().findResources('AWS::CloudWatch::Dashboard');
     const body = JSON.stringify(Object.values(dashboards)[0]?.Properties.DashboardBody);

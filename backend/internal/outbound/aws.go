@@ -113,7 +113,8 @@ var permanentSESCodes = map[string]bool{
 }
 
 // sesError keeps only SES's error code: its messages name addresses, which
-// must not reach the logs. A permanent refusal wraps ErrRejected.
+// must not reach the logs. A permanent refusal wraps ErrRejected, and one that
+// a retry may fix wraps errNotAccepted.
 func sesError(err error) error {
 	var apiErr smithy.APIError
 	if !errors.As(err, &apiErr) {
@@ -122,5 +123,5 @@ func sesError(err error) error {
 	if permanentSESCodes[apiErr.ErrorCode()] {
 		return fmt.Errorf("%w: %s", ErrRejected, apiErr.ErrorCode())
 	}
-	return fmt.Errorf("ses send email: %s", apiErr.ErrorCode())
+	return fmt.Errorf("%w: %s", errNotAccepted, apiErr.ErrorCode())
 }
