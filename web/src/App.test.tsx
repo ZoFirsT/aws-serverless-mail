@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -238,10 +238,10 @@ describe('App', () => {
 
     it('explains when the account cannot be read on an admin link', async () => {
       window.history.replaceState(null, '', '/admin')
-      const api = adminApi('SUPER_ADMIN', { '/api/me': new ApiError(403, 'forbidden', 'account not active') })
+      const api = adminApi('SUPER_ADMIN', { '/api/me': new ApiError(403, 'account_inactive', 'this account cannot use the API') })
       render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
 
-      expect(await screen.findByText('You may not do this: account not active.')).toBeInTheDocument()
+      expect(await screen.findByText(/This account is suspended or not set up/)).toBeInTheDocument()
       expect(screen.queryByRole('table', { name: 'Domains' })).not.toBeInTheDocument()
     })
 

@@ -52,6 +52,10 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 const UNAVAILABLE = 'The mail service is not available. Try again later.'
+const UNAUTHORIZED = 401
+const FORBIDDEN = 403
+const NOT_FOUND = 404
+const TOO_MANY_REQUESTS = 429
 const SERVER_ERROR = 500
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -126,9 +130,26 @@ export function errorMessage(error: unknown, words: Messages['errors']): string 
   if (Object.hasOwn(codes, error.code)) {
     return codes[error.code]!
   }
-  if (error.status >= SERVER_ERROR) {
+  const detailed: Readonly<Record<string, (detail: string) => string>> = words.detailed
+  if (error.status < SERVER_ERROR && Object.hasOwn(detailed, error.code)) {
+    return detailed[error.code]!(error.message)
+  }
+  return unknownCode(error, words)
+}
+
+/** Words for a code this version of the app does not have, such as one an API of another version gives. */
+function unknownCode({ status, message }: ApiError, words: Messages['errors']): string {
+  if (status >= SERVER_ERROR || status === TOO_MANY_REQUESTS) {
     return words.codes.unavailable
   }
-  const detailed: Readonly<Record<string, (detail: string) => string>> = words.detailed
-  return (Object.hasOwn(detailed, error.code) ? detailed[error.code]! : words.detailed.bad_request)(error.message)
+  switch (status) {
+    case UNAUTHORIZED:
+      return words.codes.unauthorized
+    case FORBIDDEN:
+      return words.detailed.forbidden(message)
+    case NOT_FOUND:
+      return words.codes.not_found
+    default:
+      return words.other(message)
+  }
 }

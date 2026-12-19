@@ -186,7 +186,7 @@ func (s Server) authenticate(mux *http.ServeMux) http.Handler {
 		p, err := authorize(r.Context(), sub)
 		if errors.Is(err, auth.ErrNotActive) {
 			s.Log.InfoContext(r.Context(), "request denied", "sub", sub, "reason", err.Error())
-			writeError(w, http.StatusForbidden, "forbidden", "this account cannot use the API")
+			writeError(w, http.StatusForbidden, "account_inactive", "this account cannot use the API")
 			return
 		}
 		if err != nil {

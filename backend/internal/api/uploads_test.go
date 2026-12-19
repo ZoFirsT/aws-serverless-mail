@@ -94,8 +94,8 @@ func TestUpload_RefusesFilesThatCannotBeSent(t *testing.T) {
 	} {
 		rec := postUpload(t, h, body)
 
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("%s: status = %d, want 400", body, rec.Code)
+		if rec.Code != http.StatusBadRequest || errorCode(t, rec) != "invalid_file" {
+			t.Errorf("%s: got %d %s, want 400 invalid_file", body, rec.Code, rec.Body)
 		}
 	}
 	if presigner.in != nil {
