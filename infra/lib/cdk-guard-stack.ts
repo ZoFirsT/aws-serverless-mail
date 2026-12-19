@@ -3,7 +3,7 @@ import { Effect, ManagedPolicy, PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import type { Construct } from 'constructs';
 import { CDK_QUALIFIER, type CdkBootstrapRole, cdkBootstrapRoleArn } from './cdk-bootstrap';
 import { PROJECT_NAME } from './config';
-import { CDK_BOUNDARY_POLICY_NAME, CDK_EXECUTION_POLICY_NAME } from './names';
+import { auditBucketName, CDK_BOUNDARY_POLICY_NAME, CDK_EXECUTION_POLICY_NAME } from './names';
 
 /**
  * Names of every role the app's stacks create: CloudFormation names an
@@ -241,6 +241,32 @@ export class CdkGuardStack extends Stack {
         actions: ['iam:CreateRole', 'iam:PutRolePermissionsBoundary'],
         resources: ['*'],
         conditions: { StringNotEquals: { 'iam:PermissionsBoundary': this.boundaryArn } },
+      }),
+      // The trail records what these roles do (MailAudit): none of them may
+      // stop it, narrow it or touch its logs. Creating a trail stays possible
+      // for nobody either, as no allow above names cloudtrail.
+      new PolicyStatement({
+        sid: 'DenyChangingTheAuditTrail',
+        effect: Effect.DENY,
+        actions: [
+          'cloudtrail:StopLogging',
+          'cloudtrail:DeleteTrail',
+          'cloudtrail:UpdateTrail',
+          'cloudtrail:PutEventSelectors',
+          'cloudtrail:PutInsightSelectors',
+          'cloudtrail:RemoveTags',
+          'cloudtrail:DeleteEventDataStore',
+        ],
+        resources: ['*'],
+      }),
+      new PolicyStatement({
+        sid: 'DenyTheAuditBucket',
+        effect: Effect.DENY,
+        actions: ['s3:*'],
+        resources: [
+          `arn:${this.partition}:s3:::${auditBucketName(this.account, this.region)}`,
+          `arn:${this.partition}:s3:::${auditBucketName(this.account, this.region)}/*`,
+        ],
       }),
       new PolicyStatement({
         sid: 'DenyRemovingBoundaries',

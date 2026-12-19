@@ -611,7 +611,7 @@ OpenSearch Serverless is not used because its minimum cost is hundreds of dollar
 - [ ] MFA for admins, app passwords for IMAP/SMTP
 - [x] GitHub Actions → AWS through OIDC (no access keys), read-only diff role for PRs
 - [ ] Host names that do not reveal their purpose + wildcard certificate + no SRV/autoconfig ([ADR-013](decisions.md#adr-013))
-- [ ] Audit log of admin actions + CloudTrail
+- [ ] Audit log of admin actions + CloudTrail (the trail: `MailAudit`, deployed by hand; its changes are denied to every project role)
 - [ ] Secrets only in SSM Parameter Store, never in the repo
 
 ---

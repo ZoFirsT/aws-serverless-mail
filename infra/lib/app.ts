@@ -2,6 +2,7 @@ import { type App, Stack, Tags } from 'aws-cdk-lib';
 import { ManagedPolicy, PermissionsBoundary } from 'aws-cdk-lib/aws-iam';
 import { AccessStack } from './access-stack';
 import { ApiStack } from './api-stack';
+import { AuditStack } from './audit-stack';
 import { AuthStack } from './auth-stack';
 import { CdkGuardStack } from './cdk-guard-stack';
 import { type AppConfig, PROJECT_NAME, REGION } from './config';
@@ -26,6 +27,7 @@ export const STACK_IDS = {
   web: 'MailWeb',
   observability: 'MailObservability',
   cdkGuard: 'MailCdkGuard',
+  audit: 'MailAudit',
 } as const;
 
 export interface BuildOptions {
@@ -124,6 +126,15 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     new CdkGuardStack(app, STACK_IDS.cdkGuard, {
       env,
       description: 'Execution policy and permissions boundary for the CDK bootstrap roles of aws-serverless-mail',
+    });
+  }
+
+  // Deployed only with direct admin credentials, never by CI, so the roles
+  // that deploy the app cannot change the record of what they did.
+  if (config.audit) {
+    new AuditStack(app, STACK_IDS.audit, {
+      env,
+      description: 'CloudTrail trail of the account management events, for aws-serverless-mail',
     });
   }
 
