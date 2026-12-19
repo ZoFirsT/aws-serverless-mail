@@ -166,6 +166,12 @@ func ASCIIEmail(email string) string {
 	return email[:at+1] + domain
 }
 
+// IsAddress says whether email is one bare address SES can send to, its domain
+// in ASCII (ASCIIEmail).
+func IsAddress(email string) bool {
+	return checkEmail(email) == nil
+}
+
 func checkEmail(email string) error {
 	local, domain, ok := strings.Cut(email, "@")
 	if !ok || len(email) > maxAddressBytes || len(local) > maxLocalBytes || !localPattern.MatchString(local) {

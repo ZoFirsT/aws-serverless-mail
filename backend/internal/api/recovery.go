@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/mail"
 	"strings"
 	"time"
 
@@ -92,6 +91,13 @@ type account struct {
 	recovery store.Recovery
 }
 
+func (a *account) userID() string {
+	if a == nil {
+		return ""
+	}
+	return a.UserID
+}
+
 // recoverable finds the account of an address: nil when nobody has it, when
 // they may not sign in now, or when they confirmed no recovery address. The
 // caller must not let the answer show which.
@@ -118,7 +124,8 @@ func (s Server) recoverable(ctx context.Context, email string) (*account, error)
 }
 
 // requestResetCode mails a code to the recovery address of an account. The
-// answer is the same whether there is such an account or not.
+// answer is the same whether there is such an account or not, and so is its
+// time: the work for an account ends when RecoveryTime does, done or not.
 func (s Server) requestResetCode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Email string `json:"email"`
@@ -130,17 +137,23 @@ func (s Server) requestResetCode(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	a, err := s.recoverable(r.Context(), email)
-	if err != nil {
+	ctx, cancel := r.Context(), context.CancelFunc(func() {})
+	if s.RecoveryTime > 0 {
+		ctx, cancel = context.WithTimeout(ctx, s.RecoveryTime)
+	}
+	defer cancel()
+	a, err := s.recoverable(ctx, email)
+	if err != nil && ctx.Err() == nil {
 		s.fail(w, r, err)
 		return
 	}
 	if a != nil {
-		if err := s.mailResetCode(r.Context(), *a); err != nil {
-			// An error here would tell that the account exists; an alarm
-			// watches this message instead (infra/lib/recovery.ts).
-			s.Log.ErrorContext(r.Context(), "reset code not sent", "requestId", RequestIDFrom(r.Context()), "userId", a.UserID, "error", err)
-		}
+		err = s.mailResetCode(ctx, *a)
+	}
+	if err != nil {
+		// An error here would tell that the account exists; an alarm watches
+		// this message instead (infra/lib/recovery.ts).
+		s.Log.ErrorContext(ctx, "reset code not sent", "requestId", RequestIDFrom(ctx), "userId", a.userID(), "error", err)
 	}
 	writeJSON(w, http.StatusAccepted, envelope{Data: map[string]any{}})
 }
@@ -281,14 +294,15 @@ func (s Server) replaceRecovery(ctx context.Context, p auth.Principal, address s
 	if err != nil {
 		return store.Recovery{}, err
 	}
+	// The code goes out first: an address that cannot get one replaces nothing.
 	code := onetimecode.New()
-	started, err := s.Recoveries.StartRecovery(ctx, p.UserID, address, code)
-	if err != nil {
-		return store.Recovery{}, err
-	}
 	l := confirmLetter(p.Email, code)
 	if err := s.Mail.Send(ctx, address, l.subject, l.text); err != nil {
 		return store.Recovery{}, fmt.Errorf("send the confirmation code: %w", err)
+	}
+	started, err := s.Recoveries.StartRecovery(ctx, p.UserID, address, code)
+	if err != nil {
+		return store.Recovery{}, err
 	}
 	if before.Verified && before.Address != address {
 		s.tell(ctx, p.UserID, before.Address, recoveryEndedLetter(p.Email))
@@ -349,8 +363,7 @@ func (s Server) removeRecovery(w http.ResponseWriter, r *http.Request) {
 // answers the request itself when it is not one.
 func plainAddress(w http.ResponseWriter, typed string) (string, bool) {
 	address := outbound.ASCIIEmail(strings.ToLower(strings.TrimSpace(typed)))
-	parsed, err := mail.ParseAddress(address)
-	if err != nil || parsed.Name != "" || parsed.Address != address || strings.Contains(address, "@[") {
+	if !outbound.IsAddress(address) {
 		writeError(w, http.StatusBadRequest, "not_an_address", "give one plain email address")
 		return "", false
 	}

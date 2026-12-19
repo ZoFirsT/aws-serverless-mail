@@ -32,7 +32,7 @@ func (e *Env) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /config.json", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = writeJSON(w, map[string]string{"region": Region, "userPoolId": PoolID, "userPoolClientId": ClientID})
+		_ = writeJSON(w, map[string]any{"region": Region, "userPoolId": PoolID, "userPoolClientId": ClientID, "passwordRecovery": true})
 	})
 	mux.HandleFunc("GET /__e2e/sent", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

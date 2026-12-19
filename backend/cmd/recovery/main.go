@@ -30,10 +30,11 @@ const (
 	// principalTTL caches principals for the settings routes; a reset reads
 	// its principal afresh.
 	principalTTL = time.Minute
-	// recoveryTime is the least time a public answer takes. It is well above
-	// what the slowest of them does (a few table writes and one message, or
-	// two Cognito calls), so that the time does not tell them apart.
-	recoveryTime = 1500 * time.Millisecond
+	// recoveryTime is the least time a public answer takes, and the most that
+	// sending a reset code may. It is well above what that needs (a few reads
+	// and writes and one message, over connections not yet open), so that the
+	// time does not tell whether an account exists.
+	recoveryTime = 3 * time.Second
 )
 
 func main() {

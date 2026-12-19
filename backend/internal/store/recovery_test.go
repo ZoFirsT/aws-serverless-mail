@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
 )
 
@@ -208,6 +210,39 @@ func TestResetCode_RedeemedAtOnceWorksOnce(t *testing.T) {
 	if won.Load() != 1 {
 		t.Errorf("one code was redeemed %d times", won.Load())
 	}
+}
+
+// Two transactions on one item can cancel each other, and an error would tell
+// that the account exists: wrong codes must never get that far.
+func TestResetCode_WrongOnesAtOnceAreOnlyWrong(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	alice, r := recoverable(t, s)
+	db := &countingDB{DB: s.db}
+	s.db = db
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if ok, err := s.RedeemResetCode(ctx, alice, r, "wrong"); err != nil || ok {
+				t.Errorf("a wrong code = %v, %v", ok, err)
+			}
+		})
+	}
+	wg.Wait()
+	if n := db.transactions.Load(); n != 0 {
+		t.Errorf("wrong codes made %d transactions", n)
+	}
+}
+
+// countingDB counts transactions.
+type countingDB struct {
+	DB
+	transactions atomic.Int32
+}
+
+func (d *countingDB) TransactWriteItems(ctx context.Context, in *dynamodb.TransactWriteItemsInput, opts ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
+	d.transactions.Add(1)
+	return d.DB.TransactWriteItems(ctx, in, opts...)
 }
 
 func TestRecordReset_ForgetsTheRecoveryAddress(t *testing.T) {
