@@ -49,6 +49,8 @@ export interface AppConfig {
   readonly authMailFrom: string | undefined;
   /** Unset: the webmail is served on its CloudFront domain only. */
   readonly web: WebConfig | undefined;
+  /** Adds MailCdkGuard (#35), deployed by hand with admin credentials: `-c cdkGuard=true`. */
+  readonly cdkGuard: boolean;
 }
 
 /** Reads one CDK context value, e.g. `(key) => app.node.tryGetContext(key)`. */
@@ -76,6 +78,7 @@ export function parseConfig(read: ContextReader): AppConfig {
     identityCenter: parseIdentityCenter(read('identityCenterInstanceArn'), read('identityStoreId')),
     authMailFrom: parseAuthMailFrom(read('authMailFrom')),
     web: parseWeb(read('webDomain'), read('webCertificateArn')),
+    cdkGuard: read('cdkGuard') === true || read('cdkGuard') === 'true',
   });
 }
 
