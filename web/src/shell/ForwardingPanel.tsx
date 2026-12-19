@@ -21,12 +21,12 @@ import { errorMessage } from '../api/client'
 import { FORWARDING_KEY, useForwarding } from '../api/queries'
 import type { Forwarding } from '../api/types'
 import { useI18n } from '../i18n/useI18n'
+import { CODE_INPUT_LENGTH, readCode } from '../ui/oneTimeCode'
 import { ReturnFocus } from '../ui/ReturnFocus'
 import { ACCOUNT_BUTTON_ID } from './accountMenu'
 
 /** A plain address: what the API takes (backend/internal/api/forwarding.go). */
 const PLAIN_ADDRESS = /^[^\s@,<>()[\]]+@[^\s@,<>()[\]]+\.[^\s@,<>()[\]]+$/
-const CODE = /^\d{8}$/
 
 const useStyles = makeStyles({
   body: { display: 'grid', gap: tokens.spacingVerticalM, alignContent: 'start' },
@@ -123,7 +123,7 @@ function ForwardingForm({ current }: { readonly current: Forwarding }) {
   const error = actions.start.error ?? actions.verify.error ?? actions.stop.error
   const address = current.address ?? ''
   const said: Record<State, string> = {
-    address: changing && address ? t.forwarding.changeStops(address) : '',
+    address: current.stopped ? t.forwarding.stopped[current.stopped](address) : changing && address ? t.forwarding.changeStops(address) : '',
     code: t.forwarding.codeSent(address),
     running: t.forwarding.forwardingTo(address),
   }
@@ -233,26 +233,27 @@ function CodeForm({ address, actions, run, onChange }: CodeFormProps) {
   const styles = useStyles()
   const { t } = useI18n()
   const [code, setCode] = useState('')
-  const problem = code !== '' && !CODE.test(code) ? t.forwarding.codeShape : undefined
+  const typed = readCode(code)
+  const problem = code !== '' && typed === undefined ? t.forwarding.codeShape : undefined
   const busy = actions.verify.isPending || actions.start.isPending || actions.stop.isPending
-  const ready = !busy && CODE.test(code)
   // A wrong code or a new one leaves nothing to fix in the box: it empties.
   const clear = { onError: () => setCode(''), onSuccess: () => setCode('') }
   return (
-    <Form onSubmit={() => ready && run(() => actions.verify.mutate(code, { onError: () => setCode('') }))}>
+    <Form onSubmit={() => !busy && typed && run(() => actions.verify.mutate(typed, { onError: () => setCode('') }))}>
       <Field label={t.forwarding.code} validationState={problem ? 'error' : 'none'} validationMessage={problem}>
         <Input
           name="forwarding-code"
-          inputMode="numeric"
           autoComplete="one-time-code"
-          maxLength={20}
+          autoCapitalize="characters"
+          spellCheck={false}
+          maxLength={CODE_INPUT_LENGTH}
           value={code}
           disabled={busy}
-          onChange={(_, data) => setCode(data.value.replace(/\D/g, '').slice(0, 8))}
+          onChange={(_, data) => setCode(data.value)}
         />
       </Field>
       <div className={styles.actions}>
-        <Button appearance="primary" type="submit" disabled={!ready}>
+        <Button appearance="primary" type="submit" disabled={busy || typed === undefined}>
           {actions.verify.isPending ? t.forwarding.verifying : t.forwarding.verify}
         </Button>
         <Button disabled={busy} onClick={() => run(() => actions.start.mutate(address, clear))}>

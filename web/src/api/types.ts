@@ -102,6 +102,8 @@ export interface Forwarding {
   readonly verified: boolean
   /** A code was sent and waits to be entered. */
   readonly pending: boolean
+  /** Why the platform turned forwarding to the address off: it takes no mail, or reported a copy as spam. */
+  readonly stopped?: 'refused' | 'complained'
 }
 
 export interface Signature {
