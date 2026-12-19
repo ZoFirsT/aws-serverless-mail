@@ -116,6 +116,14 @@ func (f *fakeCloudFront) Request(_ context.Context, id string, hosts []string) e
 	return nil
 }
 
+func (f *fakeCloudFront) Enable(_ context.Context, id string) error {
+	f.calls = append(f.calls, "enable")
+	t := f.tenants[id]
+	t.Enabled = true
+	f.tenants[id] = t
+	return f.err
+}
+
 func (f *fakeCloudFront) Remove(_ context.Context, t Tenant) error {
 	if t.Enabled {
 		f.calls = append(f.calls, "disable")
@@ -217,10 +225,11 @@ func TestRun_ServesTheNamesOnceTheyPointHere(t *testing.T) {
 	f.expect(t, "nothing more to do", "", store.HostsReady)
 
 	check := f.check()
-	if !check.At.Equal(now) || len(check.States) != 4 {
-		t.Errorf("check = %+v, want the 4 records as of now", check)
+	if !check.At.Equal(now) || len(check.States) != 5 {
+		t.Errorf("check = %+v, want the 4 records and the MX one as of now", check)
 	}
 	for key, want := range map[string]dnsrecords.State{
+		"MX example.net":   dnsrecords.StateFound,
 		"CNAME " + webmail: dnsrecords.StateFound, "CNAME " + mtaSTS: dnsrecords.StateFound,
 		"TXT _mta-sts.example.net": dnsrecords.StateMissing, "TXT _smtp._tls.example.net": dnsrecords.StateMissing,
 	} {
@@ -258,24 +267,80 @@ func TestRun_FollowsTheNames(t *testing.T) {
 
 	// A policy that asks for this platform's servers must not outlive the MX record.
 	f.dns["example.net MX"] = []string{"10 mx.other.example."}
-	f.expect(t, "the mail moved away", "request "+webmail, store.HostsIssuing)
+	f.expect(t, "the mail moved away", "", store.HostsReady)
+	f.now = f.now.Add(time.Hour)
+	f.expect(t, "an hour later", "request "+webmail, store.HostsIssuing)
+	f.issue(CertificateIssued)
+	f.expect(t, "served", "", store.HostsReady)
 
 	delete(f.dns, webmail+" CNAME")
-	f.issue(CertificateIssued)
-	f.expect(t, "no name is left", "disable", store.HostsWaiting)
+	f.expect(t, "no name is left", "", store.HostsReady)
+	f.now = f.now.Add(time.Hour)
+	f.expect(t, "an hour later", "disable", store.HostsWaiting)
 	f.expect(t, "the place is free again", "delete", store.HostsWaiting)
 	if len(f.cf.tenants) != 0 {
 		t.Errorf("tenants = %v", f.cf.tenants)
 	}
 }
 
-func TestRun_ReplacesATenantThatWasBeingRemoved(t *testing.T) {
+// One empty answer, from a zone being edited or a resolver, takes no name down.
+func TestRun_KeepsServingANameThatIsGoneForAMoment(t *testing.T) {
+	f := newFixture()
+	f.run(t)
+	f.issue(CertificateIssued)
+	f.run(t)
+	f.did()
+	names := maps.Clone(f.dns)
+	clear(f.dns)
+
+	f.expect(t, "every name is gone", "", store.HostsReady)
+	f.now = f.now.Add(59 * time.Minute)
+	f.expect(t, "still gone", "", store.HostsReady)
+	maps.Copy(f.dns, names)
+	f.expect(t, "back", "", store.HostsReady)
+	if !f.check().LeavingSince.IsZero() {
+		t.Errorf("LeavingSince = %v, want none", f.check().LeavingSince)
+	}
+
+	// The next absence has an hour of its own.
+	clear(f.dns)
+	f.now = f.now.Add(time.Hour)
+	f.expect(t, "gone again", "", store.HostsReady)
+}
+
+// A certificate that names one that left would never be issued.
+func TestRun_AddsNoNameWhileAnotherIsLeaving(t *testing.T) {
+	f := newFixture()
+	delete(f.dns, webmail+" CNAME")
+	f.run(t)
+	f.issue(CertificateIssued)
+	f.run(t)
+	f.did()
+	delete(f.dns, mtaSTS+" CNAME")
+	f.dns[webmail+" CNAME"] = []string{endpoint}
+
+	f.expect(t, "one left, one came", "", store.HostsReady)
+	f.now = f.now.Add(time.Hour)
+	f.expect(t, "an hour later", "request "+webmail, store.HostsIssuing)
+}
+
+func TestRun_EnablesATenantWhoseNamesAreBack(t *testing.T) {
 	f := newFixture()
 	id := TenantName("example.net")
 	f.cf.tenants[id] = Tenant{ID: id, Name: id, Ours: true, Hosts: []string{webmail, mtaSTS}, CertificateARN: "arn:1"}
 	f.cf.certs[id] = Certificate{ARN: "arn:1", Status: CertificateIssued}
 
-	f.expect(t, "disabled", "delete", store.HostsIssuing)
+	f.expect(t, "disabled", "enable", store.HostsIssuing)
+	f.expect(t, "with the certificate it had", "", store.HostsReady)
+}
+
+func TestRun_ReplacesATenantThatWasBeingRemoved(t *testing.T) {
+	f := newFixture()
+	id := TenantName("example.net")
+	f.cf.tenants[id] = Tenant{ID: id, Name: id, Ours: true, Hosts: []string{webmail, "mail.example.org"}, CertificateARN: "arn:1"}
+	f.cf.certs[id] = Certificate{ARN: "arn:1", Status: CertificateIssued}
+
+	f.expect(t, "disabled, with a name that is not back", "delete", store.HostsIssuing)
 	f.expect(t, "a new one", "create "+webmail+","+mtaSTS, store.HostsIssuing)
 }
 
@@ -285,7 +350,9 @@ func TestRun_StartsAgainWhenANameLeavesBeforeItsCertificate(t *testing.T) {
 	f.did()
 	delete(f.dns, mtaSTS+" CNAME")
 
-	f.expect(t, "a name left", "disable", store.HostsIssuing)
+	f.expect(t, "a name left", "", store.HostsIssuing)
+	f.now = f.now.Add(time.Hour)
+	f.expect(t, "an hour later", "disable", store.HostsIssuing)
 	f.expect(t, "disabled", "delete", store.HostsIssuing)
 	f.expect(t, "without it", "create "+webmail, store.HostsIssuing)
 }
@@ -375,7 +442,7 @@ func TestRun_RemovesTheTenantOfADomainThatLeft(t *testing.T) {
 }
 
 func TestRun_RefusalsThatAreNotFailures(t *testing.T) {
-	for err, want := range map[error]store.HostStatus{ErrTaken: store.HostsTaken, ErrNotSeen: store.HostsWaiting} {
+	for err, want := range map[error]store.HostStatus{ErrTaken: store.HostsTaken, ErrNotSeen: store.HostsIssuing} {
 		f := newFixture()
 		f.cf.err = err
 

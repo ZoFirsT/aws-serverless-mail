@@ -22,6 +22,7 @@ func TestRecordHostCheck_KeepsTheLastCheckNextToTheDNSCheck(t *testing.T) {
 
 	for _, check := range []HostCheck{
 		{At: at, Status: HostsRefused, States: map[string]dnsrecords.State{"CNAME mail.company-b.com": dnsrecords.StateFound}, RetryAt: at.Add(time.Hour)},
+		{At: at, Status: HostsReady, States: map[string]dnsrecords.State{"CNAME mail.company-b.com": dnsrecords.StateMissing}, LeavingSince: at},
 		{At: at.Add(time.Minute), Status: HostsReady, States: map[string]dnsrecords.State{"CNAME mail.company-b.com": dnsrecords.StateFound}},
 	} {
 		if err := s.RecordHostCheck(ctx, "company-b.com", check); err != nil {

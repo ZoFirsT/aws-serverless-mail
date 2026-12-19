@@ -23,19 +23,21 @@ func (c Checker) check(ctx context.Context, info store.DomainInfo, tenant Tenant
 		c.Log.WarnContext(ctx, "DNS of a domain cannot be read", "cause", cause(err))
 		return errUnread
 	}
+	hosts, leavingSince := c.stay(info.Hosts, tenant, hosts)
 	status, retryAt, err := c.settle(ctx, info.Hosts, tenant, hosts, room)
 	switch {
 	case errors.Is(err, ErrTaken):
 		status = store.HostsTaken
 	case errors.Is(err, ErrNotSeen):
-		status = store.HostsWaiting
+		// The names point here, as DNS just said; CloudFront will see it too.
+		status = store.HostsIssuing
 	case err != nil:
 		return err
 	}
 	if err != nil {
 		c.Log.WarnContext(ctx, "CloudFront refused the names of a domain", "status", status, "cause", cause(err))
 	}
-	check := store.HostCheck{At: c.Now(), Status: status, States: states, RetryAt: retryAt}
+	check := store.HostCheck{At: c.Now(), Status: status, States: states, RetryAt: retryAt, LeavingSince: leavingSince}
 	if err := c.Domains.RecordHostCheck(ctx, info.Domain.Name, check); err != nil {
 		return err
 	}
@@ -43,6 +45,23 @@ func (c Checker) check(ctx context.Context, info store.DomainInfo, tenant Tenant
 		return errReady
 	}
 	return nil
+}
+
+// stay returns the names to serve: hosts, or the ones the tenant has while one
+// of them has been gone for less than leaveAfter. None is added meanwhile,
+// since no certificate is issued for a name that left.
+func (c Checker) stay(last store.HostCheck, tenant Tenant, hosts []string) ([]string, time.Time) {
+	if !tenant.Enabled || containsAll(hosts, tenant.Hosts) {
+		return hosts, time.Time{}
+	}
+	since := last.LeavingSince
+	if since.IsZero() {
+		since = c.Now()
+	}
+	if c.Now().Sub(since) < leaveAfter {
+		return tenant.Hosts, since
+	}
+	return hosts, since
 }
 
 // lookUp finds what is in place of each optional record, and which names of
@@ -67,11 +86,11 @@ func (c Checker) lookUp(ctx context.Context, info store.DomainInfo) (map[string]
 		})
 	}
 	wg.Wait()
-	if err := errors.Join(errs...); err != nil {
-		return nil, nil, err
+	if i := slices.IndexFunc(errs, func(err error) bool { return err != nil }); i >= 0 {
+		return nil, nil, errs[i]
 	}
 	mailIsHere := found[0] == dnsrecords.StateFound
-	states := make(map[string]dnsrecords.State, len(optional))
+	states := map[string]dnsrecords.State{records[0].Key(): found[0]}
 	var hosts []string
 	for i, r := range optional {
 		state := found[i+1]
@@ -96,7 +115,11 @@ func (c Checker) settle(ctx context.Context, last store.HostCheck, tenant Tenant
 		return store.HostsWaiting, never, c.Tenants.Remove(ctx, tenant)
 	}
 	if !tenant.Enabled {
-		// On its way out: the next round starts again with a new one.
+		// On its way out. With all its names back, so is its certificate;
+		// otherwise the next round starts again with a new one.
+		if containsAll(hosts, tenant.Hosts) {
+			return store.HostsIssuing, never, c.Tenants.Enable(ctx, tenant.ID)
+		}
 		return store.HostsIssuing, never, c.Tenants.Remove(ctx, tenant)
 	}
 	cert, err := c.Tenants.Certificate(ctx, tenant.ID)
