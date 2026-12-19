@@ -487,7 +487,7 @@ func (s *Sender) deliverLocal(ctx context.Context, job Job, recipients []string,
 	for _, t := range decision.Deliver {
 		target := d
 		target.UserID, target.Folder = t.UserID, t.Folder
-		_, err := s.Mailboxes.Deliver(ctx, target)
+		stored, err := s.Mailboxes.Deliver(ctx, target)
 		switch {
 		case errors.Is(err, store.ErrQuotaExceeded):
 			res.full++
@@ -499,7 +499,7 @@ func (s *Sender) deliverLocal(ctx context.Context, job Job, recipients []string,
 			return outcome{}, fmt.Errorf("outbound: deliver to user %s: %w", t.UserID, err)
 		default:
 			res.local++
-			res.notForwarded = errors.Join(res.notForwarded, s.offer(ctx, job, t, d, log))
+			res.notForwarded = errors.Join(res.notForwarded, s.offer(ctx, job, t, d, stored.Duplicate, log))
 		}
 	}
 	return res, nil
@@ -510,14 +510,14 @@ func (s *Sender) deliverLocal(ctx context.Context, job Job, recipients []string,
 // other forever (RFC 3834). Forwards and confirmations never get here
 // (trustForward refuses hosted domains); the check only keeps it so. Like
 // ingest, a copy that a previous try stored is offered again: that try may
-// have failed to forward it, and both features act once per message.
-func (s *Sender) offer(ctx context.Context, job Job, t routing.Target, d store.Delivery, log *slog.Logger) error {
+// have failed to forward it.
+func (s *Sender) offer(ctx context.Context, job Job, t routing.Target, d store.Delivery, again bool, log *slog.Logger) error {
 	if s.Arrivals == nil || job.generated() {
 		return nil
 	}
 	return s.Arrivals.Offer(ctx, routing.Arrival{
 		Target: t, ReturnPath: job.From, Verdicts: clean, Message: d.Message,
-		RawKey: d.BlobKey, MessageID: job.ID,
+		RawKey: d.BlobKey, MessageID: job.ID, Again: again,
 	}, log)
 }
 

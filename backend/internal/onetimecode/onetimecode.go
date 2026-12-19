@@ -1,7 +1,7 @@
 // Package onetimecode makes the codes the platform mails to an address to
-// prove that someone reads it. A code carries 60 random bits, so its hash in
-// the table cannot be turned back into the code while it is good, and no
-// server secret (a pepper) has to be kept for it.
+// prove that someone reads it. A code carries 60 random bits: trying them all
+// against its hash in the table takes far longer than the hour it is good
+// for, so no server secret (a pepper) has to be kept for it.
 package onetimecode
 
 import (
@@ -47,6 +47,9 @@ func Parse(typed string) (string, bool) {
 		return "", false
 	}
 	code := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' { // ASCII only: ToUpper makes an I of a dotless ı
+			r += 'A' - 'a'
+		}
 		switch r {
 		case ' ', '-':
 			return -1
@@ -56,7 +59,7 @@ func Parse(typed string) (string, bool) {
 			return '1'
 		}
 		return r
-	}, strings.ToUpper(typed))
+	}, typed)
 	if len(code) != Length || strings.Trim(code, alphabet) != "" {
 		return "", false
 	}

@@ -251,3 +251,21 @@ func bareAddress(address string) bool {
 func (s *Store) CountForward(ctx context.Context, userID string, limit int) (bool, error) {
 	return s.countDaily(ctx, "FWC#", userID, limit)
 }
+
+// RefundForward gives back one counted copy that was not queued. Just after
+// midnight there may be nothing to give back: the new day starts at none.
+func (s *Store) RefundForward(ctx context.Context, userID string) error {
+	if !validKeyPart(userID) {
+		return ErrInvalidKey
+	}
+	_, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName: aws.String(s.table), Key: itemKey("FWC#"+userID, s.now().UTC().Format(time.DateOnly)),
+		UpdateExpression: aws.String("ADD #n :minus"), ConditionExpression: aws.String("#n > :zero"),
+		ExpressionAttributeNames:  map[string]string{"#n": "n"},
+		ExpressionAttributeValues: map[string]types.AttributeValue{":minus": num(-1), ":zero": num(0)},
+	})
+	if err != nil && !isConditionFailed(err) {
+		return fmt.Errorf("refund FWC: %w", err)
+	}
+	return nil
+}

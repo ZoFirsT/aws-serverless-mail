@@ -135,10 +135,15 @@ func TestProcess_AFailedForwardIsTriedAgainWithTheMessageStored(t *testing.T) {
 		t.Errorf("delivered %d, bounced %d; want both done all the same", len(f.mailboxes.deliveries), len(f.bouncer.bounces))
 	}
 
+	replies := &fakeReplies{}
+	f.processor.Replies = replies
 	forwards.err = nil
 	f.mailboxes.duplicate = map[string]bool{"u-bob": true}
 	if err := f.processor.Process(context.Background(), n); err != nil || len(forwards.calls) != 2 || !f.mailboxes.ingested["ses1"] {
 		t.Errorf("the retry = %v after %d offers, ingested %v; want the copy forwarded", err, len(forwards.calls), f.mailboxes.ingested["ses1"])
+	}
+	if len(replies.calls) != 0 {
+		t.Errorf("the retry answered mail that was delivered before: %d replies", len(replies.calls))
 	}
 }
 

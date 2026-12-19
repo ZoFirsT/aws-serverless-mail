@@ -162,6 +162,20 @@ func TestOffer_WorksWithoutEitherFeature(t *testing.T) {
 	}
 }
 
+// TestOffer_ForwardsButDoesNotAnswerMailDeliveredBefore: the retry is for the
+// copy that did not go; the user may have turned the reply on since.
+func TestOffer_ForwardsButDoesNotAnswerMailDeliveredBefore(t *testing.T) {
+	replies, forwards := &fakeReplies{outcome: autoreply.Sent}, &fakeForwards{outcome: forwarding.Sent}
+	a := arrival(routing.FolderInbox)
+	a.Again = true
+
+	err := Offers{Replies: replies, Forwards: forwards, Service: "Ingest"}.Offer(context.Background(), a, logTo(&bytes.Buffer{}))
+
+	if err != nil || len(replies.calls) != 0 || len(forwards.calls) != 1 {
+		t.Errorf("Offer = %v: replies %d, forwards %d; want the forward only", err, len(replies.calls), len(forwards.calls))
+	}
+}
+
 func TestOffer_SendsNothingForASuspendedUser(t *testing.T) {
 	replies, forwards := &fakeReplies{outcome: autoreply.Sent}, &fakeForwards{outcome: forwarding.Sent}
 	a := arrival(routing.FolderInbox)

@@ -39,13 +39,16 @@ type Offers struct {
 //
 // An error means the copy to forward is not on its way: the caller tries the
 // message again later and offers the delivery once more, though it is stored
-// already. Both features act once per message, so an offer made twice is
-// safe. A failed automatic reply is only logged: it is not worth a retry.
+// already (Again): forwarding sends a message once, so that is safe. A failed
+// automatic reply is only logged and never tried again: it would answer mail
+// that came a while ago, maybe before the user turned the reply on.
 func (o Offers) Offer(ctx context.Context, a routing.Arrival, log *slog.Logger) error {
 	if a.Target.Folder != routing.FolderInbox || a.Target.Suspended {
 		return nil
 	}
-	o.reply(ctx, a, log)
+	if !a.Again {
+		o.reply(ctx, a, log)
+	}
 	return o.forward(ctx, a, log)
 }
 

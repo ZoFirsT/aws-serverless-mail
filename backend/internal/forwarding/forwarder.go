@@ -24,6 +24,8 @@ const (
 	// DedupeWindow is how long one received message (by its SES ID, which
 	// a sender cannot choose) is not forwarded again, should ingest run twice.
 	DedupeWindow = 7 * 24 * time.Hour
+	// undoTimeout bounds each write that gives something back.
+	undoTimeout = 3 * time.Second
 )
 
 // Outcome says what became of a message offered for forwarding. It never
@@ -45,6 +47,7 @@ type Settings interface {
 	ClaimForward(ctx context.Context, userID, messageKey string, window time.Duration) (bool, error)
 	ReleaseForward(ctx context.Context, userID, messageKey string) error
 	CountForward(ctx context.Context, userID string, limit int) (bool, error)
+	RefundForward(ctx context.Context, userID string) error
 }
 
 // Objects reads the raw message from the mail store.
@@ -78,11 +81,12 @@ func Marker(userID string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// copyID is the outbound ID of a user's copy of a message: always the same,
-// so when a try that seemed to fail did queue the copy, the sender finds the
-// next one sent already. Nobody keeps the copy, so the ID is short-lived.
-func copyID(userID, messageID string) string {
-	sum := sha256.Sum256([]byte("copy\x00" + userID + "\x00" + messageID))
+// copyID is the outbound ID of a user's copy of a message to an address:
+// always the same, so when a try that seemed to fail did queue the copy, the
+// sender finds the next one sent already. Nobody keeps the copy, so the ID is
+// short-lived.
+func copyID(userID, to, messageID string) string {
+	sum := sha256.Sum256([]byte("copy\x00" + userID + "\x00" + to + "\x00" + messageID))
 	return outbound.ShortLivedPrefix + hex.EncodeToString(sum[:16])
 }
 
@@ -136,11 +140,20 @@ func (f Forwarder) Forward(ctx context.Context, userID string, in Incoming) (Out
 	}
 	outcome, err := f.queue(ctx, userID, fwd.Address, in)
 	if outcome != Sent {
-		if releaseErr := f.Settings.ReleaseForward(ctx, userID, key); releaseErr != nil {
+		undo, done := undoContext(ctx)
+		defer done()
+		if releaseErr := f.Settings.ReleaseForward(undo, userID, key); releaseErr != nil {
 			err = errors.Join(err, fmt.Errorf("forwarding: release: %w", releaseErr))
 		}
 	}
 	return outcome, err
+}
+
+// undoContext is for giving back what a failed try took. It outlives ctx for
+// a moment: the try may have failed because ctx ran out, and what stays taken
+// would stop the retry.
+func undoContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), undoTimeout)
 }
 
 // queue rewrites the message, then counts it, so mail that cannot be
@@ -165,9 +178,15 @@ func (f Forwarder) queue(ctx context.Context, userID, to string, in Incoming) (O
 	if !ok {
 		return Limit, nil
 	}
-	job := outbound.Job{ID: copyID(userID, in.SESMessageID), UserID: userID, From: in.Mailbox, Recipients: []string{to}, SubmittedAt: f.Now().UTC(), Forward: true}
+	job := outbound.Job{ID: copyID(userID, to, in.SESMessageID), UserID: userID, From: in.Mailbox, Recipients: []string{to}, SubmittedAt: f.Now().UTC(), Forward: true}
 	if err := f.Outbox.Put(ctx, job, raw); err != nil {
-		return "", fmt.Errorf("forwarding: queue: %w", err)
+		err = fmt.Errorf("forwarding: queue: %w", err)
+		undo, done := undoContext(ctx)
+		defer done()
+		if refundErr := f.Settings.RefundForward(undo, userID); refundErr != nil {
+			err = errors.Join(err, fmt.Errorf("forwarding: refund: %w", refundErr))
+		}
+		return "", err
 	}
 	return Sent, nil
 }
