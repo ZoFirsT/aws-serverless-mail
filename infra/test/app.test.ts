@@ -50,14 +50,15 @@ describe('buildApp', () => {
   });
 
   it('alarms when any of the mail functions crashes or times out', () => {
-    const app = build();
+    // Password recovery exists only with a platform sender.
+    const app = build({ authMailFrom: 'noreply@example.net' });
 
     const alarmNames = app.node.children
       .filter((c): c is Stack => c instanceof Stack)
       .flatMap((stack) => Object.values(Template.fromStack(stack).findResources('AWS::CloudWatch::Alarm')))
       .map((alarm) => alarm.Properties.AlarmName as string);
 
-    for (const fn of ['api', 'admin-users', 'admin-domains', 'mailbox', 'submit', 'ingest', 'sender', 'events']) {
+    for (const fn of ['api', 'admin-users', 'admin-domains', 'mailbox', 'submit', 'ingest', 'sender', 'events', 'recovery']) {
       expect(alarmNames).toContain(`aws-serverless-mail-${fn}-errors`);
     }
   });

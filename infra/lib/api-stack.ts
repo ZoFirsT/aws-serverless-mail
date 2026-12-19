@@ -38,6 +38,7 @@ import {
   SUBMIT_FUNCTION_NAME,
   UPLOADS_PREFIX,
 } from './names';
+import { createRecovery } from './recovery';
 import { grantScopedWrites, type ScopedWrite, TABLE_READS } from './table-grants';
 import { createTrashPurger } from './trash-purger';
 
@@ -86,7 +87,8 @@ export interface ApiStackProps extends StackProps {
   readonly outboundQueue: sqs.IQueue;
   /**
    * The platform address (Cognito's invitation sender) the domain checker
-   * tells admins from (#16); unset, nobody is told.
+   * tells admins from (#16), and password recovery sends codes from (#114).
+   * Unset, nobody is told, and there is no password recovery.
    */
   readonly noticeFrom?: string;
 }
@@ -120,6 +122,8 @@ const USER_ADMIN_WRITES: readonly ScopedWrite[] = [
   { keys: ['MBX#*', 'USR#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'] },
   // Role, status and the link of a new sign-in; the acting admin's check.
   { keys: ['SUB#*'], actions: ['dynamodb:UpdateItem', 'dynamodb:ConditionCheckItem'] },
+  // A reset forgets the user's recovery address (#114).
+  { keys: ['RCV#*'], actions: ['dynamodb:DeleteItem'] },
 ];
 
 /**
@@ -220,8 +224,9 @@ const DOMAIN_ROUTES: readonly Route[] = [
 ];
 
 /**
- * The webmail API (architecture section 9): an HTTP API whose routes all need
- * a Cognito access token for the web client, in front of three Go Lambdas.
+ * The webmail API (architecture section 9): an HTTP API whose routes need a
+ * Cognito access token for the web client, all but the two for a forgotten
+ * password (recovery.ts), in front of one Go Lambda per area.
  * The webmail function serves mail and the admin reads and alias writes; the
  * user-management and domain-management functions (#15) serve only their
  * write routes, each with the grants those need (WEBMAIL_WRITES,
@@ -241,10 +246,14 @@ export class ApiStack extends Stack {
     createTrashPurger(this, props);
     createJanitor(this, props);
     this.httpApi = this.createHttpApi(webmail, props.userPool, props.userPoolClient);
+    const stage = this.createStage(this.httpApi);
     addRoutes(this.httpApi, 'UsersIntegration', users, USER_ROUTES);
     addRoutes(this.httpApi, 'DomainsIntegration', domains, DOMAIN_ROUTES);
     addRoutes(this.httpApi, 'SendIntegration', send, SEND_ROUTES);
     addRoutes(this.httpApi, 'MailboxIntegration', mailbox, MAILBOX_ROUTES);
+    if (props.noticeFrom) {
+      createRecovery(this, { ...props, noticeFrom: props.noticeFrom, httpApi: this.httpApi, stage });
+    }
     this.createAlarm(this.httpApi, props.alarmTopic);
     const crashes: readonly [lambda.IFunction, string, string][] = [
       [webmail, API_FUNCTION_NAME, 'webmail reads fail'],
@@ -481,23 +490,9 @@ export class ApiStack extends Stack {
         userPoolClients: [userPoolClient],
       }),
     });
-    const accessLogs = new logs.LogGroup(this, 'AccessLogs', {
-      logGroupName: `/aws/vendedlogs/${HTTP_API_NAME}-access`,
-      retention: ACCESS_LOG_RETENTION,
-    });
-    new apigw.HttpStage(this, 'DefaultStage', {
-      httpApi: api,
-      stageName: '$default',
-      autoDeploy: true,
-      throttle: THROTTLE,
-      accessLogSettings: {
-        destination: new apigw.LogGroupLogDestination(accessLogs),
-        format: AccessLogFormat.custom(JSON.stringify(ACCESS_LOG_FORMAT)),
-      },
-    });
     api.addRoutes({
       path: '/api/{proxy+}',
-      // Every route needs the JWT authorizer; the function answers unknown routes with 404.
+      // These need the JWT authorizer; the function answers unknown routes with 404.
       methods: [
         apigw.HttpMethod.GET,
         apigw.HttpMethod.POST,
@@ -508,6 +503,23 @@ export class ApiStack extends Stack {
       integration: new HttpLambdaIntegration('ApiIntegration', webmail),
     });
     return api;
+  }
+
+  private createStage(api: apigw.HttpApi): apigw.HttpStage {
+    const accessLogs = new logs.LogGroup(this, 'AccessLogs', {
+      logGroupName: `/aws/vendedlogs/${HTTP_API_NAME}-access`,
+      retention: ACCESS_LOG_RETENTION,
+    });
+    return new apigw.HttpStage(this, 'DefaultStage', {
+      httpApi: api,
+      stageName: '$default',
+      autoDeploy: true,
+      throttle: THROTTLE,
+      accessLogSettings: {
+        destination: new apigw.LogGroupLogDestination(accessLogs),
+        format: AccessLogFormat.custom(JSON.stringify(ACCESS_LOG_FORMAT)),
+      },
+    });
   }
 
   private createAlarm(api: apigw.HttpApi, alarmTopic: sns.ITopic): void {
