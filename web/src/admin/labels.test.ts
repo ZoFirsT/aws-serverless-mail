@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { ApiError } from '../api/client'
 import { th } from '../i18n/messages'
 import { formatUsage } from './format'
-import { adminErrorMessage, purposeLabel, roleLabel, statusLabel, typeLabel } from './labels'
+import { purposeLabel, roleLabel, statusLabel, typeLabel } from './labels'
 import { parseTargets } from './rules'
 
 const GIB = 1024 ** 3
@@ -16,12 +15,6 @@ describe('admin words in Thai', () => {
     expect(typeLabel({ name: 'b.example', status: 'ACTIVE', type: 'ALIAS', aliasOf: 'a.example' }, th.admin)).toBe('ชื่อแฝงของ a.example')
     expect(purposeLabel('dkim', th.admin)).toBe('ลงลายมือชื่อเมลขาออก (DKIM)')
     expect(purposeLabel('other', th.admin)).toBe('other')
-  })
-
-  it('explains an expected 5xx in Thai', () => {
-    const error = new ApiError(502, 'invite_failed', 'upstream')
-
-    expect(adminErrorMessage(error, th.admin)).toBe('สร้างกล่องจดหมายแล้ว แต่สร้างบัญชีเข้าสู่ระบบไม่สำเร็จ กด "เชิญ" เพื่อลองอีกครั้ง')
   })
 
   it('words usage and alias checks in Thai', () => {

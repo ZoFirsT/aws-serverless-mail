@@ -14,11 +14,11 @@ import {
 } from '@fluentui/react-components'
 import { Add20Regular } from '@fluentui/react-icons'
 import { useState } from 'react'
+import { errorMessage } from '../api/client'
 import { ErrorState } from '../mail/ErrorState'
 import { AliasDialog } from './AliasDialog'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { useAliases, useDeleteAlias } from './directoryQueries'
-import { adminErrorMessage } from './labels'
 import { useTabStyles } from './tabStyles'
 import type { Alias, DomainSummary, Viewer } from './types'
 import { localOf } from './rules'
@@ -55,7 +55,7 @@ export function AliasesTab({ domain, viewer }: AliasesTabProps) {
       {remove.isError && (
         <MessageBar intent="error">
           <MessageBarBody>
-            {t.admin.aliases.notDeleted(`${remove.variables}@${domain.name}`)} {adminErrorMessage(remove.error, t.admin)}
+            {t.admin.aliases.notDeleted(`${remove.variables}@${domain.name}`)} {errorMessage(remove.error, t.errors)}
           </MessageBarBody>
           <MessageBarActions>
             <Button size="small" onClick={() => remove.reset()}>

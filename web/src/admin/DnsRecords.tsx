@@ -16,10 +16,11 @@ import {
   tokens,
 } from '@fluentui/react-components'
 import { ArrowDownload20Regular, Checkmark16Regular, Copy16Regular, Copy20Regular } from '@fluentui/react-icons'
+import { errorMessage } from '../api/client'
 import { saveTextFile } from '../browser'
 import { isInbound, stateLabel } from './dnsSetup'
 import { DnsSetupBar } from './DnsSetupBar'
-import { adminErrorMessage, purposeLabel } from './labels'
+import { purposeLabel } from './labels'
 import { isHostname } from './routes'
 import { useProvisionDomain } from './queries'
 import type { DnsRecord, DomainDetail } from './types'
@@ -218,7 +219,7 @@ function DnsPending({ name, isSuperAdmin }: { readonly name: string; readonly is
       )}
       {provision.isError && (
         <MessageBar intent="error">
-          <MessageBarBody>{adminErrorMessage(provision.error, t.admin)}</MessageBarBody>
+          <MessageBarBody>{errorMessage(provision.error, t.errors)}</MessageBarBody>
         </MessageBar>
       )}
     </div>

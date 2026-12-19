@@ -217,7 +217,7 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
       </Toolbar>
       {failure && (
         <MessageBar intent="error">
-          <MessageBarBody>{errorMessage(failure)}</MessageBarBody>
+          <MessageBarBody>{errorMessage(failure, t.errors)}</MessageBarBody>
         </MessageBar>
       )}
       <ConfirmDialog

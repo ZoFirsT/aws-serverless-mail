@@ -367,7 +367,7 @@ var identityConflicts = []struct {
 	err           error
 	code, message string
 }{
-	{store.ErrDomainExists, "conflict", "the domain is already hosted"},
+	{store.ErrDomainExists, "domain_exists", "the domain is already hosted"},
 	{errNotVerified, "not_verified", "SES has not verified the domain's DKIM records yet; publish the DNS records and try again"},
 	{sesidentity.ErrNoIdentity, "no_identity", "the domain has no SES identity yet; set it up with POST …/identity"},
 	{sesidentity.ErrNotManaged, "identity_exists", "SES has an identity for this domain that this platform did not create; an operator must resolve it"},
@@ -403,13 +403,13 @@ func (s Server) failDomain(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &forbidden):
 		writeError(w, http.StatusForbidden, "forbidden", forbidden.reason)
 	case errors.Is(err, errSuspendNotActive):
-		writeError(w, http.StatusConflict, "conflict", "only an active domain can be suspended")
+		writeError(w, http.StatusConflict, "not_active", "only an active domain can be suspended")
 	case errors.Is(err, errNotFailed):
-		writeError(w, http.StatusConflict, "conflict", "only a failed domain is checked again")
+		writeError(w, http.StatusConflict, "not_failed", "only a failed domain is checked again")
 	case errors.Is(err, store.ErrDomainInUse):
 		writeError(w, http.StatusConflict, "domain_in_use", "only a domain with no mailboxes or aliases, that no other domain is an alias of, can become an alias")
 	case errors.Is(err, store.ErrBadAliasTarget):
-		writeError(w, http.StatusBadRequest, "bad_request", "the alias target must be a hosted domain that is not itself an alias")
+		writeError(w, http.StatusBadRequest, "bad_alias_target", "the alias target must be a hosted domain that is not itself an alias")
 	case errors.Is(err, store.ErrNoSuchDomain):
 		writeError(w, http.StatusNotFound, "not_found", "no such domain")
 	case errors.Is(err, errSESUnavailable):
@@ -418,9 +418,9 @@ func (s Server) failDomain(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, store.ErrInvalidChange):
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid status or catch-all")
 	case errors.Is(err, store.ErrNoSuchAddress):
-		writeError(w, http.StatusBadRequest, "bad_request", "the catch-all must be an existing mailbox or alias on the domain")
+		writeError(w, http.StatusBadRequest, "no_such_address", "the catch-all must be an existing mailbox or alias on the domain")
 	case errors.Is(err, store.ErrDomainChanged):
-		writeError(w, http.StatusConflict, "conflict", "the domain changed since it was read; reload and try again")
+		writeError(w, http.StatusConflict, "changed", "the domain changed since it was read; reload and try again")
 	default:
 		s.failWrite(w, r, err)
 	}

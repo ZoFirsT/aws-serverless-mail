@@ -121,7 +121,7 @@ export function VacationPanel({ open, onClose }: VacationPanelProps) {
         <DrawerBody>
           {vacation.isError && (
             <MessageBar intent="error">
-              <MessageBarBody>{errorMessage(vacation.error)}</MessageBarBody>
+              <MessageBarBody>{errorMessage(vacation.error, t.errors)}</MessageBarBody>
             </MessageBar>
           )}
         </DrawerBody>
@@ -173,7 +173,7 @@ function VacationForm({ saved, onClose }: VacationFormProps) {
         <Field hint={t.vacation.datesHint} />
         {save.isError && (
           <MessageBar intent="error" politeness="assertive">
-            <MessageBarBody>{errorMessage(save.error)}</MessageBarBody>
+            <MessageBarBody>{errorMessage(save.error, t.errors)}</MessageBarBody>
           </MessageBar>
         )}
       </DrawerBody>

@@ -202,11 +202,11 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any, limit int64) erro
 func (s Server) failWrite(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, store.ErrActorNotAllowed):
-		writeError(w, http.StatusForbidden, "forbidden", "your admin rights changed; sign in again")
+		writeError(w, http.StatusForbidden, "rights_changed", "your admin rights changed; sign in again")
 	case errors.Is(err, store.ErrBusy):
 		writeError(w, http.StatusConflict, "busy", "another change to the same mailbox, alias or domain was in progress; try again")
 	case errors.Is(err, store.ErrAddressTaken):
-		writeError(w, http.StatusConflict, "conflict", "the address is already in use")
+		writeError(w, http.StatusConflict, "address_taken", "the address is already in use")
 	case errors.Is(err, store.ErrInvalidAlias), errors.Is(err, store.ErrInvalidEmail):
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid alias or targets")
 	case errors.Is(err, store.ErrNoSuchDomain), errors.Is(err, store.ErrNoSuchAlias):

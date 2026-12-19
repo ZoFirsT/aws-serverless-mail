@@ -241,7 +241,7 @@ describe('App', () => {
       const api = adminApi('SUPER_ADMIN', { '/api/me': new ApiError(403, 'forbidden', 'account not active') })
       render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
 
-      expect(await screen.findByText('account not active')).toBeInTheDocument()
+      expect(await screen.findByText('You may not do this: account not active.')).toBeInTheDocument()
       expect(screen.queryByRole('table', { name: 'Domains' })).not.toBeInTheDocument()
     })
 

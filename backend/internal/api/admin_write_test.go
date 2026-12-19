@@ -145,7 +145,7 @@ func TestPutAlias_MapsStoreErrors(t *testing.T) {
 		status int
 		code   string
 	}{
-		{store.ErrAddressTaken, http.StatusConflict, "conflict"},
+		{store.ErrAddressTaken, http.StatusConflict, "address_taken"},
 		{store.ErrInvalidAlias, http.StatusBadRequest, "bad_request"},
 		{store.ErrInvalidEmail, http.StatusBadRequest, "bad_request"},
 		{store.ErrNoSuchDomain, http.StatusNotFound, "not_found"},

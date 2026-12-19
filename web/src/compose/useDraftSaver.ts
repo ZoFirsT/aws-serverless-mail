@@ -81,13 +81,11 @@ class DraftGoneError extends Error {
   override readonly name = 'DraftGoneError'
 }
 
-type FailureWords = Pick<Messages['compose'], 'mailboxFull' | 'draftGone'>
-
-function failure(error: unknown, words: FailureWords): string {
+function failure(error: unknown, words: Messages): string {
   if (error instanceof DraftGoneError) {
-    return words.draftGone
+    return words.compose.draftGone
   }
-  return error instanceof ApiError && error.code === 'mailbox_full' ? words.mailboxFull : errorMessage(error)
+  return errorMessage(error, words.errors)
 }
 
 /**
@@ -107,9 +105,9 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
   const client = useQueryClient()
   const { t } = useI18n()
   // Read when a save fails: a change of language must not remake save, which would flush the draft early.
-  const failureWords = useRef<FailureWords>(t.compose)
+  const failureWords = useRef<Messages>(t)
   useEffect(() => {
-    failureWords.current = t.compose
+    failureWords.current = t
   })
   const [state, setState] = useState<SaveState>({ kind: 'idle' })
   const uid = useRef(savedUid)

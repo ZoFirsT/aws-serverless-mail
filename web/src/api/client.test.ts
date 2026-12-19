@@ -74,12 +74,12 @@ describe('createApiClient', () => {
     expect(error).toMatchObject({ status: 502, code: 'unavailable' })
   })
 
-  it('reports a network failure as unavailable', async () => {
+  it('tells no answer from an answer that failed', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
 
     const error = await createApiClient(async () => 't').get('/api/me').catch((e: unknown) => e)
 
-    expect(error).toMatchObject({ status: 0, code: 'unavailable' })
+    expect(error).toMatchObject({ status: 0, code: 'unreachable' })
   })
 
   it('does not call the API without a token', async () => {
@@ -150,12 +150,12 @@ describe('createApiClient', () => {
       expect(fetch).not.toHaveBeenCalled()
     })
 
-    it('reports a network failure as unavailable', async () => {
+    it('tells no answer from an answer that failed', async () => {
       vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
 
       const error = await createApiClient(async () => 't').send('POST', '/api/admin/domains', {}).catch((e: unknown) => e)
 
-      expect(error).toMatchObject({ status: 0, code: 'unavailable', message: expect.stringContaining('may or may not') })
+      expect(error).toMatchObject({ status: 0, code: 'unreachable_write', message: expect.stringContaining('may or may not') })
     })
   })
 })

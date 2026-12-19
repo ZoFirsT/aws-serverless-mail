@@ -93,8 +93,8 @@ func TestSend_AnswersEachRefusalWithWhatToDo(t *testing.T) {
 		wantCode int
 		wantErr  string
 	}{
-		{fmt.Errorf("%w: recipient 2: not an address", outbound.ErrInvalidMessage), http.StatusBadRequest, "bad_request"},
-		{outbound.ErrFromNotAllowed, http.StatusForbidden, "forbidden"},
+		{fmt.Errorf("%w: recipient 2: not an address", outbound.ErrInvalidMessage), http.StatusBadRequest, "invalid_message"},
+		{outbound.ErrFromNotAllowed, http.StatusForbidden, "sender_not_allowed"},
 		{outbound.ErrDomainNotActive, http.StatusConflict, "domain_inactive"},
 		{outbound.ErrSendingPaused, http.StatusConflict, "sending_paused"},
 		{store.ErrSendLimit, http.StatusTooManyRequests, "send_limit"},
@@ -226,5 +226,16 @@ func TestSend_AFileThatIsGoneIsSaidSo(t *testing.T) {
 
 	if rec.Code != http.StatusGone || errorCode(t, rec) != "attachment_gone" {
 		t.Errorf("status = %d, body = %s; want 410 attachment_gone", rec.Code, rec.Body)
+	}
+}
+
+func TestSend_NamesWhatIsWrongWithAMessageOnce(t *testing.T) {
+	_, sends, h := sendFixture()
+	sends.err = fmt.Errorf("%w: recipient 2: not an address", outbound.ErrInvalidMessage)
+
+	rec := postSend(t, h, goodSend)
+
+	if !strings.Contains(rec.Body.String(), `"message":"recipient 2: not an address"`) {
+		t.Errorf("body = %s, want the detail without the code's own meaning", rec.Body)
 	}
 }

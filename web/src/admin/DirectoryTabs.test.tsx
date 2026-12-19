@@ -344,7 +344,7 @@ describe('Aliases tab', () => {
   })
 
   it('shows why the API refused an alias', async () => {
-    const taken = new ApiError(409, 'conflict', 'the address is already in use')
+    const taken = new ApiError(409, 'address_taken', 'the address is already in use')
     open('aliases', 'DOMAIN_ADMIN', fakeApi(routes({ [`PUT ${BASE}/aliases/alice`]: taken })))
 
     await userEvent.click(await screen.findByRole('button', { name: 'Add alias' }))
@@ -353,7 +353,7 @@ describe('Aliases tab', () => {
     await userEvent.type(within(dialog).getByRole('textbox', { name: 'Forward to' }), 'hello@example.net')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
 
-    expect(await within(dialog).findByText('the address is already in use')).toBeInTheDocument()
+    expect(await within(dialog).findByText('This address is already in use.')).toBeInTheDocument()
   })
 
   it('offers no alias changes on a suspended domain', async () => {
@@ -381,7 +381,7 @@ describe('Aliases tab', () => {
     await userEvent.click(within(await rowOf('Aliases', 'sales@example.net')).getByRole('button', { name: 'Delete sales@example.net' }))
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
 
-    expect(await screen.findByText(/sales@example.net was not deleted. no such alias/)).toBeInTheDocument()
+    expect(await screen.findByText(/sales@example.net was not deleted. It is no longer there/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByText(/was not deleted/)).not.toBeInTheDocument()
   })

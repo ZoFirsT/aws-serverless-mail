@@ -31,12 +31,12 @@ export interface Attachments {
 const UPLOAD_WORDS = { UploadRefused: 'uploadRefused', UploadOffline: 'uploadOffline', UploadSlow: 'uploadSlow' } as const
 
 /** Why a file did not upload, in the reader's language where the app knows why. */
-function uploadFailure(error: unknown, words: Messages['compose']): string {
+function uploadFailure(error: unknown, words: Messages): string {
   const name = error instanceof Error ? error.name : ''
   if (Object.hasOwn(UPLOAD_WORDS, name)) {
-    return words[UPLOAD_WORDS[name as keyof typeof UPLOAD_WORDS]]
+    return words.compose[UPLOAD_WORDS[name as keyof typeof UPLOAD_WORDS]]
   }
-  return error instanceof Error ? error.message : errorMessage(error)
+  return errorMessage(error, words.errors)
 }
 
 type UploadChange =
@@ -86,7 +86,7 @@ export function useAttachments(initial: readonly AttachedFile[] = [], initialFor
       picked.current.delete(key)
     } catch (error) {
       if (!controller.signal.aborted) {
-        change(key, { state: 'failed', error: uploadFailure(error, t.compose) })
+        change(key, { state: 'failed', error: uploadFailure(error, t) })
       }
     } finally {
       uploads.current.delete(key)

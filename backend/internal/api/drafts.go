@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/drafts"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
@@ -88,9 +87,9 @@ func (s Server) discardDraft(w http.ResponseWriter, r *http.Request) {
 func (s Server) failDraft(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, outbound.ErrInvalidMessage):
-		writeError(w, http.StatusBadRequest, "bad_request", strings.TrimPrefix(err.Error(), "outbound: "))
+		failInvalidMessage(w, err)
 	case errors.Is(err, outbound.ErrFromNotAllowed):
-		writeError(w, http.StatusForbidden, "forbidden", "you may not write as this address")
+		writeError(w, http.StatusForbidden, "sender_not_allowed", "you may not write as this address")
 	case errors.Is(err, store.ErrNoSuchMessage), errors.Is(err, store.ErrNoSuchUser):
 		writeError(w, http.StatusNotFound, "not_found", "no such draft")
 	case errors.Is(err, store.ErrQuotaExceeded):

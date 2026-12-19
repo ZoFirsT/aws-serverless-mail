@@ -201,10 +201,10 @@ func TestTenantIsolation_SendsAndDraftsUseOnlyTheCallersAddressesAndFiles(t *tes
 		route
 		code string
 	}{
-		{route{"submit", http.MethodPost, "/api/send", `{"from":{"address":"` + w.bob.email + `"},` + to + `,"subject":"spoof"}`}, "forbidden"},
+		{route{"submit", http.MethodPost, "/api/send", `{"from":{"address":"` + w.bob.email + `"},` + to + `,"subject":"spoof"}`}, "sender_not_allowed"},
 		{route{"submit", http.MethodPost, "/api/send", `{` + asAlice + `,` + to + `,"subject":"x",` + attachBobs + `}`}, "attachment_gone"},
 		{route{"submit", http.MethodPost, "/api/send", `{` + asAlice + `,` + to + `,"subject":"x",` + forwardBobs + `}`}, "attachment_gone"},
-		{route{"mailbox", http.MethodPost, "/api/drafts", `{"from":{"address":"` + w.bob.email + `"},"subject":"spoof"}`}, "forbidden"},
+		{route{"mailbox", http.MethodPost, "/api/drafts", `{"from":{"address":"` + w.bob.email + `"},"subject":"spoof"}`}, "sender_not_allowed"},
 		{route{"mailbox", http.MethodPost, "/api/drafts", `{` + asAlice + `,"subject":"x",` + attachBobs + `}`}, "attachment_gone"},
 		{route{"mailbox", http.MethodPost, "/api/drafts", fmt.Sprintf(`{%s,"subject":"x","replaces":%d}`, asAlice, w.bobsOnly+1)}, "not_found"},
 	} {

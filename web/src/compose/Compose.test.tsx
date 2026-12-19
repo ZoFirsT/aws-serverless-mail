@@ -320,7 +320,7 @@ describe('Compose', () => {
   it('retries a send with the same key, so a lost answer never sends twice', async () => {
     const user = userEvent.setup()
     const api = renderAt('/mail/inbox')
-    api.send.mockRejectedValueOnce(new ApiError(0, 'unavailable', 'Could not reach the mail service.'))
+    api.send.mockRejectedValueOnce(new ApiError(0, 'unreachable_write', 'no answer'))
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
     const drawer = await composeDrawer('New message')
@@ -338,7 +338,7 @@ describe('Compose', () => {
   it('sends a message edited after a failure with a new key', async () => {
     const user = userEvent.setup()
     const api = renderAt('/mail/inbox')
-    api.send.mockRejectedValueOnce(new ApiError(0, 'unavailable', 'Could not reach the mail service.'))
+    api.send.mockRejectedValueOnce(new ApiError(0, 'unreachable_write', 'no answer'))
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
     const drawer = await composeDrawer('New message')
@@ -630,12 +630,12 @@ describe('Compose attachments', () => {
 
   it('says when a file could not be uploaded, and sends only once it is taken off', async () => {
     const { user, drawer } = await newMessage(
-      renderAt('/mail/inbox', fakeApi(routes({ 'POST /api/uploads': new ApiError(400, 'bad_request', 'attachment name: has a control character') }))),
+      renderAt('/mail/inbox', fakeApi(routes({ 'POST /api/uploads': new ApiError(400, 'invalid_message', 'attachment name: has a control character') }))),
     )
     await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
 
     attach(drawer, new File(['x'], 'odd.txt', { type: 'text/plain' }))
-    expect(await within(drawer).findByRole('alert')).toHaveTextContent('odd.txt: attachment name: has a control character')
+    expect(await within(drawer).findByRole('alert')).toHaveTextContent('odd.txt: The message cannot be used as it is: attachment name: has a control character.')
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))
     expect(await within(drawer).findByText(/Remove the files that could not be uploaded/)).toBeInTheDocument()
 
@@ -721,7 +721,7 @@ describe('Compose attachments', () => {
     await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
     attach(drawer, new File(['%PDF'], 'report.pdf', { type: 'application/pdf' }))
     await waitFor(() => expect(within(drawer).queryByRole('progressbar')).not.toBeInTheDocument())
-    api.send.mockRejectedValueOnce(new ApiError(0, 'unavailable', 'Could not reach the mail service.'))
+    api.send.mockRejectedValueOnce(new ApiError(0, 'unreachable_write', 'no answer'))
 
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))
     await within(drawer).findByText(/Could not reach/)

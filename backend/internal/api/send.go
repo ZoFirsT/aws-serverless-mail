@@ -116,14 +116,21 @@ func addresses(list []addressJSON) []mail.Address {
 	return out
 }
 
+// failInvalidMessage says which part of a message is wrong. These errors name
+// the field, never an address, so they are safe to show.
+func failInvalidMessage(w http.ResponseWriter, err error) {
+	detail := strings.TrimPrefix(err.Error(), outbound.ErrInvalidMessage.Error()+": ")
+	writeError(w, http.StatusBadRequest, "invalid_message", detail)
+}
+
 // failSend maps a refusal to what the user can do about it. Validation
 // errors name the field, never an address, so they are safe to show.
 func (s Server) failSend(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, outbound.ErrInvalidMessage):
-		writeError(w, http.StatusBadRequest, "bad_request", strings.TrimPrefix(err.Error(), "outbound: "))
+		failInvalidMessage(w, err)
 	case errors.Is(err, outbound.ErrFromNotAllowed):
-		writeError(w, http.StatusForbidden, "forbidden", "you may not send as this address")
+		writeError(w, http.StatusForbidden, "sender_not_allowed", "you may not send as this address")
 	case errors.Is(err, outbound.ErrAttachmentGone):
 		writeError(w, http.StatusGone, "attachment_gone", "an attachment is no longer there; attach it again")
 	case errors.Is(err, outbound.ErrSendingPaused):

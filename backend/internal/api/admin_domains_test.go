@@ -209,7 +209,7 @@ func TestCreateDomain_Refusals(t *testing.T) {
 		{"bad name", `{"name":"not a domain"}`, superAdminSub, nil, http.StatusBadRequest, "bad_request"},
 		{"no name", `{}`, superAdminSub, nil, http.StatusBadRequest, "bad_request"},
 		{"unknown field", `{"name":"new.com","status":"ACTIVE"}`, superAdminSub, nil, http.StatusBadRequest, "bad_request"},
-		{"already hosted", `{"name":"example.org"}`, superAdminSub, nil, http.StatusConflict, "conflict"},
+		{"already hosted", `{"name":"example.org"}`, superAdminSub, nil, http.StatusConflict, "domain_exists"},
 		{"the MAIL FROM of a hosted domain", `{"name":"bounce.example.com"}`, superAdminSub, nil, http.StatusConflict, "reserved"},
 		{
 			"table unavailable", `{"name":"new.com"}`, superAdminSub,
@@ -275,8 +275,8 @@ func TestCreateDomain_StoreFailures(t *testing.T) {
 		wantCode  int
 		wantErr   string
 	}{
-		{"added meanwhile by someone else", store.ErrDomainExists, http.StatusConflict, "conflict"},
-		{"admin rights gone", store.ErrActorNotAllowed, http.StatusForbidden, "forbidden"},
+		{"added meanwhile by someone else", store.ErrDomainExists, http.StatusConflict, "domain_exists"},
+		{"admin rights gone", store.ErrActorNotAllowed, http.StatusForbidden, "rights_changed"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -395,7 +395,7 @@ func TestUpdateDomain_StatusRules(t *testing.T) {
 				f.admin.domains["example.org"] = info
 			}, http.StatusConflict, "no_identity", routing.DomainPendingDNS, false,
 		},
-		{"suspend a pending domain", "example.org", `{"status":"SUSPENDED"}`, nil, http.StatusConflict, "conflict", routing.DomainPendingDNS, false},
+		{"suspend a pending domain", "example.org", `{"status":"SUSPENDED"}`, nil, http.StatusConflict, "not_active", routing.DomainPendingDNS, false},
 		{"a status set by the checks", "example.com", `{"status":"FAILED"}`, nil, http.StatusBadRequest, "bad_request", routing.DomainActive, false},
 		{"nothing to change", "example.com", `{}`, nil, http.StatusBadRequest, "bad_request", routing.DomainActive, false},
 		{"the same status", "example.com", `{"status":"ACTIVE"}`, nil, http.StatusOK, "", routing.DomainActive, false},
@@ -456,11 +456,11 @@ func TestUpdateDomain_Refusals(t *testing.T) {
 		{"catch-all that is not an address", `{"catchAll":"example.com"}`, domainAdminSub, nil, http.StatusBadRequest, "bad_request"},
 		{
 			"catch-all that does not exist", `{"catchAll":"nobody@example.com"}`, domainAdminSub,
-			func(f *fixture) { f.domains.updateErr = store.ErrNoSuchAddress }, http.StatusBadRequest, "bad_request",
+			func(f *fixture) { f.domains.updateErr = store.ErrNoSuchAddress }, http.StatusBadRequest, "no_such_address",
 		},
 		{
 			"changed since read", `{"catchAll":"info@example.com"}`, domainAdminSub,
-			func(f *fixture) { f.domains.updateErr = store.ErrDomainChanged }, http.StatusConflict, "conflict",
+			func(f *fixture) { f.domains.updateErr = store.ErrDomainChanged }, http.StatusConflict, "changed",
 		},
 		{
 			"another change in progress", `{"catchAll":"info@example.com"}`, domainAdminSub,
@@ -468,7 +468,7 @@ func TestUpdateDomain_Refusals(t *testing.T) {
 		},
 		{
 			"admin rights gone", `{"catchAll":"info@example.com"}`, domainAdminSub,
-			func(f *fixture) { f.domains.updateErr = store.ErrActorNotAllowed }, http.StatusForbidden, "forbidden",
+			func(f *fixture) { f.domains.updateErr = store.ErrActorNotAllowed }, http.StatusForbidden, "rights_changed",
 		},
 		{
 			"store says invalid", `{"catchAll":"info@example.com"}`, domainAdminSub,
@@ -554,7 +554,7 @@ func TestUpdateDomain_AliasRefusals(t *testing.T) {
 		{"a domain with mailboxes", "example.com", `{"aliasOf":"example.org"}`, superAdminSub, nil, http.StatusConflict, "domain_in_use"},
 		{
 			"a target that is not a hosted primary domain", "example.org", `{"aliasOf":"example.net"}`, superAdminSub,
-			func(f *fixture) { f.domains.updateErr = store.ErrBadAliasTarget }, http.StatusBadRequest, "bad_request",
+			func(f *fixture) { f.domains.updateErr = store.ErrBadAliasTarget }, http.StatusBadRequest, "bad_alias_target",
 		},
 		{
 			"a catch-all on an alias domain", "example.net", `{"catchAll":"info@example.net"}`, superAdminSub,
