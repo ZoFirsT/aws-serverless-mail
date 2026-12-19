@@ -356,7 +356,6 @@ stateDiagram-v2
    - An alias domain has no catch-all of its own, and the store does not allow mailboxes or aliases on an alias domain (it checks `#type` in the same transaction as the create), so no address on an alias domain can misroute mail
    - Only an empty domain becomes an alias (409 `domain_in_use`). The store first *holds* the domain (`emptyingSince` on `DOM#`, which makes creates refuse it), then looks for mailboxes, aliases and alias domains, then writes the change on condition that the hold is still its own. A mailbox created at the same moment therefore either stops the change or is refused. A hold left by a crash runs out after a minute
    - The change also checks the previous `aliasOf`; if someone else changed it first, the result is 409
-   - Known limitation: if `X→B` and `B→C` happen at exactly the same time, a 2-level chain can result. Mail to X then bounces (routing follows only one level, so it never crosses to another domain). Fix it by setting X again
    - It must still be created with `POST /admin/domains` and needs DNS like a normal domain (SES must verify it before it can receive mail)
    - Routing delivers mail only when both the alias domain and its target are `ACTIVE`
 7. Domains added before the admin API existed (with `mailctl domain add`) have no DKIM tokens in the table. Run `mailctl domain dns-sync <domain>` to copy the Easy DKIM tokens and the MAIL FROM label from SES (`GetEmailIdentity`, read-only) into `#META`, so the admin API can show the DNS table.
