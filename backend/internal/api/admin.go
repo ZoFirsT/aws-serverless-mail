@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/dnsrecords"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
 
@@ -36,11 +38,15 @@ type recordView struct {
 	Value    string `json:"value"`
 	Priority int    `json:"priority,omitempty"`
 	Purpose  string `json:"purpose"`
+	// State is what the last check found of the record; "" if it was not checked.
+	State string `json:"state,omitempty"`
 }
 
 type dnsView struct {
 	Records []recordView `json:"records"`
 	BIND    string       `json:"bind"`
+	// CheckedAt is when the records were last checked, RFC 3339.
+	CheckedAt string `json:"checkedAt,omitempty"`
 }
 
 type userView struct {
@@ -183,9 +189,32 @@ func (s Server) dnsFor(info store.DomainInfo) (dnsView, error) {
 	}
 	views := make([]recordView, len(records))
 	for i, rec := range records {
-		views[i] = recordView{Type: string(rec.Type), Name: rec.Name, Value: rec.Value, Priority: rec.Priority, Purpose: string(rec.Purpose)}
+		views[i] = recordView{
+			Type: string(rec.Type), Name: rec.Name, Value: rec.Value, Priority: rec.Priority, Purpose: string(rec.Purpose),
+			State: string(info.DNSCheck.States[rec.Key()]),
+		}
 	}
-	return dnsView{Records: views, BIND: dnsrecords.BIND(records)}, nil
+	view := dnsView{Records: views, BIND: dnsrecords.BIND(zoneOf(info.Domain.Status, records))}
+	if at := info.DNSCheck.At; !at.IsZero() {
+		view.CheckedAt = at.UTC().Format(time.RFC3339)
+	}
+	return view, nil
+}
+
+// zoneOf is what the zone file holds. Until the platform takes the domain's
+// mail it leaves out the MX record that brings the mail here: importing the
+// file must not make that mail bounce.
+func zoneOf(status routing.DomainStatus, records []dnsrecords.Record) []dnsrecords.Record {
+	if status == routing.DomainActive || status == routing.DomainSuspended {
+		return records
+	}
+	zone := make([]dnsrecords.Record, 0, len(records))
+	for _, rec := range records {
+		if rec.Purpose != dnsrecords.PurposeInbound {
+			zone = append(zone, rec)
+		}
+	}
+	return zone
 }
 
 func (s Server) users(w http.ResponseWriter, r *http.Request, info store.DomainInfo) {

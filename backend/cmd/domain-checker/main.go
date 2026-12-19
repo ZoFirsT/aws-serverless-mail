@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"time"
 
@@ -23,9 +22,6 @@ import (
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/sesidentity"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
-
-// lookupTimeout bounds one DNS-over-HTTPS lookup.
-const lookupTimeout = 5 * time.Second
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -53,7 +49,7 @@ func newChecker(ctx context.Context, log *slog.Logger) (onboarding.Checker, erro
 	checker := onboarding.Checker{
 		Domains:    store.New(dynamodb.NewFromConfig(cfg), table),
 		Identities: sesidentity.Identities{Client: ses},
-		DNS:        onboarding.DoH{URL: onboarding.DefaultDoHURL, Client: &http.Client{Timeout: lookupTimeout}},
+		DNS:        onboarding.NewDoH(),
 		Region:     cfg.Region,
 		Now:        time.Now,
 		Log:        log,

@@ -44,6 +44,7 @@ var covered = map[string]string{
 	"GET /api/admin/domains/{domain}":                               "ADomainAdminCannotReachAnotherDomain",
 	"PATCH /api/admin/domains/{domain}":                             "ADomainAdminCannotReachAnotherDomain, OnlyASuperAdminAddsOrProvisionsDomains",
 	"POST /api/admin/domains/{domain}/identity":                     "OnlyASuperAdminAddsOrProvisionsDomains",
+	"POST /api/admin/domains/{domain}/check":                        "ADomainAdminCannotReachAnotherDomain",
 	"GET /api/admin/domains/{domain}/users":                         "ADomainAdminCannotReachAnotherDomain",
 	"POST /api/admin/domains/{domain}/users":                        "ADomainAdminCannotReachAnotherDomain",
 	"POST /api/admin/domains/{domain}/users/{local}/invite":         "ADomainAdminCannotReachAnotherDomain",

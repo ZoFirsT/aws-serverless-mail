@@ -74,6 +74,9 @@ type DomainDNS struct {
 type DomainInfo struct {
 	Domain routing.Domain
 	DNS    DomainDNS
+	// DNSCheck is what the last check found of the domain's records (#16);
+	// its zero value means the domain was never checked.
+	DNSCheck DNSCheck
 	// CheckingSince is when the domain checker first looked at the domain
 	// (#16); zero until then. Past 72 hours, a domain still not set up fails.
 	CheckingSince time.Time
@@ -116,6 +119,8 @@ type domainItem struct {
 	SendingPaused bool `dynamodbav:"sendingPaused,omitempty"`
 	// CheckingSince is RFC 3339, set by the domain checker.
 	CheckingSince string `dynamodbav:"checkingSince,omitempty"`
+	// DNSCheck is set by the domain checker, and by an admin's "check now".
+	DNSCheck *dnsCheckItem `dynamodbav:"dnsCheck,omitempty"`
 }
 
 type userEntry struct {
@@ -156,6 +161,7 @@ func (item domainItem) info(name string) DomainInfo {
 			AliasOf: item.AliasOf, CatchAll: item.CatchAll, SendingPaused: item.SendingPaused,
 		},
 		DNS:           DomainDNS{DKIMTokens: item.DKIMTokens, MailFromLabel: item.MailFrom},
+		DNSCheck:      item.DNSCheck.check(),
 		CheckingSince: parseTime(item.CheckingSince),
 	}
 }

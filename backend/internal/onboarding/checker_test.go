@@ -32,6 +32,8 @@ type fakeDomains struct {
 	marked  map[string]time.Time
 	moves   []move
 	moveErr error
+	checks  map[string]store.DNSCheck
+	saveErr error
 	actors  []store.Actor
 	users   map[string][]store.UserSummary
 	audit   map[string][]store.AuditEntry
@@ -63,6 +65,17 @@ func (f *fakeDomains) SetOnboardingStatus(_ context.Context, by store.Actor, nam
 	}
 	f.actors = append(f.actors, by)
 	f.moves = append(f.moves, move{name, from, to})
+	return nil
+}
+
+func (f *fakeDomains) RecordDNSCheck(_ context.Context, name string, check store.DNSCheck) error {
+	if f.saveErr != nil {
+		return f.saveErr
+	}
+	if f.checks == nil {
+		f.checks = map[string]store.DNSCheck{}
+	}
+	f.checks[name] = check
 	return nil
 }
 
@@ -234,9 +247,15 @@ func TestRun_StatusRules(t *testing.T) {
 			nil,
 		},
 		{
-			"an MX elsewhere stays",
+			"an MX elsewhere does not hold it back: mail moves last",
 			pendingDomain("example.net", routing.DomainVerifying, now.Add(-time.Hour)),
 			func(f *fixture) { f.dns.records["example.net MX"] = []string{"10 mx.other.example."} },
+			[]move{{"example.net", routing.DomainVerifying, routing.DomainActive}},
+		},
+		{
+			"no MAIL FROM in SES stays",
+			pendingDomain("example.net", routing.DomainVerifying, now.Add(-time.Hour)),
+			func(f *fixture) { f.ses["example.net"] = sesidentity.Status{DKIM: true} },
 			nil,
 		},
 		{

@@ -59,9 +59,11 @@ type Server struct {
 	Logins Logins
 	// Domains and Identities make this the domain-management API: only the
 	// domain write routes, from its own function and role, which may write
-	// domains and the project's SES identities. It needs Admin too.
+	// domains and the project's SES identities. It needs Admin too. Checks
+	// looks a domain's DNS records up when an admin asks (#16).
 	Domains    AdminDomains
 	Identities Identities
+	Checks     DomainChecks
 	// Sends queues messages; only the send function has it (#19).
 	Sends Sends
 	// Uploads, served with Sends, lets users upload files to send (#18).
@@ -105,7 +107,7 @@ func (s Server) Handler() http.Handler {
 	switch {
 	case s.Users != nil && s.Logins != nil && s.Admin != nil:
 		s.registerUsers(mux)
-	case s.Domains != nil && s.Identities != nil && s.Admin != nil:
+	case s.Domains != nil && s.Identities != nil && s.Checks != nil && s.Admin != nil:
 		s.registerDomains(mux)
 	case s.Sends != nil:
 		s.registerSend(mux)

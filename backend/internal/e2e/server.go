@@ -17,6 +17,7 @@ import (
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/api"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/drafts"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/ingest"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/onboarding"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -82,6 +83,9 @@ func (e *Env) functions() []http.Handler {
 
 	domains := base() // cmd/admin-domains
 	domains.Admin, domains.Domains, domains.Identities = db, db, identities{}
+	domains.Checks = onboarding.Checker{
+		Domains: db, Identities: identities{}, DNS: resolver{}, Region: domains.Region, Now: time.Now, Log: e.log,
+	}
 
 	return []http.Handler{reads.Handler(), mailbox.Handler(), submit.Handler(), users.Handler(), domains.Handler()}
 }

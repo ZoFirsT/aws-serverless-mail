@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/dnsrecords"
 )
@@ -16,6 +17,14 @@ import (
 // DefaultDoHURL is Cloudflare's public resolver: the records are checked as
 // the internet sees them, not as a cache in the account sees them.
 const DefaultDoHURL = "https://cloudflare-dns.com/dns-query"
+
+// lookupTimeout bounds one lookup.
+const lookupTimeout = 5 * time.Second
+
+// NewDoH returns a resolver that asks DefaultDoHURL.
+func NewDoH() DoH {
+	return DoH{URL: DefaultDoHURL, Client: &http.Client{Timeout: lookupTimeout}}
+}
 
 // maxDoHBody bounds an answer; a domain's records are a few KB at most.
 const maxDoHBody = 64 << 10
@@ -128,7 +137,20 @@ func mxHosts(records []string) []string {
 		if len(fields) != 2 {
 			continue
 		}
-		hosts = append(hosts, strings.TrimSuffix(strings.ToLower(fields[1]), "."))
+		hosts = append(hosts, hostName(fields[1]))
 	}
 	return hosts
+}
+
+func hostNames(records []string) []string {
+	hosts := make([]string, len(records))
+	for i, r := range records {
+		hosts[i] = hostName(r)
+	}
+	return hosts
+}
+
+// hostName is a host as DNS gives it, lowercase and without the root dot.
+func hostName(host string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 }

@@ -13,7 +13,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/cognito"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/dnsrecords"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/sesidentity"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
 
@@ -88,6 +90,25 @@ func (identities) Provision(context.Context, string) (store.DomainDNS, error) {
 }
 
 func (identities) Verified(context.Context, string) (bool, error) { return true, nil }
+
+func (identities) Status(context.Context, string) (sesidentity.Status, error) {
+	return sesidentity.Status{DKIM: true, MailFrom: true}, nil
+}
+
+// resolver stands in for DNS: every domain has published its SPF and DMARC
+// records, and its mail still goes to another service.
+type resolver struct{}
+
+func (resolver) Lookup(_ context.Context, name string, recordType dnsrecords.Type) ([]string, error) {
+	switch {
+	case recordType == dnsrecords.TypeMX:
+		return []string{"10 mx.other.example."}, nil
+	case strings.HasPrefix(name, "_dmarc."):
+		return []string{"v=DMARC1; p=none"}, nil
+	default:
+		return []string{"v=spf1 include:amazonses.com ~all"}, nil
+	}
+}
 
 // writeJSON answers v as JSON.
 func writeJSON(w io.Writer, v any) error {

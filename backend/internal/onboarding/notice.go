@@ -28,6 +28,8 @@ const (
 type Notice struct {
 	Domain string
 	Kind   NoticeKind
+	// MailElsewhere says an active domain's MX record does not point here yet.
+	MailElsewhere bool
 }
 
 // Bounds on the lists read for recipients: the audit of a domain being set
@@ -158,6 +160,14 @@ func (n SESNotifier) Notify(ctx context.Context, to string, notice Notice) error
 
 func noticeText(n Notice) (subject, body string) {
 	var b strings.Builder
+	if n.Kind == NoticeActive && n.MailElsewhere {
+		subject = n.Domain + " is active: move its mail next / เปิดใช้งานแล้ว เหลือย้ายเมล"
+		fmt.Fprintf(&b, "%s is now active, and its mailboxes can send mail. Mail to the domain does not come here yet: that is the last step.\n", n.Domain)
+		b.WriteString("First create a mailbox for every address in use. Then replace the domain's MX record with the one on its page in the admin area.\n\n")
+		fmt.Fprintf(&b, "เปิดใช้งานโดเมน %s แล้ว กล่องจดหมายส่งเมลได้ แต่เมลที่ส่งมาหาโดเมนนี้ยังไม่เข้าที่นี่ เหลือขั้นตอนสุดท้าย\n", n.Domain)
+		b.WriteString("สร้างกล่องจดหมายให้ครบทุกที่อยู่ที่ใช้อยู่ก่อน แล้วเปลี่ยน MX record ของโดเมนเป็นค่าที่แสดงในหน้าโดเมนของส่วนผู้ดูแล\n")
+		return subject, b.String()
+	}
 	if n.Kind == NoticeActive {
 		subject = n.Domain + " is ready for mail / พร้อมใช้งานอีเมลแล้ว"
 		fmt.Fprintf(&b, "The DNS records of %s are in place, and the domain is now active: its mailboxes can send and receive mail.\n\n", n.Domain)
