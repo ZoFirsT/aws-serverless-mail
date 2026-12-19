@@ -244,7 +244,7 @@
     - API Gateway, CloudFront, Cognito, CloudWatch, Budgets และ SES อนุญาตทั้ง service เพราะ resource มี ID ที่ระบบสร้าง หรือเป็นค่าตั้งของ account
     - IAM แก้ได้เฉพาะ role ที่ชื่อขึ้นต้น `Mail` (CloudFormation ตั้งชื่อตาม stack) หรือ `aws-serverless-mail-` แก้ policy ได้เฉพาะ role ที่มี boundary นี้แล้ว และ `PassRole` ให้ Lambda เท่านั้น
     - อ่าน asset ของ CDK ได้ แต่เขียนไม่ได้
-  - `aws-serverless-mail-cdk-boundary`: ครอบ execution role และทุก role ที่มันสร้าง เป็น allowlist คือสิ่งที่ execution policy อนุญาต บวกสิ่งที่ role ของแอปใช้ตอนรัน (deploy role ของ GitHub assume CDK bootstrap role ได้ 4 ตัว แต่ไม่รวม execution role, diff role อ่าน CloudFormation) นอกนั้นห้ามทั้งหมด และมี deny กันไว้อีกชั้นสำหรับ Organizations, Identity Center, account, RAM, `sts:AssumeRoot`, IAM user, การสร้าง role ที่ไม่มี boundary และการถอด boundary
+  - `aws-serverless-mail-cdk-boundary`: ครอบ execution role และทุก role ที่มันสร้าง เป็น allowlist คือสิ่งที่ execution policy อนุญาต บวกสิ่งที่ role ของแอปใช้ตอนรัน (deploy role ของ GitHub assume ได้แค่ CDK bootstrap role `deploy` และ `file-publishing` ไม่รวม execution role, lookup หรือ image-publishing ส่วน diff role อ่าน CloudFormation) นอกนั้นห้ามทั้งหมด และมี deny กันไว้อีกชั้นสำหรับ Organizations, Identity Center, account, RAM, `sts:AssumeRoot`, IAM user, การสร้าง role ที่ไม่มี boundary และการถอด boundary
 - `lib/app.ts` ใส่ `PermissionsBoundary` ให้ทุก stack ที่ deploy ผ่าน CDK role
 - ลำดับ: deploy `MailCdkGuard` → merge ให้ CI ใส่ boundary ให้ทุก role ด้วย execution role เดิม → ตรวจว่าไม่มี role ของโปรเจกต์ที่ไม่มี boundary → `cdk bootstrap` ด้วย `--cloudformation-execution-policies` และ `--custom-permissions-boundary` ถ้าทำ bootstrap ก่อน role เดิมที่ยังไม่มี boundary จะถูก execution role แก้ให้มีสิทธิ์ admin ได้
 - ใช้ bootstrap qualifier เดิม เพราะไม่มี workload อื่นใช้ร่วม
@@ -254,6 +254,10 @@
 - สิ่งที่ยอมรับไว้:
   - 6 service ที่อนุญาตทั้ง service แตะ resource ประเภทเดียวกันของ workload อื่นได้ รวมถึง SES ที่ใช้ร่วมกัน
   - role ของ project ที่ถูกแก้ trust policy ยังทำได้แค่สิ่งที่ boundary อนุญาต
+  - role ที่อยู่ใต้ boundary assume `file-publishing` ได้ จึงเขียน asset ของ CDK ได้ทางอ้อม เพราะ deploy role ของ GitHub ต้องใช้ role นี้
+  - `logs:PutResourcePolicy` อนุญาตบน `*` เพราะ access log ของ HTTP API ต้องใช้ และจำกัด resource ไม่ได้
+  - `UpdateAssumeRolePolicy`, `UpdateRole`, `DeleteRole` และ `TagRole` ใส่เงื่อนไข boundary ไม่ได้ จึงห้ามสร้าง role ที่ชื่อขึ้นต้น `Mail` หรือ `aws-serverless-mail-` ด้วยมือ และควรรันคำสั่งตรวจใน `docs/deployment.md` เป็นระยะ
+  - สร้าง GitHub OIDC provider ใหม่ได้เฉพาะด้วยสิทธิ์ admin
   - CDK bootstrap role อื่น (deploy, file-publishing, lookup) ไม่มี boundary เพราะต้องเขียน asset และส่ง execution role ต่อ ซึ่ง boundary นี้ห้าม แต่ role เหล่านี้ไม่มีสิทธิ์เขียน IAM อยู่แล้ว
 - ทางเลือกที่ยังไม่ทำ: ย้าย workload ไป member account ([ADR-012](#adr-012)) ซึ่งจะใช้ SCP ได้
 - ทบทวนเมื่อ: มี workload อื่นใช้ CDK ใน account นี้ หรือย้าย account

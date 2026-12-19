@@ -90,14 +90,16 @@ describe('CdkGuardStack (#35)', () => {
       }
     });
 
-    it('lets roles assume only the CDK bootstrap roles the deploy role uses, never the execution role', () => {
+    it('lets roles assume only the deploy and file-publishing bootstrap roles: never execution, lookup or image publishing', () => {
       const assume = boundary().filter((s) => s.Effect === 'Allow' && actionsOf(s).some((a) => a.startsWith('sts:')));
       expect(assume.map((s) => s.Sid)).toEqual(['GithubDeployAssumesBootstrapRoles']);
       const resources = JSON.stringify(assume[0]?.Resource);
-      for (const kind of ['deploy', 'file-publishing', 'image-publishing', 'lookup']) {
+      for (const kind of ['deploy', 'file-publishing']) {
         expect(resources).toContain(`cdk-hnb659fds-${kind}-role-`);
       }
-      expect(resources).not.toContain('cfn-exec-role');
+      for (const kind of ['cfn-exec', 'lookup', 'image-publishing']) {
+        expect(resources).not.toContain(`${kind}-role`);
+      }
     });
 
     it('denies Organizations, Identity Center, account settings, sharing, root sessions and IAM users', () => {
@@ -171,6 +173,49 @@ describe('CdkGuardStack (#35)', () => {
         const whole = actionsOf(s).filter((a) => a.endsWith(':*')).map((a) => a.split(':')[0] ?? '');
         expect(whole.filter((service) => !unscoped.has(service)), s.Sid).toEqual([]);
       }
+    });
+
+    it('names project resources with the ARN form each service uses', () => {
+      const arns = (Template.fromStack(build()).toJSON() as unknown as { Resources: Record<string, unknown> }).Resources;
+      // Resolve Fn::Join with this stack's partition, region and account.
+      const resolve = (v: unknown): unknown => {
+        if (Array.isArray(v)) return v.map(resolve);
+        if (v && typeof v === 'object') {
+          const o = v as Record<string, unknown>;
+          if ('Fn::Join' in o) {
+            const [sep, parts] = o['Fn::Join'] as [string, unknown[]];
+            return parts.map(resolve).join(sep);
+          }
+          if ('Ref' in o) return ({ 'AWS::Partition': 'aws', 'AWS::Region': ENV.region, 'AWS::AccountId': ENV.account } as Record<string, string>)[o.Ref as string];
+          return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, resolve(x)]));
+        }
+        return v;
+      };
+      const text = JSON.stringify(resolve(arns));
+      const acct = `${ENV.region}:${ENV.account}`;
+      for (const arn of [
+        `arn:aws:lambda:${acct}:function:aws-serverless-mail-*`,
+        `arn:aws:lambda:${acct}:function:aws-serverless-mail-*:*`,
+        `arn:aws:lambda:${acct}:layer:*`,
+        `arn:aws:lambda:${acct}:event-source-mapping:*`,
+        `arn:aws:logs:${acct}:log-group:/aws/lambda/aws-serverless-mail-*`,
+        `arn:aws:logs:${acct}:log-group:/aws/vendedlogs/aws-serverless-mail-*`,
+        `arn:aws:dynamodb:${acct}:table/aws-serverless-mail-*`,
+        `arn:aws:sqs:${acct}:aws-serverless-mail-*`,
+        `arn:aws:sns:${acct}:aws-serverless-mail-*`,
+        `arn:aws:events:${acct}:rule/aws-serverless-mail-*`,
+        'arn:aws:s3:::aws-serverless-mail-*',
+        `arn:aws:ssm:${acct}:parameter/mail/*`,
+        `arn:aws:ssm:${acct}:parameter/cdk-bootstrap/hnb659fds/version`,
+        `arn:aws:s3:::cdk-hnb659fds-assets-${ENV.account}-${ENV.region}/*`,
+        `arn:aws:iam::${ENV.account}:role/Mail*`,
+        `arn:aws:iam::${ENV.account}:role/aws-serverless-mail-*`,
+        `arn:aws:iam::${ENV.account}:policy/aws-serverless-mail-cdk-boundary`,
+        `arn:aws:iam::${ENV.account}:oidc-provider/token.actions.githubusercontent.com`,
+      ]) {
+        expect(text, arn).toContain(JSON.stringify(arn));
+      }
+      expect(text).not.toMatch(/function\/|log-group\/|layer\/|event-source-mapping\//);
     });
 
     it('changes only project roles that carry the boundary, and passes them only to Lambda', () => {
