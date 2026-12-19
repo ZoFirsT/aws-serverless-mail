@@ -162,6 +162,10 @@ func accessClaims(sub string) map[string]string {
 	return map[string]string{"sub": sub, "token_use": "access", "client_id": testClientID, "iss": testIssuer}
 }
 
+const testHostsEndpoint = "d111111abcdef8.cloudfront.net"
+
+var testHosts = DomainHosts{Endpoint: testHostsEndpoint, WebHost: "webmail.example.org"}
+
 type fixture struct {
 	dir     *fakeDirectory
 	mailbox *fakeMailbox
@@ -196,15 +200,15 @@ func newFixture() *fixture {
 	principals.now = func() time.Time { return f.now }
 	log := slog.New(slog.NewJSONHandler(f.logs, nil))
 	f.handler = Server{
-		Principals: principals, Mailbox: f.mailbox, Blobs: f.blobs, Admin: f.admin, SendAs: f.admin, Region: "ap-southeast-1",
+		Principals: principals, Mailbox: f.mailbox, Blobs: f.blobs, Admin: f.admin, SendAs: f.admin, Region: "ap-southeast-1", Hosts: testHosts,
 		ClientID: testClientID, Issuer: testIssuer, Log: log,
 	}.Handler()
 	f.usersHandler = Server{
-		Principals: principals, Admin: f.admin, Users: f.users, Logins: f.logins, Region: "ap-southeast-1",
+		Principals: principals, Admin: f.admin, Users: f.users, Logins: f.logins, Region: "ap-southeast-1", Hosts: testHosts,
 		ClientID: testClientID, Issuer: testIssuer, Log: log,
 	}.Handler()
 	f.domainsHandler = Server{
-		Principals: principals, Admin: f.admin, Domains: f.domains, Identities: f.identities, Checks: f.checks, Region: "ap-southeast-1",
+		Principals: principals, Admin: f.admin, Domains: f.domains, Identities: f.identities, Checks: f.checks, Region: "ap-southeast-1", Hosts: testHosts,
 		ClientID: testClientID, Issuer: testIssuer, Log: log,
 	}.Handler()
 	return f

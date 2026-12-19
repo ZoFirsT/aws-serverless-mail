@@ -58,7 +58,9 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		Checks: onboarding.Checker{
 			Domains: db, Identities: identities, DNS: onboarding.NewDoH(), Region: cfg.Region, Now: time.Now, Log: log,
 		},
-		Region:   cfg.Region,
+		Region: cfg.Region,
+		// Unset on a platform without its own web host: then domains have no names either.
+		Hosts:    api.DomainHosts{Endpoint: os.Getenv("HOSTS_ENDPOINT"), WebHost: os.Getenv("WEB_HOST")},
 		ClientID: clientID,
 		Issuer:   fmt.Sprintf("https://cognito-idp.%s.amazonaws.com/%s", cfg.Region, poolID),
 		Log:      log,

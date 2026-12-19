@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"net/http"
-	"time"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/dnsrecords"
@@ -162,7 +161,15 @@ func (s Server) domain(w http.ResponseWriter, r *http.Request, info store.Domain
 
 // writeDomainInfo answers with a domain and the DNS records it must publish.
 func (s Server) writeDomainInfo(w http.ResponseWriter, r *http.Request, info store.DomainInfo, status int) {
-	data := map[string]any{"domain": toDomainView(info), "dns": nil}
+	data := map[string]any{"domain": toDomainView(info), "dns": nil, "hosts": nil}
+	hosts, err := s.hostsFor(info)
+	if err != nil {
+		// Optional records: the page is as good without them. The error names the domain.
+		s.Log.WarnContext(r.Context(), "a domain's web names cannot be built", "requestId", RequestIDFrom(r.Context()))
+	}
+	if hosts != nil {
+		data["hosts"] = hosts
+	}
 	if len(info.DNS.DKIMTokens) == 0 {
 		// SES has not given the domain its DKIM tokens yet.
 		writeJSON(w, status, envelope{Data: data, Meta: map[string]any{"dnsPending": true}})
@@ -187,18 +194,10 @@ func (s Server) dnsFor(info store.DomainInfo) (dnsView, error) {
 	if err != nil {
 		return dnsView{}, err
 	}
-	views := make([]recordView, len(records))
-	for i, rec := range records {
-		views[i] = recordView{
-			Type: string(rec.Type), Name: rec.Name, Value: rec.Value, Priority: rec.Priority, Purpose: string(rec.Purpose),
-			State: string(info.DNSCheck.States[rec.Key()]),
-		}
-	}
-	view := dnsView{Records: views, BIND: dnsrecords.BIND(zoneOf(info.Domain.Status, records))}
-	if at := info.DNSCheck.At; !at.IsZero() {
-		view.CheckedAt = at.UTC().Format(time.RFC3339)
-	}
-	return view, nil
+	return dnsView{
+		Records: recordViews(records, info.DNSCheck.States), BIND: dnsrecords.BIND(zoneOf(info.Domain.Status, records)),
+		CheckedAt: formatTime(info.DNSCheck.At),
+	}, nil
 }
 
 // zoneOf is what the zone file holds. Unless the platform takes the domain's

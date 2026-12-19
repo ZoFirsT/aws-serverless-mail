@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/api"
 )
 
 func setEnv(t *testing.T) {
@@ -50,5 +52,17 @@ func TestNewServer_IsTheDomainManagementAPI(t *testing.T) {
 	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/folders", nil))
 	if rec.Code != http.StatusUnauthorized && rec.Code != http.StatusNotFound {
 		t.Errorf("GET /api/folders = %d", rec.Code)
+	}
+}
+
+func TestNewServer_KnowsWhereTheDomainsWebNamesPoint(t *testing.T) {
+	setEnv(t)
+	for _, want := range []api.DomainHosts{{}, {Endpoint: "d111111abcdef8.cloudfront.net", WebHost: "webmail.example.net"}} {
+		t.Setenv("HOSTS_ENDPOINT", want.Endpoint)
+		t.Setenv("WEB_HOST", want.WebHost)
+
+		if s, err := newServer(context.Background(), discardLog()); err != nil || s.Hosts != want {
+			t.Errorf("Hosts = %+v, %v; want %+v", s.Hosts, err, want)
+		}
 	}
 }
