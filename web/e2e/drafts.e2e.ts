@@ -38,7 +38,6 @@ test('a draft keeps its attachment after closing, and sends it from Drafts', asy
 })
 
 test('Edit draft moves focus into the draft', async ({ page }) => {
-  test.fail(true, 'Known bug, for the Phase 1 test round: MessageView calls onClose after compose, and onClose focuses the message list')
   const subject = unique('Focus')
   await signInToMail(page, user)
   await page.getByRole('button', { name: 'New message' }).click()
@@ -50,9 +49,11 @@ test('Edit draft moves focus into the draft', async ({ page }) => {
   await page.getByRole('link', { name: /^Drafts/ }).click()
   await page.getByText(subject).click()
   await page.getByRole('button', { name: 'Edit draft' }).click()
-  // Only the focus check below may fail: the drawer is found even while
-  // it is aria-hidden.
-  const draft = page.getByRole('dialog', { name: 'Draft', includeHidden: true })
-  await expect(draft.getByRole('textbox', { name: 'Subject', exact: true, includeHidden: true })).toHaveValue(subject)
-  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]')), { timeout: 3_000 }).toBe(true)
+  // The pane closes as the draft opens; its focus on the list used to land
+  // after the drawer's and hide the drawer from screen readers (#114).
+  const draft = page.getByRole('dialog', { name: 'Draft' })
+  await expect(draft.getByRole('textbox', { name: 'Subject', exact: true })).toHaveValue(subject)
+  await page.waitForTimeout(500)
+  await expect(draft).toBeVisible()
+  expect(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true)
 })
