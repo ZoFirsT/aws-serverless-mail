@@ -85,6 +85,8 @@ func (logins) SignOut(context.Context, string) error { return nil }
 // tokens and counts as verified.
 type identities struct{}
 
+func (identities) Delete(context.Context, string) error { return nil }
+
 func (identities) Provision(context.Context, string) (store.DomainDNS, error) {
 	return store.DomainDNS{DKIMTokens: []string{"e2etokenaaaaaaaaaaaa", "e2etokenbbbbbbbbbbbb", "e2etokencccccccccccc"}, MailFromLabel: "bounce"}, nil
 }

@@ -20,6 +20,7 @@ const (
 	AuditDomainCreate = "domain.create"
 	AuditDomainDNS    = "domain.dns"
 	AuditDomainUpdate = "domain.update"
+	AuditDomainDelete = "domain.delete"
 )
 
 var (
@@ -90,6 +91,42 @@ func (s *Store) CreateDomain(ctx context.Context, by Actor, d routing.Domain) er
 		return fmt.Errorf("store: create domain: %w", err)
 	}
 	return nil
+}
+
+// DeleteDomain takes an empty domain off the platform (ErrDomainInUse for any
+// other). cleanup removes what lives outside the table, and runs while the
+// domain is held and known to be empty; if it fails, the domain stays. If the
+// write after it fails, the domain stays too, so cleanup must bear a second
+// run. The audit log outlives the domain, for as long as its entries do. Only
+// a super admin deletes domains.
+func (s *Store) DeleteDomain(ctx context.Context, by Actor, name string, cleanup func(ctx context.Context) error) error {
+	if err := by.validate(); err != nil {
+		return err
+	}
+	if !dnsrecords.IsHostname(name) {
+		return fmt.Errorf("%w: not a lowercase hostname", ErrInvalidDomain)
+	}
+	return s.whileEmpty(ctx, by, name, func(ctx context.Context, held string) error {
+		if err := cleanup(ctx); err != nil {
+			return err
+		}
+		err := s.transactSuper(ctx, by, []types.TransactWriteItem{
+			{Delete: &types.Delete{
+				TableName: aws.String(s.table), Key: itemKey("DOM#"+name, domainMetaSK),
+				ConditionExpression:       aws.String("emptyingSince = :held"),
+				ExpressionAttributeValues: map[string]types.AttributeValue{":held": str(held)},
+			}},
+			{Delete: &types.Delete{TableName: aws.String(s.table), Key: itemKey(domainRegistryPK, name)}},
+			{Put: s.auditPut(name, by, AuditDomainDelete, name, nil)},
+		})
+		if cancellationCode(err, 0) == conditionFailed {
+			return ErrDomainChanged
+		}
+		if err != nil {
+			return fmt.Errorf("store: delete domain: %w", err)
+		}
+		return nil
+	})
 }
 
 // SetDomainDNS records the DKIM tokens and MAIL FROM label SES gave a domain.

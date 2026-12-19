@@ -31,6 +31,20 @@ type fakeDomains struct {
 	createErr  error
 	dnsErr     error
 	updateErr  error
+	deleteErr  error
+}
+
+// DeleteDomain runs the cleanup first, as the store does.
+func (f *fakeDomains) DeleteDomain(ctx context.Context, by store.Actor, name string, cleanup func(context.Context) error) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	if err := cleanup(ctx); err != nil {
+		return err
+	}
+	f.actors = append(f.actors, by)
+	delete(f.admin.domains, name)
+	return nil
 }
 
 type domainUpdate struct {
@@ -98,6 +112,8 @@ type fakeIdentities struct {
 	asked        []string
 	verified     bool
 	provisionErr error
+	deleted      []string
+	deleteErr    error
 	verifiedErr  error
 	// admin and hostedFirst record whether the domain was stored before SES was called.
 	admin       *fakeAdmin
@@ -119,6 +135,11 @@ func (f *fakeIdentities) Provision(_ context.Context, domain string) (store.Doma
 		return store.DomainDNS{}, f.provisionErr
 	}
 	return testDNS, nil
+}
+
+func (f *fakeIdentities) Delete(_ context.Context, domain string) error {
+	f.deleted = append(f.deleted, domain)
+	return f.deleteErr
 }
 
 func (f *fakeIdentities) Verified(_ context.Context, domain string) (bool, error) {
@@ -699,5 +720,61 @@ func TestUpdateDomain_ADomainAdminCannotResumeSending(t *testing.T) {
 
 	if rec.Code != http.StatusForbidden || len(f.domains.changes) != 0 {
 		t.Errorf("PATCH = %d %s, want 403 and no write", rec.Code, rec.Body)
+	}
+}
+
+func TestDeleteDomain_RemovesTheIdentityAndTheDomain(t *testing.T) {
+	cases := map[string]error{
+		"its identity":                    nil,
+		"an identity already gone":        sesidentity.ErrNoIdentity,
+		"an identity that is not ours":    sesidentity.ErrNotManaged,
+		"an identity IAM hides, wrapping": fmt.Errorf("%w: %w", sesidentity.ErrNotManaged, errors.New("denied")),
+	}
+	for name, sesErr := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture()
+			f.identities.deleteErr = sesErr
+
+			rec := f.sendDomain(t, http.MethodDelete, "/api/admin/domains/example.org", "", superAdminSub)
+
+			if _, left := f.admin.domains["example.org"]; rec.Code != http.StatusNoContent || left {
+				t.Errorf("DELETE = %d %s, still hosted %v; want 204 and gone", rec.Code, rec.Body, left)
+			}
+			if !reflect.DeepEqual(f.identities.deleted, []string{"example.org"}) || !reflect.DeepEqual(f.domains.actors, []store.Actor{rootActor}) {
+				t.Errorf("identities %v by %v", f.identities.deleted, f.domains.actors)
+			}
+			if strings.Contains(f.logs.String(), "example.org") {
+				t.Errorf("logs name the domain: %s", f.logs)
+			}
+		})
+	}
+}
+
+func TestDeleteDomain_Refusals(t *testing.T) {
+	cases := []struct {
+		name, path, sub string
+		setup           func(*fixture)
+		status          int
+		code            string
+	}{
+		{"a domain in use", "example.org", superAdminSub, func(f *fixture) { f.domains.deleteErr = store.ErrDomainInUse }, http.StatusConflict, "domain_in_use"},
+		{"someone else is changing it", "example.org", superAdminSub, func(f *fixture) { f.domains.deleteErr = store.ErrBusy }, http.StatusConflict, "busy"},
+		{"SES fails", "example.org", superAdminSub, func(f *fixture) { f.identities.deleteErr = errors.New("ses is down") }, http.StatusBadGateway, "ses_unavailable"},
+		{"a domain that is not here", "nowhere.org", superAdminSub, func(*fixture) {}, http.StatusNotFound, "not_found"},
+		{"a domain admin, of its own domain", "example.com", domainAdminSub, func(*fixture) {}, http.StatusForbidden, "forbidden"},
+		{"a user", "example.com", userSub, func(*fixture) {}, http.StatusForbidden, "forbidden"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			tc.setup(f)
+			before := len(f.admin.domains)
+
+			rec := f.sendDomain(t, http.MethodDelete, "/api/admin/domains/"+tc.path, "", tc.sub)
+
+			if rec.Code != tc.status || errorCode(t, rec) != tc.code || len(f.admin.domains) != before {
+				t.Errorf("DELETE = %d %s, %d domains; want %d %s and no change", rec.Code, rec.Body, len(f.admin.domains), tc.status, tc.code)
+			}
+		})
 	}
 }
