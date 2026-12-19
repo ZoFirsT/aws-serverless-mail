@@ -1,4 +1,4 @@
-import { CliCredentialsStackSynthesizer, Stack, type StackProps } from 'aws-cdk-lib';
+import { ArnFormat, CliCredentialsStackSynthesizer, Stack, type StackProps } from 'aws-cdk-lib';
 import { Effect, ManagedPolicy, PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import type { Construct } from 'constructs';
 import { CDK_QUALIFIER, type CdkBootstrapRole, cdkBootstrapRoleArn } from './cdk-bootstrap';
@@ -48,8 +48,12 @@ const OTHER_ROLE_ACTIONS = [
 
 const GITHUB_OIDC_HOST = 'token.actions.githubusercontent.com';
 
-/** Bootstrap roles the GitHub deploy role assumes; never the execution role. */
-const ASSUMABLE_BOOTSTRAP_ROLES: CdkBootstrapRole[] = ['deploy', 'file-publishing', 'image-publishing', 'lookup'];
+/**
+ * Bootstrap roles the GitHub deploy role uses; never the execution role. Not
+ * lookup (ReadOnlyAccess) or image-publishing: the app has no context lookups
+ * or container images.
+ */
+const ASSUMABLE_BOOTSTRAP_ROLES: CdkBootstrapRole[] = ['deploy', 'file-publishing'];
 
 /**
  * Limits what `cdk deploy` can do in this account (#35, ADR-016). Before it,
@@ -90,6 +94,11 @@ export class CdkGuardStack extends Stack {
     return this.formatArn({ service, region, resource, resourceName });
   }
 
+  /** Lambda and CloudWatch Logs ARNs put a colon after the resource type: function:name, log-group:/aws/…. */
+  private colonArn(service: string, resource: string, resourceName: string): string {
+    return this.formatArn({ service, resource, resourceName, arnFormat: ArnFormat.COLON_RESOURCE_NAME });
+  }
+
   private get boundaryArn(): string {
     return this.arn('iam', 'policy', CDK_BOUNDARY_POLICY_NAME, '');
   }
@@ -97,8 +106,13 @@ export class CdkGuardStack extends Stack {
   /** What CloudFormation needs to deploy the app: the execution policy, and part of the boundary. */
   private deployStatements(): PolicyStatement[] {
     const projectRoles = PROJECT_ROLE_PATTERNS.map((pattern) => this.arn('iam', 'role', pattern, ''));
-    const projectFunctions = [this.arn('lambda', 'function', PREFIX), this.arn('lambda', 'function', `${PREFIX}:*`)];
-    const logGroups = ['/aws/lambda/', '/aws/vendedlogs/'].map((path) => this.arn('logs', 'log-group', `${path}${PREFIX}`));
+    const projectFunctions = [
+      this.colonArn('lambda', 'function', PREFIX),
+      this.colonArn('lambda', 'function', `${PREFIX}:*`),
+    ];
+    const logGroups = ['/aws/lambda/', '/aws/vendedlogs/'].map((path) =>
+      this.colonArn('logs', 'log-group', `${path}${PREFIX}`),
+    );
     return [
       new PolicyStatement({
         sid: 'DeployUnscopedServices',
@@ -117,8 +131,8 @@ export class CdkGuardStack extends Stack {
           this.arn('ssm', 'parameter', 'mail/*'),
           ...logGroups,
           ...projectFunctions,
-          this.arn('lambda', 'layer', '*'),
-          this.arn('lambda', 'event-source-mapping', '*'),
+          this.colonArn('lambda', 'layer', '*'),
+          this.colonArn('lambda', 'event-source-mapping', '*'),
         ],
       }),
       new PolicyStatement({
@@ -133,6 +147,7 @@ export class CdkGuardStack extends Stack {
           'lambda:GetAccountSettings',
           'lambda:ListEventSourceMappings',
           'logs:DescribeLogGroups',
+          'ssm:DescribeParameters',
           // HTTP API access logs (MailApi) are set up through log deliveries.
           'logs:CreateLogDelivery',
           'logs:GetLogDelivery',
