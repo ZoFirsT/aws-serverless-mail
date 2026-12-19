@@ -9,6 +9,7 @@ import {
   MenuTrigger,
   Spinner,
   Toolbar,
+  Tooltip,
   tokens,
 } from '@fluentui/react-components'
 import { Delete20Regular, Dismiss20Regular, FolderArrowRight20Regular, MailRead20Regular, MailUnread20Regular, SelectAllOn20Regular } from '@fluentui/react-icons'
@@ -30,8 +31,6 @@ const useStyles = makeStyles({
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
   },
   count: { marginRight: tokens.spacingHorizontalS },
-  // On a narrow screen the buttons show their icons only; their names stay.
-  label: { '@media (max-width: 640px)': { display: 'none' } },
 })
 
 interface BulkBarProps {
@@ -51,10 +50,11 @@ export function BulkBar({ folder, count, busy, onRun, onSelectAll, onClear }: Bu
   const [confirming, setConfirming] = useState(false)
   const inTrash = folder === TRASH
 
+  // Icons only: with words, the bar takes four lines of the narrow list.
   const action = (label: string, icon: ReactElement, onClick: () => void) => (
-    <Button appearance="subtle" aria-label={label} icon={icon} disabledFocusable={busy} onClick={onClick}>
-      <span className={styles.label}>{label}</span>
-    </Button>
+    <Tooltip content={label} relationship="label">
+      <Button appearance="subtle" icon={icon} disabledFocusable={busy} onClick={onClick} />
+    </Tooltip>
   )
 
   return (
@@ -68,9 +68,9 @@ export function BulkBar({ folder, count, busy, onRun, onSelectAll, onClear }: Bu
         {action(t.message.markUnread, <MailUnread20Regular />, () => onRun({ action: 'flags', seen: false }))}
         <Menu>
           <MenuTrigger disableButtonEnhancement>
-            <Button appearance="subtle" aria-label={t.message.moveTo} icon={<FolderArrowRight20Regular />} disabled={!folders.data} disabledFocusable={busy}>
-              <span className={styles.label}>{t.message.moveTo}</span>
-            </Button>
+            <Tooltip content={t.message.moveTo} relationship="label">
+              <Button appearance="subtle" icon={<FolderArrowRight20Regular />} disabled={!folders.data} disabledFocusable={busy} />
+            </Tooltip>
           </MenuTrigger>
           <MenuPopover>
             <MenuList>
