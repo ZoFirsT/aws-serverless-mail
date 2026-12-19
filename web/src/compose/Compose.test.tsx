@@ -101,6 +101,17 @@ function renderAt(path: string, api = fakeApi(routes())) {
 
 afterEach(() => window.history.replaceState(null, '', '/'))
 
+/**
+ * The compose drawer once its form can be used. Right after it opens, Fluent's
+ * focus trap may hide it from the accessibility tree for a moment while focus
+ * moves in; a slow runner then catches it hidden (#114).
+ */
+async function composeDrawer(name: string): Promise<HTMLElement> {
+  const drawer = await screen.findByRole('dialog', { name })
+  await within(drawer).findByRole('combobox', { name: 'From' })
+  return drawer
+}
+
 /** Each message carries one idempotency key, the same on every try. */
 const SEND_KEY = { idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/) }
 
@@ -110,7 +121,7 @@ describe('Compose', () => {
     const api = renderAt('/mail/inbox')
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
-    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    const drawer = await composeDrawer('New message')
     expect(within(drawer).getByRole('combobox', { name: 'From' })).toHaveValue('hello@example.net')
     await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'Carol <carol@example.org>, dave@example.org')
     await user.type(within(drawer).getByRole('textbox', { name: 'Subject' }), 'Hello')
@@ -140,7 +151,7 @@ describe('Compose', () => {
     const api = renderAt('/mail/inbox')
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
-    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    const drawer = await composeDrawer('New message')
     const from = within(drawer).getByRole('combobox', { name: 'From' })
     await within(drawer).findByRole('option', { name: 'sales@example.net' })
     await user.selectOptions(from, 'sales@example.net')
@@ -166,7 +177,7 @@ describe('Compose', () => {
     const reply = await screen.findByRole('button', { name: 'Reply' })
     await waitFor(() => expect(reply).toBeEnabled())
     await user.click(reply)
-    const drawer = await screen.findByRole('dialog', { name: 'Reply' })
+    const drawer = await composeDrawer('Reply')
     await waitFor(() => expect(within(drawer).getByRole('combobox', { name: 'From' })).toHaveValue('sales@example.net'))
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))
 
@@ -178,7 +189,7 @@ describe('Compose', () => {
     const api = renderAt('/mail/inbox', fakeApi(routes({ '/api/identities': new ApiError(503, 'unavailable', 'try again later') })))
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
-    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    const drawer = await composeDrawer('New message')
     expect(await within(drawer).findByText(/aliases could not be loaded/)).toBeInTheDocument()
     expect(within(drawer).getByRole('combobox', { name: 'From' })).toHaveValue('hello@example.net')
     await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
@@ -192,7 +203,7 @@ describe('Compose', () => {
     const api = renderAt('/mail/inbox', fakeApi(routes({ '/api/settings/signature': { data: { text: 'Hello\nACME' }, meta: {} } })))
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
-    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    const drawer = await composeDrawer('New message')
     await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
     await user.type(await within(drawer).findByRole('textbox', { name: 'Message' }), 'Hi')
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))
@@ -208,7 +219,7 @@ describe('Compose', () => {
     // The body shows in a sandboxed frame; the button is enabled once it has loaded.
     await waitFor(() => expect(reply).toBeEnabled())
     await user.click(reply)
-    const drawer = await screen.findByRole('dialog', { name: 'Reply' })
+    const drawer = await composeDrawer('Reply')
     expect(within(drawer).getByRole('textbox', { name: 'To' })).toHaveValue('Alice <alice@example.org>')
     expect(within(drawer).getByRole('textbox', { name: 'Subject' })).toHaveValue('Re: Lunch')
     const message = await within(drawer).findByRole('textbox', { name: 'Message' })
@@ -236,7 +247,7 @@ describe('Compose', () => {
     const forward = await screen.findByRole('button', { name: 'Forward' })
     await waitFor(() => expect(forward).toBeEnabled())
     await user.click(forward)
-    const drawer = await screen.findByRole('dialog', { name: 'Forward' })
+    const drawer = await composeDrawer('Forward')
 
     expect(within(drawer).getByRole('textbox', { name: 'Subject' })).toHaveValue('Fwd: Lunch')
     expect((await within(drawer).findByRole('textbox', { name: 'Message' })).textContent).toContain('From: Alice <alice@example.org>')
@@ -247,7 +258,7 @@ describe('Compose', () => {
     const api = renderAt('/mail/inbox')
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
-    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    const drawer = await composeDrawer('New message')
     await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
     const message = await within(drawer).findByRole('textbox', { name: 'Message' })
     await user.type(message, 'Say ')
@@ -271,7 +282,7 @@ describe('Compose', () => {
     const api = renderAt('/mail/inbox')
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
-    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    const drawer = await composeDrawer('New message')
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))
     expect(within(drawer).getByText('Add at least one recipient.')).toBeInTheDocument()
     await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'nobody')
@@ -287,7 +298,7 @@ describe('Compose', () => {
     renderAt('/mail/inbox', fakeApi(routes({ 'POST /api/send': limit })))
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
-    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    const drawer = await composeDrawer('New message')
     await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))
 
@@ -301,7 +312,7 @@ describe('Compose', () => {
     api.send.mockRejectedValueOnce(new ApiError(0, 'unavailable', 'Could not reach the mail service.'))
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
-    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    const drawer = await composeDrawer('New message')
     await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))
     await within(drawer).findByText(/Could not reach/)
@@ -319,7 +330,7 @@ describe('Compose', () => {
     api.send.mockRejectedValueOnce(new ApiError(0, 'unavailable', 'Could not reach the mail service.'))
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
-    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    const drawer = await composeDrawer('New message')
     await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))
     await within(drawer).findByText(/Could not reach/)
@@ -381,7 +392,7 @@ describe('Compose', () => {
     const api = renderAt('/mail/inbox')
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
-    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    const drawer = await composeDrawer('New message')
     await user.click(within(drawer).getByRole('button', { name: 'Discard' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New message' })).not.toBeInTheDocument())
@@ -393,7 +404,7 @@ describe('Compose', () => {
     const api = renderAt('/mail/inbox', fakeApi(routes({ 'POST /api/drafts': DRAFT_SAVED })))
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
-    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    const drawer = await composeDrawer('New message')
     await user.type(within(drawer).getByRole('textbox', { name: 'Bcc' }), 'secret@example.org')
     await user.type(within(drawer).getByRole('textbox', { name: 'Subject' }), 'Ideas')
     await user.click(within(drawer).getByRole('button', { name: 'Close' }))
@@ -412,7 +423,7 @@ describe('Compose', () => {
     renderAt('/mail/inbox')
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
-    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    const drawer = await composeDrawer('New message')
     await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@exa')
     await user.click(within(drawer).getByRole('button', { name: 'Close' }))
     const confirm = await screen.findByRole('alertdialog', { name: 'Close without saving?' })
@@ -430,7 +441,7 @@ describe('Compose', () => {
     const api = renderAt('/mail/inbox')
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
-    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    const drawer = await composeDrawer('New message')
     await user.type(within(drawer).getByRole('textbox', { name: 'Subject' }), 'Draft')
     await user.click(within(drawer).getByRole('button', { name: 'Discard' }))
     const confirm = await screen.findByRole('alertdialog', { name: 'Discard this draft?' })
@@ -452,7 +463,7 @@ describe('Compose', () => {
     await waitFor(() => expect(edit).toBeEnabled())
     expect(screen.queryByRole('button', { name: 'Reply' })).not.toBeInTheDocument()
     await user.click(edit)
-    const drawer = await screen.findByRole('dialog', { name: 'Draft' })
+    const drawer = await composeDrawer('Draft')
     expect(within(drawer).getByRole('combobox', { name: 'From' })).toHaveValue('sales@example.net')
     expect(within(drawer).getByRole('textbox', { name: 'To' })).toHaveValue('carol@example.org')
     expect(within(drawer).getByRole('textbox', { name: 'Bcc' })).toHaveValue('secret@example.org')
@@ -478,7 +489,7 @@ describe('Compose', () => {
     const edit = await screen.findByRole('button', { name: 'Edit draft' })
     await waitFor(() => expect(edit).toBeEnabled())
     await user.click(edit)
-    const drawer = await screen.findByRole('dialog', { name: 'Draft' })
+    const drawer = await composeDrawer('Draft')
     await user.click(within(drawer).getByRole('button', { name: 'Discard' }))
     await user.click(within(await screen.findByRole('alertdialog', { name: 'Discard this draft?' })).getByRole('button', { name: 'Discard' }))
 
@@ -516,7 +527,7 @@ describe('Compose attachments', () => {
   async function newMessage(api = renderAt('/mail/inbox', fakeApi(routes({ 'POST /api/uploads': TICKET })))) {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'New message' }))
-    const drawer = await screen.findByRole('dialog', { name: 'New message' })
+    const drawer = await composeDrawer('New message')
     return { api, user, drawer }
   }
 
@@ -573,7 +584,7 @@ describe('Compose attachments', () => {
     const forward = await screen.findByRole('button', { name: 'Forward' })
     await waitFor(() => expect(forward).toBeEnabled())
     await user.click(forward)
-    const drawer = await screen.findByRole('dialog', { name: 'Forward' })
+    const drawer = await composeDrawer('Forward')
 
     // An inline image belongs to the original's layout, not to the files sent on.
     expect(within(drawer).getByText('report.pdf')).toBeInTheDocument()
