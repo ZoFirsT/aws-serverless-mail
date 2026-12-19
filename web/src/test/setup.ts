@@ -25,11 +25,20 @@ Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true
 // (tabster) takes that for display:none: it finds nothing focusable in a dialog,
 // focuses the dialog itself, and then marks the open dialog aria-hidden as an
 // inactive modal. Tests that ran before its timer passed, and slow runners
-// failed (#114). Elements in the page have a parent, as in a browser.
+// failed (#114). An element in the page has a parent, as in a browser, unless
+// it or an ancestor is display:none, so hiding with CSS still counts.
 Object.defineProperty(HTMLElement.prototype, 'offsetParent', {
   configurable: true,
   get(this: HTMLElement) {
-    return this.isConnected ? this.parentElement : null
+    if (!this.isConnected) {
+      return null
+    }
+    for (let element: Element | null = this; element; element = element.parentElement) {
+      if (getComputedStyle(element).display === 'none') {
+        return null
+      }
+    }
+    return this.parentElement
   },
 })
 
