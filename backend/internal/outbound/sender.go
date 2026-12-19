@@ -41,7 +41,9 @@ const (
 // Errors that end a job without a retry.
 var (
 	// errNotAccepted means SES answered that it did not take the message, for
-	// now. A request without an answer is another error: SES may have it.
+	// now. A request without an answer is another error: SES may have it. (It
+	// may also have it from an earlier try whose SNT# marker could not be
+	// written; that is rare enough to accept a wrong report.)
 	errNotAccepted = errors.New("ses send email")
 	// ErrInvalidJob means a queued job cannot be trusted or no longer may be
 	// sent; it is logged and dropped.
@@ -212,6 +214,11 @@ func (s *Sender) reportRefusal(ctx context.Context, job Job, raw []byte, msg *ma
 		res.fail(rcpt, statusRefused, why)
 	}
 	if err := s.keepSentCopy(ctx, job, job.delivery(raw, msg), log); err != nil {
+		return err
+	}
+	// An earlier try may have got as far as SES: then the message went out.
+	sent, err := s.Mailboxes.SentAs(ctx, job.ID)
+	if err != nil || sent != "" {
 		return err
 	}
 	return s.reportFailures(ctx, job, msg, res.failures, log)

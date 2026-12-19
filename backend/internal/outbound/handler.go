@@ -23,7 +23,8 @@ type Handler struct {
 	Sender *Sender
 	Log    *slog.Logger
 	// MaxReceives is the queue's max receives: the sender gives up on that
-	// one. At 0 it never gives up.
+	// one. At 0 it never gives up. A job handed back near the deadline on that
+	// receive goes to the dead-letter queue without a report.
 	MaxReceives int
 }
 
