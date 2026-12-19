@@ -676,3 +676,27 @@ func TestAccessLog_HasIDsButNoEmailOrSubject(t *testing.T) {
 		t.Errorf("access log has an email or a subject: %s", logs)
 	}
 }
+
+func TestLimitParam_CapsLargeLimitsAndRejectsBadOnes(t *testing.T) {
+	tests := []struct {
+		in     string
+		want   int32
+		wantOK bool
+	}{
+		{"", defaultPageSize, true},
+		{"7", 7, true},
+		{"100000", maxPageSize, true},
+		// Past int32 and int64: capped or refused, never wrapped to a small or negative size.
+		{"4294967297", maxPageSize, true},
+		{"99999999999999999999", 0, false},
+		{"0", 0, false},
+		{"-3", 0, false},
+		{"x", 0, false},
+	}
+	for _, tt := range tests {
+		got, ok := limitParam(tt.in)
+		if got != tt.want || ok != tt.wantOK {
+			t.Errorf("limitParam(%q) = %d, %v; want %d, %v", tt.in, got, ok, tt.want, tt.wantOK)
+		}
+	}
+}
