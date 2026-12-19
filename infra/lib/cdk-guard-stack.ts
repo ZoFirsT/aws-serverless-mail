@@ -210,12 +210,13 @@ export class CdkGuardStack extends Stack {
         actions: ['cloudformation:DescribeStacks', 'cloudformation:GetTemplate'],
         resources: [this.arn('cloudformation', 'stack', '*')],
       }),
-      // CloudFront asks ACM for the certificates of the hosted domains' names (MailHosts).
+      // CloudFront asks ACM for the certificates of the hosted domains' names
+      // (MailHosts), with the role's permissions; no role asks by itself.
       new PolicyStatement({
         sid: 'DomainHostsRequestCertificates',
         actions: ['acm:RequestCertificate'],
         resources: ['*'],
-        conditions: { StringEquals: { 'aws:RequestedRegion': 'us-east-1' } },
+        conditions: { StringEquals: { 'aws:CalledViaLast': 'cloudfront.amazonaws.com' } },
       }),
     ];
   }

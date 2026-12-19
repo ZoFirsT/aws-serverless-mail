@@ -24,10 +24,11 @@ const CHECK_EVERY = Duration.minutes(5);
 /** The function starts nothing new 20 s before this, and ends before the next round begins. */
 const CHECK_TIMEOUT = Duration.minutes(4);
 const CHECK_MEMORY_MB = 256;
-const HOSTS_WRITES: readonly ScopedWrite[] = [{ keys: ['DOM#*'], actions: ['dynamodb:UpdateItem'] }];
+/** What it found, and nothing else of a domain. */
+const HOSTS_WRITES: readonly ScopedWrite[] = [
+  { keys: ['DOM#*'], actions: ['dynamodb:UpdateItem'], attributes: ['PK', 'SK', 'hosts'] },
+];
 
-/** CloudFront only takes ACM certificates from this region. */
-const CLOUDFRONT_CERTIFICATE_REGION = 'us-east-1';
 const ORIGIN_ID = 'webmail';
 /**
  * How long other servers keep the MTA-STS policy: a day, the shortest that is
@@ -53,7 +54,7 @@ export function hostsHandler(webHost: string, region: string): string {
   ].join('\n');
   return `function handler(event) {
   var request = event.request;
-  if (request.uri.indexOf('/.well-known/pki-validation/') === 0) {
+  if (/^[/][.]well-known[/]pki-validation[/][A-Za-z0-9._-]+$/.test(request.uri)) {
     return request;
   }
   var host = request.headers.host ? request.headers.host.value.toLowerCase() : '';
@@ -178,19 +179,30 @@ export class DomainHostsStack extends Stack {
     alarmOnErrors(this, fn, DOMAIN_HOSTS_FUNCTION_NAME, alarmTopic, "the hosted domains' own names are not set up", EVERY_5_MINUTES_ALARM);
   }
 
-  /** The account's CloudFront is shared: only tenants with the project's tag are created, changed or deleted. */
+  /**
+   * The account's CloudFront is shared: only tenants with the project's tag are
+   * created, changed or deleted. IAM cannot tell a tag on a new tenant from one
+   * on a tenant that exists, so another workload's tenant could still be given
+   * the tag; nothing else could (ADR-018).
+   */
   private grantTenants(fn: lambda.Function): void {
+    const tenants = this.formatArn({
+      service: 'cloudfront',
+      region: '',
+      resource: 'distribution-tenant',
+      resourceName: '*',
+      arnFormat: ArnFormat.SLASH_RESOURCE_NAME,
+    });
+    const withTheTag = {
+      StringEquals: { [`aws:RequestTag/${HOSTS_TENANT_TAG.key}`]: HOSTS_TENANT_TAG.value },
+      'ForAllValues:StringEquals': { 'aws:TagKeys': [HOSTS_TENANT_TAG.key] },
+    };
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['cloudfront:ListDistributionTenants'], resources: ['*'] }));
+    // Creating one has no resource to name.
     fn.addToRolePolicy(
-      new iam.PolicyStatement({
-        actions: ['cloudfront:CreateDistributionTenant', 'cloudfront:TagResource'],
-        resources: ['*'],
-        conditions: {
-          StringEquals: { [`aws:RequestTag/${HOSTS_TENANT_TAG.key}`]: HOSTS_TENANT_TAG.value },
-          'ForAllValues:StringEquals': { 'aws:TagKeys': [HOSTS_TENANT_TAG.key] },
-        },
-      }),
+      new iam.PolicyStatement({ actions: ['cloudfront:CreateDistributionTenant'], resources: ['*'], conditions: withTheTag }),
     );
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['cloudfront:TagResource'], resources: [tenants], conditions: withTheTag }));
     fn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: [
@@ -199,18 +211,17 @@ export class DomainHostsStack extends Stack {
           'cloudfront:UpdateDistributionTenant',
           'cloudfront:DeleteDistributionTenant',
         ],
-        resources: [
-          this.formatArn({ service: 'cloudfront', region: '', resource: 'distribution-tenant', resourceName: '*', arnFormat: ArnFormat.SLASH_RESOURCE_NAME }),
-        ],
+        resources: [tenants],
         conditions: { StringEquals: { [`aws:ResourceTag/${HOSTS_TENANT_TAG.key}`]: HOSTS_TENANT_TAG.value } },
       }),
     );
-    // CloudFront asks for a tenant's certificate with the caller's permissions.
+    // CloudFront asks for a tenant's certificate with the caller's permissions;
+    // the function itself can ask for none.
     fn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['acm:RequestCertificate', 'acm:DescribeCertificate'],
         resources: ['*'],
-        conditions: { StringEquals: { 'aws:RequestedRegion': CLOUDFRONT_CERTIFICATE_REGION } },
+        conditions: { StringEquals: { 'aws:CalledViaLast': 'cloudfront.amazonaws.com' } },
       }),
     );
   }
