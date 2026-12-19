@@ -15,10 +15,18 @@ import (
 )
 
 const (
-	spfPrefix   = "v=spf1 "
-	spfInclude  = "include:amazonses.com"
-	dmarcPrefix = "v=dmarc1"
+	spfPrefix  = "v=spf1 "
+	spfInclude = "include:amazonses.com"
 )
+
+// policyPrefixes start the TXT records that set a policy, by purpose. A domain
+// has one of each (RFC 7489 6.6.3, RFC 8461 3.1, RFC 8460 3), with any
+// content: a stricter one than the platform's is the domain's own choice.
+var policyPrefixes = map[dnsrecords.Purpose]string{
+	dnsrecords.PurposeDMARC:      "v=dmarc1",
+	dnsrecords.PurposeMTASTS:     "v=stsv1",
+	dnsrecords.PurposeTLSReports: "v=tlsrptv1",
+}
 
 // findings are the records a domain must publish, and what was found of each.
 type findings struct {
@@ -127,21 +135,24 @@ func (c Checker) lookUp(ctx context.Context, r dnsrecords.Record, sesWaits bool)
 	if err != nil {
 		return "", err
 	}
-	state := stateOf(r, published)
+	state := StateOf(r, published)
 	if state == dnsrecords.StateFound && sesWaits {
 		return dnsrecords.StateWaiting, nil
 	}
 	return state, nil
 }
 
-func stateOf(r dnsrecords.Record, published []string) dnsrecords.State {
+// StateOf says what is in place of a record, given what DNS has of its type
+// at its name (Resolver).
+func StateOf(r dnsrecords.Record, published []string) dnsrecords.State {
+	prefix, isPolicy := policyPrefixes[r.Purpose]
 	switch {
 	case r.Type == dnsrecords.TypeMX:
 		return hostState(mxHosts(published), r.Value)
 	case r.Type == dnsrecords.TypeCNAME:
 		return hostState(hostNames(published), r.Value)
-	case r.Purpose == dnsrecords.PurposeDMARC:
-		return dmarcState(published)
+	case isPolicy:
+		return policyState(published, prefix)
 	default:
 		return spfState(published)
 	}
@@ -183,12 +194,11 @@ func spfState(txt []string) dnsrecords.State {
 	}
 }
 
-// dmarcState needs exactly one DMARC record (RFC 7489 6.6.3), with any
-// policy: a stricter one than the platform's is the domain's own choice.
-func dmarcState(txt []string) dnsrecords.State {
+// policyState needs exactly one record that starts with prefix.
+func policyState(txt []string, prefix string) dnsrecords.State {
 	count := 0
 	for _, r := range txt {
-		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(r)), dmarcPrefix) {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(r)), prefix) {
 			count++
 		}
 	}

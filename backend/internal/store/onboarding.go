@@ -105,14 +105,20 @@ func (s *Store) ClaimDNSCheck(ctx context.Context, name string, now time.Time, c
 // changes nothing else, and is not audited: it says what DNS has, not what
 // someone did.
 func (s *Store) RecordDNSCheck(ctx context.Context, name string, check DNSCheck) error {
-	value, err := attributevalue.Marshal(dnsCheckItem{At: check.At.UTC().Format(time.RFC3339), States: check.States})
+	return s.recordCheck(ctx, name, "dnsCheck", dnsCheckItem{At: check.At.UTC().Format(time.RFC3339), States: check.States})
+}
+
+// recordCheck replaces one attribute of a hosted domain's item.
+func (s *Store) recordCheck(ctx context.Context, name, attribute string, check any) error {
+	value, err := attributevalue.Marshal(check)
 	if err != nil {
-		return fmt.Errorf("store: encode a DNS check: %w", err)
+		return fmt.Errorf("store: encode a check: %w", err)
 	}
 	_, err = s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
 		TableName: aws.String(s.table), Key: itemKey("DOM#"+name, domainMetaSK),
-		UpdateExpression:          aws.String("SET dnsCheck = :check"),
+		UpdateExpression:          aws.String("SET #check = :check"),
 		ConditionExpression:       aws.String("attribute_exists(PK)"),
+		ExpressionAttributeNames:  map[string]string{"#check": attribute},
 		ExpressionAttributeValues: map[string]types.AttributeValue{":check": value},
 	})
 	var failed *types.ConditionalCheckFailedException
@@ -120,7 +126,7 @@ func (s *Store) RecordDNSCheck(ctx context.Context, name string, check DNSCheck)
 	case errors.As(err, &failed):
 		return ErrNoSuchDomain
 	case err != nil:
-		return fmt.Errorf("store: record a DNS check: %w", err)
+		return fmt.Errorf("store: record a check: %w", err)
 	}
 	return nil
 }

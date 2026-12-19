@@ -77,6 +77,9 @@ type DomainInfo struct {
 	// DNSCheck is what the last check found of the domain's records (#16);
 	// its zero value means the domain was never checked.
 	DNSCheck DNSCheck
+	// Hosts is how far the domain's own web names are (#114); its zero value
+	// means they were never checked.
+	Hosts HostCheck
 	// CheckingSince is when the domain checker first looked at the domain
 	// (#16); zero until then. Past 72 hours, a domain still not set up fails.
 	CheckingSince time.Time
@@ -121,6 +124,8 @@ type domainItem struct {
 	CheckingSince string `dynamodbav:"checkingSince,omitempty"`
 	// DNSCheck is set by the domain checker, and by an admin's "check now".
 	DNSCheck *dnsCheckItem `dynamodbav:"dnsCheck,omitempty"`
+	// Hosts is set by the domain-hosts function.
+	Hosts *hostCheckItem `dynamodbav:"hosts,omitempty"`
 }
 
 type userEntry struct {
@@ -162,6 +167,7 @@ func (item domainItem) info(name string) DomainInfo {
 		},
 		DNS:           DomainDNS{DKIMTokens: item.DKIMTokens, MailFromLabel: item.MailFrom},
 		DNSCheck:      item.DNSCheck.check(),
+		Hosts:         item.Hosts.check(),
 		CheckingSince: parseTime(item.CheckingSince),
 	}
 }
