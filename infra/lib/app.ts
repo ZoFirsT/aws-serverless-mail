@@ -75,6 +75,7 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     bucket: data.bucket,
     alarmTopic: foundation.alarmTopic,
     outboundQueue: outbound.queue,
+    probeFrom: config.authMailFrom,
   });
 
   const auth = new AuthStack(app, STACK_IDS.auth, {

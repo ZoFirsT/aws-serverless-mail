@@ -13,6 +13,7 @@ import (
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/metrics"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/newmail"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/probe"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -104,6 +105,13 @@ func (p *Processor) Process(ctx context.Context, n Notification) error {
 	}
 	if done {
 		return nil
+	}
+	if probe.Is(n.Receipt.Recipients, n.from(), n.Verdicts().DMARC == routing.VerdictPass) {
+		log.Info("probe arrived")
+		if err := p.Objects.Delete(ctx, key); err != nil {
+			return fmt.Errorf("ingest: delete probe: %w", err)
+		}
+		return p.markIngested(ctx, id, log, metrics.Count("ProbesReceived", 1))
 	}
 	decision, err := routing.Resolve(ctx, p.Mailboxes, n.Receipt.Recipients, n.Verdicts())
 	if err != nil {

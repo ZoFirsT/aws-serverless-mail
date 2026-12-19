@@ -299,6 +299,44 @@ func TestProcess_VirusDeletesTheRawMessage(t *testing.T) {
 	}
 }
 
+// The alarm on mail that stops arriving counts these (#114).
+func TestProcess_CountsAProbeAndKeepsNothingOfIt(t *testing.T) {
+	f := newFixture()
+	var logs strings.Builder
+	f.processor.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+	n := clean("mail-probe+20261219t0830@company-a.com")
+	n.Mail.CommonHeaders.From = []string{"no-reply@company-a.com"}
+
+	for range 2 {
+		if err := f.processor.Process(context.Background(), n); err != nil {
+			t.Fatalf("Process() error: %v", err)
+		}
+	}
+
+	if got := strings.Count(logs.String(), `"ProbesReceived":1`); got != 1 {
+		t.Errorf("counted %d times, want once: %s", got, logs.String())
+	}
+	if !reflect.DeepEqual(f.objects.deleted, []string{"inbound/ses1"}) || len(f.mailboxes.deliveries) != 0 || len(f.bouncer.bounces) != 0 {
+		t.Errorf("deleted %v, delivered %v, bounced %v; want only the raw message deleted", f.objects.deleted, f.mailboxes.deliveries, f.bouncer.bounces)
+	}
+}
+
+func TestProcess_AForgedProbeDoesNotCount(t *testing.T) {
+	f := newFixture()
+	var logs strings.Builder
+	f.processor.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+	n := notification([]string{"mail-probe+1@company-a.com"}, "PASS", "FAIL", "PASS", "PASS")
+	n.Mail.CommonHeaders.From = []string{"no-reply@company-a.com"}
+
+	if err := f.processor.Process(context.Background(), n); err != nil {
+		t.Fatalf("Process() error: %v", err)
+	}
+
+	if strings.Contains(logs.String(), "ProbesReceived") {
+		t.Errorf("a forged probe would hide an outage: %s", logs.String())
+	}
+}
+
 func TestProcess_UnknownRecipientIsBouncedAndRawDeleted(t *testing.T) {
 	f := newFixture()
 

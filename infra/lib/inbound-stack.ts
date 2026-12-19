@@ -12,6 +12,7 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 import { alarmOnErrors } from './alarms';
 import { goFunction } from './go-code';
+import { createMailProbe } from './mail-probe';
 import {
   ACTIVATOR_FUNCTION_NAME,
   ENVELOPE_PREFIX,
@@ -43,6 +44,8 @@ export interface InboundStackProps extends StackProps {
   readonly alarmTopic: sns.ITopic;
   /** Where ingest puts automatic replies (#23), as the send API does. */
   readonly outboundQueue: sqs.IQueue;
+  /** The platform's own address, which the mail probe sends from; without it there is no probe. */
+  readonly probeFrom?: string;
 }
 
 /**
@@ -59,6 +62,9 @@ export class InboundStack extends Stack {
     this.createIngest(queue, props);
     this.createReceiptRules(topic, props.bucket);
     this.createDlqAlarm(dlq, props.alarmTopic);
+    if (props.probeFrom) {
+      createMailProbe(this, { alarmTopic: props.alarmTopic, from: props.probeFrom });
+    }
   }
 
   private createTopic(): sns.Topic {
