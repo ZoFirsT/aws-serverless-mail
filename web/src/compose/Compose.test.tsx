@@ -391,6 +391,21 @@ describe('Compose', () => {
     await waitFor(() => expect(message).toHaveFocus())
   })
 
+  it('gives focus back to New message once the message is sent', async () => {
+    const user = userEvent.setup()
+    renderAt('/mail/inbox')
+    const newMessage = await screen.findByRole('button', { name: 'New message' })
+
+    await user.click(newMessage)
+    const drawer = await composeDrawer('New message')
+    await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
+    await user.type(await within(drawer).findByRole('textbox', { name: 'Message' }), 'Hi')
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { hidden: true })).not.toBeInTheDocument())
+    expect(newMessage).toHaveFocus()
+  })
+
   it('starts a new message on c', async () => {
     const user = userEvent.setup()
     renderAt('/mail/inbox')

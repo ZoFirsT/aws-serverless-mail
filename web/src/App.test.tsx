@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -58,6 +58,24 @@ describe('App', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Security' }))
 
     expect(await screen.findByRole('dialog', { name: 'Security' })).toBeInTheDocument()
+  })
+
+  it('gives focus back to the account button when a panel from its menu closes', async () => {
+    const api = fakeApi({
+      '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
+      '/api/folders': { data: [], meta: {} },
+      '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
+    })
+    render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
+    const account = await screen.findByRole('button', { name: /hello@example\.net/ })
+
+    await userEvent.click(account)
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Security' }))
+    const panel = await screen.findByRole('dialog', { name: 'Security' })
+    await userEvent.click(within(panel).getByRole('button', { name: 'Close' }))
+
+    // The menu item that opened it is gone; left on the page body, keyboard users lost their place (#114).
+    await waitFor(() => expect(account).toHaveFocus())
   })
 
   it('opens the signature settings from the account menu', async () => {

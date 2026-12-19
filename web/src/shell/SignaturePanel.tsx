@@ -22,6 +22,8 @@ import { SIGNATURE_KEY, useSignature } from '../api/queries'
 import type { Signature } from '../api/types'
 import { useI18n } from '../i18n/useI18n'
 import type { Messages } from '../i18n/messages'
+import { ReturnFocus } from '../ui/ReturnFocus'
+import { ACCOUNT_BUTTON_ID } from './accountMenu'
 
 /** The API's limits (backend/internal/api/settings.go), checked here first. */
 const MAX_SIGNATURE_CHARS = 1000
@@ -69,6 +71,7 @@ export function SignaturePanel({ open, onClose }: SignaturePanelProps) {
   const { t } = useI18n()
   return (
     <OverlayDrawer position="end" open={open} onOpenChange={(_, data) => !data.open && onClose()}>
+      <ReturnFocus fallbackId={ACCOUNT_BUTTON_ID} />
       <DrawerHeader>
         <DrawerHeaderTitle action={<Button appearance="subtle" aria-label={t.common.close} icon={<Dismiss24Regular />} onClick={onClose} />}>
           {t.signature.title}

@@ -21,6 +21,7 @@ import { useApi } from '../api/ApiContext'
 import { errorMessage } from '../api/client'
 import { useIdentities } from '../api/queries'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { ReturnFocus } from '../ui/ReturnFocus'
 import { AttachmentList } from './AttachmentList'
 import { attachmentsOf, savedRequestOf } from './attachments'
 import { type Draft, type SendRequest, toDraftRequest, toSendRequest } from './draft'
@@ -249,6 +250,8 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   const errors = [files.problem, problem ?? (send.isError ? errorMessage(send.error) : undefined)].filter((e) => e !== undefined)
   return (
     <OverlayDrawer position="end" size="large" open onOpenChange={(_, data) => !data.open && void requestClose()}>
+      {/* After Send or Close, focus goes back to what opened the message. */}
+      <ReturnFocus />
       <DrawerHeader>
         <DrawerHeaderTitle
           action={

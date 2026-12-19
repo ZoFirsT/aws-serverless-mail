@@ -20,6 +20,8 @@ import { TotpSetup } from '../auth/TotpSetup'
 import type { AuthService, TotpSetupInfo } from '../auth/types'
 import { useSetTotpEnabled, useTotpEnabled } from './useTotpEnabled'
 import { useI18n } from '../i18n/useI18n'
+import { ReturnFocus } from '../ui/ReturnFocus'
+import { ACCOUNT_BUTTON_ID } from './accountMenu'
 
 const useStyles = makeStyles({
   body: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM },
@@ -114,6 +116,7 @@ export function SecurityPanel({ auth, email, open, onClose }: SecurityPanelProps
 
   return (
     <OverlayDrawer position="end" size="medium" open={open} onOpenChange={(_, data) => !data.open && close()}>
+      <ReturnFocus fallbackId={ACCOUNT_BUTTON_ID} />
       <DrawerHeader>
         <DrawerHeaderTitle action={<Button appearance="subtle" aria-label={t.common.close} icon={<Dismiss24Regular />} onClick={close} />}>
           {t.security.title}
