@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
@@ -306,5 +307,63 @@ func TestMutations_AMissingFolderIsAnErrorNotARetry(t *testing.T) {
 	}
 	if err := s.ExpungeMessage(ctx, uid, "inbox", 1); !errors.Is(err, ErrNoSuchFolder) {
 		t.Errorf("ExpungeMessage = %v, want ErrNoSuchFolder", err)
+	}
+}
+
+// A message counts from when it entered the folder, not from when it arrived.
+func TestListExpired_CountsFromTheMoveAndStopsAtTheFirstNewerMessage(t *testing.T) {
+	s, _, uid := mailbox(t)
+	ctx := context.Background()
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for i, message := range []int64{1, 2} {
+		s.now = func() time.Time { return start.AddDate(0, 0, 10*i) }
+		if _, err := s.MoveMessage(ctx, uid, "inbox", message, "trash"); err != nil {
+			t.Fatalf("MoveMessage: %v", err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name   string
+		before time.Time
+		limit  int32
+		want   []int64
+	}{
+		{"none is old enough", start, 10, []int64{}},
+		{"only the first", start.AddDate(0, 0, 5), 10, []int64{1}},
+		{"both", start.AddDate(0, 0, 11), 10, []int64{1, 2}},
+		{"one page", start.AddDate(0, 0, 11), 1, []int64{1}},
+	} {
+		got, err := s.ListExpired(ctx, uid, "trash", tc.before, tc.limit)
+		if err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: ListExpired = %v, %v; want %v", tc.name, got, err, tc.want)
+		}
+	}
+}
+
+func TestListExpired_UsesTheArrivalOfAMessageThatNeverMoved(t *testing.T) {
+	s, client, uid := mailbox(t)
+	ctx := context.Background()
+	arrived, err := time.Parse(time.RFC3339Nano, attrString(getItem(t, client, s.table, "USR#"+uid, "MSG#inbox#0000000001"), "internalDate"))
+	if err != nil {
+		t.Fatalf("internalDate: %v", err)
+	}
+
+	if got, err := s.ListExpired(ctx, uid, "inbox", arrived, 10); err != nil || len(got) != 0 {
+		t.Errorf("at its arrival: %v, %v; want none", got, err)
+	}
+	if got, err := s.ListExpired(ctx, uid, "inbox", arrived.Add(time.Second), 10); err != nil || len(got) == 0 || got[0] != 1 {
+		t.Errorf("after its arrival: %v, %v; want it first", got, err)
+	}
+}
+
+func TestListExpired_RefusesABadKeyOrLimit(t *testing.T) {
+	s := New(nil, "t")
+	for _, tc := range []struct {
+		user, folder string
+		limit        int32
+	}{{"", "trash", 1}, {"u", "tr#ash", 1}, {"u", "trash", 0}} {
+		if _, err := s.ListExpired(context.Background(), tc.user, tc.folder, time.Now(), tc.limit); !errors.Is(err, ErrInvalidKey) {
+			t.Errorf("ListExpired(%+v) = %v, want ErrInvalidKey", tc, err)
+		}
 	}
 }

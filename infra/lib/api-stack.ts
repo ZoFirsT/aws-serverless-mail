@@ -38,6 +38,7 @@ import {
   UPLOADS_PREFIX,
 } from './names';
 import { grantScopedWrites, type ScopedWrite, TABLE_READS } from './table-grants';
+import { createTrashPurger } from './trash-purger';
 
 const API_TIMEOUT = Duration.seconds(10);
 const API_MEMORY_MB = 256;
@@ -233,6 +234,7 @@ export class ApiStack extends Stack {
     const send = this.createSendFunction(props);
     const mailbox = this.createMailboxFunction(props);
     createDomainChecker(this, props);
+    createTrashPurger(this, props);
     this.httpApi = this.createHttpApi(webmail, props.userPool, props.userPoolClient);
     addRoutes(this.httpApi, 'UsersIntegration', users, USER_ROUTES);
     addRoutes(this.httpApi, 'DomainsIntegration', domains, DOMAIN_ROUTES);

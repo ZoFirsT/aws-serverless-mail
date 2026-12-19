@@ -47,13 +47,15 @@ const (
 	AddressAlias AddressType = "ALIAS"
 )
 
-// Folder is a system folder that inbound mail can land in.
+// Folder is the ID of a mailbox folder.
 type Folder string
 
-// System folders used by inbound routing; their IDs equal their roles.
+// System folders that mail lands in or is deleted from; their IDs equal their
+// roles.
 const (
 	FolderInbox Folder = "inbox"
 	FolderJunk  Folder = "junk"
+	FolderTrash Folder = "trash"
 )
 
 // maxAliasDepth bounds alias-to-alias expansion so loops terminate.

@@ -417,7 +417,7 @@ A single table, `aws-serverless-mail-data` (on-demand, PITR, TTL attribute `expi
 | Principal lookup | `SUB#{cognitoSub}` | `#` | userId, email, domain, role, status (`ACTIVE`/`SUSPENDED`); one read returns everything, for both the sign-in guard and `λ api` |
 | User state | `USR#{userId}` | `#STATE` | email, modseq, usedBytes, quotaBytes, cognitoSub (written in the same transaction as `SUB#`, so one mailbox cannot have two logins) |
 | Folder | `USR#{userId}` | `FLD#{folderId}` | name, role (inbox/sent/drafts/junk/trash/archive), uidValidity, uidNext, counts |
-| Message | `USR#{userId}` | `MSG#{folderId}#{uid:010d}` | blobKey, threadId, internalDate, size, flags, from, to, subject, snippet, hasAttachments, modseq |
+| Message | `USR#{userId}` | `MSG#{folderId}#{uid:010d}` | blobKey, threadId, internalDate, movedAt (last move between folders), size, flags, from, to, subject, snippet, hasAttachments, modseq |
 | Thread index | `MID#{userId}#{sha1(Message-ID)}` | `#` | threadId (computed from References/In-Reply-To) |
 | Blob refcount | `BLOB#{s3Key}` | `#` | refs, size |
 | Settings | `USR#{userId}` | `SET#{name}` | `SET#signature`: text, updatedAt (#18); later vacation, forwarding, filters |
@@ -440,7 +440,7 @@ A single table, `aws-serverless-mail-data` (on-demand, PITR, TTL attribute `expi
 - **UID/modseq allocation**: reads `#STATE` (modseq, usedBytes, quotaBytes) and `FLD#` (lastUid) with a consistent read, then writes the new values in the same `TransactWriteItems` as the message, conditioned on `modseq = :old` and `lastUid = :old`. On conflict it rereads and retries (optimistic concurrency). UIDs and modseqs therefore follow the actual commit order with no gaps. Mail that SQS redelivers is blocked by `DLV#{sesMessageId}` (TTL 15 days, longer than SQS's 14-day retention).
 - **Delta sync**: GSI2 is eventually consistent and items can appear out of order, so the webmail (`useChangeSync`) queries from 50 modseqs before its position, every 30 seconds while the page is visible and when the window regains focus. Applying a change twice is harmless, because UIDs in a folder are never reused and `applyChanges` overwrites data only when the modseq is newer. The sync position is stored per QueryClient, so it survives a remount of the mail page. If it has not synced for more than 25 days, falls more than 5 pages (500 items) behind, or the server returns 400, it resets its position and reloads the whole list. Limitation: if an item appears in the GSI later than the next poll and more than 50 changes follow it, it can be missed until the page reloads.
 - **Threading**: uses `MID#{userId}#{sha256(Message-ID)}` to find the thread of the latest known parent. If a reply arrives before its parent, it starts a new thread (an accepted limitation).
-- **Trash/Junk auto-purge after 30 days** uses DynamoDB TTL (free deletes) → Streams → `λ janitor` decrements the refcount → at ref = 0 it deletes the S3 object and releases the quota.
+- **Trash/Junk auto-purge after 30 days** (#114, `internal/purge`): EventBridge runs `λ trash-purger` once a day (19:00 UTC). It goes through every mailbox and permanently deletes the messages that entered Trash or Junk more than 30 days ago, through the same transaction as a permanent delete in the webmail, so the folder counters, the quota, the `BLOB#` count and the sync tombstone stay right. DynamoDB TTL would skip all of these. The age counts from `movedAt`, which every move writes, or from `internalDate` for mail that never moved. UIDs follow the order in which messages entered, so the job reads each folder from its oldest message and stops at the first newer one. A message its owner restores meanwhile has another key and is left alone. A failed folder does not stop the others, and fails the run at its end, which raises an alarm. The raw object stays in S3: removing unreferenced objects (`refs` = 0) is still to be built (the janitor).
 - **Listing**: UIDs increase in arrival order, so a descending Query on SK returns newest to oldest directly.
 
 ### S3 layout (single bucket `aws-serverless-mail-store-{account}-{region}`)
@@ -646,7 +646,8 @@ aws-serverless-mail/
 │   │   ├── sender/        # λ outbound
 │   │   ├── events/        # λ SES delivery events
 │   │   ├── domains/       # λ Step Functions steps
-│   │   ├── janitor/       # λ DynamoDB Streams cleanup
+│   │   ├── trash-purger/  # λ daily delete of old Trash and Junk mail
+│   │   ├── janitor/       # λ cleanup of unreferenced raw mail (not built yet)
 │   │   ├── notifier/      # λ new-mail notifications (Web Push, webhooks)
 │   │   └── gateway/       # IMAP + SMTP submission (EC2)
 │   └── internal/

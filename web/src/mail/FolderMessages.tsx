@@ -1,4 +1,4 @@
-import { Body1, makeStyles, MessageBar, MessageBarBody, Spinner, tokens } from '@fluentui/react-components'
+import { Body1, Caption1, makeStyles, MessageBar, MessageBarBody, Spinner, tokens } from '@fluentui/react-components'
 import { useState } from 'react'
 import { errorMessage } from '../api/client'
 import { useMessages } from '../api/queries'
@@ -9,7 +9,11 @@ import { focusMessageList, MESSAGE_LIST_ID } from './listFocus'
 import { MessageList } from './MessageList'
 import { type BulkChange, type BulkOutcome, useBulkActions } from './useBulkActions'
 
+/** Folders the platform empties of mail older than 30 days (backend internal/purge). */
+const PURGED_FOLDERS: readonly string[] = ['trash', 'junk']
+
 const useStyles = makeStyles({
+  note: { padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalM}`, color: tokens.colorNeutralForeground3 },
   empty: { padding: tokens.spacingHorizontalL, color: tokens.colorNeutralForeground3 },
   hidden: {
     position: 'absolute',
@@ -122,6 +126,7 @@ export function FolderMessages({ folder, label, selectedUid, onOpen, onOpenLeft 
         />
       )}
       {status}
+      {PURGED_FOLDERS.includes(folder) && <Caption1 className={styles.note}>{t.mail.purgeNote}</Caption1>}
       <MessageList
         checked={checked}
         onCheck={onCheck}

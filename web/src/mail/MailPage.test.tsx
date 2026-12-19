@@ -90,6 +90,17 @@ describe('MailPage', () => {
     expect(duplicates).toEqual([])
   })
 
+  it('says above Junk, not above the inbox, that old mail is deleted', async () => {
+    const note = 'Messages here are deleted for good after 30 days.'
+    renderAt('/mail/inbox', fakeApi(routes({ '/api/folders/junk/messages?limit=50': { data: [{ ...message(1, 'Win a prize'), folder: 'junk' }], meta: {} } })))
+
+    await screen.findByRole('link', { name: /Lunch/ })
+    expect(screen.queryByText(note)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('link', { name: /Junk/ }))
+
+    expect(await screen.findByText(note)).toBeInTheDocument()
+  })
+
   it('lists the messages of the open folder, unread ones marked', async () => {
     renderAt('/mail/inbox')
 

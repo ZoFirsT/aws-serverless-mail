@@ -40,7 +40,7 @@ Each phase ends with something that actually deploys and that the README can lis
 - [ ] Compose / reply / forward / drafts / attachments (presigned upload)
 - [ ] λ sender + SQS outbound + guardrails + local delivery
 - [ ] λ events: bounce/complaint → status, DSN, automatic pause of sending
-- [ ] Delta sync (`/changes`), flags, move, delete, Trash auto-purge (TTL)
+- [ ] Delta sync (`/changes`), flags, move, delete, Trash and Junk auto-purge (daily job)
 - [ ] Search Phase 1, signatures, i18n Thai/English, dark mode
 
 **1d: Quality**
