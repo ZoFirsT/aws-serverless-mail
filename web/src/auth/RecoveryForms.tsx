@@ -1,21 +1,15 @@
 import { Button, Field, Input, Link, Text } from '@fluentui/react-components'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useI18n } from '../i18n/useI18n'
 import { CODE_INPUT_LENGTH, readCode } from '../ui/oneTimeCode'
 import { AuthForm } from './AuthForm'
-
-/** The form replaces another one, so focus goes to its first field, not back to the page. */
-function useFocusOnMount() {
-  const input = useRef<HTMLInputElement>(null)
-  useEffect(() => input.current?.focus(), [])
-  return input
-}
+import { useFocusOnMount } from './useFocusOnMount'
 
 interface ForgotFormProps {
   readonly busy: boolean
   readonly initialEmail: string
   readonly onSubmit: (email: string) => void
-  readonly onBack: () => void
+  readonly onBack: (email: string) => void
 }
 
 /** Asks for a code to the recovery address of an account. */
@@ -33,7 +27,18 @@ export function ForgotForm({ busy, initialEmail, onSubmit, onBack }: ForgotFormP
         {t.signIn.sendCode}
       </Button>
       <Text>{t.signIn.forgotHelp}</Text>
-      <BackLink onBack={onBack} />
+      <BackLink busy={busy} onBack={() => onBack(email)} />
+    </AuthForm>
+  )
+}
+
+/** For a platform without password recovery: only an admin can reset the password. */
+export function AskAdmin({ onBack }: { readonly onBack: () => void }) {
+  const { t } = useI18n()
+  return (
+    <AuthForm title={t.signIn.forgotTitle} onSubmit={onBack}>
+      <Text>{t.signIn.askAdmin}</Text>
+      <BackLink busy={false} onBack={onBack} />
     </AuthForm>
   )
 }
@@ -89,15 +94,16 @@ export function RecoveryCodeForm({ busy, email, onSubmit, onNewCode, onBack }: C
       </Button>
       <div role="status">{sentAgain && <Text>{t.signIn.newCodeSent}</Text>}</div>
       <Text>{t.signIn.forgotHelp}</Text>
-      <BackLink onBack={onBack} />
+      <BackLink busy={busy} onBack={onBack} />
     </AuthForm>
   )
 }
 
-function BackLink({ onBack }: { readonly onBack: () => void }) {
+/** Waits for a request on its way: its answer moves the page on. */
+function BackLink({ busy, onBack }: { readonly busy: boolean; readonly onBack: () => void }) {
   const { t } = useI18n()
   return (
-    <Link as="button" type="button" onClick={onBack}>
+    <Link as="button" type="button" disabled={busy} onClick={onBack}>
       {t.signIn.backToSignIn}
     </Link>
   )

@@ -17,7 +17,7 @@ function synth(web?: { domain: string; certificateArn: string }): Template {
   const userPool = new cognito.UserPool(support, 'Pool');
   const userPoolClient = userPool.addClient('WebClient');
   return Template.fromStack(
-    new WebStack(app, 'TestWeb', { env: ENV, httpApi, userPool, userPoolClient, siteDir: SITE, web }),
+    new WebStack(app, 'TestWeb', { env: ENV, httpApi, userPool, userPoolClient, passwordRecovery: true, siteDir: SITE, web }),
   );
 }
 

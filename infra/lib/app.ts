@@ -112,6 +112,7 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     httpApi: api.httpApi,
     userPool: auth.userPool,
     userPoolClient: auth.userPoolClient,
+    passwordRecovery: config.authMailFrom !== undefined,
     siteDir: options.siteDir ?? WEB_DIST_DIR,
     web: config.web,
   });

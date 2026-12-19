@@ -69,7 +69,8 @@ interface TopBarProps {
   readonly onOpenSignature: () => void
   readonly onOpenVacation: () => void
   readonly onOpenForwarding: () => void
-  readonly onOpenRecovery: () => void
+  /** Unset where the platform has no password recovery. */
+  readonly onOpenRecovery: (() => void) | undefined
   readonly onSignOut: () => void
 }
 
@@ -160,7 +161,7 @@ export function TopBar({
                   {t.shell.security}
                 </MenuItem>
               )}
-              {email && (
+              {email && onOpenRecovery && (
                 <MenuItem icon={<KeyReset20Regular />} onClick={onOpenRecovery}>
                   {t.recovery.menu}
                 </MenuItem>

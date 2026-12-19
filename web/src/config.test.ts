@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { loadConfig } from './config'
 
-const VALID = { region: 'ap-southeast-1', userPoolId: 'ap-southeast-1_abc123', userPoolClientId: 'client123' }
+const VALID = { region: 'ap-southeast-1', userPoolId: 'ap-southeast-1_abc123', userPoolClientId: 'client123', passwordRecovery: true }
 
 function respondWith(body: unknown, init: ResponseInit = {}): void {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(body), init)))
@@ -17,6 +17,12 @@ describe('loadConfig', () => {
 
     expect(config).toEqual(VALID)
     expect(fetch).toHaveBeenCalledWith('/config.json', { cache: 'no-store' })
+  })
+
+  it('offers no password recovery unless the deployment says so', async () => {
+    respondWith({ ...VALID, passwordRecovery: undefined })
+
+    expect(await loadConfig()).toMatchObject({ passwordRecovery: false })
   })
 
   it('fails with a clear message when the file is missing', async () => {

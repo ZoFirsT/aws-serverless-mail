@@ -11,7 +11,7 @@ import {
   verifyTOTPSetup,
   type SignInOutput,
 } from 'aws-amplify/auth'
-import type { AppConfig } from '../config'
+import type { CognitoConfig } from '../config'
 import { otpauthUri } from './totp'
 import type { AuthService, SignInStep } from './types'
 
@@ -38,7 +38,7 @@ function toStep(nextStep: NextStep, accountName: string): SignInStep {
 const ALREADY_SIGNED_IN = 'UserAlreadyAuthenticatedException'
 
 /** Cognito through Amplify: SRP only, so the password never leaves the browser. */
-export function createAmplifyAuth(config: AppConfig): AuthService {
+export function createAmplifyAuth(config: CognitoConfig): AuthService {
   // The email of the sign-in in progress, to label a TOTP entry if Cognito asks for one.
   let pendingEmail = ''
   Amplify.configure({

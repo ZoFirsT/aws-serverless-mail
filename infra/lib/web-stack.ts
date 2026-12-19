@@ -78,6 +78,8 @@ export interface WebStackProps extends StackProps {
   /** The app signs in against these; they go to the browser in /config.json. */
   readonly userPool: cognito.IUserPool;
   readonly userPoolClient: cognito.IUserPoolClient;
+  /** Whether MailApi has the password recovery routes, so the app offers them. */
+  readonly passwordRecovery: boolean;
   /** Directory with the built site; it must contain index.html. */
   readonly siteDir: string;
   /** Unset: served on the distribution's cloudfront.net name only. */
@@ -211,6 +213,7 @@ export class WebStack extends Stack {
       region: this.region,
       userPoolId: props.userPool.userPoolId,
       userPoolClientId: props.userPoolClient.userPoolClientId,
+      passwordRecovery: props.passwordRecovery,
     });
   }
 

@@ -12,14 +12,15 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ApiError, errorMessage } from '../api/client'
 import { AuthForm } from './AuthForm'
 import { describeAuthError } from './errors'
-import { type PasswordRecovery, passwordRecovery } from './recovery'
-import { ForgotForm, RecoveryCodeForm } from './RecoveryForms'
+import type { PasswordRecovery } from './recovery'
+import { AskAdmin, ForgotForm, RecoveryCodeForm } from './RecoveryForms'
 import { TotpSetup } from './TotpSetup'
 import type { AuthService, SignInStep } from './types'
+import { useFocusOnMount } from './useFocusOnMount'
 import { useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
@@ -34,7 +35,8 @@ const useStyles = makeStyles({
 })
 
 type Stage =
-  | { readonly kind: 'credentials' }
+  /** `email`: what someone who comes back to this form had typed. */
+  | { readonly kind: 'credentials'; readonly email?: string }
   /** Someone forgot the password: first the address, then the code mailed for it. */
   | { readonly kind: 'forgot' | 'recoveryCode'; readonly email: string }
   | Exclude<SignInStep, { kind: 'done' } | { kind: 'unsupported' }>
@@ -42,8 +44,20 @@ type Stage =
 /** The stages in which Cognito waits for an answer, in a session that lasts a few minutes. */
 const IN_SESSION: ReadonlySet<Stage['kind']> = new Set(['newPassword', 'totp', 'totpSetup'])
 
+/** A code taken for a temporary password, which nobody sees. */
+interface Redeemed {
+  readonly email: string
+  readonly code: string
+  readonly password: string
+}
+
+function isRefused(error: unknown): boolean {
+  return error instanceof Error && error.name === 'NotAuthorizedException'
+}
+
 interface SignInPageProps {
   readonly auth: AuthService
+  /** Unset where the platform has no password recovery. */
   readonly recovery?: PasswordRecovery
   readonly onSignedIn: () => void
 }
@@ -53,12 +67,14 @@ interface SignInPageProps {
  * TOTP code. A forgotten password takes a code from the recovery address for a
  * temporary one, and goes on from there as any sign-in.
  */
-export function SignInPage({ auth, recovery = passwordRecovery, onSignedIn }: SignInPageProps) {
+export function SignInPage({ auth, recovery, onSignedIn }: SignInPageProps) {
   const styles = useStyles()
   const { t } = useI18n()
   const [stage, setStage] = useState<Stage>({ kind: 'credentials' })
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
+  // A code works once, so its password is kept until it has been replaced.
+  const redeemed = useRef<Redeemed>(undefined)
 
   function goTo(next: Stage): void {
     setError(undefined)
@@ -73,16 +89,28 @@ export function SignInPage({ auth, recovery = passwordRecovery, onSignedIn }: Si
       await action()
       return true
     } catch (e) {
-      // Once Cognito's sign-in session is gone only a fresh start works.
-      if (IN_SESSION.has(stage.kind) && e instanceof Error && e.name === 'NotAuthorizedException') {
-        setStage({ kind: 'credentials' })
-        setError(t.signIn.tookTooLong)
-      } else {
-        setError(e instanceof ApiError ? errorMessage(e, t.errors) : describeAuthError(e, t.auth))
-      }
+      showFailure(e)
       return false
     } finally {
       setBusy(false)
+    }
+  }
+
+  function showFailure(e: unknown): void {
+    const temporary = redeemed.current
+    // Once Cognito's sign-in session is gone only a fresh start works.
+    if (stage.kind === 'newPassword' && temporary && isRefused(e)) {
+      redeemed.current = undefined
+      setStage({ kind: 'forgot', email: temporary.email })
+      setError(t.signIn.codeTookTooLong)
+    } else if (IN_SESSION.has(stage.kind) && isRefused(e)) {
+      setStage({ kind: 'credentials' })
+      setError(t.signIn.tookTooLong)
+    } else if (stage.kind === 'recoveryCode' && isRefused(e)) {
+      redeemed.current = undefined
+      setError(t.errors.codes.recovery_failed)
+    } else {
+      setError(e instanceof ApiError ? errorMessage(e, t.errors) : describeAuthError(e, t.auth))
     }
   }
 
@@ -99,11 +127,19 @@ export function SignInPage({ auth, recovery = passwordRecovery, onSignedIn }: Si
     })
   }
 
-  async function requestCode(email: string): Promise<void> {
+  async function requestCode(service: PasswordRecovery, email: string): Promise<void> {
     await attempt(async () => {
-      await recovery.requestCode(email)
+      await service.requestCode(email)
       setStage({ kind: 'recoveryCode', email })
     })
+  }
+
+  /** Signs in with the temporary password a code stands for; the same code again only signs in again. */
+  async function signInWithCode(service: PasswordRecovery, email: string, code: string): Promise<SignInStep> {
+    if (redeemed.current?.email !== email || redeemed.current.code !== code) {
+      redeemed.current = { email, code, password: await service.redeem(email, code) }
+    }
+    return auth.signIn(email, redeemed.current.password)
   }
 
   return (
@@ -113,20 +149,27 @@ export function SignInPage({ auth, recovery = passwordRecovery, onSignedIn }: Si
         {stage.kind === 'credentials' && (
           <CredentialsForm
             busy={busy}
+            typedEmail={stage.email}
             onSubmit={(e, p) => advance(() => auth.signIn(e, p))}
             onForgot={(email) => goTo({ kind: 'forgot', email })}
           />
         )}
-        {stage.kind === 'forgot' && (
-          <ForgotForm busy={busy} initialEmail={stage.email} onSubmit={requestCode} onBack={() => goTo({ kind: 'credentials' })} />
+        {stage.kind === 'forgot' && !recovery && <AskAdmin onBack={() => goTo({ kind: 'credentials', email: stage.email })} />}
+        {stage.kind === 'forgot' && recovery && (
+          <ForgotForm
+            busy={busy}
+            initialEmail={stage.email}
+            onSubmit={(email) => void requestCode(recovery, email)}
+            onBack={(email) => goTo({ kind: 'credentials', email })}
+          />
         )}
-        {stage.kind === 'recoveryCode' && (
+        {stage.kind === 'recoveryCode' && recovery && (
           <RecoveryCodeForm
             busy={busy}
             email={stage.email}
-            onSubmit={(code) => advance(async () => auth.signIn(stage.email, await recovery.redeem(stage.email, code)))}
+            onSubmit={(code) => advance(() => signInWithCode(recovery, stage.email, code))}
             onNewCode={() => attempt(() => recovery.requestCode(stage.email))}
-            onBack={() => goTo({ kind: 'credentials' })}
+            onBack={() => goTo({ kind: 'credentials', email: stage.email })}
           />
         )}
         {stage.kind === 'newPassword' && (
@@ -154,18 +197,21 @@ export function SignInPage({ auth, recovery = passwordRecovery, onSignedIn }: Si
 
 interface CredentialsFormProps {
   readonly busy: boolean
+  /** Set when the form comes back after another one. */
+  readonly typedEmail: string | undefined
   readonly onSubmit: (email: string, password: string) => void
   readonly onForgot: (email: string) => void
 }
 
-function CredentialsForm({ busy, onSubmit, onForgot }: CredentialsFormProps) {
-  const [email, setEmail] = useState('')
+function CredentialsForm({ busy, typedEmail, onSubmit, onForgot }: CredentialsFormProps) {
+  const [email, setEmail] = useState(typedEmail ?? '')
+  const input = useFocusOnMount(typedEmail !== undefined)
   const [password, setPassword] = useState('')
   const { t } = useI18n()
   return (
     <AuthForm title={t.signIn.title} onSubmit={() => onSubmit(email, password)}>
       <Field label={t.signIn.email}>
-        <Input type="email" autoComplete="username" required value={email} onChange={(_, d) => setEmail(d.value)} />
+        <Input ref={input} type="email" autoComplete="username" required value={email} onChange={(_, d) => setEmail(d.value)} />
       </Field>
       <Field label={t.signIn.password}>
         <Input
@@ -195,6 +241,7 @@ interface NewPasswordFormProps {
 function NewPasswordForm({ busy, onMismatch, onSubmit }: NewPasswordFormProps) {
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
+  const input = useFocusOnMount()
   const { t } = useI18n()
   function submit(): void {
     if (password !== confirmation) {
@@ -207,7 +254,14 @@ function NewPasswordForm({ busy, onMismatch, onSubmit }: NewPasswordFormProps) {
     <AuthForm title={t.signIn.newPasswordTitle} onSubmit={submit}>
       <Text>{t.signIn.passwordRules}</Text>
       <Field label={t.signIn.newPassword}>
-        <Input type="password" autoComplete="new-password" required value={password} onChange={(_, d) => setPassword(d.value)} />
+        <Input
+          ref={input}
+          type="password"
+          autoComplete="new-password"
+          required
+          value={password}
+          onChange={(_, d) => setPassword(d.value)}
+        />
       </Field>
       <Field label={t.signIn.confirmPassword}>
         <Input
@@ -227,11 +281,13 @@ function NewPasswordForm({ busy, onMismatch, onSubmit }: NewPasswordFormProps) {
 
 function TotpForm({ busy, onSubmit }: { busy: boolean; onSubmit: (code: string) => void }) {
   const [code, setCode] = useState('')
+  const input = useFocusOnMount()
   const { t } = useI18n()
   return (
     <AuthForm title={t.signIn.totpTitle} onSubmit={() => onSubmit(code.trim())}>
       <Field label={t.auth.code}>
         <Input
+          ref={input}
           autoComplete="one-time-code"
           inputMode="numeric"
           pattern="[0-9]{6}"

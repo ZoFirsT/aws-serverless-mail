@@ -311,7 +311,10 @@ export const en = {
     passwordRules: 'At least 12 characters, with upper and lower case letters and a number.',
     forgot: 'Forgot your password?',
     forgotTitle: 'Reset your password',
-    forgotHint: 'We send a code to your recovery address, if you confirmed one in your mail settings.',
+    forgotHint: 'We send a code to your recovery address, if you confirmed one under Password recovery in the account menu.',
+    codeTookTooLong: 'That took too long. Ask for a new code.',
+    askAdmin:
+      'Ask the person who manages your mail domain. They can give you a temporary password, or reset your authenticator app if you lost your phone.',
     forgotHelp:
       'No recovery address, or lost your phone? Ask the person who manages your mail domain. They can give you a temporary password, or reset your authenticator app.',
     sendCode: 'Send a code',
@@ -905,7 +908,9 @@ export const th: Messages = {
     passwordRules: 'อย่างน้อย 12 ตัว มีทั้งตัวพิมพ์เล็ก ตัวพิมพ์ใหญ่ และตัวเลข',
     forgot: 'ลืมรหัสผ่าน?',
     forgotTitle: 'ตั้งรหัสผ่านใหม่',
-    forgotHint: 'ระบบจะส่งรหัสไปที่อีเมลสำรอง ถ้าคุณเคยยืนยันไว้ในหน้าตั้งค่าเมล',
+    forgotHint: 'ระบบจะส่งรหัสไปที่อีเมลสำรอง ถ้าคุณเคยยืนยันไว้ในเมนูบัญชี หัวข้อกู้รหัสผ่าน',
+    codeTookTooLong: 'ใช้เวลานานเกินไป ขอรหัสใหม่อีกครั้ง',
+    askAdmin: 'ติดต่อผู้ดูแลโดเมนอีเมลของคุณ เขาออกรหัสผ่านชั่วคราวให้ได้ หรือรีเซ็ตแอปยืนยันตัวตนให้ได้ถ้าโทรศัพท์หาย',
     forgotHelp: 'ไม่มีอีเมลสำรอง หรือโทรศัพท์หาย? ติดต่อผู้ดูแลโดเมนอีเมลของคุณ เขาออกรหัสผ่านชั่วคราวให้ได้ หรือรีเซ็ตแอปยืนยันตัวตนให้ได้',
     sendCode: 'ส่งรหัส',
     codeTitle: 'กรอกรหัส',
