@@ -5,7 +5,7 @@ import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import type * as lambda from 'aws-cdk-lib/aws-lambda';
 import type * as sns from 'aws-cdk-lib/aws-sns';
-import { alarmOnErrors } from './alarms';
+import { alarmOnErrors, EVERY_5_MINUTES_ALARM } from './alarms';
 import { goFunction } from './go-code';
 import { DOMAIN_CHECKER_FUNCTION_NAME, DOMAIN_CHECKER_RULE_NAME, SES_IDENTITY_TAG } from './names';
 import { grantScopedWrites, type ScopedWrite, TABLE_READS } from './table-grants';
@@ -77,6 +77,6 @@ export function createDomainChecker(stack: Stack, { table, alarmTopic, noticeFro
     // A round that failed is simply run again by the next one.
     targets: [new targets.LambdaFunction(fn, { retryAttempts: 0 })],
   });
-  alarmOnErrors(stack, fn, DOMAIN_CHECKER_FUNCTION_NAME, alarmTopic, 'domains being set up are not checked');
+  alarmOnErrors(stack, fn, DOMAIN_CHECKER_FUNCTION_NAME, alarmTopic, 'domains being set up are not checked', EVERY_5_MINUTES_ALARM);
   return fn;
 }

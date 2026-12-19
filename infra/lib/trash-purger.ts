@@ -4,7 +4,7 @@ import * as events from 'aws-cdk-lib/aws-events';
 import * as targets from 'aws-cdk-lib/aws-events-targets';
 import type * as lambda from 'aws-cdk-lib/aws-lambda';
 import type * as sns from 'aws-cdk-lib/aws-sns';
-import { alarmOnErrors } from './alarms';
+import { alarmOnErrors, RARE_RUN_ALARM } from './alarms';
 import { goFunction } from './go-code';
 import { TRASH_PURGER_FUNCTION_NAME, TRASH_PURGER_RULE_NAME } from './names';
 import { grantScopedWrites, grantTableReads, type ScopedWrite } from './table-grants';
@@ -47,6 +47,6 @@ export function createTrashPurger(stack: Stack, { table, alarmTopic }: TrashPurg
     // What a failed run left is deleted by the next one.
     targets: [new targets.LambdaFunction(fn, { retryAttempts: 0 })],
   });
-  alarmOnErrors(stack, fn, TRASH_PURGER_FUNCTION_NAME, alarmTopic, 'old mail stays in Trash and Junk', 1);
+  alarmOnErrors(stack, fn, TRASH_PURGER_FUNCTION_NAME, alarmTopic, 'old mail stays in Trash and Junk', RARE_RUN_ALARM);
   return fn;
 }
