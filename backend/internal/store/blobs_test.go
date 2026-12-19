@@ -100,9 +100,11 @@ func TestForgetBlob_RemovesOnlyARecordNobodyUses(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, key := range []string{kept, released, released, "inbound/never-counted"} {
-		if err := s.ForgetBlob(ctx, key); err != nil {
-			t.Errorf("ForgetBlob(%s) = %v", key, err)
+	for key, want := range map[string]bool{kept: false, released: true, "inbound/never-counted": true} {
+		for range 2 { // a repeat says the same
+			if gone, err := s.ForgetBlob(ctx, key); err != nil || gone != want {
+				t.Errorf("ForgetBlob(%s) = %v, %v; want %v", key, gone, err, want)
+			}
 		}
 	}
 
@@ -112,7 +114,7 @@ func TestForgetBlob_RemovesOnlyARecordNobodyUses(t *testing.T) {
 	if getItem(t, client, s.table, "BLOB#"+released, "#") != nil {
 		t.Error("the record of unused mail is still there")
 	}
-	if err := s.ForgetBlob(ctx, ""); !errors.Is(err, ErrInvalidKey) {
+	if _, err := s.ForgetBlob(ctx, ""); !errors.Is(err, ErrInvalidKey) {
 		t.Errorf("ForgetBlob of no key = %v", err)
 	}
 }

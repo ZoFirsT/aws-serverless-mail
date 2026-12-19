@@ -25,7 +25,7 @@ func (r scannedRecords) BlobUse(ctx context.Context) (store.BlobUse, error) {
 	return r.env.DB.BlobUse(ctx, r.env.dynamo)
 }
 
-func (r scannedRecords) ForgetBlob(ctx context.Context, key string) error {
+func (r scannedRecords) ForgetBlob(ctx context.Context, key string) (bool, error) {
 	return r.env.DB.ForgetBlob(ctx, key)
 }
 
