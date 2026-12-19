@@ -256,7 +256,7 @@ func TestAttachmentDisposition_EncodesEveryNameSafely(t *testing.T) {
 
 func TestServedType_KeepsOnlyTypesThatCannotRun(t *testing.T) {
 	for in, want := range map[string]string{
-		"application/pdf": "application/pdf", "image/png": "image/png", "text/csv": "text/csv",
+		"application/pdf": "application/pdf", "image/png": "image/png", "image/jpg": "image/jpg", "text/csv": "text/csv",
 		"text/html": genericFileType, "image/svg+xml": genericFileType, "application/vnd.foo+xml": genericFileType,
 		"video/mp4": genericFileType, "text/plain\n": genericFileType,
 	} {
