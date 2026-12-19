@@ -5,11 +5,13 @@ package platformmail
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2/types"
+	"github.com/aws/smithy-go"
 )
 
 // API is the part of the SES v2 client the sender uses.
@@ -33,8 +35,13 @@ func (s Sender) Send(ctx context.Context, to, subject, text string) error {
 			Body:    &types.Body{Text: &types.Content{Data: aws.String(text), Charset: aws.String("UTF-8")}},
 		}},
 	})
-	if err != nil {
-		return fmt.Errorf("platformmail: send: %w", err)
+	var refused smithy.APIError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &refused):
+		// SES's own words can name the recipient, whom no log may name (ADR-013).
+		return fmt.Errorf("platformmail: send: SES answered %s", refused.ErrorCode())
 	}
-	return nil
+	return fmt.Errorf("platformmail: send: %w", err)
 }

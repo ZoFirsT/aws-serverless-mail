@@ -8,6 +8,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
+	"github.com/aws/smithy-go"
 )
 
 type fakeSES struct {
@@ -41,6 +42,15 @@ func TestSend_SaysWhenSESRefusesWithoutTheAddress(t *testing.T) {
 	err := Sender{Client: &fakeSES{err: refused}, From: "noreply@example.net"}.Send(context.Background(), "alice@elsewhere.org", "s", "t")
 
 	if !errors.Is(err, refused) || strings.Contains(err.Error(), "alice") {
+		t.Errorf("Send = %v", err)
+	}
+
+	// SES's own words can name the recipient, and errors go to the log.
+	rejected := &smithy.GenericAPIError{Code: "MessageRejected", Message: "Email address is not verified: alice@elsewhere.org"}
+
+	err = Sender{Client: &fakeSES{err: rejected}, From: "noreply@example.net"}.Send(context.Background(), "alice@elsewhere.org", "s", "t")
+
+	if err == nil || strings.Contains(err.Error(), "alice") || !strings.Contains(err.Error(), "MessageRejected") {
 		t.Errorf("Send = %v", err)
 	}
 }

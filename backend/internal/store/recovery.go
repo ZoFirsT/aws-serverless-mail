@@ -174,10 +174,20 @@ func (s *Store) RedeemResetCode(ctx context.Context, p auth.Principal, r Recover
 	if !validKeyPart(p.UserID) || !validKeyPart(p.Sub) || !r.Verified || code == "" {
 		return false, ErrInvalidKey
 	}
+	key := resetCodeKey(p.UserID, r, code)
+	// A wrong code ends here. Two transactions on the recovery item can cancel
+	// each other, and that error would tell a stranger that the account exists.
+	sent, err := s.db.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String(s.table), Key: key, ConsistentRead: aws.Bool(true)})
+	if err != nil {
+		return false, fmt.Errorf("read a reset code: %w", err)
+	}
+	if sent.Item == nil {
+		return false, nil
+	}
 	by := Actor{UserID: p.UserID, Email: p.Email, Sub: p.Sub}
-	_, err := s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
+	_, err = s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
 		{Delete: &types.Delete{
-			TableName: aws.String(s.table), Key: resetCodeKey(p.UserID, r, code),
+			TableName: aws.String(s.table), Key: key,
 			ConditionExpression:       aws.String("expiresAt > :now"),
 			ExpressionAttributeValues: map[string]types.AttributeValue{":now": num(s.now().Unix())},
 		}},

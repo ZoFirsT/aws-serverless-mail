@@ -23,9 +23,15 @@ type sentMail struct{ to, subject, text string }
 type fakePlatformMail struct {
 	sent []sentMail
 	err  error
+	// stuck answers only once the request gives up.
+	stuck bool
 }
 
-func (f *fakePlatformMail) Send(_ context.Context, to, subject, text string) error {
+func (f *fakePlatformMail) Send(ctx context.Context, to, subject, text string) error {
+	if f.stuck {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if f.err != nil {
 		return f.err
 	}
@@ -274,6 +280,17 @@ func TestRecovery_TakesAsLongForNobodyAsForSomebody(t *testing.T) {
 			t.Errorf("%s answered in %v, want at least %v", r.path, took, least)
 		}
 	}
+
+	// Nor does a slow mail service show that there is somebody.
+	f.mail.stuck = true
+	start := time.Now()
+	rec := f.post(t, codeURL, `{"email": "alice@example.com"}`)
+	if took := time.Since(start); rec.Code != http.StatusAccepted || took < least || took > 10*least {
+		t.Errorf("with a stuck mail service: %d in %v, want 202 in about %v", rec.Code, took, least)
+	}
+	if !strings.Contains(f.logs.String(), `"level":"ERROR","msg":"reset code not sent"`) {
+		t.Errorf("nothing tells the operator\n%s", f.logs)
+	}
 }
 
 func TestRecovery_RefusesWhatIsNoRequest(t *testing.T) {
@@ -281,6 +298,9 @@ func TestRecovery_RefusesWhatIsNoRequest(t *testing.T) {
 	for _, c := range []struct{ path, body, code string }{
 		{codeURL, `{"email": "not an address"}`, "not_an_address"},
 		{codeURL, `{"email": "A <a@example.com>"}`, "not_an_address"},
+		{codeURL, `{"email": "a@example"}`, "not_an_address"},
+		{codeURL, `{"email": "\uff41@example.com"}`, "not_an_address"},
+		{codeURL, `{"email": "a@[192.0.2.1]"}`, "not_an_address"},
 		{codeURL, `{"mail": "a@example.com"}`, "bad_request"},
 		{passwordURL, `{"email": "x", "code": "0000-0000-0000"}`, "not_an_address"},
 		{passwordURL, `{"email": "alice@example.com", "code": "123"}`, "wrong_code"},
@@ -396,5 +416,8 @@ func TestRecoverySettings_Refuse(t *testing.T) {
 	f.mail.err = errors.New("throttled")
 	if rec := change(t, f.h, http.MethodPut, settingsURL, `{"address": "a@elsewhere.org"}`); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("a code that cannot go out = %d", rec.Code)
+	}
+	if got := f.store.byUser["u-alice"]; got.Address != "alice@elsewhere.org" || !got.Verified {
+		t.Errorf("a code that cannot go out left %+v, want the address from before", got)
 	}
 }
