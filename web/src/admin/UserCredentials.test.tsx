@@ -61,7 +61,7 @@ afterEach(() => {
 
 describe('A new sign-in', () => {
   it('shows the temporary password once and copies a message to send', async () => {
-    userEvent.setup()
+    userEvent.setup() // gives jsdom a clipboard
     open({ [`POST ${BASE}/users`]: { data: { ...user('sales'), temporaryPassword: PASSWORD }, meta: {} } })
 
     await addMailbox('sales')
@@ -80,6 +80,17 @@ describe('A new sign-in', () => {
 
     await waitFor(() => expect(screen.queryByText(PASSWORD)).not.toBeInTheDocument())
     expect(screen.getByRole('button', { name: 'Add mailbox' })).toHaveFocus()
+  })
+
+  it('keeps the password on screen when Escape is pressed', async () => {
+    open({ [`POST ${BASE}/users`]: { data: { ...user('sales'), temporaryPassword: PASSWORD }, meta: {} } })
+    await addMailbox('sales')
+    const details = await screen.findByRole('alertdialog')
+
+    within(details).getByRole('button', { name: 'Copy message' }).focus()
+    await userEvent.keyboard('{Escape}')
+
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(PASSWORD)
   })
 
   it('says to copy by hand when the browser refuses the clipboard', async () => {
