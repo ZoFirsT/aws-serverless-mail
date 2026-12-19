@@ -90,6 +90,10 @@ type Directory interface {
 	GetAddress(ctx context.Context, email string) (*AddressEntry, error)
 }
 
+// ProbePrefix starts the local part of every mail probe's address (package
+// probe). Ingest takes those messages before routing, so no address may have it.
+const ProbePrefix = "mail-probe+"
+
 // Verdicts are the SES receipt checks for one message.
 type Verdicts struct {
 	SPF   string

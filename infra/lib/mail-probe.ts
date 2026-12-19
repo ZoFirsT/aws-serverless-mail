@@ -58,7 +58,7 @@ export function createMailProbe(stack: Stack, { alarmTopic, from }: MailProbePro
   }).createAlarm(stack, 'MailStoppedAlarm', {
     alarmName: `${PROJECT_NAME}-mail-stopped`,
     alarmDescription:
-      `No test message has arrived for ${HOURS_WITHOUT_PROBE} hours, so other mail may not arrive either. ` +
+      `No test message has arrived and passed DMARC for ${HOURS_WITHOUT_PROBE} hours, so other mail may not arrive either. ` +
       'Check the MX and DMARC records of the platform domain, the active SES receipt rule set, the inbound queue, whether SES sending is paused, and the logs of mail-prober and ingest.',
     threshold: 1,
     comparisonOperator: cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD,

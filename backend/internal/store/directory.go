@@ -300,9 +300,10 @@ var localPartPattern = regexp.MustCompile(`^[a-z0-9]+([._+-][a-z0-9]+)*$`)
 // maxLocalPartLength is the RFC 5321 limit.
 const maxLocalPartLength = 64
 
-// ValidLocalPart reports whether local may be the part of an address before '@'.
+// ValidLocalPart reports whether local may be the part of an address before
+// '@'. The mail probe's addresses are reserved.
 func ValidLocalPart(local string) bool {
-	return len(local) <= maxLocalPartLength && localPartPattern.MatchString(local)
+	return len(local) <= maxLocalPartLength && localPartPattern.MatchString(local) && !strings.HasPrefix(local, routing.ProbePrefix)
 }
 
 // splitAddress checks that email is a lowercase local part (ValidLocalPart)
