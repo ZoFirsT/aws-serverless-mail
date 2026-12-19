@@ -22,6 +22,8 @@ import { FORWARDING_KEY, useForwarding } from '../api/queries'
 import type { Forwarding } from '../api/types'
 import type { Messages } from '../i18n/messages'
 import { useI18n } from '../i18n/useI18n'
+import { ReturnFocus } from '../ui/ReturnFocus'
+import { ACCOUNT_BUTTON_ID } from './accountMenu'
 
 /** A plain address: what the API takes (backend/internal/api/forwarding.go). */
 const PLAIN_ADDRESS = /^[^\s@,<>()[\]]+@[^\s@,<>()[\]]+\.[^\s@,<>()[\]]+$/
@@ -70,6 +72,7 @@ export function ForwardingPanel({ open, onClose }: ForwardingPanelProps) {
   const forwarding = useForwarding()
   return (
     <OverlayDrawer position="end" open={open} onOpenChange={(_, data) => !data.open && onClose()}>
+      <ReturnFocus fallbackId={ACCOUNT_BUTTON_ID} />
       <DrawerHeader>
         <DrawerHeaderTitle action={<Button appearance="subtle" aria-label={t.common.close} icon={<Dismiss24Regular />} onClick={onClose} />}>
           {t.forwarding.title}

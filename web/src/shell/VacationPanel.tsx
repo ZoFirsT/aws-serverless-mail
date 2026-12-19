@@ -24,6 +24,8 @@ import type { Vacation } from '../api/types'
 import type { Messages } from '../i18n/messages'
 import { useI18n } from '../i18n/useI18n'
 import { dayEnd, dayStart, lastDay, startDay } from './vacationDates'
+import { ReturnFocus } from '../ui/ReturnFocus'
+import { ACCOUNT_BUTTON_ID } from './accountMenu'
 
 /** The API's limits (backend/internal/api/vacation.go), checked here first. */
 const MAX_SUBJECT_CHARS = 200
@@ -106,6 +108,7 @@ export function VacationPanel({ open, onClose }: VacationPanelProps) {
   const { t } = useI18n()
   return (
     <OverlayDrawer position="end" open={open} onOpenChange={(_, data) => !data.open && onClose()}>
+      <ReturnFocus fallbackId={ACCOUNT_BUTTON_ID} />
       <DrawerHeader>
         <DrawerHeaderTitle action={<Button appearance="subtle" aria-label={t.common.close} icon={<Dismiss24Regular />} onClick={onClose} />}>
           {t.vacation.title}
