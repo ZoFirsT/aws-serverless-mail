@@ -71,6 +71,8 @@ func (s Server) registerAdmin(mux *http.ServeMux) {
 func (s Server) registerUsers(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/domains/{domain}/users", s.adminOnly(s.forDomain(s.createUser)))
 	mux.HandleFunc("POST /api/admin/domains/{domain}/users/{local}/invite", s.adminOnly(s.forDomain(s.inviteUser)))
+	mux.HandleFunc("POST /api/admin/domains/{domain}/users/{local}/password-reset", s.adminOnly(s.forDomain(s.resetPassword)))
+	mux.HandleFunc("POST /api/admin/domains/{domain}/users/{local}/totp-reset", s.adminOnly(s.forDomain(s.resetTotp)))
 	mux.HandleFunc("PATCH /api/admin/domains/{domain}/users/{local}", s.adminOnly(s.forDomain(s.updateUser)))
 }
 

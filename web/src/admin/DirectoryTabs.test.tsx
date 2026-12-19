@@ -23,6 +23,10 @@ function user(local: string, extra: Partial<DirectoryUser> = {}): DirectoryUser 
   }
 }
 
+function withPassword(local: string) {
+  return { ...user(local), temporaryPassword: 'Temp-pass-word-1' }
+}
+
 const HELLO = user('hello', { userId: VIEWER_ID, role: 'DOMAIN_ADMIN' })
 const ALICE = user('alice')
 const ROOT = user('root', { role: 'SUPER_ADMIN', quotaBytes: 0 })
@@ -94,7 +98,7 @@ describe('Users tab', () => {
   })
 
   it('lets a domain admin add a mailbox, with no quota field', async () => {
-    const api = open('users', 'DOMAIN_ADMIN', fakeApi(routes({ [`POST ${BASE}/users`]: { data: user('sales'), meta: {} } })))
+    const api = open('users', 'DOMAIN_ADMIN', fakeApi(routes({ [`POST ${BASE}/users`]: { data: withPassword('sales'), meta: {} } })))
 
     await userEvent.click(await screen.findByRole('button', { name: 'Add mailbox' }))
     const dialog = await screen.findByRole('dialog', { name: 'Add mailbox' })
@@ -108,7 +112,7 @@ describe('Users tab', () => {
   })
 
   it('lets a super admin set the quota of a new mailbox', async () => {
-    const api = open('users', 'SUPER_ADMIN', fakeApi(routes({ [`POST ${BASE}/users`]: { data: user('big'), meta: {} } })))
+    const api = open('users', 'SUPER_ADMIN', fakeApi(routes({ [`POST ${BASE}/users`]: { data: withPassword('big'), meta: {} } })))
 
     await userEvent.click(await screen.findByRole('button', { name: 'Add mailbox' }))
     const dialog = await screen.findByRole('dialog', { name: 'Add mailbox' })
@@ -159,12 +163,12 @@ describe('Users tab', () => {
   })
 
   it('invites a mailbox that has no sign-in, with the role it should have', async () => {
-    const api = open('users', 'DOMAIN_ADMIN', fakeApi(routes({ [`POST ${BASE}/users/newbie/invite`]: { data: user('newbie'), meta: {} } })))
+    const api = open('users', 'DOMAIN_ADMIN', fakeApi(routes({ [`POST ${BASE}/users/newbie/invite`]: { data: withPassword('newbie'), meta: {} } })))
 
     await userEvent.click(within(await rowOf('Mailboxes', 'newbie@example.net')).getByRole('button', { name: 'Invite newbie@example.net' }))
     const dialog = await screen.findByRole('dialog', { name: 'Invite newbie@example.net' })
     await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Role' }), 'DOMAIN_ADMIN')
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Send invitation' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create sign-in' }))
 
     expect(api.send).toHaveBeenCalledWith('POST', `${BASE}/users/newbie/invite`, { role: 'DOMAIN_ADMIN' })
   })

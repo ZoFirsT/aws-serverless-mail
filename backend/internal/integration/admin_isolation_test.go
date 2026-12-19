@@ -40,6 +40,8 @@ func domainRoutes(d string) []route {
 		{"reads", http.MethodDelete, base + "/aliases/team", ""},
 		{"users", http.MethodPost, base + "/users", `{"local":"carol"}`},
 		{"users", http.MethodPost, base + "/users/dave/invite", `{}`},
+		{"users", http.MethodPost, base + "/users/bob/password-reset", `{}`},
+		{"users", http.MethodPost, base + "/users/bob/totp-reset", `{}`},
 		{"users", http.MethodPatch, base + "/users/carol", `{"status":"SUSPENDED"}`},
 		{"domains", http.MethodPatch, base, `{"catchAll":"admin@` + d + `"}`},
 	}

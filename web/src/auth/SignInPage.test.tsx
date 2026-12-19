@@ -1,6 +1,8 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { I18nProvider } from '../i18n/I18n'
+import { LANGUAGE_KEY } from '../i18n/useI18n'
 import { fakeAuth } from '../test/fakes'
 import { SignInPage } from './SignInPage'
 
@@ -9,6 +11,8 @@ async function signIn(email = 'hello@example.net', password = 'Correct-Horse-1')
   await userEvent.type(screen.getByLabelText('Password'), password)
   await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
 }
+
+afterEach(() => window.localStorage.removeItem(LANGUAGE_KEY))
 
 describe('SignInPage', () => {
   it('signs in with email and password', async () => {
@@ -20,6 +24,33 @@ describe('SignInPage', () => {
 
     expect(auth.signIn).toHaveBeenCalledWith('hello@example.net', 'Correct-Horse-1')
     expect(onSignedIn).toHaveBeenCalledOnce()
+  })
+
+  it('tells someone who forgot the password whom to ask', async () => {
+    render(<SignInPage auth={fakeAuth()} onSignedIn={vi.fn()} />)
+    const help = screen.getByRole('button', { name: 'Forgot your password?' })
+    expect(help).toHaveAttribute('aria-expanded', 'false')
+
+    await userEvent.click(help)
+
+    expect(help).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText(/Ask the person who manages your mail domain/)).toBeInTheDocument()
+  })
+
+  it('shows every step in Thai when the browser asks for it', async () => {
+    const auth = fakeAuth({ signIn: vi.fn().mockResolvedValue({ kind: 'newPassword' }) })
+    window.localStorage.setItem(LANGUAGE_KEY, 'th')
+    render(
+      <I18nProvider>
+        <SignInPage auth={auth} onSignedIn={vi.fn()} />
+      </I18nProvider>,
+    )
+    await userEvent.type(screen.getByLabelText('อีเมล'), 'hello@example.net')
+    await userEvent.type(screen.getByLabelText('รหัสผ่าน'), 'Correct-Horse-1')
+    await userEvent.click(screen.getByRole('button', { name: 'เข้าสู่ระบบ' }))
+
+    expect(await screen.findByText(/อย่างน้อย 12 ตัว/)).toBeInTheDocument()
+    expect(screen.queryByText(/At least 12 characters/)).not.toBeInTheDocument()
   })
 
   it('asks invited users to choose their own password, twice', async () => {

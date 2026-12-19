@@ -24,7 +24,16 @@ test('a super admin adds a domain, then a mailbox whose owner can sign in', asyn
   const mailbox = page.getByRole('dialog', { name: 'Add mailbox' })
   await mailbox.getByLabel('Name').fill(local)
   await mailbox.getByRole('button', { name: 'Add', exact: true }).click()
+  // The temporary password is shown once, to pass on by hand.
+  const details = page.getByRole('alertdialog', { name: `Sign-in details for ${local}@${domain}` })
+  await expect(details).toContainText('Temp-e2e-password-1')
+  await details.getByRole('button', { name: 'Done' }).click()
   await expect(page.getByRole('table', { name: 'Mailboxes' }).getByText(`${local}@${domain}`)).toBeVisible()
+
+  await page.getByRole('button', { name: `Reset sign-in of ${local}@${domain}` }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Reset', exact: true }).click()
+  await expect(details).toContainText('Temp-e2e-password-2')
+  await details.getByRole('button', { name: 'Done' }).click()
 
   const carol = await signedInAs(`${local}@${domain}`)
   await expect(carol.getByText('No messages in this folder.')).toBeVisible()

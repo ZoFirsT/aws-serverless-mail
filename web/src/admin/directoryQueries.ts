@@ -1,6 +1,6 @@
 import { type QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useApi } from '../api/ApiContext'
-import type { Alias, AuditEntry, DirectoryUser, GrantableRole, NewUser, UserChange } from './types'
+import type { Alias, AuditEntry, DirectoryUser, GrantableRole, NewUser, UserChange, UserWithPassword } from './types'
 
 const PAGE_SIZE = '50'
 
@@ -72,7 +72,8 @@ export function useCreateUser(domain: string) {
   const api = useApi()
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async (user: NewUser) => (await api.send<DirectoryUser>('POST', `${domainPath(domain)}/users`, user)).data,
+    mutationFn: async (user: NewUser) => (await api.send<UserWithPassword>('POST', `${domainPath(domain)}/users`, user)).data,
+    gcTime: 0,
     onSettled: () => refresh(client, usersKey(domain), auditKey(domain)),
   })
 }
@@ -82,8 +83,34 @@ export function useInviteUser(domain: string) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: async ({ local, role }: { local: string; role: GrantableRole }) =>
-      (await api.send<DirectoryUser>('POST', `${domainPath(domain)}/users/${encodeURIComponent(local)}/invite`, { role })).data,
+      (await api.send<UserWithPassword>('POST', `${domainPath(domain)}/users/${encodeURIComponent(local)}/invite`, { role })).data,
+    gcTime: 0,
     onSettled: () => refresh(client, usersKey(domain), auditKey(domain)),
+  })
+}
+
+/** Gives a user a new temporary password and signs them out everywhere. */
+export function useResetPassword(domain: string) {
+  const api = useApi()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (local: string) =>
+      (await api.send<UserWithPassword>('POST', `${domainPath(domain)}/users/${encodeURIComponent(local)}/password-reset`, {})).data,
+    // The password must not outlive the dialog that shows it.
+    gcTime: 0,
+    onSettled: () => refresh(client, auditKey(domain)),
+  })
+}
+
+/** Removes a user's authenticator app, so the next sign-in sets up a new one. */
+export function useResetTotp(domain: string) {
+  const api = useApi()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (local: string) => {
+      await api.send<DirectoryUser>('POST', `${domainPath(domain)}/users/${encodeURIComponent(local)}/totp-reset`, {})
+    },
+    onSettled: () => refresh(client, auditKey(domain)),
   })
 }
 

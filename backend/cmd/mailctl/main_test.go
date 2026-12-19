@@ -167,7 +167,7 @@ func runWith(t *testing.T, s *fakeStore, l *fakeLogins, args ...string) (string,
 type fakeScanner struct{ store.Scanner }
 
 func newLogins() *fakeLogins {
-	return &fakeLogins{result: cognito.Login{Sub: "sub-1", Created: true}}
+	return &fakeLogins{result: cognito.Login{Sub: "sub-1", Created: true, TemporaryPassword: "Temp-first-1"}}
 }
 
 func TestRun_DomainAdd(t *testing.T) {
@@ -253,8 +253,8 @@ func TestRun_UserAddConvertsQuotaAndCreatesTheSignIn(t *testing.T) {
 	if !reflect.DeepEqual(s.links, want) {
 		t.Errorf("links = %+v, want %+v", s.links, want)
 	}
-	if !strings.Contains(out, "ACTIVE as USER") || !strings.Contains(out, "invitation") {
-		t.Errorf("output = %q", out)
+	if !strings.Contains(out, "ACTIVE as USER") || !strings.Contains(out, "temporary password: Temp-first-1") {
+		t.Errorf("output does not give the temporary password")
 	}
 }
 

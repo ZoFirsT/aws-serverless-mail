@@ -16,11 +16,14 @@ type AdminUsers interface {
 	LinkPrincipal(ctx context.Context, by store.Actor, l auth.Link) error
 	GetUser(ctx context.Context, email string) (store.UserSummary, error)
 	UpdateUser(ctx context.Context, by store.Actor, email string, c store.UserChange) error
+	RecordReset(ctx context.Context, by store.Actor, email, action string, expectRole auth.Role) error
 }
 
-// Logins creates and signs out the Cognito users of mailboxes.
+// Logins creates, resets and signs out the Cognito users of mailboxes.
 type Logins interface {
 	CreateLogin(ctx context.Context, email, domain string) (cognito.Login, error)
+	ResetPassword(ctx context.Context, email string) (string, error)
+	ResetTotp(ctx context.Context, email string) error
 	SignOut(ctx context.Context, email string) error
 }
 
@@ -39,6 +42,8 @@ var (
 	errGrantSuperAdmin = errForbiddenChange{"only an operator (mailctl) grants or changes the super admin role"}
 	errTouchSuperAdmin = errForbiddenChange{"only a super admin changes a super admin's mailbox, and only its quota"}
 	errChangeSelf      = errForbiddenChange{"you cannot change your own role or status"}
+	errResetSuperAdmin = errForbiddenChange{"only an operator resets a super admin's sign-in"}
+	errResetSelf       = errForbiddenChange{"you cannot reset your own sign-in here"}
 )
 
 type newUserRequest struct {
@@ -118,7 +123,8 @@ func (s Server) inviteUser(w http.ResponseWriter, r *http.Request, info store.Do
 	s.finishInvite(w, r, target.UserID, email, info.Domain.Name, role, http.StatusOK)
 }
 
-// finishInvite creates the Cognito user, links it and answers with the user.
+// finishInvite creates the Cognito user, links it and answers with the user
+// and the temporary password to pass on.
 func (s Server) finishInvite(w http.ResponseWriter, r *http.Request, userID, email, domain string, role auth.Role, status int) {
 	ctx := r.Context()
 	login, err := s.Logins.CreateLogin(ctx, email, domain)
@@ -141,7 +147,16 @@ func (s Server) finishInvite(w http.ResponseWriter, r *http.Request, userID, ema
 			"the mailbox exists, but its sign-in could not be created; retry with POST …/users/{local}/invite")
 		return
 	}
-	s.writeUser(w, r, email, status)
+	password := login.TemporaryPassword
+	if !login.Created {
+		// A retry: the password of the first try was never shown. Only after the
+		// link, which refuses a Cognito user that belongs to another mailbox.
+		if password, err = s.Logins.ResetPassword(ctx, email); err != nil {
+			s.failReset(w, r, userID, err)
+			return
+		}
+	}
+	s.writeCredential(w, r, email, password, status)
 }
 
 // updateUser changes a mailbox's role, status or quota. Suspending also ends
@@ -227,6 +242,20 @@ func checkUserChange(viewer auth.Principal, target store.UserSummary, c store.Us
 	case touchesPrincipal && target.UserID == viewer.UserID:
 		return errChangeSelf
 	case touchesPrincipal && !target.SignIn:
+		return store.ErrNoSignIn
+	}
+	return nil
+}
+
+// checkReset applies the same rules to a password or authenticator reset. Admins
+// change their own sign-in themselves, and a super admin's is the operator's.
+func checkReset(viewer auth.Principal, target store.UserSummary) error {
+	switch {
+	case target.Role == auth.RoleSuperAdmin:
+		return errResetSuperAdmin
+	case target.UserID == viewer.UserID:
+		return errResetSelf
+	case !target.SignIn:
 		return store.ErrNoSignIn
 	}
 	return nil

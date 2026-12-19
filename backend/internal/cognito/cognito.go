@@ -1,5 +1,5 @@
 // Package cognito manages the sign-ins (Cognito users) of mailboxes: mailctl
-// and the admin API create them and sign them out.
+// and the admin API create them, and the admin API resets them and signs them out.
 package cognito
 
 import (
@@ -21,12 +21,17 @@ type API interface {
 	ListUserPools(ctx context.Context, in *cip.ListUserPoolsInput, opts ...func(*cip.Options)) (*cip.ListUserPoolsOutput, error)
 	AdminCreateUser(ctx context.Context, in *cip.AdminCreateUserInput, opts ...func(*cip.Options)) (*cip.AdminCreateUserOutput, error)
 	AdminGetUser(ctx context.Context, in *cip.AdminGetUserInput, opts ...func(*cip.Options)) (*cip.AdminGetUserOutput, error)
+	AdminSetUserPassword(ctx context.Context, in *cip.AdminSetUserPasswordInput, opts ...func(*cip.Options)) (*cip.AdminSetUserPasswordOutput, error)
+	AdminDeleteSoftwareToken(ctx context.Context, in *cip.AdminDeleteSoftwareTokenInput, opts ...func(*cip.Options)) (*cip.AdminDeleteSoftwareTokenOutput, error)
 }
 
 // Login is a Cognito user; Created is false when it existed already.
+// TemporaryPassword is set only for a created one. It is for the admin to pass
+// on, once: never log a Login.
 type Login struct {
-	Sub     string
-	Created bool
+	Sub               string
+	Created           bool
+	TemporaryPassword string
 }
 
 // Logins creates sign-ins in the project's user pool. PoolID, when set
@@ -37,23 +42,29 @@ type Logins struct {
 	PoolID   string
 }
 
-// CreateLogin creates the Cognito user for a mailbox; Cognito emails the
-// invitation with a temporary password. If the user exists (a retried
-// invite), it returns that user's sub instead.
+// CreateLogin creates the Cognito user for a mailbox, with a temporary password
+// the user replaces at the first sign-in. Cognito sends no invitation: it would
+// go to the new mailbox itself, which nobody can open yet. If the user exists
+// (a retried invite), it returns that user's sub instead, and no password.
 func (c *Logins) CreateLogin(ctx context.Context, email, domain string) (Login, error) {
 	poolID, err := c.userPoolID(ctx)
 	if err != nil {
 		return Login{}, err
 	}
+	password, err := temporaryPassword()
+	if err != nil {
+		return Login{}, err
+	}
 	out, err := c.Client.AdminCreateUser(ctx, &cip.AdminCreateUserInput{
-		UserPoolId: aws.String(poolID),
-		Username:   aws.String(email),
+		UserPoolId:        aws.String(poolID),
+		Username:          aws.String(email),
+		TemporaryPassword: aws.String(password),
+		MessageAction:     types.MessageActionTypeSuppress,
 		UserAttributes: []types.AttributeType{
 			{Name: aws.String("email"), Value: aws.String(email)},
 			{Name: aws.String("email_verified"), Value: aws.String("true")},
 			{Name: aws.String("custom:domain"), Value: aws.String(domain)},
 		},
-		DesiredDeliveryMediums: []types.DeliveryMediumType{types.DeliveryMediumTypeEmail},
 	})
 	var exists *types.UsernameExistsException
 	if errors.As(err, &exists) {
@@ -69,7 +80,7 @@ func (c *Logins) CreateLogin(ctx context.Context, email, domain string) (Login, 
 	if err != nil {
 		return Login{}, err
 	}
-	return Login{Sub: sub, Created: true}, nil
+	return Login{Sub: sub, Created: true, TemporaryPassword: password}, nil
 }
 
 // existingLogin reuses a Cognito user only if it belongs to the same domain:

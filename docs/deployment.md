@@ -66,7 +66,7 @@ gh secret set AWS_DIFF_ROLE_ARN   --body "$(output DiffRoleArn)"
 gh variable set AWS_DEPLOY_ENABLED --body true   # enables the deploy job on main
 gh variable set AWS_DIFF_ENABLED   --body true   # enables the cdk diff job on PRs
 gh secret set ALERT_EMAIL --body "you@example.com"
-gh secret set AUTH_MAIL_FROM --body "no-reply@example.net"   # sender of Cognito invitation emails
+gh secret set AUTH_MAIL_FROM --body "no-reply@example.net"   # sender of Cognito emails and platform notices
 gh secret set WEB_DOMAIN --body "<web-host>.example.net"     # webmail hostname (ADR-013)
 gh secret set WEB_CERTIFICATE_ARN --body "arn:aws:acm:us-east-1:…"  # see "Webmail certificate"
 ```

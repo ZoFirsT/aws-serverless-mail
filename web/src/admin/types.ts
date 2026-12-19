@@ -66,6 +66,11 @@ export interface DirectoryUser {
   readonly signIn: boolean
 }
 
+/** The answer that creates or resets a password; the password is never sent again. */
+export interface UserWithPassword extends DirectoryUser {
+  readonly temporaryPassword: string
+}
+
 export interface NewUser {
   readonly local: string
   readonly role: GrantableRole

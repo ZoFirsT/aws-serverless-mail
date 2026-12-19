@@ -26,6 +26,8 @@ type fakeUsers struct {
 	createErr error
 	linkErr   error
 	updateErr error
+	resets    []string // action and email, in order
+	resetErr  error
 }
 
 type userUpdate struct {
@@ -87,11 +89,24 @@ func (f *fakeUsers) UpdateUser(_ context.Context, by store.Actor, email string, 
 	return nil
 }
 
+func (f *fakeUsers) RecordReset(_ context.Context, by store.Actor, email, action string, _ auth.Role) error {
+	if f.resetErr != nil {
+		return f.resetErr
+	}
+	f.actors = append(f.actors, by)
+	f.resets = append(f.resets, action+" "+email)
+	return nil
+}
+
 type fakeLogins struct {
 	created    []string
 	signedOut  []string
+	passwords  []string // emails whose password was reset
+	totps      []string // emails whose authenticator was removed
+	exists     bool     // the Cognito user is there already (a retried invite)
 	createErr  error
 	signOutErr error
+	resetErr   error
 }
 
 func (f *fakeLogins) CreateLogin(_ context.Context, email, domain string) (cognito.Login, error) {
@@ -99,7 +114,26 @@ func (f *fakeLogins) CreateLogin(_ context.Context, email, domain string) (cogni
 		return cognito.Login{}, f.createErr
 	}
 	f.created = append(f.created, email+" "+domain)
-	return cognito.Login{Sub: "sub-new", Created: true}, nil
+	if f.exists {
+		return cognito.Login{Sub: "sub-new"}, nil
+	}
+	return cognito.Login{Sub: "sub-new", Created: true, TemporaryPassword: "Temp-first-1"}, nil
+}
+
+func (f *fakeLogins) ResetPassword(_ context.Context, email string) (string, error) {
+	if f.resetErr != nil {
+		return "", f.resetErr
+	}
+	f.passwords = append(f.passwords, email)
+	return "Temp-reset-2", nil
+}
+
+func (f *fakeLogins) ResetTotp(_ context.Context, email string) error {
+	if f.resetErr != nil {
+		return f.resetErr
+	}
+	f.totps = append(f.totps, email)
+	return nil
 }
 
 func (f *fakeLogins) SignOut(_ context.Context, email string) error {
@@ -162,6 +196,9 @@ func TestCreateUser_ADomainAdminCreatesAMailboxWithItsSignIn(t *testing.T) {
 		}
 	}
 	data := decode(t, rec)["data"].(map[string]any)
+	if data["temporaryPassword"] != "Temp-first-1" {
+		t.Error("the answer has no temporary password for the admin to pass on")
+	}
 	if data["email"] != "dave@example.com" || data["role"] != "DOMAIN_ADMIN" || data["signIn"] != true {
 		t.Errorf("data = %v", data)
 	}
