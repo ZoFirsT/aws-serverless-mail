@@ -17,13 +17,12 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2/types"
 	"github.com/aws/smithy-go"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 )
 
 const (
-	// addressPrefix starts the local part of every probe's address. No mailbox
-	// has it: ingest takes the probe before it looks for one.
-	addressPrefix = "mail-probe+"
-	tagLayout     = "20060102t1504"
+	tagLayout = "20060102t1504"
 
 	subject = "Mail probe"
 	text    = "This message checks that mail still arrives. It is deleted on arrival.\n"
@@ -49,7 +48,7 @@ func (p Prober) Run(ctx context.Context) error {
 	if domain == "" {
 		return errors.New("probe: the sender is not an email address")
 	}
-	to := addressPrefix + p.Now().UTC().Format(tagLayout) + "@" + domain
+	to := routing.ProbePrefix + p.Now().UTC().Format(tagLayout) + "@" + domain
 	_, err := p.Client.SendEmail(ctx, &sesv2.SendEmailInput{
 		FromEmailAddress: aws.String(p.From),
 		Destination:      &types.Destination{ToAddresses: []string{to}},
@@ -77,7 +76,7 @@ func Is(recipients []string, from string, authenticated bool) bool {
 		return false
 	}
 	local, domain, _ := strings.Cut(strings.ToLower(strings.TrimSpace(recipients[0])), "@")
-	return strings.HasPrefix(local, addressPrefix) && domain != "" && domain == domainOf(from)
+	return strings.HasPrefix(local, routing.ProbePrefix) && domain != "" && domain == domainOf(from)
 }
 
 // domainOf is the domain of an address in lower case, or "" for anything else.
