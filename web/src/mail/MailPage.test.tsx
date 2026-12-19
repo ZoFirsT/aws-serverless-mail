@@ -361,6 +361,20 @@ describe('MailPage', () => {
     expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).not.toBeInTheDocument()
   })
 
+  it('gives focus back to where ? was pressed when the shortcuts close', async () => {
+    const user = userEvent.setup()
+    renderAt('/mail/inbox')
+    const first = (await within(await screen.findByRole('list', { name: 'Messages in Inbox' })).findAllByRole('link'))[0]
+    first?.focus()
+
+    await user.keyboard('?')
+    await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })
+    await user.keyboard('{Escape}')
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { hidden: true })).not.toBeInTheDocument())
+    expect(first).toHaveFocus()
+  })
+
   describe('several messages at once (#75)', () => {
     it('marks the selected messages read in one request and says so', async () => {
       const user = userEvent.setup()
