@@ -1,12 +1,13 @@
 import { Body1, Body1Strong, Button, Caption1, Checkbox, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
 import { Attach16Regular, Flag16Filled } from '@fluentui/react-icons'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { type ReactNode, useRef } from 'react'
+import { type KeyboardEvent, type ReactNode, useRef } from 'react'
 import type { MessageSummary } from '../api/types'
 import { handleInAppClick } from '../links'
 import { MESSAGE_LIST_ID } from './listFocus'
 import { formatRoute } from '../routes'
 import { formatAddresses, formatListDate, isFlagged, isUnread } from './format'
+import { useShortcutsEnabled } from '../shell/useShortcutsEnabled'
 import { useI18n } from '../i18n/useI18n'
 import type { Messages } from '../i18n/messages'
 
@@ -15,7 +16,19 @@ const ROW_HEIGHT = 76
 const useStyles = makeStyles({
   scroller: { flexGrow: 1, overflowY: 'auto', minHeight: 0 },
   list: { position: 'relative', margin: 0, padding: 0, listStyle: 'none', ':focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}` } },
-  item: { position: 'absolute', left: 0, right: 0, display: 'flex', alignItems: 'center' },
+  // The whole row, box and link, shows hover, unread and open alike.
+  item: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    display: 'flex',
+    alignItems: 'center',
+    boxSizing: 'border-box',
+    height: `${ROW_HEIGHT}px`,
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+    borderLeft: '3px solid transparent',
+    ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover },
+  },
   check: { flexShrink: 0, paddingLeft: tokens.spacingHorizontalXS },
   row: {
     flexGrow: 1,
@@ -23,15 +36,12 @@ const useStyles = makeStyles({
     boxSizing: 'border-box',
     color: 'inherit',
     textDecoration: 'none',
-    height: `${ROW_HEIGHT}px`,
+    height: '100%',
     padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
-    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderLeft: '3px solid transparent',
     cursor: 'pointer',
     display: 'grid',
     gridTemplateColumns: '1fr auto',
     rowGap: '2px',
-    ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover },
     ':focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '-2px' },
   },
   unread: { borderLeftColor: tokens.colorBrandStroke1 },
@@ -53,6 +63,17 @@ function describe(message: MessageSummary, t: Messages): string {
     isFlagged(message.flags) ? t.mail.rowFlagged : '',
   ]
   return parts.filter(Boolean).join(t.mail.rowSeparator)
+}
+
+/** Whether a key on a row turns its box on or off: Space, or x while the single-key shortcuts are on. */
+function togglesBox(event: KeyboardEvent, shortcutsOn: boolean): boolean {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.repeat) {
+    return false
+  }
+  if (event.key === ' ') {
+    return !(event.target instanceof HTMLInputElement) // the box itself takes Space
+  }
+  return shortcutsOn && event.key.toLowerCase() === 'x'
 }
 
 interface MessageListProps {
@@ -81,6 +102,7 @@ export function MessageList(props: MessageListProps) {
   const { label, folder, messages, selectedUid, hasMore, loadingMore, onOpen, onLoadMore, footer, query, checked, onCheck } = props
   const styles = useStyles()
   const { t, locale } = useI18n()
+  const shortcutsOn = useShortcutsEnabled()
   const scroller = useRef<HTMLDivElement>(null)
   // The app does not use the React Compiler, so the virtualizer's unstable functions are fine.
   // eslint-disable-next-line react/incompatible-library
@@ -105,14 +127,22 @@ export function MessageList(props: MessageListProps) {
           return (
             <li
               key={message.uid}
-              className={styles.item}
+              className={mergeClasses(styles.item, unread && styles.unread, selected && styles.selected)}
               aria-setsize={messages.length}
               aria-posinset={item.index + 1}
               style={{ transform: `translateY(${item.start}px)` }}
+              onKeyDown={(event) => {
+                if (onCheck && togglesBox(event, shortcutsOn)) {
+                  event.preventDefault()
+                  onCheck(message.uid, !checked?.has(message.uid))
+                }
+              }}
             >
               {onCheck && (
                 <Checkbox
                   className={styles.check}
+                  // The link is the row's one tab stop; Space or x there turns the box on and off.
+                  tabIndex={-1}
                   aria-label={t.bulk.select(message.subject || t.common.noSubject, formatAddresses(message.from, t.mail.unknownSender))}
                   checked={checked?.has(message.uid) ?? false}
                   onChange={(_, data) => onCheck(message.uid, data.checked === true)}
@@ -122,7 +152,8 @@ export function MessageList(props: MessageListProps) {
                 href={formatRoute({ folder, uid: message.uid, query })}
                 aria-label={describe(message, t)}
                 aria-current={selected ? 'true' : undefined}
-                className={mergeClasses(styles.row, unread && styles.unread, selected && styles.selected)}
+                aria-keyshortcuts={onCheck ? (shortcutsOn ? 'Space x' : 'Space') : undefined}
+                className={styles.row}
                 onClick={(event) => handleInAppClick(event, () => onOpen(message.uid))}
               >
                 <Sender className={styles.ellipsis}>{formatAddresses(message.from, t.mail.unknownSender)}</Sender>

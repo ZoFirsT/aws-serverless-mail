@@ -22,6 +22,7 @@ const SHORTCUTS: readonly [readonly string[], keyof Messages['shortcuts']][] = [
   [['g', 'i'], 'inbox'],
   [['g', 's'], 'sent'],
   [['g', 'd'], 'drafts'],
+  [['x'], 'select'],
   [['?'], 'help'],
 ]
 

@@ -12,8 +12,14 @@ export const FOLDER_KEYS: Readonly<Record<string, string>> = { i: 'inbox', s: 's
 /** How long g waits for its folder key. */
 const SEQUENCE_MS = 1500
 
+/** Inputs that take no text: a key pressed there is not typing. */
+const TEXTLESS_INPUTS: readonly string[] = ['checkbox', 'radio', 'button']
+
 /** Keys typed into a field or the editor are text; in a menu, list or grid they are its own. */
 function isTyping(target: EventTarget | null): boolean {
+  if (target instanceof HTMLInputElement && TEXTLESS_INPUTS.includes(target.type)) {
+    return false
+  }
   return (
     target instanceof HTMLElement &&
     (target.isContentEditable ||
@@ -30,6 +36,7 @@ function somethingOpen(): boolean {
 /**
  * The mail page's keyboard shortcuts (#23), as most webmail has them: / to
  * search, c to write, g then i, s or d to go to a folder, ? to list them.
+ * MessageList takes x itself, as it acts on the row in focus.
  * None fires while the user types, holds Ctrl, Alt or Cmd, or works in a dialog.
  */
 export function useShortcuts(actions: ShortcutActions, enabled = true): void {
