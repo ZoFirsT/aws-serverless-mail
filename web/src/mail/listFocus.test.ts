@@ -25,12 +25,22 @@ describe('focusMessageList', () => {
     expect(document.getElementById(MESSAGE_LIST_ID)).toHaveFocus()
   })
 
-  it.each(['subject', 'cancel'])('leaves focus in a dialog that took it meanwhile (#%s)', (id) => {
+  it('leaves focus in a dialog that took it meanwhile', () => {
     focusMessageList()
     // Edit draft closes the message and opens the draft in Compose at once.
-    document.getElementById(id)?.focus()
+    document.getElementById('subject')?.focus()
     vi.runAllTimers()
 
-    expect(document.getElementById(id)).toHaveFocus()
+    expect(document.getElementById('subject')).toHaveFocus()
+  })
+
+  it('takes focus from a confirmation that is still fading out', () => {
+    // Delete forever: the alert dialog's button keeps focus until it unmounts.
+    document.getElementById('cancel')?.focus()
+
+    focusMessageList()
+    vi.runAllTimers()
+
+    expect(document.getElementById(MESSAGE_LIST_ID)).toHaveFocus()
   })
 })

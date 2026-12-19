@@ -7,6 +7,7 @@ import { ApiProvider } from '../api/ApiContext'
 import { ApiError } from '../api/client'
 import { fakeApi } from '../test/fakes'
 import { MailPage } from './MailPage'
+import { MESSAGE_LIST_ID } from './listFocus'
 
 const ME = { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }
 
@@ -134,6 +135,9 @@ describe('Message actions', () => {
     await user.click(screen.getByRole('button', { name: 'Delete forever' }))
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete forever' }))
     expect(api.send).toHaveBeenCalledWith('DELETE', '/api/messages/trash/5')
+    // The message and its toolbar are gone; focus goes on to the list (#75),
+    // not to the page body, though the confirmation may still be fading out.
+    await waitFor(() => expect(document.getElementById(MESSAGE_LIST_ID)).toHaveFocus())
   })
 
   it('keeps a failed mark-read on open quiet, and still marks read on request', async () => {
