@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiProvider } from '../api/ApiContext'
 import { ApiError } from '../api/client'
+import { SHORTCUTS_KEY } from '../shell/useShortcutsEnabled'
 import { fakeApi } from '../test/fakes'
 import { MailPage } from './MailPage'
 
@@ -65,7 +66,10 @@ function renderAt(path: string, api = fakeApi(routes())) {
 }
 
 describe('MailPage', () => {
-  afterEach(() => openDownload.mockReset())
+  afterEach(() => {
+    openDownload.mockReset()
+    localStorage.clear()
+  })
 
   it('lists the folders with their unread counts, inbox first', async () => {
     renderAt('/')
@@ -420,6 +424,7 @@ describe('MailPage', () => {
 
     const help = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })
     expect(within(help).getByText('Search this folder')).toBeInTheDocument()
+    expect(within(help).getByText('Select the message in focus (Space works too)')).toBeInTheDocument()
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).not.toBeInTheDocument()
   })
@@ -457,6 +462,51 @@ describe('MailPage', () => {
       expect(await screen.findByRole('status')).toHaveTextContent('1 message changed.')
       const list = screen.getByRole('list', { name: 'Messages in Inbox' })
       expect(within(list).queryByRole('link', { name: /^Unread/ })).not.toBeInTheDocument()
+    })
+
+    it('selects from the keyboard with Space or x, with one tab stop in each row', async () => {
+      const user = userEvent.setup()
+      renderAt('/mail/inbox')
+      const list = await screen.findByRole('list', { name: 'Messages in Inbox' })
+      const [first, second] = await within(list).findAllByRole('link')
+      const box = screen.getByRole('checkbox', { name: 'Select Lunch, from Alice' })
+
+      first!.focus()
+      await user.tab()
+      expect(second).toHaveFocus()
+      await user.tab({ shift: true })
+      expect(first).toHaveFocus()
+
+      await user.keyboard(' ')
+      expect(box).toBeChecked()
+      await user.keyboard('x')
+      expect(box).not.toBeChecked()
+      expect(first).toHaveFocus()
+      expect(window.location.pathname).toBe('/mail/inbox')
+    })
+
+    it('keeps Space when the single-key shortcuts are off, and drops x', async () => {
+      localStorage.setItem(SHORTCUTS_KEY, 'off')
+      const user = userEvent.setup()
+      renderAt('/mail/inbox')
+      const list = await screen.findByRole('list', { name: 'Messages in Inbox' })
+      const box = screen.getByRole('checkbox', { name: 'Select Lunch, from Alice' })
+      ;(await within(list).findAllByRole('link'))[0]!.focus()
+
+      await user.keyboard('x')
+      expect(box).not.toBeChecked()
+      await user.keyboard(' ')
+      expect(box).toBeChecked()
+    })
+
+    it('takes the other shortcuts again after a click on a box', async () => {
+      const user = userEvent.setup()
+      renderAt('/mail/inbox')
+
+      await user.click(await screen.findByRole('checkbox', { name: 'Select Lunch, from Alice' }))
+      await user.keyboard('/')
+
+      expect(screen.getByRole('searchbox', { name: 'Search Inbox' })).toHaveFocus()
     })
 
     it('moves every selected message and puts focus back on the list', async () => {
