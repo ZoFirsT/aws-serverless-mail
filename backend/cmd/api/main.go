@@ -61,6 +61,8 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		SendAs:      db,
 		Signatures:  db,
 		Region:      cfg.Region,
+		// Unset on a platform without its own web host: then domains have no names either.
+		Hosts: api.DomainHosts{Endpoint: os.Getenv("HOSTS_ENDPOINT"), WebHost: os.Getenv("WEB_HOST")},
 		Blobs: api.S3Blobs{
 			Client: s3Client, Presigner: s3.NewPresignClient(s3Client), Bucket: bucket, MaxBodyBytes: maxBodyBytes,
 		},

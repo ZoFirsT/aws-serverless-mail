@@ -105,7 +105,10 @@ func (e *Env) recovery() http.Handler {
 
 // base is what every function has.
 func (e *Env) base() api.Server {
-	return api.Server{Principals: api.NewPrincipalCache(e.DB, time.Minute), Region: Region, ClientID: ClientID, Issuer: Issuer, Log: e.log}
+	return api.Server{
+		Principals: api.NewPrincipalCache(e.DB, time.Minute), Region: Region, Hosts: api.DomainHosts{Endpoint: HostsEndpoint, WebHost: "localhost"},
+		ClientID: ClientID, Issuer: Issuer, Log: e.log,
+	}
 }
 
 // authorizer does what the API Gateway JWT authorizer does, minus the

@@ -97,6 +97,8 @@ type Server struct {
 	RecoveryTime time.Duration
 	// Region is the SES region, for the DNS records a domain must publish.
 	Region string
+	// Hosts is for the optional records of a domain's own web names.
+	Hosts DomainHosts
 	// ClientID and Issuer are the web app client and the user pool. The JWT
 	// authorizer checks them too; checking again fails closed if it is ever
 	// misconfigured.

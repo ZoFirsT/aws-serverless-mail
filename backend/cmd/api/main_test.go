@@ -54,3 +54,15 @@ func TestNewServer_WiresEveryDependency(t *testing.T) {
 		t.Errorf("blobs = %+v, want S3 blobs for mail-bucket", s.Blobs)
 	}
 }
+
+func TestNewServer_KnowsWhereTheDomainsWebNamesPoint(t *testing.T) {
+	setEnv(t)
+	for _, want := range []api.DomainHosts{{}, {Endpoint: "d111111abcdef8.cloudfront.net", WebHost: "webmail.example.net"}} {
+		t.Setenv("HOSTS_ENDPOINT", want.Endpoint)
+		t.Setenv("WEB_HOST", want.WebHost)
+
+		if s, err := newServer(context.Background(), discardLog()); err != nil || s.Hosts != want {
+			t.Errorf("Hosts = %+v, %v; want %+v", s.Hosts, err, want)
+		}
+	}
+}

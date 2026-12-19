@@ -32,11 +32,13 @@ import (
 
 // The fake deployment the web reads from /config.json.
 const (
-	Region   = "ap-southeast-1"
-	PoolID   = Region + "_e2e"
-	ClientID = "e2e-client"
-	Issuer   = "https://cognito-idp." + Region + ".amazonaws.com/" + PoolID
-	Bucket   = "e2e-mail"
+	Region = "ap-southeast-1"
+	// HostsEndpoint is where the domains' own web names would point.
+	HostsEndpoint = "d111111abcdef8.cloudfront.net"
+	PoolID        = Region + "_e2e"
+	ClientID      = "e2e-client"
+	Issuer        = "https://cognito-idp." + Region + ".amazonaws.com/" + PoolID
+	Bucket        = "e2e-mail"
 	// PublicS3Origin is the host download links are signed for. The web
 	// opens only https links on amazonaws.com (web/src/browser.ts), so the
 	// browser tests route this host to the in-process S3. A browser outside
