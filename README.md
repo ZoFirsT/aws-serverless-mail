@@ -60,7 +60,7 @@ Full design: [docs/architecture.md](docs/architecture.md)
 | [Architecture](docs/architecture.md) | components, flows, data model, API, security, testing |
 | [DNS setup](docs/dns-setup.md) | DNS records to create in Cloudflare for each domain |
 | [Cost estimate](docs/cost-estimate.md) | Costs for two scenarios, break-even points, what was cut to save money |
-| [Decisions](docs/decisions.md) | Every architecture decision record (ADR-001 … ADR-016) with its rationale |
+| [Decisions](docs/decisions.md) | Every architecture decision record (ADR-001 … ADR-017) with its rationale |
 | [Roadmap](docs/roadmap.md) | Phases 0–3 with checklists |
 | [Deployment](docs/deployment.md) | First-time AWS bootstrap, GitHub OIDC setup, CI/CD |
 
