@@ -113,15 +113,16 @@ function Mail({ navOpen }: { readonly navOpen: boolean }) {
             <Subtitle1 as="h1" className={styles.bladeTitle}>
               {route.query ? t.search.title(folderName) : folderName}
             </Subtitle1>
+            {/* Keyed by folder so each starts afresh; the prefixes keep sibling keys apart. */}
             <FolderSearch
-              key={route.folder}
+              key={`search:${route.folder}`}
               folderName={folderName}
               query={route.query}
               onSearch={(query) => navigate(query ? { folder: route.folder, query } : { folder: route.folder })}
             />
             {route.query ? (
               <SearchResults
-                key={`${route.folder}?${route.query}`}
+                key={`results:${route.folder}?${route.query}`}
                 folder={route.folder}
                 folderName={folderName}
                 query={route.query}
@@ -130,7 +131,7 @@ function Mail({ navOpen }: { readonly navOpen: boolean }) {
               />
             ) : (
               <FolderMessages
-                key={route.folder}
+                key={`list:${route.folder}`}
                 folder={route.folder}
                 label={t.mail.messagesIn(folderName)}
                 selectedUid={route.uid}

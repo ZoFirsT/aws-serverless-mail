@@ -78,6 +78,18 @@ describe('MailPage', () => {
     expect(within(nav).getByRole('link', { name: /Junk/ })).toBeInTheDocument()
   })
 
+  it('gives the folder’s search and list keys of their own', async () => {
+    // React reports two siblings with one key as an error, and may drop one.
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    renderAt('/mail/inbox')
+
+    await within(await screen.findByRole('list', { name: 'Messages in Inbox' })).findAllByRole('link')
+
+    const duplicates = errors.mock.calls.filter((call) => String(call[0]).includes('same key'))
+    errors.mockRestore()
+    expect(duplicates).toEqual([])
+  })
+
   it('lists the messages of the open folder, unread ones marked', async () => {
     renderAt('/mail/inbox')
 
