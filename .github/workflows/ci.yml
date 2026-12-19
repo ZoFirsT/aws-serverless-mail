@@ -136,13 +136,13 @@ jobs:
 
   diff:
     name: cdk diff
-    # Runs once the OIDC stack is deployed and AWS_DIFF_ROLE_ARN is set (docs/deployment.md).
+    # Runs once the OIDC stack is deployed and AWS_DIFF_ENABLED is true (docs/deployment.md).
     # Same-repo PRs only: fork and Dependabot PRs get no OIDC token.
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.actor != 'dependabot[bot]' &&
-      vars.AWS_DIFF_ROLE_ARN != ''
+      vars.AWS_DIFF_ENABLED == 'true'
     needs: [infra]
     runs-on: ubuntu-latest
     permissions:
@@ -171,8 +171,11 @@ jobs:
         run: npm ci && npm run build
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
-          role-to-assume: ${{ vars.AWS_DIFF_ROLE_ARN }}
+          # A secret, not a variable: the ARN holds the account ID, and the runner
+          # prints step inputs in the public log (ADR-013).
+          role-to-assume: ${{ secrets.AWS_DIFF_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
       - name: cdk diff
         env:
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
@@ -207,8 +210,8 @@ jobs:
 
   deploy:
     name: Deploy
-    # Runs on main after every check passes, once AWS_DEPLOY_ROLE_ARN is set (docs/deployment.md).
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AWS_DEPLOY_ROLE_ARN != ''
+    # Runs on main after every check passes, once AWS_DEPLOY_ENABLED is true (docs/deployment.md).
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AWS_DEPLOY_ENABLED == 'true'
     needs: [backend, infra, web, e2e]
     runs-on: ubuntu-latest
     concurrency:
@@ -240,8 +243,9 @@ jobs:
         run: npm ci && npm run build
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
       - name: cdk deploy
         env:
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
@@ -257,4 +261,8 @@ jobs:
           if [ -n "$mail_domain" ]; then echo "::add-mask::$mail_domain"; fi
           web_domain=$(printf '%s' "$WEB_DOMAIN" | tr '[:upper:]' '[:lower:]')
           if [ -n "$web_domain" ]; then echo "::add-mask::$web_domain"; fi
-          npx cdk deploy --all --require-approval never --no-notices -c alertEmail="$ALERT_EMAIL" -c authMailFrom="$AUTH_MAIL_FROM" -c webDomain="$WEB_DOMAIN" -c webCertificateArn="$WEB_CERTIFICATE_ARN"
+          # Stack outputs name the live endpoints (CloudFront and API hosts, the
+          # user pool): hide them in the public log too.
+          set -o pipefail
+          npx cdk deploy --all --require-approval never --no-notices -c alertEmail="$ALERT_EMAIL" -c authMailFrom="$AUTH_MAIL_FROM" -c webDomain="$WEB_DOMAIN" -c webCertificateArn="$WEB_CERTIFICATE_ARN" 2>&1 \
+            | sed -E -e 's/[a-z0-9]+\.cloudfront\.net/<cdn-host>/g' -e 's/[a-z0-9]{10}\.execute-api/<api-id>.execute-api/g' -e 's/(ap-southeast-1_)[A-Za-z0-9]+/\1<pool-id>/g' -e 's/[0-9]{12}/<account>/g'

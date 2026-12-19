@@ -34,8 +34,11 @@ output() {
   aws cloudformation describe-stacks --stack-name MailGithubOidc \
     --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text
 }
-gh variable set AWS_DEPLOY_ROLE_ARN --body "$(output DeployRoleArn)"
-gh variable set AWS_DIFF_ROLE_ARN   --body "$(output DiffRoleArn)"
+# ARN มี account ID จึงเก็บเป็น secret: runner พิมพ์ค่า variable ลง log สาธารณะ (ADR-013)
+gh secret set AWS_DEPLOY_ROLE_ARN --body "$(output DeployRoleArn)"
+gh secret set AWS_DIFF_ROLE_ARN   --body "$(output DiffRoleArn)"
+gh variable set AWS_DEPLOY_ENABLED --body true   # เปิด job deploy บน main
+gh variable set AWS_DIFF_ENABLED   --body true   # เปิด job cdk diff บน PR
 gh secret set ALERT_EMAIL --body "you@example.com"
 gh secret set AUTH_MAIL_FROM --body "no-reply@example.net"   # ผู้ส่งอีเมลเชิญของ Cognito
 gh secret set WEB_DOMAIN --body "<web-host>.example.net"     # ชื่อ host ของ webmail (ADR-013)
