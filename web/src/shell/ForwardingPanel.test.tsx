@@ -40,18 +40,18 @@ describe('ForwardingPanel', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Send a code' }))
 
     expect(api.send).toHaveBeenCalledWith('PUT', '/api/settings/forwarding', { address: 'me@elsewhere.org' })
-    const status = await within(dialog).findByText('We sent an eight-digit code to me@elsewhere.org. Enter it here within an hour to start forwarding.')
+    const status = await within(dialog).findByText('We sent a code to me@elsewhere.org. Enter it here within an hour to start forwarding.')
     await waitFor(() => expect(within(dialog).getByRole('status')).toHaveFocus())
     expect(status).toBeInTheDocument()
 
-    await user.type(within(dialog).getByRole('textbox', { name: 'Code' }), '12345678')
+    await user.type(within(dialog).getByRole('textbox', { name: 'Code' }), '01ab-cd23-wxyz')
     await user.click(within(dialog).getByRole('button', { name: 'Start forwarding' }))
 
-    expect(api.send).toHaveBeenCalledWith('POST', '/api/settings/forwarding/verify', { code: '12345678' })
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/settings/forwarding/verify', { code: '01ABCD23WXYZ' })
     expect(await within(dialog).findByText('Forwarding new Inbox mail to me@elsewhere.org.')).toBeInTheDocument()
   })
 
-  it('asks for a plain address and an eight-digit code before calling the API', async () => {
+  it('asks for a plain address before calling the API', async () => {
     const user = userEvent.setup()
     const api = fakeApi({ '/api/settings/forwarding': NONE })
     renderPanel(api)
@@ -75,9 +75,9 @@ describe('ForwardingPanel', () => {
 
     const dialog = await panel()
     const code = await within(dialog).findByRole('textbox', { name: 'Code' })
-    await user.type(code, '1234')
-    expect(within(dialog).getByText('The code is eight digits.')).toBeInTheDocument()
-    await user.type(code, '5678')
+    await user.type(code, '01AB-CD23')
+    expect(within(dialog).getByText('The code is 12 letters and digits.')).toBeInTheDocument()
+    await user.type(code, '-WXYZ')
     await user.click(within(dialog).getByRole('button', { name: 'Start forwarding' }))
     expect(await within(dialog).findByText('The code is wrong, used up or expired. Send a new one.')).toBeInTheDocument()
     expect(code).toHaveValue('')
@@ -120,11 +120,27 @@ describe('ForwardingPanel', () => {
     const dialog = await panel()
     const code = await within(dialog).findByRole('textbox', { name: 'Code' })
     await user.click(code)
-    await user.paste('1234 5678')
-    expect(code).toHaveValue('12345678')
+    await user.paste(' 01AB CD23 WXYZ ')
     await user.keyboard('{Enter}')
 
-    expect(api.send).toHaveBeenCalledWith('POST', '/api/settings/forwarding/verify', { code: '12345678' })
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/settings/forwarding/verify', { code: '01ABCD23WXYZ' })
+  })
+
+  it('says why the platform stopped forwarding, and can confirm the address again', async () => {
+    const user = userEvent.setup()
+    const api = fakeApi({
+      '/api/settings/forwarding': { data: { address: 'me@elsewhere.org', verified: false, pending: false, stopped: 'refused' }, meta: {} },
+      'PUT /api/settings/forwarding': PENDING,
+    })
+    renderPanel(api)
+
+    const dialog = await panel()
+    expect(await within(dialog).findByText(/Forwarding to me@elsewhere\.org has stopped: the address does not take mail\./)).toBeInTheDocument()
+    expect(within(dialog).getByRole('textbox', { name: 'Forward to' })).toHaveValue('me@elsewhere.org')
+    await user.click(within(dialog).getByRole('button', { name: 'Send a code' }))
+
+    expect(api.send).toHaveBeenCalledWith('PUT', '/api/settings/forwarding', { address: 'me@elsewhere.org' })
+    expect(await within(dialog).findByRole('textbox', { name: 'Code' })).toBeInTheDocument()
   })
 
   it('says a refusal of too many codes in plain words', async () => {
