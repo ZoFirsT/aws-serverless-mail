@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -252,10 +252,13 @@ describe('App', () => {
         '/api/admin/domains/example.net': { data: { domain: DOMAINS.data[0], dns: null }, meta: { dnsPending: true } },
         'PATCH /api/admin/domains/example.net': new ApiError(401, 'unauthorized', 'Sign in again.'),
       })
-      render(<App boot={vi.fn().mockResolvedValue({ auth, api })} />)
+      const { container } = render(<App boot={vi.fn().mockResolvedValue({ auth, api })} />)
 
       await userEvent.click(await screen.findByRole('button', { name: 'Suspend' }))
-      await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Suspend' }))
+      const dialog = await screen.findByRole('alertdialog')
+      // The open dialog hides the rest of the page; the sign-in page must not stay hidden.
+      await waitFor(() => expect(container).toHaveAttribute('aria-hidden', 'true'))
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Suspend' }))
 
       expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
       expect(auth.signOut).toHaveBeenCalledOnce()

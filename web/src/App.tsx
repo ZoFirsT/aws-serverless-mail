@@ -62,6 +62,7 @@ export default function App({ boot }: { boot: () => Promise<Services> }) {
   const colorScheme = useColorScheme()
   const [state, setState] = useState<State>({ kind: 'starting' })
   const session = useRef<QueryClient | undefined>(undefined)
+  const page = useRef<HTMLDivElement>(null)
 
   const signedOut = useCallback((services: Services) => setState({ kind: 'signedOut', services }), [])
 
@@ -121,10 +122,19 @@ export default function App({ boot }: { boot: () => Promise<Services> }) {
     }
   }, [boot, signedIn, signedOut])
 
+  // An open dialog hides the page from screen readers. When the session ends
+  // under one, Fluent's focus manager goes away with the mail app and never
+  // shows the page again, so the sign-in page would stay hidden.
+  useEffect(() => {
+    if (state.kind === 'signedOut') {
+      page.current?.closest('[aria-hidden="true"]')?.removeAttribute('aria-hidden')
+    }
+  }, [state.kind])
+
   return (
     <I18nProvider>
       <ColorSchemeContext.Provider value={colorScheme}>
-        <FluentProvider theme={colorScheme.dark ? appDarkTheme : appTheme}>{render()}</FluentProvider>
+        <FluentProvider ref={page} theme={colorScheme.dark ? appDarkTheme : appTheme}>{render()}</FluentProvider>
       </ColorSchemeContext.Provider>
     </I18nProvider>
   )
