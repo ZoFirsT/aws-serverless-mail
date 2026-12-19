@@ -59,13 +59,13 @@ An active domain can have four more records. The admin page shows them with thei
 | B | TXT | `_mta-sts` | `v=STSv1; id=…` | Tells other mail servers to read that policy ([RFC 8461](https://www.rfc-editor.org/rfc/rfc8461)) |
 | B | TXT | `_smtp._tls` | `v=TLSRPTv1; rua=mailto:dmarc@company-a.com` | Asks them to report failures ([RFC 8460](https://www.rfc-editor.org/rfc/rfc8460)) |
 
-1. Publish the records of step A, as **DNS only**. The platform sees them within 5 minutes and has CloudFront issue a certificate for them, usually within minutes. If the domain has a CAA record, it must allow `amazon.com`.
+1. Publish the records of step A, as **DNS only**. The platform sees them within 5 minutes and has CloudFront issue a certificate for them, usually within minutes. If the domain has a CAA record, it must allow `amazon.com`. A browser that has opened `mail` keeps to HTTPS for that name for 30 days.
 2. Wait until the page says **Working**, then publish the records of step B. `mta-sts` is served only while the platform's MX record is the domain's only one, because the policy turns every other server away.
 3. Give `dmarc@company-a.com` a mailbox or an alias, since the reports go there.
 
-Either name works without the other. The `mail` record is left out for the domain the webmail itself is at.
+Either name works without the other. The `mail` record is left out for the domain the webmail itself is at. If `mail.company-a.com` is a mail domain of its own, leave the `mail` record out too, because a name with MX or TXT records can have no CNAME.
 
-**Before the mail of the domain moves to another service**, remove `_mta-sts` and wait a day. Servers that have read the policy keep it that long, and refuse to deliver anywhere else until then. Only then change the MX record. To stop using the names, remove their records; the certificate goes by itself.
+**Before the mail of the domain moves to another service**, remove `_mta-sts` and wait a day. Servers that have read the policy keep it that long, and refuse to deliver anywhere else until then. Only then change the MX record. To stop using the names, remove their records: the platform gives a name up once it has been gone for an hour, so that one wrong answer from DNS takes no domain down.
 
 ### Optional: mail apps (Phase 2)
 

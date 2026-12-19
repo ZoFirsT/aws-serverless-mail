@@ -319,7 +319,8 @@ Short format: **Context → Decision → Consequences → Revisit when**
 - The names point to a connection group's endpoint, not to the distribution.
 - `mail.<domain>` **redirects** to the shared webmail instead of serving it. Sign-in, cookies, CORS and the content security policy keep one origin.
 - `mta-sts.<domain>` serves one policy for all: `mode: enforce`, only the SES inbound endpoint, `max_age` one day. It is served only while SES is the domain's only MX.
-- Tenants follow DNS. A function compares them every 5 minutes, instead of an admin's button, so that names removed from DNS also lose their tenant.
+- Tenants follow DNS. A function compares them every 5 minutes, instead of an admin's button, so that names removed from DNS also lose their tenant. A name is given up only after it has been gone for an hour: one wrong answer from DNS takes no domain down, and switching a record on and off asks for a certificate an hour at most.
+- The function changes only tenants with the project's tag, and can request certificates only through CloudFront (`aws:CalledViaLast`), not from ACM directly.
 - The platform stops at 10 tenants, which are free. The 11th would cost 20 USD a month, several times the rest of the platform at this scale ([cost estimate](cost-estimate.md)).
 
 **Consequences**
@@ -328,5 +329,9 @@ Short format: **Context → Decision → Consequences → Revisit when**
 - `mail.<domain>` and its certificate are public and lead to the webmail's address, which [ADR-013](#adr-013) keeps discreet. That is the choice of each domain's admin.
 - The redirect shows the shared address in the browser. A webmail that stays at the domain's own name is left for later.
 - The limit counts every tenant in the account, so another workload's tenants take up room here.
+- IAM cannot tell a tag on a new tenant from one on a tenant that exists. The function's role could therefore put the project's tag on another workload's tenant and then change it, though on no other kind of resource. An account that runs other multi-tenant distributions should keep them apart from this one.
+- `MailApi` imports the endpoint from `MailHosts`, so CloudFormation refuses to replace the connection group while the API uses it. That is wanted: the group must not be replaced, since other people's DNS points to it.
+- Certificates that are no longer used stay in ACM. They cost nothing, cannot be exported and expire.
+- A suspended domain keeps its names, so that resuming it needs no new certificate.
 - CDK has no construct for tenants yet, so the distribution is a `CfnDistribution`.
 - Revisit when: more than 10 domains want their names, or the webmail is branded for each domain.

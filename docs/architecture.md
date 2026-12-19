@@ -355,11 +355,11 @@ stateDiagram-v2
 5. Full record details: [dns-setup.md](dns-setup.md)
    - **A domain's own names** (#114, [ADR-018](decisions.md#adr-018), `internal/domainhosts`, stack `MailHosts`): an active domain can publish `mail.<domain>`, which redirects to the webmail, and `mta-sts.<domain>`, which serves the policy that makes other servers deliver over TLS only. Both are CNAME records to one CloudFront connection group.
      - What the names answer is the same for every domain, so it is one CloudFront Function on a multi-tenant distribution. Each domain has a *distribution tenant* there, with its names and a certificate that CloudFront validates and renews
-     - EventBridge invokes `λ domain-hosts` every 5 minutes. It looks the records up as the domain checker does, and takes one step for each domain: create the tenant, wait for the certificate, attach it. A tenant whose names no longer point here is disabled in one round and deleted in the next, as is the tenant of a deleted domain
+     - EventBridge invokes `λ domain-hosts` every 5 minutes. It looks the records up as the domain checker does, and takes one step for each domain: create the tenant, wait for the certificate, attach it. A name that no longer points here is given up after an hour. A tenant with no names left is then disabled, and deleted in a later round, as is the tenant of a deleted domain
      - `mta-sts` is served only while the domain's MX is the platform's alone, because the policy (`mode: enforce`, `max_age` one day) turns every other server away
      - The result is in the domain's `#META` (`hosts`: the time, the state of each record, and `waiting`, `issuing`, `ready`, `refused`, `taken` or `full`). The admin page shows it, and says to publish the TXT records only after the names work
      - At most 10 tenants, counting every one in the account, because the 11th costs money: later domains are told `full`. A refused certificate is asked for again after a day
-     - The role can create, change and delete only tenants that carry the project's tag. The log has counts and error codes, no domain names
+     - The role can create, change and delete only tenants that carry the project's tag, write only the `hosts` attribute, and request certificates only through CloudFront. The log has counts and error codes, no domain names
 6. **Alias domain**: a super admin sends `PATCH /admin/domains/{d}` with `{"aliasOf": "<primary>"}` (`""` = revert to a normal domain). Mail to `name@d` goes to `name@<primary>`.
    - Only a domain with no mailboxes, no aliases and no other domain pointing at it can become an alias (409 `domain_in_use`)
    - The target must be a normal hosted domain, so nesting is one level deep at most. The store checks this in the same transaction
