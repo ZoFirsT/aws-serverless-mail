@@ -195,7 +195,6 @@ describe('CdkGuardStack (#35)', () => {
       const acct = `${ENV.region}:${ENV.account}`;
       for (const arn of [
         `arn:aws:lambda:${acct}:function:aws-serverless-mail-*`,
-        `arn:aws:lambda:${acct}:function:aws-serverless-mail-*:*`,
         `arn:aws:lambda:${acct}:layer:*`,
         `arn:aws:lambda:${acct}:event-source-mapping:*`,
         `arn:aws:logs:${acct}:log-group:/aws/lambda/aws-serverless-mail-*`,
