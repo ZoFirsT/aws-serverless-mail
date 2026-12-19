@@ -244,7 +244,11 @@ describe('useDraftSaver', () => {
     await wait(AUTOSAVE_MS)
 
     expect(api.send).toHaveBeenCalledTimes(1)
-    expect(hook.result.current.state.kind).toBe('failed')
+    // Says what happened and what to do, not the API's generic "not found".
+    expect(hook.result.current.state).toEqual({
+      kind: 'failed',
+      reason: 'This draft was sent or deleted elsewhere, and its attached files went with it. Remove them and attach them again to save the draft.',
+    })
   })
 })
 

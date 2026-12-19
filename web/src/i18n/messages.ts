@@ -226,6 +226,8 @@ export const en = {
     notSaved: 'Draft not saved',
     notSavedBecause: (reason: string) => `Draft not saved: ${reason}`,
     mailboxFull: 'Your mailbox is full.',
+    draftGone:
+      'This draft was sent or deleted elsewhere, and its attached files went with it. Remove them and attach them again to save the draft.',
     waitForUploads: 'Wait until the files are uploaded.',
     removeFailedUploads: 'Remove the files that could not be uploaded, then attach them again.',
     discardTitle: 'Discard this draft?',
@@ -685,6 +687,7 @@ export const th: Messages = {
     notSaved: 'บันทึกฉบับร่างไม่สำเร็จ',
     notSavedBecause: (reason: string) => `บันทึกฉบับร่างไม่สำเร็จ: ${reason}`,
     mailboxFull: 'กล่องจดหมายของคุณเต็มแล้ว',
+    draftGone: 'ฉบับร่างนี้ถูกส่งหรือลบจากที่อื่นไปแล้ว และไฟล์แนบหายไปด้วย นำไฟล์ออกแล้วแนบใหม่เพื่อบันทึกฉบับร่าง',
     waitForUploads: 'รอให้อัปโหลดไฟล์เสร็จก่อน',
     removeFailedUploads: 'นำไฟล์ที่อัปโหลดไม่สำเร็จออก แล้วแนบใหม่',
     discardTitle: 'ลบฉบับร่างนี้ทิ้งใช่ไหม',

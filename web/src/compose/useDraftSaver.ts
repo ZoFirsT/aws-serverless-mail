@@ -4,6 +4,7 @@ import { useApi } from '../api/ApiContext'
 import { ApiError, errorMessage } from '../api/client'
 import type { SendRequest } from './draft'
 import type { SavedPart } from './attachments'
+import type { Messages } from '../i18n/messages'
 import { useI18n } from '../i18n/useI18n'
 
 /** How long after the last change a draft is saved. */
@@ -75,8 +76,18 @@ export interface DraftSaverOptions {
   readonly onSaved?: (view: SavedView, request: SendRequest) => SendRequest | undefined
 }
 
-function failure(error: unknown, mailboxFull: string): string {
-  return error instanceof ApiError && error.code === 'mailbox_full' ? mailboxFull : errorMessage(error)
+/** The draft this one replaces is gone, and with it the files this one names as its parts. */
+class DraftGoneError extends Error {
+  override readonly name = 'DraftGoneError'
+}
+
+type FailureWords = Pick<Messages['compose'], 'mailboxFull' | 'draftGone'>
+
+function failure(error: unknown, words: FailureWords): string {
+  if (error instanceof DraftGoneError) {
+    return words.draftGone
+  }
+  return error instanceof ApiError && error.code === 'mailbox_full' ? words.mailboxFull : errorMessage(error)
 }
 
 /**
@@ -96,9 +107,9 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
   const client = useQueryClient()
   const { t } = useI18n()
   // Read when a save fails: a change of language must not remake save, which would flush the draft early.
-  const mailboxFull = useRef(t.compose.mailboxFull)
+  const failureWords = useRef<FailureWords>(t.compose)
   useEffect(() => {
-    mailboxFull.current = t.compose.mailboxFull
+    failureWords.current = t.compose
   })
   const [state, setState] = useState<SaveState>({ kind: 'idle' })
   const uid = useRef(savedUid)
@@ -129,7 +140,10 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
         // The draft was sent or deleted elsewhere: this one is saved as new,
         // unless its files were parts of that draft, which are gone with it.
         const ownFiles = request.forward?.folder === 'drafts' && request.forward.uid === replaces
-        if (replaces && !ownFiles && error instanceof ApiError && error.status === NOT_FOUND) {
+        if (replaces && error instanceof ApiError && error.status === NOT_FOUND) {
+          if (ownFiles) {
+            throw new DraftGoneError(error.message, { cause: error })
+          }
           return saveAs(0)
         }
         throw error
@@ -157,7 +171,7 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
           refresh()
           return undefined
         } catch (error) {
-          const reason = failure(error, mailboxFull.current)
+          const reason = failure(error, failureWords.current)
           setState({ kind: 'failed', reason })
           return reason
         }
