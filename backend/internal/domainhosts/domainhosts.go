@@ -33,6 +33,10 @@ const (
 	// refuses it, such as a CAA record, is for the domain's owner to mend, and
 	// an account may ask for a limited number of certificates a year.
 	retryAfter = 24 * time.Hour
+	// leaveAfter is how long a name that is served must be gone before it is
+	// given up: one wrong answer from DNS takes no domain down, and whoever
+	// switches a record on and off gets a certificate an hour, not one a round.
+	leaveAfter = time.Hour
 	// timeToStop is how long before the round's deadline nothing new is
 	// started: a domain takes lookups of at most 5 seconds and a few calls.
 	timeToStop = 20 * time.Second
@@ -63,7 +67,7 @@ type Resolver interface {
 // Tenant is a CloudFront distribution tenant.
 type Tenant struct {
 	ID, Name string
-	// Ours tells a tenant of this platform from another workload's.
+	// Ours tells a tenant this package made from any other of the account.
 	Ours  bool
 	Hosts []string
 	// CertificateARN is the certificate it serves, if it has one.
@@ -101,7 +105,10 @@ type Tenants interface {
 	// Request gives a tenant these hosts and asks for a certificate for them;
 	// it serves the one it has until then. Errors are those of Create.
 	Request(ctx context.Context, id string, hosts []string) error
-	// Remove disables a tenant, or deletes one that is disabled.
+	// Enable takes back a Remove that has not deleted the tenant yet.
+	Enable(ctx context.Context, id string) error
+	// Remove disables a tenant, or deletes one that is disabled; it may take
+	// more than one call for that.
 	Remove(ctx context.Context, t Tenant) error
 }
 

@@ -73,18 +73,23 @@ func cloudFront(api *fakeAPI) CloudFront {
 func TestList_ReadsEveryPageAndKnowsItsOwnTenants(t *testing.T) {
 	api := &fakeAPI{pages: []*cloudfront.ListDistributionTenantsOutput{
 		{NextMarker: aws.String("2"), DistributionTenantList: []types.DistributionTenantSummary{{
-			Id: aws.String("dt_1"), Name: aws.String("a"), DistributionId: aws.String("E1"), Enabled: aws.Bool(true),
+			Id: aws.String("dt_1"), Name: aws.String("aws-serverless-mail-a"), DistributionId: aws.String("E1"), Enabled: aws.Bool(true),
 			Domains:        []types.DomainResult{{Domain: aws.String(webmail)}, {Domain: aws.String(mtaSTS)}},
 			Customizations: &types.Customizations{Certificate: &types.Certificate{Arn: aws.String("arn:1")}},
 		}}},
-		{DistributionTenantList: []types.DistributionTenantSummary{{Id: aws.String("dt_2"), Name: aws.String("b"), DistributionId: aws.String("E2")}}},
+		{DistributionTenantList: []types.DistributionTenantSummary{
+			{Id: aws.String("dt_2"), Name: aws.String("aws-serverless-mail-b"), DistributionId: aws.String("E2")},
+			// Added by hand: not one to remove.
+			{Id: aws.String("dt_3"), Name: aws.String("by-hand"), DistributionId: aws.String("E1")},
+		}},
 	}}
 
 	got, err := cloudFront(api).List(context.Background())
 
 	want := []Tenant{
-		{ID: "dt_1", Name: "a", Ours: true, Hosts: []string{webmail, mtaSTS}, CertificateARN: "arn:1", Enabled: true},
-		{ID: "dt_2", Name: "b"},
+		{ID: "dt_1", Name: "aws-serverless-mail-a", Ours: true, Hosts: []string{webmail, mtaSTS}, CertificateARN: "arn:1", Enabled: true},
+		{ID: "dt_2", Name: "aws-serverless-mail-b"},
+		{ID: "dt_3", Name: "by-hand"},
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("List = %+v, %v; want %+v", got, err, want)
@@ -137,6 +142,7 @@ func TestCertificate(t *testing.T) {
 // An update replaces all of a tenant's settings, so each names what must stay.
 func TestAttach_KeepsTheNames(t *testing.T) {
 	api := &fakeAPI{tenant: served()}
+	api.tenant.Customizations.WebAcl = &types.WebAclCustomization{Action: types.CustomizationActionTypeDisable}
 
 	if err := cloudFront(api).Attach(context.Background(), "dt_1", "arn:2"); err != nil {
 		t.Fatalf("Attach: %v", err)
@@ -144,8 +150,10 @@ func TestAttach_KeepsTheNames(t *testing.T) {
 
 	want := &cloudfront.UpdateDistributionTenantInput{
 		Id: aws.String("dt_1"), IfMatch: aws.String("fresh"), DistributionId: aws.String("E1"), ConnectionGroupId: aws.String("cg_1"), Enabled: aws.Bool(true),
-		Domains:        []types.DomainItem{{Domain: aws.String(webmail)}},
-		Customizations: &types.Customizations{Certificate: &types.Certificate{Arn: aws.String("arn:2")}},
+		Domains: []types.DomainItem{{Domain: aws.String(webmail)}},
+		Customizations: &types.Customizations{
+			Certificate: &types.Certificate{Arn: aws.String("arn:2")}, WebAcl: &types.WebAclCustomization{Action: types.CustomizationActionTypeDisable},
+		},
 	}
 	if !reflect.DeepEqual(api.updated, want) {
 		t.Errorf("updated %+v, want %+v", api.updated, want)
@@ -166,6 +174,19 @@ func TestRequest_KeepsTheCertificateItServes(t *testing.T) {
 	}
 }
 
+func TestEnable_KeepsTheRest(t *testing.T) {
+	api := &fakeAPI{tenant: served()}
+	api.tenant.Enabled = aws.Bool(false)
+
+	if err := cloudFront(api).Enable(context.Background(), "dt_1"); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+
+	if in := api.updated; !aws.ToBool(in.Enabled) || len(in.Domains) != 1 || aws.ToString(in.Customizations.Certificate.Arn) != "arn:1" || in.ManagedCertificateRequest != nil {
+		t.Errorf("updated %+v", in)
+	}
+}
+
 func TestRemove_DisablesThenDeletes(t *testing.T) {
 	ctx := context.Background()
 	api := &fakeAPI{tenant: served()}
@@ -176,6 +197,13 @@ func TestRemove_DisablesThenDeletes(t *testing.T) {
 	api = &fakeAPI{tenant: served()}
 	if err := cloudFront(api).Remove(ctx, Tenant{ID: "dt_1"}); err != nil || api.updated != nil || aws.ToString(api.deleted.IfMatch) != "fresh" {
 		t.Errorf("Remove = %v, updated %+v, deleted %+v", err, api.updated, api.deleted)
+	}
+
+	// CloudFront is still taking it down everywhere: the next round deletes it.
+	api = &fakeAPI{tenant: served()}
+	api.tenant.Status = aws.String("InProgress")
+	if err := cloudFront(api).Remove(ctx, Tenant{ID: "dt_1"}); err != nil || api.deleted != nil {
+		t.Errorf("Remove = %v, deleted %+v", err, api.deleted)
 	}
 
 	if err := cloudFront(&fakeAPI{}).Remove(ctx, Tenant{ID: "dt_1"}); err != nil {
@@ -210,6 +238,16 @@ func TestErrors(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		if err := cloudFront(api).Remove(ctx, Tenant{ID: "dt_1", Enabled: enabled}); !errors.Is(err, down) {
 			t.Errorf("Remove = %v", err)
+		}
+	}
+	// Only a request for names can be refused over the names.
+	api = &fakeAPI{tenant: served(), err: &types.InvalidArgument{}}
+	for call, err := range map[string]error{
+		"Attach": cloudFront(api).Attach(ctx, "dt_1", "arn:2"), "Enable": cloudFront(api).Enable(ctx, "dt_1"),
+		"Remove": cloudFront(api).Remove(ctx, Tenant{ID: "dt_1", Enabled: true}),
+	} {
+		if err == nil || errors.Is(err, ErrNotSeen) {
+			t.Errorf("%s = %v, want a failure", call, err)
 		}
 	}
 	if err := cloudFront(&fakeAPI{}).Attach(ctx, "dt_1", "arn:2"); err == nil {

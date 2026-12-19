@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudfront"
@@ -19,6 +20,9 @@ type CloudFrontAPI interface {
 	UpdateDistributionTenant(ctx context.Context, in *cloudfront.UpdateDistributionTenantInput, opts ...func(*cloudfront.Options)) (*cloudfront.UpdateDistributionTenantOutput, error)
 	DeleteDistributionTenant(ctx context.Context, in *cloudfront.DeleteDistributionTenantInput, opts ...func(*cloudfront.Options)) (*cloudfront.DeleteDistributionTenantOutput, error)
 }
+
+// statusInProgress is a tenant whose last change has not reached every edge yet.
+const statusInProgress = "InProgress"
 
 // CloudFront keeps the tenants of one multi-tenant distribution.
 type CloudFront struct {
@@ -41,8 +45,10 @@ func (c CloudFront) List(ctx context.Context) ([]Tenant, error) {
 			return nil, fmt.Errorf("list distribution tenants: %w", err)
 		}
 		for _, t := range page.DistributionTenantList {
+			name := aws.ToString(t.Name)
 			tenants = append(tenants, Tenant{
-				ID: aws.ToString(t.Id), Name: aws.ToString(t.Name), Ours: aws.ToString(t.DistributionId) == c.DistributionID,
+				ID: aws.ToString(t.Id), Name: name,
+				Ours:  aws.ToString(t.DistributionId) == c.DistributionID && strings.HasPrefix(name, tenantPrefix),
 				Hosts: hostsOf(t.Domains), CertificateARN: certificateOf(t.Customizations), Enabled: aws.ToBool(t.Enabled),
 			})
 		}
@@ -60,7 +66,10 @@ func (c CloudFront) Create(ctx context.Context, name string, hosts []string) err
 		OnDomainTakeover: types.OnDomainTakeoverReject,
 		Tags:             &types.Tags{Items: []types.Tag{{Key: aws.String(c.TagKey), Value: aws.String(c.TagValue)}}},
 	})
-	return refusal("create a distribution tenant", err)
+	if err != nil {
+		return refusal(fmt.Errorf("create a distribution tenant: %w", err))
+	}
+	return nil
 }
 
 // Certificate implements Tenants.
@@ -91,17 +100,27 @@ func (c CloudFront) Certificate(ctx context.Context, id string) (Certificate, er
 // Attach implements Tenants.
 func (c CloudFront) Attach(ctx context.Context, id, certificateARN string) error {
 	return c.update(ctx, id, func(in *cloudfront.UpdateDistributionTenantInput) {
-		in.Customizations = &types.Customizations{Certificate: &types.Certificate{Arn: aws.String(certificateARN)}}
+		customizations := types.Customizations{}
+		if in.Customizations != nil {
+			customizations = *in.Customizations
+		}
+		customizations.Certificate = &types.Certificate{Arn: aws.String(certificateARN)}
+		in.Customizations = &customizations
 	})
+}
+
+// Enable implements Tenants.
+func (c CloudFront) Enable(ctx context.Context, id string) error {
+	return c.update(ctx, id, func(in *cloudfront.UpdateDistributionTenantInput) { in.Enabled = aws.Bool(true) })
 }
 
 // Request implements Tenants.
 func (c CloudFront) Request(ctx context.Context, id string, hosts []string) error {
-	return c.update(ctx, id, func(in *cloudfront.UpdateDistributionTenantInput) {
+	return refusal(c.update(ctx, id, func(in *cloudfront.UpdateDistributionTenantInput) {
 		in.Domains = domainItems(hosts)
 		in.ManagedCertificateRequest = certificateRequest(hosts)
 		in.OnDomainTakeover = types.OnDomainTakeoverReject
-	})
+	}))
 }
 
 // Remove implements Tenants.
@@ -116,6 +135,9 @@ func (c CloudFront) Remove(ctx context.Context, t Tenant) error {
 	}
 	if err != nil {
 		return fmt.Errorf("get a distribution tenant: %w", err)
+	}
+	if t := current.DistributionTenant; t != nil && aws.ToString(t.Status) == statusInProgress {
+		return nil // the next round deletes it
 	}
 	_, err = c.API.DeleteDistributionTenant(ctx, &cloudfront.DeleteDistributionTenantInput{Id: aws.String(t.ID), IfMatch: current.ETag})
 	if err != nil {
@@ -138,26 +160,26 @@ func (c CloudFront) update(ctx context.Context, id string, change func(*cloudfro
 		Enabled: t.Enabled, Domains: domainItems(hostsOf(t.Domains)), Customizations: t.Customizations, Parameters: t.Parameters,
 	}
 	change(in)
-	_, err = c.API.UpdateDistributionTenant(ctx, in)
-	return refusal("update a distribution tenant", err)
+	if _, err = c.API.UpdateDistributionTenant(ctx, in); err != nil {
+		return fmt.Errorf("update a distribution tenant: %w", err)
+	}
+	return nil
 }
 
-// refusal tells what CloudFront says about the names from its failures.
-func refusal(action string, err error) error {
+// refusal tells what CloudFront says about the names asked for from its failures.
+func refusal(err error) error {
 	var (
 		taken       *types.CNAMEAlreadyExists
 		argument    *types.InvalidArgument
 		association *types.InvalidAssociation
 	)
 	switch {
-	case err == nil:
-		return nil
 	case errors.As(err, &taken):
-		return fmt.Errorf("%s: %w: %w", action, ErrTaken, err)
+		return fmt.Errorf("%w: %w", ErrTaken, err)
 	case errors.As(err, &argument), errors.As(err, &association):
-		return fmt.Errorf("%s: %w: %w", action, ErrNotSeen, err)
+		return fmt.Errorf("%w: %w", ErrNotSeen, err)
 	default:
-		return fmt.Errorf("%s: %w", action, err)
+		return err
 	}
 }
 

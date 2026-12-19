@@ -31,33 +31,48 @@ const (
 type HostCheck struct {
 	At     time.Time
 	Status HostStatus
-	// States is what was found of each record, by dnsrecords.Record.Key.
+	// States is what was found of each record, by dnsrecords.Record.Key: the
+	// optional ones, and the MX record, which the policy depends on.
 	States map[string]dnsrecords.State
 	// RetryAt is when a refused certificate is asked for again.
 	RetryAt time.Time
+	// LeavingSince is when a name that is served was first found gone. It is
+	// served on for a while, since DNS may be wrong for a moment.
+	LeavingSince time.Time
 }
 
 // hostCheckItem is a HostCheck as the domain's item keeps it; times are RFC 3339.
 type hostCheckItem struct {
-	At      string                      `dynamodbav:"at"`
-	Status  HostStatus                  `dynamodbav:"status"`
-	States  map[string]dnsrecords.State `dynamodbav:"states"`
-	RetryAt string                      `dynamodbav:"retryAt,omitempty"`
+	At           string                      `dynamodbav:"at"`
+	Status       HostStatus                  `dynamodbav:"status"`
+	States       map[string]dnsrecords.State `dynamodbav:"states"`
+	RetryAt      string                      `dynamodbav:"retryAt,omitempty"`
+	LeavingSince string                      `dynamodbav:"leavingSince,omitempty"`
 }
 
 func (item *hostCheckItem) check() HostCheck {
 	if item == nil {
 		return HostCheck{}
 	}
-	return HostCheck{At: parseTime(item.At), Status: item.Status, States: item.States, RetryAt: parseTime(item.RetryAt)}
+	return HostCheck{
+		At: parseTime(item.At), Status: item.Status, States: item.States,
+		RetryAt: parseTime(item.RetryAt), LeavingSince: parseTime(item.LeavingSince),
+	}
 }
 
 // RecordHostCheck stores what a check of the domain's web names found, in
 // place of the last check. Like RecordDNSCheck, it is not audited.
 func (s *Store) RecordHostCheck(ctx context.Context, name string, check HostCheck) error {
-	item := hostCheckItem{At: check.At.UTC().Format(time.RFC3339), Status: check.Status, States: check.States}
-	if !check.RetryAt.IsZero() {
-		item.RetryAt = check.RetryAt.UTC().Format(time.RFC3339)
+	return s.recordCheck(ctx, name, "hosts", hostCheckItem{
+		At: check.At.UTC().Format(time.RFC3339), Status: check.Status, States: check.States,
+		RetryAt: formatOptionalTime(check.RetryAt), LeavingSince: formatOptionalTime(check.LeavingSince),
+	})
+}
+
+// formatOptionalTime is RFC 3339, and "" for no time.
+func formatOptionalTime(at time.Time) string {
+	if at.IsZero() {
+		return ""
 	}
-	return s.recordCheck(ctx, name, "hosts", item)
+	return at.UTC().Format(time.RFC3339)
 }
