@@ -25,6 +25,9 @@ var (
 	// ErrDomainNotActive: the sender's domain is not active (pending DNS, or
 	// suspended), so SES must not send for it.
 	ErrDomainNotActive = errors.New("outbound: the sender's domain is not active")
+	// ErrSendingPaused: the domain is active but may not send for now. It is
+	// also an ErrDomainNotActive.
+	ErrSendingPaused = fmt.Errorf("%w: sending is paused", ErrDomainNotActive)
 )
 
 // Author is the signed-in user who asks to send.
@@ -273,8 +276,9 @@ func LoadFiles(ctx context.Context, files Files, userID string, m Message) (Mess
 // MaySendAs allows a user to send as their own mailbox, or as an alias
 // whose targets include one of their mailboxes on the alias's own domain
 // (every member of a shared alias may send as it; alias-to-alias is not
-// followed), on an active domain. The submitter and, again, the sender check
-// it, so a domain suspended after a message was queued stops it.
+// followed), on an active domain whose sending is not paused, unless the user
+// is suspended. The submitter and, again, the sender check it, so a suspension
+// after a message was queued stops it.
 func MaySendAs(ctx context.Context, dir Directory, userID, from string) error {
 	entry, err := dir.GetAddress(ctx, from)
 	if err != nil {
@@ -285,7 +289,7 @@ func MaySendAs(ctx context.Context, dir Directory, userID, from string) error {
 	switch {
 	case entry == nil:
 	case entry.Type == routing.AddressUser:
-		allowed = entry.UserID == userID
+		allowed = entry.UserID == userID && !entry.Suspended
 	case entry.Type == routing.AddressAlias:
 		allowed, err = forwardsTo(ctx, dir, entry.Targets, userID, domainName)
 		if err != nil {
@@ -302,11 +306,14 @@ func MaySendAs(ctx context.Context, dir Directory, userID, from string) error {
 	if domain == nil || domain.Status != routing.DomainActive {
 		return ErrDomainNotActive
 	}
+	if domain.SendingPaused {
+		return ErrSendingPaused
+	}
 	return nil
 }
 
-// forwardsTo reports whether one of an alias's targets is the user's mailbox
-// on the given domain.
+// forwardsTo reports whether one of an alias's targets is the mailbox, not
+// suspended, of the user on the given domain.
 func forwardsTo(ctx context.Context, dir Directory, targets []string, userID, domain string) (bool, error) {
 	for _, raw := range targets {
 		target := strings.ToLower(strings.TrimSpace(raw))
@@ -317,7 +324,7 @@ func forwardsTo(ctx context.Context, dir Directory, targets []string, userID, do
 		if err != nil {
 			return false, fmt.Errorf("outbound: look up alias target: %w", err)
 		}
-		if entry != nil && entry.Type == routing.AddressUser && entry.UserID == userID {
+		if entry != nil && entry.Type == routing.AddressUser && entry.UserID == userID && !entry.Suspended {
 			return true, nil
 		}
 	}

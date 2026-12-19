@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 )
 
 func int64p(v int64) *int64 { return &v }
@@ -292,5 +293,39 @@ func TestUpdateUser_QuotaAloneLeavesThePrincipal(t *testing.T) {
 
 	if p := mustPrincipal(t, s); p.Role != auth.RoleDomainAdmin || p.Status != auth.StatusActive {
 		t.Errorf("principal = %+v, want it unchanged", p)
+	}
+}
+
+// Every path that sends mail for a user reads the address, not the principal.
+func TestUpdateUser_ASuspensionShowsOnTheAddressUntilItIsLifted(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	linkedUser(t, s, auth.RoleUser)
+	suspended := func() bool {
+		t.Helper()
+		entry, err := s.GetAddress(ctx, "alice@company-a.com")
+		if err != nil || entry == nil || entry.Type != routing.AddressUser || entry.UserID == "" {
+			t.Fatalf("GetAddress = %+v, %v", entry, err)
+		}
+		return entry.Suspended
+	}
+	if suspended() {
+		t.Fatal("a new user's address is suspended")
+	}
+
+	for _, step := range []struct {
+		change UserChange
+		want   bool
+	}{
+		{UserChange{Status: auth.StatusSuspended, ExpectRole: auth.RoleUser}, true},
+		{UserChange{Role: auth.RoleDomainAdmin, ExpectRole: auth.RoleUser}, true}, // a role change leaves it
+		{UserChange{Status: auth.StatusActive, ExpectRole: auth.RoleDomainAdmin}, false},
+	} {
+		if err := s.UpdateUser(ctx, testActor, "alice@company-a.com", step.change); err != nil {
+			t.Fatalf("UpdateUser(%+v): %v", step.change, err)
+		}
+		if got := suspended(); got != step.want {
+			t.Errorf("after %+v: suspended = %v, want %v", step.change, got, step.want)
+		}
 	}
 }

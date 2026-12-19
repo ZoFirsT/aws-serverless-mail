@@ -29,11 +29,14 @@ const (
 	// sent to at least minRateVolume recipients. SES reviews the account at
 	// a 5% bounce rate and a 0.1% complaint rate over all its tenants; one
 	// domain is stopped at 5% and 0.3%, rates SES and mailbox providers
-	// both treat as a problem.
+	// both treat as a problem. A small domain reaches those rates with one
+	// complaint or a few mistyped addresses, so it takes a minimum of each.
 	rateWindowDays       = 7
 	minRateVolume        = 100
 	maxBouncePerMille    = 50
 	maxComplaintPerMille = 3
+	minBounces           = 10
+	minComplaints        = 3
 
 	permanentBounce = "Permanent"
 	// suppressedBounce is SES not sending to an address on the account's
@@ -55,9 +58,9 @@ var (
 	outboundIDPattern = regexp.MustCompile(`^[0-9A-Za-z]{1,64}$`)
 )
 
-// platformActor is the author of an automatic suspension in the audit log.
+// platformActor is the author of an automatic pause in the audit log.
 func platformActor() store.Actor {
-	return store.Actor{UserID: "platform", Email: "auto-suspend"}
+	return store.Actor{UserID: "platform", Email: "auto-pause"}
 }
 
 // Store is what the events need from the table.
@@ -71,7 +74,7 @@ type Store interface {
 	UpdateDomain(ctx context.Context, by store.Actor, name string, c store.DomainChange) error
 }
 
-// Notifier tells the operators about an automatic suspension.
+// Notifier tells the operators about an automatic pause.
 type Notifier interface {
 	Notify(ctx context.Context, subject, body string) error
 }
@@ -108,7 +111,7 @@ type sent struct {
 }
 
 // Process handles one event: it counts it for the sender's domain (and
-// suspends the domain if its rates are too high), records the recipients'
+// pauses its sending if its rates are too high), records the recipients'
 // states on the Sent copy, and puts a report in the sender's Inbox when the
 // message did not reach someone.
 func (p *Processor) Process(ctx context.Context, e Envelope) error {
@@ -328,8 +331,10 @@ func (p *Processor) count(ctx context.Context, msg sent, fx effect, log *slog.Lo
 	return p.judge(ctx, msg.Domain, log)
 }
 
-// judge suspends the domain if its rates are over the limits, and tells the
-// operators. Only an active domain is suspended, so it happens once.
+// judge pauses the domain's sending if its rates are over the limits, and
+// tells the operators, once. The domain still receives mail and its users
+// still sign in: they did not all do wrong, and a suspension would bounce
+// their mail.
 func (p *Processor) judge(ctx context.Context, domain string, log *slog.Logger) error {
 	totals, err := p.Store.DomainEventTotals(ctx, domain, rateWindowDays)
 	if err != nil {
@@ -342,41 +347,42 @@ func (p *Processor) judge(ctx context.Context, domain string, log *slog.Logger) 
 	if err != nil {
 		return fmt.Errorf("sesevents: read domain %s: %w", domain, err)
 	}
-	if d == nil || d.Status != routing.DomainActive {
+	if d == nil || d.Status != routing.DomainActive || d.SendingPaused {
 		return nil
 	}
-	suspended := routing.DomainSuspended
-	err = p.Store.UpdateDomain(ctx, platformActor(), domain, store.DomainChange{Status: &suspended, ExpectStatus: routing.DomainActive})
+	paused := true
+	err = p.Store.UpdateDomain(ctx, platformActor(), domain, store.DomainChange{SendingPaused: &paused, ExpectStatus: routing.DomainActive})
 	if errors.Is(err, store.ErrDomainChanged) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("sesevents: suspend domain %s: %w", domain, err)
+		return fmt.Errorf("sesevents: pause sending of %s: %w", domain, err)
 	}
-	log.Warn("domain suspended for its bounce or complaint rate", "domain", domain,
+	log.Warn("sending paused for the domain's bounce or complaint rate", "domain", domain,
 		"sent", totals.Sent, "bounced", totals.Bounced, "complained", totals.Complained)
-	subject, body := suspensionNotice(domain, totals)
+	subject, body := pauseNotice(domain, totals)
 	if err := p.Notifier.Notify(ctx, subject, body); err != nil {
-		// The suspension stands; the log keeps what the notice would have said.
-		log.Error("suspension notice failed", "domain", domain, "error", err)
+		// The pause stands; the log keeps what the notice would have said.
+		log.Error("pause notice failed", "domain", domain, "error", err)
 	}
 	return nil
 }
 
 func overLimit(t store.DomainEvents) bool {
-	return t.Sent >= minRateVolume &&
-		(t.Bounced*1000 >= t.Sent*maxBouncePerMille || t.Complained*1000 >= t.Sent*maxComplaintPerMille)
+	bounces := t.Bounced >= minBounces && t.Bounced*1000 >= t.Sent*maxBouncePerMille
+	complaints := t.Complained >= minComplaints && t.Complained*1000 >= t.Sent*maxComplaintPerMille
+	return t.Sent >= minRateVolume && (bounces || complaints)
 }
 
-func suspensionNotice(domain string, t store.DomainEvents) (string, string) {
-	subject := "Serverless Mail: " + domain + " suspended for its bounce or complaint rate"
-	body := fmt.Sprintf("The platform suspended sending for %s.\n\n"+
+func pauseNotice(domain string, t store.DomainEvents) (string, string) {
+	subject := "Serverless Mail: sending paused for " + domain
+	body := fmt.Sprintf("The platform paused sending for %s. The domain still receives mail and its users can sign in.\n\n"+
 		"In the last %d days SES sent its mail to %d recipients: %d bounced for good and %d complained.\n"+
-		"Limits: %d.%d%% bounces or %d.%d%% complaints, from %d recipients.\n\n"+
-		"Find the cause (a list bought or old, a mailbox taken over), then a super admin can lift the suspension "+
-		"(PATCH /api/admin/domains/%s with status ACTIVE). Mail already queued for the domain is not sent.\n",
+		"Limits: %d.%d%% bounces (at least %d) or %d.%d%% complaints (at least %d), from %d recipients.\n\n"+
+		"Find the cause (a list bought or old, a mailbox taken over), then a super admin can resume sending "+
+		"on the domain's Overview page in the webmail. Mail that was still queued is not sent.\n",
 		domain, rateWindowDays, t.Sent, t.Bounced, t.Complained,
-		maxBouncePerMille/10, maxBouncePerMille%10, maxComplaintPerMille/10, maxComplaintPerMille%10, minRateVolume, domain)
+		maxBouncePerMille/10, maxBouncePerMille%10, minBounces, maxComplaintPerMille/10, maxComplaintPerMille%10, minComplaints, minRateVolume)
 	return subject, body
 }
 

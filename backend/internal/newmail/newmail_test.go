@@ -154,3 +154,15 @@ func TestOffer_WorksWithoutEitherFeature(t *testing.T) {
 		t.Errorf("logged with neither feature set:\n%s", logs.String())
 	}
 }
+
+func TestOffer_SendsNothingForASuspendedUser(t *testing.T) {
+	replies, forwards := &fakeReplies{outcome: autoreply.Sent}, &fakeForwards{outcome: forwarding.Sent}
+	a := arrival(routing.FolderInbox)
+	a.Target.Suspended = true
+
+	Offers{Replies: replies, Forwards: forwards, Service: "Ingest"}.Offer(context.Background(), a, logTo(&bytes.Buffer{}))
+
+	if len(replies.calls) != 0 || len(forwards.calls) != 0 {
+		t.Errorf("calls for a suspended user: replies %d, forwards %d; want none", len(replies.calls), len(forwards.calls))
+	}
+}

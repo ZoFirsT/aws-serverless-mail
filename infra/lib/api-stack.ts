@@ -110,8 +110,8 @@ const WEBMAIL_WRITES: readonly ScopedWrite[] = [
  * never do.
  */
 const USER_ADMIN_WRITES: readonly ScopedWrite[] = [
-  // A new mailbox claims its address; this role never deletes one.
-  { keys: ['ADDR#*'], actions: ['dynamodb:PutItem'] },
+  // A new mailbox claims its address, and a suspension marks it; this role never deletes one.
+  { keys: ['ADDR#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'] },
   { keys: ['AUD#*'], actions: ['dynamodb:PutItem'] },
   { keys: ['DOM#*'], actions: ['dynamodb:ConditionCheckItem'] },
   // The mailbox entry, #STATE (quota, sign-in) and the system folders.

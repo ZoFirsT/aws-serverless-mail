@@ -66,6 +66,9 @@ type Domain struct {
 	Type     DomainType
 	AliasOf  string
 	CatchAll string
+	// SendingPaused stops mail from the domain, and nothing else: the platform
+	// sets it when too much of that mail bounces or is reported as spam.
+	SendingPaused bool
 }
 
 // AddressEntry is the hot-path lookup for one address (ADDR# item).
@@ -74,6 +77,9 @@ type AddressEntry struct {
 	Type    AddressType
 	UserID  string
 	Targets []string
+	// Suspended marks a suspended user's own address: their mail is kept for
+	// them, but nothing is sent for them.
+	Suspended bool
 }
 
 // Directory looks up hosted domains and addresses. Missing entries return nil, nil.
@@ -112,6 +118,8 @@ type Target struct {
 	Email     string
 	Folder    Folder
 	Recipient string
+	// Suspended users get the copy, but no automatic reply or forwarding.
+	Suspended bool
 }
 
 // Decision is the routing result for one message.
@@ -205,7 +213,7 @@ func (r *resolver) resolveRecipient(email string) ([]Target, outcome, error) {
 // not host (external forwarding) are skipped for now.
 func (r *resolver) expand(entry *AddressEntry, depth int) ([]Target, error) {
 	if entry.Type == AddressUser {
-		return []Target{{UserID: entry.UserID, Email: entry.Email, Folder: r.folder}}, nil
+		return []Target{{UserID: entry.UserID, Email: entry.Email, Folder: r.folder, Suspended: entry.Suspended}}, nil
 	}
 	if depth >= maxAliasDepth {
 		return nil, nil

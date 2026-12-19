@@ -83,6 +83,9 @@ func (f *fakeDomains) UpdateDomain(_ context.Context, by store.Actor, name strin
 	if c.CatchAll != nil {
 		info.Domain.CatchAll = *c.CatchAll
 	}
+	if c.SendingPaused != nil {
+		info.Domain.SendingPaused = *c.SendingPaused
+	}
 	f.admin.domains[name] = info
 	return nil
 }
@@ -658,5 +661,55 @@ func TestUpdateDomain_CheckAgainRefusals(t *testing.T) {
 				t.Errorf("status = %d, moves %v; want %d and none: %s", rec.Code, f.domains.onboarding, tc.wantCode, rec.Body)
 			}
 		})
+	}
+}
+
+func pauseSending(f *fixture, name string) {
+	info := f.admin.domains[name]
+	info.Domain.SendingPaused = true
+	f.admin.domains[name] = info
+}
+
+func TestUpdateDomain_SuperAdminPausesAndResumesSending(t *testing.T) {
+	cases := []struct {
+		name, body string
+		paused     bool // before
+		want       bool
+		writes     int
+	}{
+		{"pause", `{"sendingPaused":true}`, false, true, 1},
+		{"resume", `{"sendingPaused":false}`, true, false, 1},
+		{"already sending", `{"sendingPaused":false}`, false, false, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			if tc.paused {
+				pauseSending(f, "example.com")
+			}
+
+			rec := f.sendDomain(t, http.MethodPatch, "/api/admin/domains/example.com", tc.body, superAdminSub)
+
+			if rec.Code != http.StatusOK || len(f.domains.changes) != tc.writes {
+				t.Fatalf("PATCH = %d %s, %d writes; want 200 and %d", rec.Code, rec.Body, len(f.domains.changes), tc.writes)
+			}
+			if got := f.admin.domains["example.com"].Domain; got.SendingPaused != tc.want || got.Status != routing.DomainActive {
+				t.Errorf("domain = %+v, want ACTIVE, paused %v", got, tc.want)
+			}
+			if strings.Contains(rec.Body.String(), `"sendingPaused":true`) != tc.want {
+				t.Errorf("answer = %s, want paused %v", rec.Body, tc.want)
+			}
+		})
+	}
+}
+
+func TestUpdateDomain_ADomainAdminCannotResumeSending(t *testing.T) {
+	f := newFixture()
+	pauseSending(f, "example.com")
+
+	rec := f.sendDomain(t, http.MethodPatch, "/api/admin/domains/example.com", `{"sendingPaused":false}`, domainAdminSub)
+
+	if rec.Code != http.StatusForbidden || len(f.domains.changes) != 0 {
+		t.Errorf("PATCH = %d %s, want 403 and no write", rec.Code, rec.Body)
 	}
 }

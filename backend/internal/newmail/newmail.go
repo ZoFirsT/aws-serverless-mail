@@ -34,10 +34,12 @@ type Offers struct {
 }
 
 // Offer gives an Inbox delivery to the automatic reply, then to forwarding.
+// A suspended user's mail is only kept: an account taken over must not go on
+// sending through either.
 // Failures are only logged: the message is stored, and a retry would not
 // deliver it again to ask once more.
 func (o Offers) Offer(ctx context.Context, a routing.Arrival, log *slog.Logger) {
-	if a.Target.Folder != routing.FolderInbox {
+	if a.Target.Folder != routing.FolderInbox || a.Target.Suspended {
 		return
 	}
 	o.reply(ctx, a, log)

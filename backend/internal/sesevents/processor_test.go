@@ -486,9 +486,10 @@ func TestProcess_AFullMailboxSkipsTheReport(t *testing.T) {
 	}
 }
 
-func TestProcess_SuspendsADomainOverTheBounceRateOnce(t *testing.T) {
+func TestProcess_PausesSendingOverTheBounceRateOnce(t *testing.T) {
 	f := newFixture()
-	f.store.totals = store.DomainEvents{Sent: minRateVolume, Bounced: minRateVolume*maxBouncePerMille/1000 - 1}
+	// The fixture counts the event itself: this bounce is the one that reaches the limit.
+	f.store.totals = store.DomainEvents{Sent: minRateVolume, Bounced: minBounces - 1}
 	ctx := context.Background()
 
 	if err := f.p.Process(ctx, event(t, "Bounce", bounce("Permanent", "General"))); err != nil {
@@ -499,28 +500,32 @@ func TestProcess_SuspendsADomainOverTheBounceRateOnce(t *testing.T) {
 		t.Fatalf("domain updates = %d, want 1", len(f.store.updates))
 	}
 	u := f.store.updates[0]
-	if *u.Status != routing.DomainSuspended || u.ExpectStatus != routing.DomainActive || f.store.updatedBy != platformActor() {
+	// Only sending stops: the domain keeps its status, so it still receives mail and its users sign in.
+	if u.Status != nil || u.SendingPaused == nil || !*u.SendingPaused || u.ExpectStatus != routing.DomainActive || f.store.updatedBy != platformActor() {
 		t.Errorf("update = %+v by %+v", u, f.store.updatedBy)
 	}
 	if len(f.notifier.subjects) != 1 || !strings.Contains(f.notifier.subjects[0], "company-a.com") {
 		t.Errorf("notices = %v", f.notifier.subjects)
 	}
 
-	f.store.domain = &routing.Domain{Name: "company-a.com", Status: routing.DomainSuspended}
+	f.store.domain = &routing.Domain{Name: "company-a.com", Status: routing.DomainActive, SendingPaused: true}
 	e := event(t, "Bounce", bounce("Permanent", "General"))
 	e.Detail.Bounce.FeedbackID = "fb-other"
 	if err := f.p.Process(ctx, e); err != nil {
 		t.Fatalf("Process again: %v", err)
 	}
 	if len(f.store.updates) != 1 || len(f.notifier.subjects) != 1 {
-		t.Error("a suspended domain was suspended or announced again")
+		t.Error("a paused domain was paused or announced again")
 	}
 }
 
-func TestProcess_DoesNotJudgeASmallVolumeOrALowRate(t *testing.T) {
+func TestProcess_DoesNotJudgeASmallVolumeALowRateOrAFewFailures(t *testing.T) {
 	for name, totals := range map[string]store.DomainEvents{
-		"small volume": {Sent: minRateVolume - 2, Bounced: 50},
-		"low rate":     {Sent: 1000, Bounced: 10, Complained: 1},
+		"small volume":      {Sent: minRateVolume - 2, Bounced: 50},
+		"low rate":          {Sent: 1000, Bounced: 10, Complained: 1},
+		"one complaint":     {Sent: minRateVolume, Complained: 1},
+		"two complaints":    {Sent: minRateVolume, Complained: 2},
+		"a few bad bounces": {Sent: minRateVolume, Bounced: minBounces - 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture()
@@ -529,13 +534,13 @@ func TestProcess_DoesNotJudgeASmallVolumeOrALowRate(t *testing.T) {
 				t.Fatalf("Process: %v", err)
 			}
 			if len(f.store.updates) != 0 {
-				t.Error("domain suspended")
+				t.Error("sending paused")
 			}
 		})
 	}
 }
 
-func TestProcess_SuspendsOverTheComplaintRateAndSurvivesANoticeFailure(t *testing.T) {
+func TestProcess_PausesOverTheComplaintRateAndSurvivesANoticeFailure(t *testing.T) {
 	f := newFixture()
 	f.store.totals = store.DomainEvents{Sent: 1000, Complained: 2}
 	f.notifier.err = errors.New("sns down")
@@ -544,11 +549,11 @@ func TestProcess_SuspendsOverTheComplaintRateAndSurvivesANoticeFailure(t *testin
 	}})
 
 	if err := f.p.Process(context.Background(), e); err != nil {
-		t.Fatalf("Process = %v, want nil: the domain is suspended", err)
+		t.Fatalf("Process = %v, want nil: sending is paused", err)
 	}
 
 	if len(f.store.updates) != 1 {
-		t.Error("domain not suspended at 3 complaints in 1000")
+		t.Error("sending not paused at 3 complaints in 1000")
 	}
 	if !strings.Contains(f.logs.String(), "notice") {
 		t.Error("the failed notice was not logged")
@@ -564,6 +569,6 @@ func TestProcess_ALostRaceOnTheDomainIsNotAnError(t *testing.T) {
 		t.Errorf("Process = %v, want nil", err)
 	}
 	if len(f.notifier.subjects) != 0 {
-		t.Error("announced a suspension that did not happen")
+		t.Error("announced a pause that did not happen")
 	}
 }

@@ -126,6 +126,9 @@ func (s Server) failSend(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusForbidden, "forbidden", "you may not send as this address")
 	case errors.Is(err, outbound.ErrAttachmentGone):
 		writeError(w, http.StatusGone, "attachment_gone", "an attachment is no longer there; attach it again")
+	case errors.Is(err, outbound.ErrSendingPaused):
+		writeError(w, http.StatusConflict, "sending_paused",
+			"sending is paused for your domain because too much of its mail bounced or was reported as spam; ask your administrator")
 	case errors.Is(err, outbound.ErrDomainNotActive):
 		writeError(w, http.StatusConflict, "domain_inactive", "the sending domain is not active")
 	case errors.Is(err, store.ErrSendInProgress):

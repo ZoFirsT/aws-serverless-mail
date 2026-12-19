@@ -87,6 +87,9 @@ type addressItem struct {
 	Type    string   `dynamodbav:"type"`
 	UserID  string   `dynamodbav:"userId,omitempty"`
 	Targets []string `dynamodbav:"targets,omitempty"`
+	// Suspended copies the user's status from SUB# (UpdateUser writes both), so
+	// sending and routing, which read addresses, need no other read.
+	Suspended bool `dynamodbav:"suspended,omitempty"`
 }
 
 // GetAddress implements routing.Directory.
@@ -96,7 +99,9 @@ func (s *Store) GetAddress(ctx context.Context, email string) (*routing.AddressE
 	if err != nil || !found {
 		return nil, err
 	}
-	return &routing.AddressEntry{Email: email, Type: routing.AddressType(item.Type), UserID: item.UserID, Targets: item.Targets}, nil
+	return &routing.AddressEntry{
+		Email: email, Type: routing.AddressType(item.Type), UserID: item.UserID, Targets: item.Targets, Suspended: item.Suspended,
+	}, nil
 }
 
 // NewUser is the input to CreateUser. QuotaBytes 0 means unlimited.

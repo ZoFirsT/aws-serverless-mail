@@ -96,6 +96,7 @@ func TestSend_AnswersEachRefusalWithWhatToDo(t *testing.T) {
 		{fmt.Errorf("%w: recipient 2: not an address", outbound.ErrInvalidMessage), http.StatusBadRequest, "bad_request"},
 		{outbound.ErrFromNotAllowed, http.StatusForbidden, "forbidden"},
 		{outbound.ErrDomainNotActive, http.StatusConflict, "domain_inactive"},
+		{outbound.ErrSendingPaused, http.StatusConflict, "sending_paused"},
 		{store.ErrSendLimit, http.StatusTooManyRequests, "send_limit"},
 		{errors.New("queue down"), http.StatusServiceUnavailable, "unavailable"},
 	}

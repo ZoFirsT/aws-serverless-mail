@@ -6,7 +6,7 @@ import { AliasesTab } from './AliasesTab'
 import { AuditTab } from './AuditTab'
 import { DnsRecords } from './DnsRecords'
 import { DomainOverview } from './DomainOverview'
-import { statusLabel } from './labels'
+import { domainStatusLabel } from './labels'
 import { useDomain } from './queries'
 import { type AdminTab, formatAdminRoute, parseTab } from './routes'
 import type { DomainDetail as Detail, Viewer } from './types'
@@ -93,7 +93,7 @@ export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {
     )
   }
   const detail = domain.data
-  const status = statusLabel(detail.domain.status, t.admin)
+  const status = domainStatusLabel(detail.domain, t.admin)
   return (
     <>
       <div className={styles.header}>

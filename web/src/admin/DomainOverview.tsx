@@ -12,7 +12,7 @@ import { useState } from 'react'
 import { AliasOfDialog } from './AliasOfDialog'
 import { CatchAllDialog } from './CatchAllDialog'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
-import { adminErrorMessage, statusLabel, typeLabel } from './labels'
+import { adminErrorMessage, domainStatusLabel, typeLabel } from './labels'
 import { useUpdateDomain } from './queries'
 import type { DomainDetail } from './types'
 import { useI18n } from '../i18n/useI18n'
@@ -45,8 +45,9 @@ export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
           {t.admin.status}
         </Subtitle2>
         <Body1>
-          {statusLabel(domain.status, t.admin).text} · {typeLabel(domain, t.admin)}
+          {domainStatusLabel(domain, t.admin).text} · {typeLabel(domain, t.admin)}
         </Body1>
+        {domain.sendingPaused && <SendingPaused name={domain.name} isSuperAdmin={isSuperAdmin} />}
         {isSuperAdmin && <StatusActions detail={detail} />}
       </section>
       {isSuperAdmin && (
@@ -81,6 +82,29 @@ export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
       {editingCatchAll && <CatchAllDialog domain={domain} onClose={() => setEditingCatchAll(false)} />}
       {editingAlias && <AliasOfDialog domain={domain} onClose={() => setEditingAlias(false)} />}
     </div>
+  )
+}
+
+/** The platform paused the domain's sending; a super admin resumes it once the cause is found. */
+function SendingPaused({ name, isSuperAdmin }: { readonly name: string; readonly isSuperAdmin: boolean }) {
+  const { t } = useI18n()
+  const update = useUpdateDomain(name)
+  return (
+    <>
+      <MessageBar intent="warning" layout="multiline">
+        <MessageBarBody>{t.admin.sendingPaused.explain}</MessageBarBody>
+      </MessageBar>
+      {isSuperAdmin && (
+        <Button onClick={() => update.mutate({ sendingPaused: false })} disabled={update.isPending}>
+          {t.admin.sendingPaused.resume}
+        </Button>
+      )}
+      {update.isError && (
+        <MessageBar intent="error">
+          <MessageBarBody>{adminErrorMessage(update.error, t.admin)}</MessageBarBody>
+        </MessageBar>
+      )}
+    </>
   )
 }
 

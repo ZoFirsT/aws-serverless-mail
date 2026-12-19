@@ -363,3 +363,45 @@ func TestUpdateDomain_PrimaryAgainWithAMissingCatchAllSaysTheCatchAll(t *testing
 		t.Fatalf("UpdateDomain = %v, want ErrNoSuchAddress", err)
 	}
 }
+
+func TestUpdateDomain_PausesSendingOnceAndResumesIt(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	host(t, s, "company-a.com")
+	paused, resumed := true, false
+	pause := DomainChange{SendingPaused: &paused, ExpectStatus: routing.DomainActive}
+
+	if err := s.UpdateDomain(ctx, testActor, "company-a.com", pause); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	if got, _ := s.GetDomain(ctx, "company-a.com"); !got.SendingPaused || got.Status != routing.DomainActive {
+		t.Errorf("domain = %+v, want ACTIVE with sending paused", got)
+	}
+	if entries := domainAudit(t, s, "company-a.com"); !reflect.DeepEqual(entries[0].Detail, []string{"sendingPaused=true"}) {
+		t.Errorf("latest audit detail = %v", entries[0].Detail)
+	}
+	// Two events can find the domain over the limit at once: one pauses it and tells the operators.
+	if err := s.UpdateDomain(ctx, testActor, "company-a.com", pause); !errors.Is(err, ErrDomainChanged) {
+		t.Errorf("pause again = %v, want ErrDomainChanged", err)
+	}
+
+	if err := s.UpdateDomain(ctx, testActor, "company-a.com", DomainChange{SendingPaused: &resumed, ExpectStatus: routing.DomainActive}); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if got, _ := s.GetDomain(ctx, "company-a.com"); got.SendingPaused {
+		t.Error("sending is still paused")
+	}
+}
+
+func TestUpdateDomain_OnlyASuperAdminPausesSending(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	admin := adminOf(t, s, auth.RoleDomainAdmin, auth.StatusActive)
+	resumed := false
+
+	err := s.UpdateDomain(ctx, admin, "company-a.com", DomainChange{SendingPaused: &resumed, ExpectStatus: routing.DomainActive})
+
+	if !errors.Is(err, ErrActorNotAllowed) {
+		t.Errorf("UpdateDomain = %v, want ErrActorNotAllowed", err)
+	}
+}

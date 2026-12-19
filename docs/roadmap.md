@@ -39,7 +39,7 @@ Each phase ends with something that actually deploys and that the README can lis
 - [ ] Login, MFA, 3-pane layout, folder list, message list (virtualized), message view (sandboxed iframe)
 - [ ] Compose / reply / forward / drafts / attachments (presigned upload)
 - [ ] λ sender + SQS outbound + guardrails + local delivery
-- [ ] λ events: bounce/complaint → status, DSN, auto-suspend
+- [ ] λ events: bounce/complaint → status, DSN, automatic pause of sending
 - [ ] Delta sync (`/changes`), flags, move, delete, Trash auto-purge (TTL)
 - [ ] Search Phase 1, signatures, i18n Thai/English, dark mode
 

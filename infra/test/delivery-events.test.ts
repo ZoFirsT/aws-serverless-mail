@@ -148,8 +148,8 @@ describe('delivery events (#20)', () => {
 
     expect(writes).toEqual(
       [
-      // A suspension changes the domain's status and nothing else.
-      { actions: ['dynamodb:UpdateItem'], keys: ['DOM#*'], attributes: ['PK', 'SK', 'status'] },
+      // A breach pauses the domain's sending and changes nothing else; the status is only compared.
+      { actions: ['dynamodb:UpdateItem'], keys: ['DOM#*'], attributes: ['PK', 'SK', 'sendingPaused', 'status'] },
       { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], keys: ['USR#*'], attributes: undefined },
       { actions: ['dynamodb:PutItem'], keys: ['AUD#*'], attributes: undefined },
       { actions: ['dynamodb:PutItem'], keys: ['EVT#*'], attributes: undefined },
