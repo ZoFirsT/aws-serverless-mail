@@ -175,4 +175,18 @@ describe('DataStack uploads', () => {
       NoncurrentVersionExpiration: { NoncurrentDays: 1 },
     });
   });
+
+  it('expires forwarded copies and codes a month after they were queued, and no other sent mail', () => {
+    const rules = Object.values(synth().findResources('AWS::S3::Bucket'))[0]?.Properties.LifecycleConfiguration.Rules as {
+      Prefix?: string;
+      ExpirationInDays?: number;
+      NoncurrentVersionExpiration?: { NoncurrentDays: number };
+    }[];
+    const sent = rules.filter((r) => /^(outbound|envelopes|parsed)\//.test(r.Prefix ?? ''));
+    expect(sent.map((r) => r.Prefix).sort()).toEqual(['envelopes/TMP', 'outbound/TMP', 'parsed/TMP']);
+    for (const rule of sent) {
+      // Longer than a job can wait: 14 days in a queue, and 14 more if it is redriven.
+      expect(rule).toMatchObject({ ExpirationInDays: 30, NoncurrentVersionExpiration: { NoncurrentDays: 1 } });
+    }
+  });
 });

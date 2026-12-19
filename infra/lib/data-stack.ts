@@ -3,7 +3,17 @@ import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
-import { mailStoreBucketName, RAW_MAIL_PREFIX, RECEIPT_RULE_SET_NAME, TABLE_NAME, UNROUTED_TAG } from './names';
+import {
+  ENVELOPE_PREFIX,
+  mailStoreBucketName,
+  OUTBOUND_PREFIX,
+  PARSED_PREFIX,
+  RAW_MAIL_PREFIX,
+  RECEIPT_RULE_SET_NAME,
+  SHORT_LIVED_ID_PREFIX,
+  TABLE_NAME,
+  UNROUTED_TAG,
+} from './names';
 
 /** Glacier IR bills at least 128 KB per object, so smaller objects stay in Standard. */
 const ARCHIVE_MIN_OBJECT_BYTES = 128 * 1024;
@@ -12,6 +22,8 @@ const TMP_RETENTION = Duration.days(1);
 const NONCURRENT_RETENTION = Duration.days(30);
 /** Raw mail that reached no mailbox here (another workload's domain, unknown recipients). */
 const UNROUTED_RETENTION = Duration.days(30);
+/** Sent mail nobody keeps a copy of; longer than its job can wait in the queue, be dead-lettered and redriven. */
+const SHORT_LIVED_RETENTION = Duration.days(30);
 
 export interface DataStackProps extends StackProps {
   /** Web origins that may PUT uploads straight into the bucket (#18); none: no CORS. */
@@ -82,6 +94,13 @@ export class DataStack extends Stack {
       lifecycleRules: [
         // Uploads to send and other scratch files go for good: the old versions too (#18).
         { id: 'expire-tmp', prefix: 'tmp/', expiration: TMP_RETENTION, noncurrentVersionExpiration: TMP_RETENTION },
+        // Forwarded copies and confirmation codes: once sent, nothing reads them again (#114).
+        ...[OUTBOUND_PREFIX, ENVELOPE_PREFIX, PARSED_PREFIX].map((prefix) => ({
+          id: `expire-short-lived-${prefix.slice(0, -1)}`,
+          prefix: `${prefix}${SHORT_LIVED_ID_PREFIX}`,
+          expiration: SHORT_LIVED_RETENTION,
+          noncurrentVersionExpiration: TMP_RETENTION,
+        })),
         { id: 'expire-noncurrent', noncurrentVersionExpiration: NONCURRENT_RETENTION },
         { id: 'abort-uploads', abortIncompleteMultipartUploadAfter: TMP_RETENTION },
         {
