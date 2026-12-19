@@ -47,6 +47,35 @@ func (m *Mailer) Outgoing() []Sent {
 	return append([]Sent(nil), m.sent...)
 }
 
+// Letter is one message from the platform's own address: a recovery code or
+// a notice.
+type Letter struct {
+	To      string `json:"to"`
+	Subject string `json:"subject"`
+	Text    string `json:"text"`
+}
+
+// Letters stands in for SES sending platform mail: it keeps the messages.
+type Letters struct {
+	mu   sync.Mutex
+	sent []Letter
+}
+
+// Send implements api.PlatformMail.
+func (l *Letters) Send(_ context.Context, to, subject, text string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.sent = append(l.sent, Letter{To: to, Subject: subject, Text: text})
+	return nil
+}
+
+// All returns what was sent so far.
+func (l *Letters) All() []Letter {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]Letter{}, l.sent...)
+}
+
 // localQueue stands in for SQS: it hands each message to the sender at
 // once, so a send has finished when the API answers. Unlike SQS, a message
 // the sender fails is not retried: the send answers an error instead.

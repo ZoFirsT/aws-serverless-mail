@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -284,5 +285,41 @@ func TestEnv_CloseDeletesTheTable(t *testing.T) {
 	_, err := env.dynamo.DescribeTable(context.Background(), &dynamodb.DescribeTableInput{TableName: aws.String(env.Table)})
 	if err == nil {
 		t.Errorf("table %s still exists after Close", env.Table)
+	}
+}
+
+func TestEnv_RecoversAForgottenPasswordWithoutASignIn(t *testing.T) {
+	env, server := startEnv(t)
+	codeFor := func(address string) string {
+		t.Helper()
+		sent := env.Letters.All()
+		last := sent[len(sent)-1]
+		code := regexp.MustCompile(`[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}`).FindString(last.Text)
+		if last.To != address || code == "" {
+			t.Fatalf("the last letter went to %s, with the code %q; want one for %s", last.To, code, address)
+		}
+		return code
+	}
+	if code, out := request(t, server, User, http.MethodPut, "/api/settings/recovery", `{"address":"alice@example.info"}`); code != http.StatusOK {
+		t.Fatalf("set the recovery address = %d %s", code, out)
+	}
+	if code, out := request(t, server, User, http.MethodPost, "/api/settings/recovery/verify", `{"code":"`+codeFor("alice@example.info")+`"}`); code != http.StatusOK {
+		t.Fatalf("confirm it = %d %s", code, out)
+	}
+
+	if code, out := request(t, server, "", http.MethodPost, "/api/recovery/code", `{"email":"`+User+`"}`); code != http.StatusAccepted {
+		t.Fatalf("ask for a code = %d %s", code, out)
+	}
+	code, out := request(t, server, "", http.MethodPost, "/api/recovery/password", `{"email":"`+User+`","code":"`+codeFor("alice@example.info")+`"}`)
+
+	if code != http.StatusOK || !strings.Contains(out, "temporaryPassword") {
+		t.Errorf("take the code for a password = %d %s", code, out)
+	}
+	if code, letters := request(t, server, "", http.MethodGet, "/__e2e/letters", ""); code != http.StatusOK || !strings.Contains(letters, User) {
+		t.Errorf("/__e2e/letters = %d %s; want the notice to the mailbox", code, letters)
+	}
+	// The settings still need a sign-in.
+	if code, _ := request(t, server, "", http.MethodGet, "/api/settings/recovery", ""); code != http.StatusUnauthorized {
+		t.Errorf("the settings without a sign-in = %d", code)
 	}
 }

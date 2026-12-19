@@ -26,6 +26,9 @@ const (
 	// Resets of a sign-in, recorded before Cognito changes (RecordReset).
 	AuditPasswordReset = "user.password_reset"
 	AuditTotpReset     = "user.totp_reset"
+	// AuditPasswordRecover is a user who set a new password with a code sent
+	// to their recovery address (RedeemResetCode).
+	AuditPasswordRecover = "user.password_recover"
 )
 
 const (

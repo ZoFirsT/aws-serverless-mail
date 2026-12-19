@@ -6,11 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/sesv2"
-	"github.com/aws/aws-sdk-go-v2/service/sesv2/types"
-
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/platformmail"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -129,33 +126,16 @@ func (c Checker) stillTheirs(ctx context.Context, e store.AuditEntry) (string, e
 	return e.ActorEmail, nil
 }
 
-// SendEmailAPI is the part of the SES v2 client the notifier uses.
-type SendEmailAPI interface {
-	SendEmail(ctx context.Context, in *sesv2.SendEmailInput, opts ...func(*sesv2.Options)) (*sesv2.SendEmailOutput, error)
-}
-
-// SESNotifier mails notices from the platform's own address (the one
-// Cognito sends invitations from), one message per person, in English and Thai.
+// SESNotifier mails notices from the platform's own address, one message per
+// person, in English and Thai.
 type SESNotifier struct {
-	Client SendEmailAPI
-	From   string
+	Mail platformmail.Sender
 }
 
 // Notify implements Notifier.
 func (n SESNotifier) Notify(ctx context.Context, to string, notice Notice) error {
 	subject, body := noticeText(notice)
-	_, err := n.Client.SendEmail(ctx, &sesv2.SendEmailInput{
-		FromEmailAddress: aws.String(n.From),
-		Destination:      &types.Destination{ToAddresses: []string{to}},
-		Content: &types.EmailContent{Simple: &types.Message{
-			Subject: &types.Content{Data: aws.String(subject), Charset: aws.String("UTF-8")},
-			Body:    &types.Body{Text: &types.Content{Data: aws.String(body), Charset: aws.String("UTF-8")}},
-		}},
-	})
-	if err != nil {
-		return fmt.Errorf("onboarding: send the notice: %w", err)
-	}
-	return nil
+	return n.Mail.Send(ctx, to, subject, body)
 }
 
 func noticeText(n Notice) (subject, body string) {

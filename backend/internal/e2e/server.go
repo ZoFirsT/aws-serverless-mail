@@ -25,8 +25,9 @@ import (
 // maxBodyBytes matches cmd/api.
 const maxBodyBytes = 4 << 20
 
-// Handler serves /config.json, the API, and /__e2e/sent (what the fake SES
-// sent) for the tests to check.
+// Handler serves /config.json, the API, and /__e2e/sent and /__e2e/letters
+// (what the fake SES sent for users, and from the platform's own address) for
+// the tests to check.
 func (e *Env) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /config.json", func(w http.ResponseWriter, _ *http.Request) {
@@ -37,7 +38,15 @@ func (e *Env) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_ = writeJSON(w, e.Mailer.Outgoing())
 	})
-	mux.Handle("/api/", authorizer(dispatch(e.functions()...)))
+	mux.HandleFunc("GET /__e2e/letters", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = writeJSON(w, e.Letters.All())
+	})
+	recovery := e.recovery()
+	mux.Handle("/api/", authorizer(dispatch(append(e.functions(), recovery)...)))
+	// The two routes API Gateway serves without its authorizer.
+	mux.Handle("POST /api/recovery/code", recovery)
+	mux.Handle("POST /api/recovery/password", recovery)
 	return mux
 }
 
@@ -53,17 +62,14 @@ func (e *Env) functions() []http.Handler {
 		S3: e.S3, Bucket: Bucket, QueueURL: "local",
 		SQS: localQueue{handler: outbound.Handler{Sender: sender, Log: e.log}},
 	}
-	base := func() api.Server {
-		return api.Server{Principals: api.NewPrincipalCache(db, time.Minute), Region: Region, ClientID: ClientID, Issuer: Issuer, Log: e.log}
-	}
 
-	reads := base() // cmd/api
+	reads := e.base() // cmd/api
 	reads.Mailbox, reads.Search, reads.Feed, reads.Admin = db, db, db, db
 	reads.SendAs, reads.Signatures, reads.Vacations, reads.Forwardings = db, db, db, db
 	reads.Blobs = api.S3Blobs{Client: e.S3, Presigner: e.downloads, Bucket: Bucket, MaxBodyBytes: maxBodyBytes}
 	reads.Parts = api.S3Parts{Client: e.S3, Presigner: e.downloads, Bucket: Bucket}
 
-	mailbox := base() // cmd/mailbox
+	mailbox := e.base() // cmd/mailbox
 	mailbox.Changes, mailbox.SignatureEdits, mailbox.VacationEdits = db, db, db
 	mailbox.Forwardings, mailbox.ForwardingEdits = db, db
 	mailbox.Codes = api.CodeSender{Outbox: outbox, NewID: newID, Now: time.Now}
@@ -71,23 +77,35 @@ func (e *Env) functions() []http.Handler {
 		Directory: db, Mailboxes: db, Objects: objects, Files: files, Now: time.Now, NewID: newID, Log: e.log,
 	}
 
-	submit := base() // cmd/submit
+	submit := e.base() // cmd/submit
 	submit.Sends = outbound.Submitter{
 		Directory: db, Limits: db, SendLimits: store.SendLimits{PerUser: 100, PerDomain: 1000}, SendKeys: db,
 		Files: files, Outbox: outbox, Now: time.Now, NewID: newID, Log: e.log,
 	}
 	submit.Uploads = api.S3Uploads{Presigner: presign, Bucket: Bucket, NewID: newID, Now: time.Now}
 
-	users := base() // cmd/admin-users
+	users := e.base() // cmd/admin-users
 	users.Admin, users.Users, users.Logins = db, db, logins{}
 
-	domains := base() // cmd/admin-domains
+	domains := e.base() // cmd/admin-domains
 	domains.Admin, domains.Domains, domains.Identities = db, db, identities{}
 	domains.Checks = onboarding.Checker{
 		Domains: db, Identities: identities{}, DNS: resolver{}, Region: domains.Region, Now: time.Now, Log: e.log,
 	}
 
 	return []http.Handler{reads.Handler(), mailbox.Handler(), submit.Handler(), users.Handler(), domains.Handler()}
+}
+
+// recovery builds the password-recovery function as cmd/recovery does.
+func (e *Env) recovery() http.Handler {
+	s := e.base()
+	s.Recoveries, s.Logins, s.Mail = e.DB, logins{}, e.Letters
+	return s.Handler()
+}
+
+// base is what every function has.
+func (e *Env) base() api.Server {
+	return api.Server{Principals: api.NewPrincipalCache(e.DB, time.Minute), Region: Region, ClientID: ClientID, Issuer: Issuer, Log: e.log}
 }
 
 // authorizer does what the API Gateway JWT authorizer does, minus the

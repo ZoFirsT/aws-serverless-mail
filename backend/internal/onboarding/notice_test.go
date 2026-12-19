@@ -11,6 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	"github.com/aws/smithy-go"
 
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/platformmail"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/sesidentity"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
@@ -30,7 +31,7 @@ func TestSESNotifier_SendsOneMessageFromThePlatformAddress(t *testing.T) {
 	for _, kind := range []NoticeKind{NoticeActive, NoticeFailed} {
 		t.Run(string(kind), func(t *testing.T) {
 			ses := &fakeSend{}
-			n := SESNotifier{Client: ses, From: "noreply@example.org"}
+			n := SESNotifier{Mail: platformmail.Sender{Client: ses, From: "noreply@example.org"}}
 
 			if err := n.Notify(context.Background(), "root@example.org", Notice{Domain: "example.net", Kind: kind}); err != nil {
 				t.Fatalf("Notify: %v", err)
@@ -50,7 +51,7 @@ func TestSESNotifier_SendsOneMessageFromThePlatformAddress(t *testing.T) {
 }
 
 func TestSESNotifier_SaysWhenSESRefuses(t *testing.T) {
-	n := SESNotifier{Client: &fakeSend{err: errors.New("throttled")}, From: "noreply@example.org"}
+	n := SESNotifier{Mail: platformmail.Sender{Client: &fakeSend{err: errors.New("throttled")}, From: "noreply@example.org"}}
 
 	if err := n.Notify(context.Background(), "root@example.org", Notice{Domain: "example.net", Kind: NoticeActive}); err == nil {
 		t.Fatal("Notify = nil, want the error")
@@ -108,7 +109,7 @@ func (auditFails) ListAudit(context.Context, string, string, int) (store.AuditPa
 func TestSESNotifier_SaysToMoveTheMailWhenItStillGoesElsewhere(t *testing.T) {
 	for _, movesLater := range []bool{true, false} {
 		ses := &fakeSend{}
-		n := SESNotifier{Client: ses, From: "noreply@example.org"}
+		n := SESNotifier{Mail: platformmail.Sender{Client: ses, From: "noreply@example.org"}}
 
 		if err := n.Notify(context.Background(), "root@example.org", Notice{Domain: "example.net", Kind: NoticeActive, MailElsewhere: movesLater}); err != nil {
 			t.Fatalf("Notify: %v", err)

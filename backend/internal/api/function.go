@@ -17,6 +17,7 @@ const (
 	SubmitFunction       Function = "submit"
 	AdminUsersFunction   Function = "admin-users"
 	AdminDomainsFunction Function = "admin-domains"
+	RecoveryFunction     Function = "recovery"
 )
 
 // ErrIncomplete means a function's server lacks something its routes need.
@@ -49,6 +50,9 @@ func (s Server) Check(f Function) error {
 		AdminDomainsFunction: {
 			{"Admin", s.Admin != nil}, {"Domains", s.Domains != nil}, {"Identities", s.Identities != nil},
 			{"Checks", s.Checks != nil}, {"Region", s.Region != ""},
+		},
+		RecoveryFunction: {
+			{"Recoveries", s.Recoveries != nil}, {"Logins", s.Logins != nil}, {"Mail", s.Mail != nil}, {"RecoveryTime", s.RecoveryTime > 0},
 		},
 	}
 	needs, known := parts[f]

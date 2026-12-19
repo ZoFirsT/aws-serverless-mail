@@ -14,6 +14,7 @@ func TestCheck_NamesWhatAFunctionLacks(t *testing.T) {
 		SubmitFunction:       "Sends, Uploads",
 		AdminUsersFunction:   "Users, Logins",
 		AdminDomainsFunction: "Identities, Checks, Region",
+		RecoveryFunction:     "Recoveries, Logins, Mail, RecoveryTime",
 	} {
 		err := Server{}.Check(f)
 		if !errors.Is(err, ErrIncomplete) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "Principals, ClientID, Issuer, Log") {

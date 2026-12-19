@@ -183,3 +183,25 @@ func (c storingChecks) CheckNow(ctx context.Context, info store.DomainInfo) erro
 	states := map[string]dnsrecords.State{"MX " + info.Domain.Name: dnsrecords.StateMissing}
 	return c.db.RecordDNSCheck(ctx, info.Domain.Name, store.DNSCheck{At: time.Now(), States: states})
 }
+
+// letter is one message from the platform's own address.
+type letter struct{ to, subject, text string }
+
+// letters stands in for SES sending platform mail.
+type letters struct {
+	mu   sync.Mutex
+	sent []letter
+}
+
+func (l *letters) Send(_ context.Context, to, subject, text string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.sent = append(l.sent, letter{to, subject, text})
+	return nil
+}
+
+func (l *letters) all() []letter {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]letter(nil), l.sent...)
+}
