@@ -23,6 +23,9 @@ type hostsView struct {
 	Records   []recordView `json:"records"`
 	Status    string       `json:"status"`
 	CheckedAt string       `json:"checkedAt,omitempty"`
+	// MailHere says whether all of the domain's mail came here at that check:
+	// the policy stops what goes elsewhere.
+	MailHere bool `json:"mailHere"`
 	// RetryAt is when a refused certificate is asked for again.
 	RetryAt string `json:"retryAt,omitempty"`
 }
@@ -43,8 +46,10 @@ func (s Server) hostsFor(info store.DomainInfo) (*hostsView, error) {
 	if status == "" {
 		status = store.HostsWaiting
 	}
+	inbound := dnsrecords.Inbound(info.Domain.Name, s.Region)
 	return &hostsView{
 		Records: recordViews(records, info.Hosts.States), Status: string(status),
+		MailHere:  info.Hosts.States[inbound.Key()] == dnsrecords.StateFound,
 		CheckedAt: formatTime(info.Hosts.At), RetryAt: formatTime(info.Hosts.RetryAt),
 	}, nil
 }

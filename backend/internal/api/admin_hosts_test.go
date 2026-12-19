@@ -27,14 +27,14 @@ func TestDomain_ShowsItsOwnWebNamesAndHowFarTheyAre(t *testing.T) {
 	info := f.admin.domains["example.com"]
 	info.Hosts = store.HostCheck{
 		At: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC), Status: store.HostsRefused, RetryAt: time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC),
-		States: map[string]dnsrecords.State{"CNAME mail.example.com": dnsrecords.StateFound},
+		States: map[string]dnsrecords.State{"CNAME mail.example.com": dnsrecords.StateFound, "MX example.com": dnsrecords.StateFound},
 	}
 	f.admin.domains["example.com"] = info
 
 	for _, sub := range []string{superAdminSub, domainAdminSub} {
 		hosts := hostsOf(t, decode(t, f.get(t, "/api/admin/domains/example.com", sub)))
 
-		if hosts["status"] != "refused" || hosts["checkedAt"] != "2026-12-20T09:00:00Z" || hosts["retryAt"] != "2026-12-21T09:00:00Z" {
+		if hosts["status"] != "refused" || hosts["mailHere"] != true || hosts["checkedAt"] != "2026-12-20T09:00:00Z" || hosts["retryAt"] != "2026-12-21T09:00:00Z" {
 			t.Errorf("hosts = %v", hosts)
 		}
 		records := hosts["records"].([]any)
@@ -53,7 +53,7 @@ func TestDomain_WebNamesNotCheckedYetAreWaitedFor(t *testing.T) {
 
 	hosts := hostsOf(t, decode(t, f.get(t, "/api/admin/domains/example.com", superAdminSub)))
 
-	if _, ok := hosts["checkedAt"]; ok || hosts["status"] != "waiting" {
+	if _, ok := hosts["checkedAt"]; ok || hosts["status"] != "waiting" || hosts["mailHere"] != false {
 		t.Errorf("hosts = %v", hosts)
 	}
 }

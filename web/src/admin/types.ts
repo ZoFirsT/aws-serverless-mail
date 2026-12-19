@@ -50,6 +50,8 @@ export interface DomainHosts {
   readonly records: readonly DnsRecord[]
   readonly status: HostsStatus
   readonly checkedAt?: string
+  /** Whether all of the domain's mail came here at the last check. */
+  readonly mailHere: boolean
   readonly retryAt?: string
 }
 
