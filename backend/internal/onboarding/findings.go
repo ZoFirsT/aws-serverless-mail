@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/dnsrecords"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/sesidentity"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -64,8 +65,11 @@ func (f findings) byKey() map[string]dnsrecords.State {
 
 // inspect asks SES and DNS what is in place of each record the domain must
 // publish; a domain SES has given no DKIM tokens has none yet. An identity
-// SES does not have, or that is not the project's, has seen nothing. A
-// failed lookup is an error, as nothing can be said this time.
+// SES does not have, or that is not the project's, has seen nothing, so no
+// domain is activated on it. An active domain whose identity is not the
+// project's, like one hosted before the platform managed identities, sends
+// already: DNS alone says what is in place. A failed lookup is an error, as
+// nothing can be said this time.
 func (c Checker) inspect(ctx context.Context, info store.DomainInfo) (findings, error) {
 	if len(info.DNS.DKIMTokens) == 0 {
 		return findings{}, nil
@@ -80,6 +84,7 @@ func (c Checker) inspect(ctx context.Context, info store.DomainInfo) (findings, 
 	if err != nil && !errors.Is(err, sesidentity.ErrNoIdentity) && !errors.Is(err, sesidentity.ErrNotManaged) {
 		return findings{}, fmt.Errorf("onboarding: SES: %w", err)
 	}
+	dnsDecides := info.Domain.Status == routing.DomainActive && errors.Is(err, sesidentity.ErrNotManaged)
 	states := make([]dnsrecords.State, len(records))
 	errs := make([]error, len(records))
 	var lookups sync.WaitGroup
@@ -88,7 +93,8 @@ func (c Checker) inspect(ctx context.Context, info store.DomainInfo) (findings, 
 			states[i] = dnsrecords.StateFound // SES decides; no lookup can add to it
 			continue
 		}
-		lookups.Go(func() { states[i], errs[i] = c.lookUp(ctx, r) })
+		sesWaits := checkedBySES(r) && !dnsDecides
+		lookups.Go(func() { states[i], errs[i] = c.lookUp(ctx, r, sesWaits) })
 	}
 	lookups.Wait()
 	if err := errors.Join(errs...); err != nil {
@@ -114,15 +120,15 @@ func seenBySES(seen sesidentity.Status, r dnsrecords.Record) bool {
 	return seen.MailFrom
 }
 
-// lookUp says what DNS has where the record should be. A record SES checks
-// itself that is found here is still waiting for SES.
-func (c Checker) lookUp(ctx context.Context, r dnsrecords.Record) (dnsrecords.State, error) {
+// lookUp says what DNS has where the record should be. With sesWaits, a
+// record that is found here is one SES has yet to see.
+func (c Checker) lookUp(ctx context.Context, r dnsrecords.Record, sesWaits bool) (dnsrecords.State, error) {
 	published, err := c.DNS.Lookup(ctx, r.Name, r.Type)
 	if err != nil {
 		return "", err
 	}
 	state := stateOf(r, published)
-	if state == dnsrecords.StateFound && checkedBySES(r) {
+	if state == dnsrecords.StateFound && sesWaits {
 		return dnsrecords.StateWaiting, nil
 	}
 	return state, nil

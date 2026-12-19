@@ -3,6 +3,7 @@ package onboarding
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -111,6 +112,54 @@ func TestRun_SaysWhatSESWaitsFor(t *testing.T) {
 	}
 	if len(f.domains.moves) != 0 {
 		t.Errorf("moves = %+v, want none while SES has not verified the domain", f.domains.moves)
+	}
+}
+
+// otherIdentity is SES with an identity the project did not create.
+type otherIdentity struct{}
+
+func (otherIdentity) Status(context.Context, string) (sesidentity.Status, error) {
+	return sesidentity.Status{}, fmt.Errorf("%w: access denied", sesidentity.ErrNotManaged)
+}
+
+// The platform's own domain had its SES identity before the platform did, so
+// SES's view of it is not ours to read. It sends already: DNS is enough.
+func TestRun_WhatSESHidesOfAnActiveDomainIsReadFromDNS(t *testing.T) {
+	cases := []struct {
+		name          string
+		status        routing.DomainStatus
+		dkim, missing dnsrecords.State
+	}{
+		{"active", routing.DomainActive, dnsrecords.StateFound, dnsrecords.StateMissing},
+		{"being set up", routing.DomainVerifying, dnsrecords.StateWaiting, dnsrecords.StateMissing},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(pendingDomain("example.net", tc.status, now.Add(-time.Hour)))
+			for _, token := range tokens[:2] {
+				f.dns.records[token+"._domainkey.example.net CNAME"] = []string{token + ".dkim.amazonses.com."}
+			}
+			f.dns.records["bounce.example.net MX"] = []string{"10 feedback-smtp.ap-southeast-1.amazonses.com."}
+			c := f.checker()
+			c.Identities = otherIdentity{}
+
+			if _, err := c.Run(context.Background()); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+
+			states := f.domains.checks["example.net"].States
+			want := map[string]dnsrecords.State{
+				dkimKey(tokens[0]): tc.dkim, dkimKey(tokens[1]): tc.dkim, dkimKey(tokens[2]): tc.missing, bounceMXKey: tc.dkim,
+			}
+			for key, state := range want {
+				if states[key] != state {
+					t.Errorf("%s = %q, want %q", key, states[key], state)
+				}
+			}
+			if len(f.domains.moves) != 0 {
+				t.Errorf("moves = %+v, want none on another project's identity", f.domains.moves)
+			}
+		})
 	}
 }
 
