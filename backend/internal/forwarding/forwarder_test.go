@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -93,7 +94,7 @@ func forwarder(fwd store.Forwarding) (Forwarder, *fakeSettings, *fakeOutbox) {
 	outbox := &fakeOutbox{}
 	return Forwarder{
 		Settings: settings, Objects: fakeObjects{raw: original}, Outbox: outbox,
-		Now: func() time.Time { return now }, NewID: func() string { return "01FWD" },
+		Now: func() time.Time { return now },
 	}, settings, outbox
 }
 
@@ -110,7 +111,7 @@ func TestForward_QueuesTheRewrittenCopyForTheVerifiedAddressOnce(t *testing.T) {
 		t.Fatalf("queued %d, counted %d", len(outbox.jobs), settings.counted)
 	}
 	job := outbox.jobs[0]
-	if job.ID != "01FWD" || job.UserID != "u1" || job.From != "bob@example.net" || !job.Forward || job.Auto ||
+	if job.ID != copyID("u1", "ses1") || !strings.HasPrefix(job.ID, outbound.ShortLivedPrefix) || job.UserID != "u1" || job.From != "bob@example.net" || !job.Forward || job.Auto ||
 		len(job.Recipients) != 1 || job.Recipients[0] != "me@elsewhere.org" {
 		t.Errorf("job = %+v", job)
 	}
@@ -187,6 +188,10 @@ func TestForward_GivesTheClaimBackWhenTheCopyIsNotQueued(t *testing.T) {
 	if _, err := f.Forward(context.Background(), "u1", incoming()); err == nil || len(settings.claimed) != 0 {
 		t.Errorf("a queue failure: err %v, claimed %v", err, settings.claimed)
 	}
+	outbox.err = nil
+	if got, err := f.Forward(context.Background(), "u1", incoming()); got != Sent || err != nil {
+		t.Errorf("the retry: %q, %v", got, err)
+	}
 
 	f, settings, _ = forwarder(verified)
 	if got, _ := f.Forward(context.Background(), "u1", incoming()); got != Sent || !settings.claimed["u1|ses:ses1"] {
@@ -197,6 +202,18 @@ func TestForward_GivesTheClaimBackWhenTheCopyIsNotQueued(t *testing.T) {
 	_, _ = f.Forward(context.Background(), "u1", incoming())
 	if settings.counted != 0 {
 		t.Errorf("mail that cannot be forwarded used %d of the day's copies", settings.counted)
+	}
+}
+
+// TestCopyID_IsTheSameForARetry: if the first try did reach the queue after
+// all, the sender finds the second one sent already.
+func TestCopyID_IsTheSameForARetry(t *testing.T) {
+	first, again := copyID("u1", "ses1"), copyID("u1", "ses1")
+	if first != again || first == copyID("u2", "ses1") || first == copyID("u1", "ses2") || copyID("u", "1x") == copyID("u1", "x") {
+		t.Errorf("copy IDs %q, %q", first, again)
+	}
+	if !regexp.MustCompile(`^TMP[0-9a-f]{32}$`).MatchString(first) {
+		t.Errorf("copyID = %q, want a short-lived outbound ID", first)
 	}
 }
 

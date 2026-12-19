@@ -51,18 +51,13 @@ func TestProcess_OffersEachInboxDeliveryForAnAutomaticReply(t *testing.T) {
 	}
 }
 
-func TestProcess_OffersNoReplyForJunkDuplicatesOrABounce(t *testing.T) {
+func TestProcess_OffersNoReplyForJunkOrABounce(t *testing.T) {
 	f := newFixture()
 	replies := &fakeReplies{}
 	f.processor.Replies = replies
 
 	spam := notification([]string{"bob@company-a.com"}, "PASS", "PASS", "FAIL", "PASS")
 	if err := f.processor.Process(context.Background(), spam); err != nil {
-		t.Fatalf("Process: %v", err)
-	}
-	f.mailboxes.duplicate = map[string]bool{"u-bob": true}
-	f.mailboxes.ingested = map[string]bool{}
-	if err := f.processor.Process(context.Background(), clean("bob@company-a.com")); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 
@@ -120,17 +115,34 @@ func TestProcess_OffersEachInboxDeliveryForForwarding(t *testing.T) {
 	}
 }
 
-func TestProcess_AFailedForwardDoesNotFailTheDelivery(t *testing.T) {
+// TestProcess_AFailedForwardIsTriedAgainWithTheMessageStored: the queue's
+// retry finds the message delivered, and offers it for forwarding once more.
+func TestProcess_AFailedForwardIsTriedAgainWithTheMessageStored(t *testing.T) {
 	f := newFixture()
 	logs := &bytes.Buffer{}
 	f.processor.Log = slog.New(slog.NewJSONHandler(logs, nil))
-	f.processor.Forwards = &fakeForwards{err: errors.New("queue down")}
+	down := errors.New("queue down")
+	forwards := &fakeForwards{err: down}
+	f.processor.Forwards = forwards
+	n := clean("bob@company-a.com", "nobody@company-a.com")
 
-	err := f.processor.Process(context.Background(), clean("bob@company-a.com"))
+	err := f.processor.Process(context.Background(), n)
 
-	if err != nil || !f.mailboxes.ingested["ses1"] || !strings.Contains(logs.String(), "forwarding failed") || strings.Contains(logs.String(), "@") {
-		t.Errorf("Process = %v, logs %s", err, logs)
+	if !errors.Is(err, down) || f.mailboxes.ingested["ses1"] || strings.Contains(err.Error()+logs.String(), "@") {
+		t.Errorf("Process = %v, ingested %v, logs %s; want it tried again, with no address logged", err, f.mailboxes.ingested["ses1"], logs)
 	}
+	if len(f.mailboxes.deliveries) != 1 || len(f.bouncer.bounces) != 1 {
+		t.Errorf("delivered %d, bounced %d; want both done all the same", len(f.mailboxes.deliveries), len(f.bouncer.bounces))
+	}
+
+	forwards.err = nil
+	f.mailboxes.duplicate = map[string]bool{"u-bob": true}
+	if err := f.processor.Process(context.Background(), n); err != nil || len(forwards.calls) != 2 || !f.mailboxes.ingested["ses1"] {
+		t.Errorf("the retry = %v after %d offers, ingested %v; want the copy forwarded", err, len(forwards.calls), f.mailboxes.ingested["ses1"])
+	}
+}
+
+func TestProcess_JunkIsNotOfferedForForwarding(t *testing.T) {
 	spam := newFixture()
 	forwards := &fakeForwards{}
 	spam.processor.Forwards = forwards

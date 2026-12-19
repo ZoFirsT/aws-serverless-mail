@@ -32,7 +32,7 @@ func TestMarkSent_RecordsWhoSentItToWhomAndWhen(t *testing.T) {
 	s.now = func() time.Time { return now }
 	in := SentRecord{
 		ID: "out1", SESMessageID: "ses-1", UserID: "u1", Domain: "company-a.com",
-		Recipients: []string{"carol@example.org", "dave@example.org"},
+		Recipients: []string{"carol@example.org", "dave@example.org"}, Kind: SentForward,
 	}
 
 	if err := s.MarkSent(ctx, in); err != nil {

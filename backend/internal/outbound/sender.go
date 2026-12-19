@@ -100,9 +100,10 @@ type Sender struct {
 	Log      *slog.Logger
 }
 
-// Arrivals takes a message the sender stored in a local Inbox (#23).
+// Arrivals takes a message the sender stored in a local Inbox (#23). An error
+// asks for the same offer again later.
 type Arrivals interface {
-	Offer(ctx context.Context, a routing.Arrival, log *slog.Logger)
+	Offer(ctx context.Context, a routing.Arrival, log *slog.Logger) error
 }
 
 // Forwardings reads where a user forwards their mail (#23).
@@ -123,6 +124,10 @@ type outcome struct {
 	// failures are the recipients the sender knows the message did not
 	// reach: local ones, and remote ones when SES refused it outright.
 	failures []Failure
+	// notForwarded is set when a local copy could not be queued for its
+	// user's forwarding address. The job runs again for it, once the rest of
+	// its work is done; what is done stays done once.
+	notForwarded error
 }
 
 // RFC 3463 statuses of local recipients the sender cannot reach.
@@ -179,6 +184,9 @@ func (s *Sender) Send(ctx context.Context, id string, lastTry bool) error {
 	}
 	if res.rejected != "" {
 		log.Warn("SES refused the message", "sesError", res.rejected)
+	}
+	if res.notForwarded != nil {
+		return fmt.Errorf("outbound: %s was delivered, but a copy not forwarded: %w", id, res.notForwarded)
 	}
 	log.Info("message sent", "localCopies", res.local, "undeliverable", res.undeliverable, "full", res.full)
 	rejected, gaveUp := 0, 0
@@ -292,7 +300,21 @@ func (s *Sender) reportFailures(ctx context.Context, job Job, msg *mailparse.Mes
 
 // generated reports mail that no person wrote: an automatic reply, a
 // forwarded copy or a confirmation code.
-func (j Job) generated() bool { return j.Auto || j.Forward || j.Confirm }
+func (j Job) generated() bool { return j.kind() != "" }
+
+// kind is what the events function is told about the job (#20), so that it
+// does not look for a Sent copy of mail that has none.
+func (j Job) kind() store.SentKind {
+	switch {
+	case j.Auto:
+		return store.SentReply
+	case j.Forward:
+		return store.SentForward
+	case j.Confirm:
+		return store.SentCode
+	}
+	return ""
+}
 
 // delivery is a copy of the job's message for a mailbox of the platform.
 func (j Job) delivery(raw []byte, msg *mailparse.Message) store.Delivery {
@@ -327,6 +349,9 @@ func (s *Sender) trust(ctx context.Context, job Job, msg *mailparse.Message) err
 	}
 	if len(msg.From) != 1 || !strings.EqualFold(msg.From[0].Email, job.From) {
 		return fmt.Errorf("%w: the message's From is not the envelope's", ErrInvalidJob)
+	}
+	if strings.HasPrefix(job.ID, ShortLivedPrefix) && !job.Forward && !job.Confirm {
+		return fmt.Errorf("%w: a short-lived ID for mail that is kept", ErrInvalidJob)
 	}
 	// An automatic reply keeps no Sent copy, so only a real one may say it is
 	// one: a single recipient and the Auto-Submitted header (#23).
@@ -443,7 +468,7 @@ func (s *Sender) split(ctx context.Context, recipients []string) (local, externa
 }
 
 // deliverLocal stores a copy per local mailbox, through the same routing as
-// inbound mail, and offers each new Inbox copy (offer). Recipients with no
+// inbound mail, and offers each Inbox copy (offer). Recipients with no
 // mailbox here (or on an inactive domain), mailboxes that are full and
 // mailboxes deleted meanwhile are counted and reported to the sender
 // (reportFailures).
@@ -462,7 +487,7 @@ func (s *Sender) deliverLocal(ctx context.Context, job Job, recipients []string,
 	for _, t := range decision.Deliver {
 		target := d
 		target.UserID, target.Folder = t.UserID, t.Folder
-		stored, err := s.Mailboxes.Deliver(ctx, target)
+		_, err := s.Mailboxes.Deliver(ctx, target)
 		switch {
 		case errors.Is(err, store.ErrQuotaExceeded):
 			res.full++
@@ -474,25 +499,23 @@ func (s *Sender) deliverLocal(ctx context.Context, job Job, recipients []string,
 			return outcome{}, fmt.Errorf("outbound: deliver to user %s: %w", t.UserID, err)
 		default:
 			res.local++
-			if !stored.Duplicate {
-				s.offer(ctx, job, t, d, log)
-			}
+			res.notForwarded = errors.Join(res.notForwarded, s.offer(ctx, job, t, d, log))
 		}
 	}
 	return res, nil
 }
 
-// offer gives a new local delivery to automatic replies and forwarding. An
+// offer gives a local delivery to automatic replies and forwarding. An
 // automatic reply is never offered, so two away users cannot answer each
 // other forever (RFC 3834). Forwards and confirmations never get here
 // (trustForward refuses hosted domains); the check only keeps it so. Like
-// ingest, an offer that fails is logged and not retried: a retry finds the
-// copy stored (Duplicate) and offers nothing.
-func (s *Sender) offer(ctx context.Context, job Job, t routing.Target, d store.Delivery, log *slog.Logger) {
+// ingest, a copy that a previous try stored is offered again: that try may
+// have failed to forward it, and both features act once per message.
+func (s *Sender) offer(ctx context.Context, job Job, t routing.Target, d store.Delivery, log *slog.Logger) error {
 	if s.Arrivals == nil || job.generated() {
-		return
+		return nil
 	}
-	s.Arrivals.Offer(ctx, routing.Arrival{
+	return s.Arrivals.Offer(ctx, routing.Arrival{
 		Target: t, ReturnPath: job.From, Verdicts: clean, Message: d.Message,
 		RawKey: d.BlobKey, MessageID: job.ID,
 	}, log)
@@ -512,7 +535,7 @@ func (s *Sender) sendExternal(ctx context.Context, job Job, recipients []string,
 	}
 	_, domain, _ := strings.Cut(job.From, "@")
 	err = s.markSent(ctx, store.SentRecord{
-		ID: job.ID, SESMessageID: sesID, UserID: job.UserID, Domain: domain, Recipients: recipients,
+		ID: job.ID, SESMessageID: sesID, UserID: job.UserID, Domain: domain, Recipients: recipients, Kind: job.kind(),
 	})
 	if errors.Is(err, store.ErrInvalidKey) {
 		// SES has the message: a retry would send it again. Its events

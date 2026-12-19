@@ -138,19 +138,23 @@ func (p *Processor) Process(ctx context.Context, n Notification) error {
 	if err := p.Objects.ClearUnrouted(ctx, key); err != nil {
 		return fmt.Errorf("ingest: untag message: %w", err)
 	}
-	overQuota, err := p.deliver(ctx, n, decision.Deliver, log)
+	stored, err := p.deliver(ctx, n, decision.Deliver, log)
 	if err != nil {
 		return err
 	}
+	full := len(stored.overQuota)
 	if n.Verdicts().ShouldBounce() {
-		bounces = append(bounces, recipients(overQuota, ReasonExceededQuota)...)
+		bounces = append(bounces, recipients(stored.overQuota, ReasonExceededQuota)...)
 	}
 	log.Info("message stored", "folder", decision.Deliver[0].Folder,
-		"mailboxes", len(decision.Deliver)-len(overQuota), "full", len(overQuota), "bounces", len(bounces))
+		"mailboxes", len(decision.Deliver)-full, "full", full, "bounces", len(bounces))
 	p.bounce(ctx, id, bounces, log)
+	if stored.notForwarded != nil {
+		return fmt.Errorf("ingest: stored, but not forwarded: %w", stored.notForwarded)
+	}
 	return p.markIngested(ctx, id, log, metrics.Count("MessagesStored", 1),
-		metrics.Count("MailboxDeliveries", len(decision.Deliver)-len(overQuota)),
-		metrics.Count("MailboxesFull", len(overQuota)), metrics.Count("Bounces", len(bounces)))
+		metrics.Count("MailboxDeliveries", len(decision.Deliver)-full),
+		metrics.Count("MailboxesFull", full), metrics.Count("Bounces", len(bounces)))
 }
 
 // markIngested marks the message done, then counts it: a message retried
@@ -173,18 +177,29 @@ func (p *Processor) checkObject(n Notification) error {
 	return nil
 }
 
+// deliveries is what became of a message's copies.
+type deliveries struct {
+	// overQuota are the envelope recipients whose mailbox is full.
+	overQuota []string
+	// notForwarded is set when a copy could not be queued for a user's
+	// forwarding address: the message is tried again, and offered again.
+	notForwarded error
+}
+
 // deliver parses the message once, saves the parsed form and stores a copy
-// per target. It returns the envelope recipients whose mailbox is full.
-func (p *Processor) deliver(ctx context.Context, n Notification, targets []routing.Target, log *slog.Logger) ([]string, error) {
+// per target. Each Inbox copy is offered to automatic replies and forwarding,
+// one a previous try stored too: that try may have failed to forward it.
+func (p *Processor) deliver(ctx context.Context, n Notification, targets []routing.Target, log *slog.Logger) (deliveries, error) {
+	var done deliveries
 	id, key := n.Mail.MessageID, n.Receipt.Action.ObjectKey
 	msg, size, err := p.parse(ctx, n, log)
 	if err != nil {
-		return nil, err
+		return done, err
 	}
 	if err := p.Objects.PutJSON(ctx, "parsed/"+id+".json", msg); err != nil {
-		return nil, fmt.Errorf("ingest: save parsed message: %w", err)
+		return done, fmt.Errorf("ingest: save parsed message: %w", err)
 	}
-	var overQuota []string
+	offers := newmail.Offers{Replies: p.Replies, Forwards: p.Forwards, Service: "Ingest"}
 	for _, t := range targets {
 		res, err := p.Mailboxes.Deliver(ctx, store.Delivery{
 			UserID: t.UserID, Folder: t.Folder, SESMessageID: id, BlobKey: key,
@@ -192,21 +207,20 @@ func (p *Processor) deliver(ctx context.Context, n Notification, targets []routi
 		})
 		switch {
 		case errors.Is(err, store.ErrQuotaExceeded):
-			overQuota = append(overQuota, t.Recipient)
+			done.overQuota = append(done.overQuota, t.Recipient)
+			continue
 		case err != nil:
 			// Includes ErrNoSuchUser: retried, then dead-lettered and alarmed.
-			return nil, fmt.Errorf("ingest: deliver to user %s: %w", t.UserID, err)
+			return done, fmt.Errorf("ingest: deliver to user %s: %w", t.UserID, err)
 		case res.Duplicate:
 			log.Info("already delivered", "userId", t.UserID)
-		default:
-			offers := newmail.Offers{Replies: p.Replies, Forwards: p.Forwards, Service: "Ingest"}
-			offers.Offer(ctx, routing.Arrival{
-				Target: t, ReturnPath: returnPath(n.Mail.Source), Verdicts: n.Verdicts(), Message: msg,
-				RawKey: n.Receipt.Action.ObjectKey, MessageID: n.Mail.MessageID,
-			}, log)
 		}
+		done.notForwarded = errors.Join(done.notForwarded, offers.Offer(ctx, routing.Arrival{
+			Target: t, ReturnPath: returnPath(n.Mail.Source), Verdicts: n.Verdicts(), Message: msg,
+			RawKey: key, MessageID: id,
+		}, log))
 	}
-	return overQuota, nil
+	return done, nil
 }
 
 // parse reads and parses the raw message. A failed read is returned for a

@@ -62,14 +62,28 @@ type SentRecord struct {
 	UserID       string
 	Domain       string
 	Recipients   []string
-	SentAt       time.Time
+	// Kind says what sent the message, if not the user.
+	Kind   SentKind
+	SentAt time.Time
 }
+
+// SentKind tells mail the platform sends for a user from mail they wrote
+// (empty), which alone has a Sent copy and gets delivery reports.
+type SentKind string
+
+// The kinds of mail no user wrote (#23).
+const (
+	SentReply   SentKind = "reply"   // an automatic reply
+	SentForward SentKind = "forward" // a copy to their forwarding address
+	SentCode    SentKind = "code"    // a confirmation code
+)
 
 type sentItem struct {
 	SESMessageID string    `dynamodbav:"sesMessageId"`
 	UserID       string    `dynamodbav:"userId"`
 	Domain       string    `dynamodbav:"domain"`
 	Recipients   []string  `dynamodbav:"recipients,omitempty"`
+	Kind         SentKind  `dynamodbav:"kind,omitempty"`
 	SentAt       time.Time `dynamodbav:"sentAt,omitempty"`
 }
 
@@ -81,7 +95,7 @@ func (s *Store) MarkSent(ctx context.Context, r SentRecord) error {
 		return fmt.Errorf("%w: sent record of %q", ErrInvalidKey, r.ID)
 	}
 	item, err := attributevalue.MarshalMap(sentItem{
-		SESMessageID: r.SESMessageID, UserID: r.UserID, Domain: r.Domain, Recipients: r.Recipients, SentAt: s.now().UTC(),
+		SESMessageID: r.SESMessageID, UserID: r.UserID, Domain: r.Domain, Recipients: r.Recipients, Kind: r.Kind, SentAt: s.now().UTC(),
 	})
 	if err != nil {
 		return fmt.Errorf("store: encode sent record %s: %w", r.ID, err)
@@ -105,7 +119,7 @@ func (s *Store) GetSent(ctx context.Context, id string) (SentRecord, bool, error
 	}
 	return SentRecord{
 		ID: id, SESMessageID: item.SESMessageID, UserID: item.UserID, Domain: item.Domain,
-		Recipients: item.Recipients, SentAt: item.SentAt,
+		Recipients: item.Recipients, Kind: item.Kind, SentAt: item.SentAt,
 	}, true, nil
 }
 

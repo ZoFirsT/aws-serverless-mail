@@ -36,14 +36,17 @@ type Offers struct {
 // Offer gives an Inbox delivery to the automatic reply, then to forwarding.
 // A suspended user's mail is only kept: an account taken over must not go on
 // sending through either.
-// Failures are only logged: the message is stored, and a retry would not
-// deliver it again to ask once more.
-func (o Offers) Offer(ctx context.Context, a routing.Arrival, log *slog.Logger) {
+//
+// An error means the copy to forward is not on its way: the caller tries the
+// message again later and offers the delivery once more, though it is stored
+// already. Both features act once per message, so an offer made twice is
+// safe. A failed automatic reply is only logged: it is not worth a retry.
+func (o Offers) Offer(ctx context.Context, a routing.Arrival, log *slog.Logger) error {
 	if a.Target.Folder != routing.FolderInbox || a.Target.Suspended {
-		return
+		return nil
 	}
 	o.reply(ctx, a, log)
-	o.forward(ctx, a, log)
+	return o.forward(ctx, a, log)
 }
 
 func (o Offers) reply(ctx context.Context, a routing.Arrival, log *slog.Logger) {
@@ -66,9 +69,9 @@ func (o Offers) reply(ctx context.Context, a routing.Arrival, log *slog.Logger) 
 	}
 }
 
-func (o Offers) forward(ctx context.Context, a routing.Arrival, log *slog.Logger) {
+func (o Offers) forward(ctx context.Context, a routing.Arrival, log *slog.Logger) error {
 	if o.Forwards == nil {
-		return
+		return nil
 	}
 	userID := a.Target.UserID
 	outcome, err := o.Forwards.Forward(ctx, userID, forwarding.Incoming{
@@ -79,10 +82,12 @@ func (o Offers) forward(ctx context.Context, a routing.Arrival, log *slog.Logger
 	case err != nil:
 		log.Warn("forwarding failed", "userId", userID, "error", err.Error())
 		metrics.Emit(ctx, log, o.Service, metrics.Count("ForwardFailures", 1))
+		return err
 	case outcome == forwarding.Sent:
 		log.Info("copy queued for forwarding", "userId", userID)
 		metrics.Emit(ctx, log, o.Service, metrics.Count("Forwards", 1))
 	case outcome != forwarding.Off:
 		log.Info("not forwarded", "userId", userID, "reason", string(outcome))
 	}
+	return nil
 }

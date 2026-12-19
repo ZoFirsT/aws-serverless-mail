@@ -95,6 +95,13 @@ type Job struct {
 	Confirm bool `json:"confirm,omitempty"`
 }
 
+// ShortLivedPrefix starts the ID of a job whose objects nobody needs once it
+// is sent: a forwarded copy or a confirmation code. The bucket deletes them
+// after a month (infra/lib/data-stack.ts), so a job a mailbox keeps a copy of
+// must never have it; the sender checks. No other ID in the bucket starts
+// like it: ULIDs start with a digit, and SES's IDs are lowercase.
+const ShortLivedPrefix = "TMP"
+
 // Receipt tells the user what was queued.
 type Receipt struct {
 	ID        string
