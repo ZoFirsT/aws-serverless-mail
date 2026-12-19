@@ -88,11 +88,13 @@ func (o *fakeOutbox) Put(_ context.Context, job Job, raw []byte) error {
 // fakeMailboxes is the directory plus a record of deliveries and sends.
 type fakeMailboxes struct {
 	*fakeDirectory
-	delivered  []store.Delivery
-	sent       map[string]string
-	records    []store.SentRecord
-	full       map[string]bool
-	gone       map[string]bool
+	delivered []store.Delivery
+	sent      map[string]string
+	records   []store.SentRecord
+	full      map[string]bool
+	gone      map[string]bool
+	// stored holds the users who already have this message: a retry.
+	stored     map[string]bool
 	deliverErr error
 	// markFails makes MarkSent fail this many times first.
 	markFails int
@@ -108,6 +110,9 @@ func (m *fakeMailboxes) Deliver(_ context.Context, d store.Delivery) (store.Deli
 	}
 	if m.deliverErr != nil {
 		return store.Delivered{}, m.deliverErr
+	}
+	if m.stored[d.UserID] {
+		return store.Delivered{Duplicate: true}, nil
 	}
 	m.delivered = append(m.delivered, d)
 	return store.Delivered{UID: int64(len(m.delivered))}, nil

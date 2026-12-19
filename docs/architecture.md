@@ -175,7 +175,7 @@ sequenceDiagram
 - **Resilience**: ingest accepts only objects at `inbound/{messageId}` in our own bucket; transient errors are left to SQS retries (5 attempts, then the DLQ, which has an email alarm); near the Lambda timeout it returns the remaining records; ingest runs with a concurrency of 2 (1024 MB memory).
 - **Dedupe**: SES writes one object per message regardless of the number of recipients. Every mailbox references the same object through a `BLOB#` refcount.
 - **Filters (Sieve-lite)**: from/to/subject/header conditions → move/flag/forward/discard, applied before the message is written.
-- **Auto-reply (#23)** per RFC 3834 (`internal/autoreply`): after a new message is delivered to the Inbox (not a redelivery), ingest calls the `Responder`, which does the following in order:
+- **Auto-reply (#23)** per RFC 3834 (`internal/autoreply`): after a new message is delivered to the Inbox (not a redelivery), ingest calls the `Responder`, which does the following in order. λ sender offers mail between users of the platform the same way (`internal/newmail`, #114), except automatic replies themselves, so two users who are both away cannot answer each other forever:
   1. Reads the user's `SET#vacation`; it must be enabled and within its date range.
   2. `Skip` replies only to mail that **passes DMARC** and is not spam or a virus. The reply goes to the From address the domain has authenticated, so the sender cannot aim the reply at someone else (the earlier check used SPF on the Return-Path, which an attacker can set). It does not reply to:
      - an empty Return-Path (bounce), or one belonging to a program or bulk mail service (`noreply`, `mailer-daemon`, `bounces+…`, `owner-*`, `*-request`, etc.); the same rule applies to From
@@ -205,7 +205,7 @@ sequenceDiagram
     - At most 5 codes per day (`FWS#`).
     - The store keeps the code as a hash valid for 1 hour, counts every attempt atomically up to 5, and allows a single use.
     - `POST …/verify` verifies the code, `DELETE` stops forwarding, and `GET` (webmail) reads the setting.
-  - **Ingest forwards only mail that** lands in the Inbox, **passes DMARC**, passes the spam check and is not a virus (based on the receipt verdicts, not headers). The copy goes out under the user's domain, so forged mail is never forwarded. Loops are blocked two ways: a per-user marker (`X-Mailbox-Forwarded`, which stores no address) and a From equal to the user's own address, which a forwarded copy always has even if the destination strips the marker.
+  - **Ingest forwards only mail that** lands in the Inbox (λ sender also forwards mail from another user of the platform that lands in an Inbox, keyed by its outbound ID, but never an automatic reply), **passes DMARC**, passes the spam check and is not a virus (based on the receipt verdicts, not headers). The copy goes out under the user's domain, so forged mail is never forwarded. Loops are blocked two ways: a per-user marker (`X-Mailbox-Forwarded`, which stores no address) and a From equal to the user's own address, which a forwarded copy always has even if the destination strips the marker.
   - **Duplicate prevention:** reserved by SES message ID (`FWD#`, 7 days), which the sender cannot choose, and capped at 200 per day (`FWC#`), counted after the header rewrite succeeds. If enqueuing fails, the reservation is released.
   - **`Rewrite`:**
     - Reads headers line by line the same way a real mail reader does (LF with or without a preceding CR, ending at the first empty line)
@@ -266,8 +266,9 @@ sequenceDiagram
   - Queue `aws-serverless-mail-outbound` (+ DLQ after 5 receives) invokes `λ sender` with batches of 5 and `maxConcurrency` 2 (no reserved concurrency, because the account's concurrency quota is still low, #3).
   - Alarms: DLQ not empty, mail stuck in the queue for over 15 minutes, configuration set bounce rate ≥ 4% and complaint rate ≥ 0.08% (below the 5% and 0.1% at which SES starts reviewing the account).
   - `λ sender`:
-    - Reads `outbound/*` and `envelopes/*`, writes `parsed/*`
-    - Can write to the table only what mailbox delivery needs (`USR#*`, `MID#*`, `BLOB#*`) plus the `SNT#*` marker, restricted by partition, so it cannot change the domain, address or principal data that `MaySendAs` reads.
+    - Reads `outbound/*` and `envelopes/*`, writes `parsed/*` and `dsn/*`
+    - Can write to the table only what mailbox delivery needs (`USR#*`, `MID#*`, `BLOB#*`), the `SNT#*` marker, and the automatic reply and forwarding limits (`VAC#*`, `FWD#*`, `ARC#*`, `FWC#*`), restricted by partition, so it cannot change the domain, address or principal data that `MaySendAs` reads.
+    - Offers each new local Inbox delivery to automatic replies and forwarding, as ingest does (#114). Those jobs go back through the outbox, so the role can also write `outbound/*` and `envelopes/*` and send to its own queue; every job is checked again when it comes back.
     - Sends with SES API v2 `SendEmail` raw (up to 40 MB; v1 `SendRawEmail` allows only 10 MB, which is not enough for attachments, #18). The role has `ses:SendEmail` and `ses:SendRawEmail` on the account's identities and on configuration set `aws-serverless-mail` (reputation metrics; the event destination comes in #20). `Destination` is the envelope, including Bcc.
     - **Limitation:** the identity resource type of `SendRawEmail` does not support condition keys (no tag filtering), so this role can send as identities of other workloads in the same account (ADR-012). The safeguards are `MaySendAs`, based on data this role cannot change, and the envelope, which only λ submit can write. The next fix is to move to SES v2 `SendEmail`, which supports tag filtering, after the existing identities are tagged.
   - The envelope (with Bcc) lives under `envelopes/`, separate from `outbound/`, so anyone who downloads the raw message cannot see who else received it.

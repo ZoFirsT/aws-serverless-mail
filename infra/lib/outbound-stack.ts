@@ -55,8 +55,9 @@ const AT_OR_ABOVE_ONCE = {
 const COMPLAINT_RATE_ALARM = 0.0008;
 
 /**
- * The sender writes what a delivery writes, as ingest does, and its SES
- * marker; nothing else. It cannot change domains, addresses or principals,
+ * The sender writes what a delivery writes, as ingest does, its SES marker,
+ * and the limits of the automatic replies and forwards it starts for local
+ * mail; nothing else. It cannot change domains, addresses or principals,
  * which its checks of who may send read.
  */
 const SENDER_WRITES: readonly ScopedWrite[] = [
@@ -66,6 +67,10 @@ const SENDER_WRITES: readonly ScopedWrite[] = [
   { keys: ['MID#*', 'BLOB#*'], actions: ['dynamodb:UpdateItem'] },
   // SES took the message.
   { keys: ['SNT#*'], actions: ['dynamodb:PutItem'] },
+  // One automatic reply per sender and one forward per message (#23, #114).
+  { keys: ['VAC#*', 'FWD#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'] },
+  // Their daily counts.
+  { keys: ['ARC#*', 'FWC#*'], actions: ['dynamodb:UpdateItem'] },
 ];
 
 export interface OutboundStackProps extends StackProps {
@@ -124,6 +129,7 @@ export class OutboundStack extends Stack {
         TABLE_NAME: props.table.tableName,
         BUCKET_NAME: props.bucket.bucketName,
         CONFIGURATION_SET: SES_CONFIGURATION_SET_NAME,
+        OUTBOUND_QUEUE_URL: queue.queueUrl,
       },
     });
     grantTableReads(fn, props.table);
@@ -141,6 +147,16 @@ export class OutboundStack extends Stack {
         resources: [props.bucket.arnForObjects('parsed/*'), props.bucket.arnForObjects(`${DSN_PREFIX}*`)],
       }),
     );
+    // Mail between users of the platform gets automatic replies and forwards
+    // as inbound mail does (#23, #114). They go through the outbox, as the
+    // send API puts mail, and this function checks every job again.
+    fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['s3:PutObject'],
+        resources: [props.bucket.arnForObjects(`${OUTBOUND_PREFIX}*`), props.bucket.arnForObjects(`${ENVELOPE_PREFIX}*`)],
+      }),
+    );
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['sqs:SendMessage'], resources: [queue.queueArn] }));
     // The sender sends raw MIME with the API v2's SendEmail, up to 40 MB with
     // attachments (#18); IAM names it SendEmail, with SendRawEmail for raw
     // content. Their identity resource takes no condition keys (no tags), so

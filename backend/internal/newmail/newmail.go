@@ -1,0 +1,86 @@
+// Package newmail offers each new Inbox delivery to the user's automatic
+// reply and forwarding (#23). Ingest offers mail from outside; the sender
+// offers mail a user of the platform sent to another, so both kinds of mail
+// are answered and forwarded the same way.
+package newmail
+
+import (
+	"context"
+	"log/slog"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/autoreply"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/forwarding"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/metrics"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
+)
+
+// Replies answers a delivered message for a user who is away.
+type Replies interface {
+	Respond(ctx context.Context, userID string, in autoreply.Incoming) (autoreply.Outcome, error)
+}
+
+// Forwards sends a copy of a delivered message to the user's verified
+// outside address.
+type Forwards interface {
+	Forward(ctx context.Context, userID string, in forwarding.Incoming) (forwarding.Outcome, error)
+}
+
+// Offers hands new deliveries to the features that are set. Service names
+// the function in the metrics it writes ("Ingest", "Sender").
+type Offers struct {
+	Replies  Replies
+	Forwards Forwards
+	Service  string
+}
+
+// Offer gives an Inbox delivery to the automatic reply, then to forwarding.
+// Failures are only logged: the message is stored, and a retry would not
+// deliver it again to ask once more.
+func (o Offers) Offer(ctx context.Context, a routing.Arrival, log *slog.Logger) {
+	if a.Target.Folder != routing.FolderInbox {
+		return
+	}
+	o.reply(ctx, a, log)
+	o.forward(ctx, a, log)
+}
+
+func (o Offers) reply(ctx context.Context, a routing.Arrival, log *slog.Logger) {
+	if o.Replies == nil {
+		return
+	}
+	userID := a.Target.UserID
+	outcome, err := o.Replies.Respond(ctx, userID, autoreply.Incoming{
+		Recipient: a.Target.Recipient, Folder: a.Target.Folder, ReturnPath: a.ReturnPath,
+		Verdicts: a.Verdicts, Message: a.Message,
+	})
+	switch {
+	case err != nil:
+		log.Warn("automatic reply failed", "userId", userID, "error", err.Error())
+	case outcome == autoreply.Sent:
+		log.Info("automatic reply queued", "userId", userID)
+		metrics.Emit(ctx, log, o.Service, metrics.Count("AutoReplies", 1))
+	case outcome != autoreply.Off:
+		log.Info("no automatic reply", "userId", userID, "reason", string(outcome))
+	}
+}
+
+func (o Offers) forward(ctx context.Context, a routing.Arrival, log *slog.Logger) {
+	if o.Forwards == nil {
+		return
+	}
+	userID := a.Target.UserID
+	outcome, err := o.Forwards.Forward(ctx, userID, forwarding.Incoming{
+		Mailbox: a.Target.Email, Folder: a.Target.Folder, Verdicts: a.Verdicts, Message: a.Message,
+		RawKey: a.RawKey, SESMessageID: a.MessageID,
+	})
+	switch {
+	case err != nil:
+		log.Warn("forwarding failed", "userId", userID, "error", err.Error())
+		metrics.Emit(ctx, log, o.Service, metrics.Count("ForwardFailures", 1))
+	case outcome == forwarding.Sent:
+		log.Info("copy queued for forwarding", "userId", userID)
+		metrics.Emit(ctx, log, o.Service, metrics.Count("Forwards", 1))
+	case outcome != forwarding.Off:
+		log.Info("not forwarded", "userId", userID, "reason", string(outcome))
+	}
+}

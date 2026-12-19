@@ -1,0 +1,156 @@
+package newmail
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"testing"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/autoreply"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/forwarding"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
+)
+
+type fakeReplies struct {
+	calls   []autoreply.Incoming
+	users   []string
+	outcome autoreply.Outcome
+	err     error
+}
+
+func (f *fakeReplies) Respond(_ context.Context, userID string, in autoreply.Incoming) (autoreply.Outcome, error) {
+	f.users = append(f.users, userID)
+	f.calls = append(f.calls, in)
+	return f.outcome, f.err
+}
+
+type fakeForwards struct {
+	calls   []forwarding.Incoming
+	users   []string
+	outcome forwarding.Outcome
+	err     error
+}
+
+func (f *fakeForwards) Forward(_ context.Context, userID string, in forwarding.Incoming) (forwarding.Outcome, error) {
+	f.users = append(f.users, userID)
+	f.calls = append(f.calls, in)
+	return f.outcome, f.err
+}
+
+var pass = routing.Verdicts{
+	SPF: routing.VerdictPass, DKIM: routing.VerdictPass, DMARC: routing.VerdictPass,
+	Spam: routing.VerdictPass, Virus: routing.VerdictPass,
+}
+
+func arrival(folder routing.Folder) routing.Arrival {
+	return routing.Arrival{
+		Target: routing.Target{
+			UserID: "01USER", Email: "alice@example.com", Folder: folder, Recipient: "sales@example.com",
+		},
+		ReturnPath: "bob@example.net",
+		Verdicts:   pass,
+		Message:    &mailparse.Message{Subject: "hello"},
+		RawKey:     "outbound/01OUT",
+		MessageID:  "01OUT",
+	}
+}
+
+func logTo(buf *bytes.Buffer) *slog.Logger { return slog.New(slog.NewJSONHandler(buf, nil)) }
+
+func TestOffer_GivesAnInboxArrivalToRepliesAndForwards(t *testing.T) {
+	replies := &fakeReplies{outcome: autoreply.Sent}
+	forwards := &fakeForwards{outcome: forwarding.Sent}
+	var logs bytes.Buffer
+	a := arrival(routing.FolderInbox)
+
+	Offers{Replies: replies, Forwards: forwards, Service: "Sender"}.Offer(context.Background(), a, logTo(&logs))
+
+	if len(replies.calls) != 1 || replies.users[0] != "01USER" {
+		t.Fatalf("replies = %+v for %v, want one call for 01USER", replies.calls, replies.users)
+	}
+	got := replies.calls[0]
+	if got.Recipient != "sales@example.com" || got.Folder != routing.FolderInbox || got.ReturnPath != "bob@example.net" ||
+		got.Verdicts != pass || got.Message != a.Message {
+		t.Errorf("reply input = %+v, want the arrival's recipient, folder, return path, verdicts and message", got)
+	}
+	if len(forwards.calls) != 1 || forwards.users[0] != "01USER" {
+		t.Fatalf("forwards = %+v for %v, want one call for 01USER", forwards.calls, forwards.users)
+	}
+	fwd := forwards.calls[0]
+	if fwd.Mailbox != "alice@example.com" || fwd.Folder != routing.FolderInbox || fwd.Verdicts != pass ||
+		fwd.Message != a.Message || fwd.RawKey != "outbound/01OUT" || fwd.SESMessageID != "01OUT" {
+		t.Errorf("forward input = %+v, want the mailbox, folder, verdicts, message, raw key and message ID", fwd)
+	}
+	for _, want := range []string{`"AutoReplies":1`, `"Forwards":1`, `"Service":"Sender"`} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs lack %s:\n%s", want, logs.String())
+		}
+	}
+}
+
+func TestOffer_IgnoresOtherFolders(t *testing.T) {
+	replies, forwards := &fakeReplies{}, &fakeForwards{}
+
+	Offers{Replies: replies, Forwards: forwards, Service: "Ingest"}.Offer(context.Background(), arrival(routing.FolderJunk), logTo(&bytes.Buffer{}))
+
+	if len(replies.calls) != 0 || len(forwards.calls) != 0 {
+		t.Errorf("calls for a Junk delivery: replies %d, forwards %d; want none", len(replies.calls), len(forwards.calls))
+	}
+}
+
+func TestOffer_OnlyLogsFailures(t *testing.T) {
+	replies := &fakeReplies{err: errors.New("table busy")}
+	forwards := &fakeForwards{err: errors.New("queue down")}
+	var logs bytes.Buffer
+
+	Offers{Replies: replies, Forwards: forwards, Service: "Ingest"}.Offer(context.Background(), arrival(routing.FolderInbox), logTo(&logs))
+
+	for _, want := range []string{"automatic reply failed", "forwarding failed", `"ForwardFailures":1`} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs lack %q:\n%s", want, logs.String())
+		}
+	}
+}
+
+func TestOffer_LogsWhyNothingWasSent(t *testing.T) {
+	replies := &fakeReplies{outcome: autoreply.Outcome("already answered")}
+	forwards := &fakeForwards{outcome: forwarding.Outcome("spam")}
+	var logs bytes.Buffer
+
+	Offers{Replies: replies, Forwards: forwards, Service: "Ingest"}.Offer(context.Background(), arrival(routing.FolderInbox), logTo(&logs))
+
+	for _, want := range []string{"no automatic reply", "already answered", "not forwarded", "spam"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs lack %q:\n%s", want, logs.String())
+		}
+	}
+	if strings.Contains(logs.String(), `"AutoReplies"`) || strings.Contains(logs.String(), `"Forwards"`) {
+		t.Errorf("counted a reply or forward that was not sent:\n%s", logs.String())
+	}
+}
+
+func TestOffer_StaysQuietWhenBothAreOff(t *testing.T) {
+	replies := &fakeReplies{outcome: autoreply.Off}
+	forwards := &fakeForwards{outcome: forwarding.Off}
+	var logs bytes.Buffer
+
+	Offers{Replies: replies, Forwards: forwards, Service: "Ingest"}.Offer(context.Background(), arrival(routing.FolderInbox), logTo(&logs))
+
+	if logs.Len() != 0 {
+		t.Errorf("logged for a user with neither feature on:\n%s", logs.String())
+	}
+}
+
+func TestOffer_WorksWithoutEitherFeature(t *testing.T) {
+	var logs bytes.Buffer
+
+	// Neither set: nothing to offer, and no panic.
+	Offers{Service: "Ingest"}.Offer(context.Background(), arrival(routing.FolderInbox), logTo(&logs))
+
+	if logs.Len() != 0 {
+		t.Errorf("logged with neither feature set:\n%s", logs.String())
+	}
+}

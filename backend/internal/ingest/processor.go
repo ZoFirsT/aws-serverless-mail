@@ -10,10 +10,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/autoreply"
-	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/forwarding"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/metrics"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/newmail"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -68,15 +67,11 @@ type BouncedRecipient struct {
 }
 
 // Replies answers a delivered message for a user who is away (#23).
-type Replies interface {
-	Respond(ctx context.Context, userID string, in autoreply.Incoming) (autoreply.Outcome, error)
-}
+type Replies = newmail.Replies
 
 // Forwards sends a copy of a delivered message to the user's verified
 // outside address (#23).
-type Forwards interface {
-	Forward(ctx context.Context, userID string, in forwarding.Incoming) (forwarding.Outcome, error)
-}
+type Forwards = newmail.Forwards
 
 // Processor handles one notification at a time. It is safe to run again for
 // the same message: delivery is idempotent per mailbox and a bounce is claimed
@@ -196,8 +191,11 @@ func (p *Processor) deliver(ctx context.Context, n Notification, targets []routi
 		case res.Duplicate:
 			log.Info("already delivered", "userId", t.UserID)
 		default:
-			p.offerReply(ctx, n, t, msg, log)
-			p.offerForward(ctx, n, t, msg, log)
+			offers := newmail.Offers{Replies: p.Replies, Forwards: p.Forwards, Service: "Ingest"}
+			offers.Offer(ctx, routing.Arrival{
+				Target: t, ReturnPath: returnPath(n.Mail.Source), Verdicts: n.Verdicts(), Message: msg,
+				RawKey: n.Receipt.Action.ObjectKey, MessageID: n.Mail.MessageID,
+			}, log)
 		}
 	}
 	return overQuota, nil
@@ -311,53 +309,6 @@ func truncate(s string, n int) string {
 		n--
 	}
 	return s[:n]
-}
-
-// offerReply asks for an automatic reply to a new Inbox delivery. A failure
-// is only logged: the message is stored, and a retry would not deliver it
-// again to ask once more.
-func (p *Processor) offerReply(ctx context.Context, n Notification, t routing.Target, msg *mailparse.Message, log *slog.Logger) {
-	if p.Replies == nil || t.Folder != routing.FolderInbox {
-		return
-	}
-	outcome, err := p.Replies.Respond(ctx, t.UserID, autoreply.Incoming{
-		Recipient: t.Recipient, Folder: t.Folder, ReturnPath: returnPath(n.Mail.Source),
-		Verdicts: n.Verdicts(), Message: msg,
-	})
-	if err != nil {
-		log.Warn("automatic reply failed", "userId", t.UserID, "error", err.Error())
-		return
-	}
-	if outcome == autoreply.Sent {
-		log.Info("automatic reply queued", "userId", t.UserID)
-	} else if outcome != autoreply.Off {
-		log.Info("no automatic reply", "userId", t.UserID, "reason", string(outcome))
-	}
-	if outcome == autoreply.Sent {
-		metrics.Emit(ctx, log, "Ingest", metrics.Count("AutoReplies", 1))
-	}
-}
-
-// offerForward asks for a copy of a new Inbox delivery for the user's
-// outside address. As with a reply, a failure is only logged.
-func (p *Processor) offerForward(ctx context.Context, n Notification, t routing.Target, msg *mailparse.Message, log *slog.Logger) {
-	if p.Forwards == nil || t.Folder != routing.FolderInbox {
-		return
-	}
-	outcome, err := p.Forwards.Forward(ctx, t.UserID, forwarding.Incoming{
-		Mailbox: t.Email, Folder: t.Folder, Verdicts: n.Verdicts(), Message: msg,
-		RawKey: n.Receipt.Action.ObjectKey, SESMessageID: n.Mail.MessageID,
-	})
-	switch {
-	case err != nil:
-		log.Warn("forwarding failed", "userId", t.UserID, "error", err.Error())
-		metrics.Emit(ctx, log, "Ingest", metrics.Count("ForwardFailures", 1))
-	case outcome == forwarding.Sent:
-		log.Info("copy queued for forwarding", "userId", t.UserID)
-		metrics.Emit(ctx, log, "Ingest", metrics.Count("Forwards", 1))
-	case outcome != forwarding.Off:
-		log.Info("not forwarded", "userId", t.UserID, "reason", string(outcome))
-	}
 }
 
 // returnPath is the envelope sender, or "" for a null sender (<>).
