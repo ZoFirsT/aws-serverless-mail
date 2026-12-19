@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 )
@@ -108,6 +110,57 @@ func TestWhileEmpty_TheDomainGainsNothing(t *testing.T) {
 	})
 	if err == nil || err.Error() != "stop here" {
 		t.Errorf("whileEmpty = %v, want the change's own error", err)
+	}
+}
+
+func TestWhileEmpty_AFailedChangeEndsTheHoldAtOnce(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newTestStore(t)
+	hostAll(t, s)
+	stop := errors.New("stop here")
+
+	err := s.whileEmpty(ctx, testActor, "company-b.com", func(context.Context, string) error { return stop })
+
+	if !errors.Is(err, stop) {
+		t.Errorf("whileEmpty = %v, want the change's own error", err)
+	}
+	// The clock has not moved, so only the release can have ended the hold.
+	if _, err := s.CreateUser(ctx, testActor, NewUser{Email: "new@company-b.com"}); err != nil {
+		t.Errorf("CreateUser after the failed change = %v", err)
+	}
+}
+
+// beforeFirstQuery runs a function just before the first Query it passes on.
+type beforeFirstQuery struct {
+	DB
+	once sync.Once
+	run  func()
+}
+
+func (q *beforeFirstQuery) Query(ctx context.Context, in *dynamodb.QueryInput, opts ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
+	q.once.Do(q.run)
+	return q.DB.Query(ctx, in, opts...)
+}
+
+// TestUpdateDomain_HoldsTheDomainBeforeItLooks adds a mailbox between the two
+// steps. Were the order the other way round, it would be accepted unseen.
+func TestUpdateDomain_HoldsTheDomainBeforeItLooks(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newTestStore(t)
+	hostAll(t, s)
+	other := *s
+	var createErr error
+	s.db = &beforeFirstQuery{DB: s.db, run: func() {
+		_, createErr = other.CreateUser(ctx, testActor, NewUser{Email: "alice@company-b.com"})
+	}}
+
+	err := s.UpdateDomain(ctx, testActor, "company-b.com", aliasOf("company-a.com"))
+
+	if !errors.Is(createErr, ErrNoSuchDomain) {
+		t.Errorf("CreateUser while the domain is looked at = %v, want ErrNoSuchDomain", createErr)
+	}
+	if err != nil {
+		t.Errorf("UpdateDomain = %v, want the empty domain to become an alias", err)
 	}
 }
 

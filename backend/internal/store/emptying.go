@@ -54,9 +54,11 @@ func (s *Store) whileEmpty(ctx context.Context, by Actor, name string, change fu
 		err = change(ctx, held)
 	}
 	if err != nil {
-		return errors.Join(err, s.releaseDomain(ctx, name, held))
+		if releaseErr := s.releaseDomain(ctx, name, held); releaseErr != nil {
+			return errors.Join(err, releaseErr)
+		}
 	}
-	return nil
+	return err
 }
 
 // holdDomain marks the domain and returns the mark. A domain someone else

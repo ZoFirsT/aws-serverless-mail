@@ -703,3 +703,29 @@ func TestLimitParam_CapsLargeLimitsAndRejectsBadOnes(t *testing.T) {
 		}
 	}
 }
+
+func TestNeedsFreshPrincipal(t *testing.T) {
+	cases := []struct {
+		method, pattern string
+		want            bool
+	}{
+		{http.MethodGet, "GET /api/folders", false},
+		{http.MethodHead, "GET /api/folders", false},
+		{http.MethodGet, "GET /api/messages/{folder}/{uid}", false},
+		{http.MethodGet, "", false}, // no such route: nothing is read
+		{http.MethodGet, "GET /api/messages/{folder}/{uid}/raw", true},
+		{http.MethodGet, "GET /api/messages/{folder}/{uid}/parts/{part}", true},
+		{http.MethodGet, "GET /api/admin/domains", true},
+		{http.MethodHead, "GET /api/admin/domains", true},
+		{http.MethodPost, "POST /api/send", true},
+		{http.MethodDelete, "DELETE /api/drafts/{uid}", true},
+		{http.MethodPut, "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.method+" "+tc.pattern, func(t *testing.T) {
+			if got := needsFreshPrincipal(tc.method, tc.pattern); got != tc.want {
+				t.Errorf("needsFreshPrincipal = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
