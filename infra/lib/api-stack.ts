@@ -91,6 +91,19 @@ export interface ApiStackProps extends StackProps {
    * Unset, nobody is told, and there is no password recovery.
    */
   readonly noticeFrom?: string;
+  /** What the admin pages say about the domains' own names (MailHosts). Unset, they say nothing. */
+  readonly domainHosts?: DomainHostsProps;
+}
+
+export interface DomainHostsProps {
+  /** The CloudFront name that the domains' names point to. */
+  readonly endpoint: string;
+  readonly webHost: string;
+}
+
+/** The settings of the functions that show a domain (api.Server.Hosts). */
+function domainHostsEnvironment(hosts: DomainHostsProps | undefined): Record<string, string> {
+  return hosts ? { HOSTS_ENDPOINT: hosts.endpoint, WEB_HOST: hosts.webHost } : {};
 }
 
 /**
@@ -273,7 +286,7 @@ export class ApiStack extends Stack {
     });
   }
 
-  private createWebmailFunction({ table, bucket, userPool, userPoolClient }: ApiStackProps): lambda.Function {
+  private createWebmailFunction({ table, bucket, userPool, userPoolClient, domainHosts }: ApiStackProps): lambda.Function {
     const fn = goFunction(this, 'ApiFunction', API_FUNCTION_NAME, 'api', {
       description: 'Webmail REST API',
       memorySize: WEBMAIL_MEMORY_MB,
@@ -284,6 +297,7 @@ export class ApiStack extends Stack {
         // The function checks a token's issuer and client again (defense in depth).
         USER_POOL_ID: userPool.userPoolId,
         CLIENT_ID: userPoolClient.userPoolClientId,
+        ...domainHostsEnvironment(domainHosts),
       },
     });
     // BatchGetItem: the admin lists join directory entries with #STATE and SUB# (#15).
@@ -335,7 +349,7 @@ export class ApiStack extends Stack {
     return fn;
   }
 
-  private createDomainAdminFunction({ table, userPool, userPoolClient, noticeFrom }: ApiStackProps): lambda.Function {
+  private createDomainAdminFunction({ table, userPool, userPoolClient, noticeFrom, domainHosts }: ApiStackProps): lambda.Function {
     const fn = goFunction(this, 'AdminDomainsFunction', ADMIN_DOMAINS_FUNCTION_NAME, 'admin-domains', {
       description: 'Admin API: add and delete domains with their SES identities, change status and catch-all',
       memorySize: API_MEMORY_MB,
@@ -344,6 +358,7 @@ export class ApiStack extends Stack {
         TABLE_NAME: table.tableName,
         USER_POOL_ID: userPool.userPoolId,
         CLIENT_ID: userPoolClient.userPoolClientId,
+        ...domainHostsEnvironment(domainHosts),
       },
     });
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: TABLE_READS, resources: [table.tableArn] }));

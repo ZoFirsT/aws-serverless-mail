@@ -41,6 +41,11 @@ export const SES_EVENTS_RULE_NAME = `${PROJECT_NAME}-ses-events`;
 export const SES_EVENTS_QUEUE_NAME = `${PROJECT_NAME}-ses-events`;
 export const SES_EVENTS_DLQ_NAME = `${PROJECT_NAME}-ses-events-dlq`;
 export const EVENTS_FUNCTION_NAME = `${PROJECT_NAME}-events`;
+/** The hosted domains' own names on the web (MailHosts, #114). */
+export const DOMAIN_HOSTS_FUNCTION_NAME = `${PROJECT_NAME}-domain-hosts`;
+export const DOMAIN_HOSTS_RULE_NAME = `${PROJECT_NAME}-domain-hosts`;
+export const HOSTS_EDGE_FUNCTION_NAME = `${PROJECT_NAME}-hosts`;
+export const CONNECTION_GROUP_NAME = `${PROJECT_NAME}-hosts`;
 /** The one CloudWatch dashboard of the platform (#25). */
 export const DASHBOARD_NAME = PROJECT_NAME;
 /**
@@ -56,6 +61,8 @@ export const SES_CONFIGURATION_SET_NAME = PROJECT_NAME;
  * The account's SES is shared (ADR-012): the admin-domains role touches only these.
  */
 export const SES_IDENTITY_TAG = { key: 'managed-by', value: PROJECT_NAME } as const;
+/** The tag on every CloudFront distribution tenant the project creates; its function may change no others. */
+export const HOSTS_TENANT_TAG = { key: 'managed-by', value: PROJECT_NAME } as const;
 export const HTTP_API_NAME = `${PROJECT_NAME}-api`;
 export const SPA_FUNCTION_NAME = `${PROJECT_NAME}-web-spa`;
 export const SECURITY_HEADERS_POLICY_NAME = `${PROJECT_NAME}-web-security`;

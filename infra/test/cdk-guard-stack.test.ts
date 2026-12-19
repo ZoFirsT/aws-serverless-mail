@@ -9,6 +9,12 @@ import { CDK_BOUNDARY_POLICY_NAME, CDK_EXECUTION_POLICY_NAME } from '../lib/name
 
 const ENV = { account: '123456789012', region: 'ap-southeast-1' };
 
+/** CI deploys with a web host, which MailHosts needs. */
+const WEB: Record<string, string> = {
+  webDomain: 'webmail.example.net',
+  webCertificateArn: 'arn:aws:acm:us-east-1:123456789012:certificate/0b5c5e5e-1111-4222-8333-944455556666',
+};
+
 type Statement = {
   Sid: string;
   Effect: string;
@@ -57,7 +63,7 @@ let appCache: { stack: Stack; template: Template }[] | undefined;
 function appStacks(): { stack: Stack; template: Template }[] {
   if (!appCache) {
     const app = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
-    buildApp(app, parseConfig((key) => ({ alertEmail: 'ops@example.com' })[key]), ENV.account, {
+    buildApp(app, parseConfig((key) => ({ alertEmail: 'ops@example.com', ...WEB })[key]), ENV.account, {
       siteDir: path.join(__dirname, 'fixtures', 'site'),
     });
     appCache = app.node.children
@@ -103,6 +109,13 @@ describe('CdkGuardStack (#35)', () => {
       for (const s of execution()) {
         expect(boundaryJson).toContain(JSON.stringify(s));
       }
+    });
+
+    it('lets roles ask for certificates only where CloudFront takes them from, and the execution role not at all', () => {
+      const request = bySid(boundary(), 'DomainHostsRequestCertificates');
+      expect(actionsOf(request)).toEqual(['acm:RequestCertificate']);
+      expect(request.Condition).toEqual({ StringEquals: { 'aws:RequestedRegion': 'us-east-1' } });
+      expect(execution().flatMap(actionsOf)).not.toContain('acm:RequestCertificate');
     });
 
     it('lets roles assume only the deploy and file-publishing bootstrap roles: never execution, lookup or image publishing', () => {

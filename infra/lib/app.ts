@@ -7,6 +7,7 @@ import { AuthStack } from './auth-stack';
 import { CdkGuardStack } from './cdk-guard-stack';
 import { type AppConfig, PROJECT_NAME, REGION } from './config';
 import { DataStack } from './data-stack';
+import { DomainHostsStack } from './domain-hosts-stack';
 import { CDK_BOUNDARY_POLICY_NAME } from './names';
 import { FoundationStack } from './foundation-stack';
 import { GithubOidcStack } from './github-oidc-stack';
@@ -23,6 +24,7 @@ export const STACK_IDS = {
   inbound: 'MailInbound',
   outbound: 'MailOutbound',
   auth: 'MailAuth',
+  hosts: 'MailHosts',
   api: 'MailApi',
   web: 'MailWeb',
   observability: 'MailObservability',
@@ -86,6 +88,17 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     mailFrom: config.authMailFrom,
   });
 
+  // mail.<domain> leads to the webmail's own name, so it needs one.
+  const hosts =
+    config.web &&
+    new DomainHostsStack(app, STACK_IDS.hosts, {
+      env,
+      description: "The hosted domains' own names, mail.<domain> and mta-sts.<domain>, for aws-serverless-mail",
+      table: data.table,
+      alarmTopic: foundation.alarmTopic,
+      web: config.web,
+    });
+
   const api = new ApiStack(app, STACK_IDS.api, {
     env,
     description: 'Webmail REST API (HTTP API + Lambda) for aws-serverless-mail',
@@ -96,6 +109,7 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     alarmTopic: foundation.alarmTopic,
     outboundQueue: outbound.queue,
     noticeFrom: config.authMailFrom,
+    domainHosts: hosts && config.web && { endpoint: hosts.endpoint, webHost: config.web.domain },
   });
 
   const observability = new ObservabilityStack(app, STACK_IDS.observability, {

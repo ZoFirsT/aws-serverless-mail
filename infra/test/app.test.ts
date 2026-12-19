@@ -13,6 +13,11 @@ function build(extraContext: Record<string, string> = {}): App {
   return app;
 }
 
+const WEB = {
+  webDomain: 'webmail.example.net',
+  webCertificateArn: 'arn:aws:acm:us-east-1:123456789012:certificate/0b5c5e5e-1111-4222-8333-944455556666',
+};
+
 describe('buildApp', () => {
   it('creates the core stacks in ap-southeast-1', () => {
     const app = build();
@@ -47,6 +52,23 @@ describe('buildApp', () => {
     const ids = app.node.children.filter((c): c is Stack => c instanceof Stack).map((s) => s.node.id);
 
     expect(ids).toContain(STACK_IDS.access);
+  });
+
+  it("gives domains their own names once the webmail has one, and tells the functions that show a domain", () => {
+    const stackOf = (app: App, id: string) => app.node.tryFindChild(id) as Stack | undefined;
+    const hostsSettings = (app: App) =>
+      Object.values(Template.fromStack(stackOf(app, STACK_IDS.api) as Stack).findResources('AWS::Lambda::Function'))
+        .filter((f) => f.Properties.Environment?.Variables.HOSTS_ENDPOINT)
+        .map((f) => [f.Properties.FunctionName, f.Properties.Environment.Variables.WEB_HOST]);
+
+    expect(stackOf(build(), STACK_IDS.hosts)).toBeUndefined();
+    expect(hostsSettings(build())).toEqual([]);
+    const app = build(WEB);
+    expect(stackOf(app, STACK_IDS.hosts)).toBeDefined();
+    expect(hostsSettings(app).sort()).toEqual([
+      ['aws-serverless-mail-admin-domains', 'webmail.example.net'],
+      ['aws-serverless-mail-api', 'webmail.example.net'],
+    ]);
   });
 
   it('alarms when any of the mail functions crashes or times out', () => {
@@ -97,13 +119,14 @@ const NAMED_RESOURCE_TYPES: Readonly<Record<string, string>> = {
   'AWS::CloudWatch::Alarm': 'AlarmName',
   'AWS::CloudFront::Function': 'Name',
   'AWS::CloudFront::ResponseHeadersPolicy': 'ResponseHeadersPolicyConfig.Name',
+  'AWS::CloudFront::ConnectionGroup': 'Name',
 };
 
 type CfnResource = { Type: string; Properties?: Record<string, unknown> };
 
 describe('resource naming (ADR-014, #36)', () => {
   it('names every operable resource with the project prefix', () => {
-    const app = build();
+    const app = build({ ...WEB, authMailFrom: 'noreply@example.net' });
     const stacks = app.node.children.filter((c): c is Stack => c instanceof Stack);
 
     const named: string[] = [];

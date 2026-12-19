@@ -6,7 +6,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import type * as lambda from 'aws-cdk-lib/aws-lambda';
 import type * as s3 from 'aws-cdk-lib/aws-s3';
 import type * as sns from 'aws-cdk-lib/aws-sns';
-import { alarmOnErrors } from './alarms';
+import { alarmOnErrors, RARE_RUN_ALARM } from './alarms';
 import { goFunction } from './go-code';
 import {
   DRAFTS_PREFIX,
@@ -77,6 +77,6 @@ export function createJanitor(stack: Stack, { table, bucket, alarmTopic }: Janit
     // What a failed run left is deleted by the next one.
     targets: [new targets.LambdaFunction(fn, { retryAttempts: 0 })],
   });
-  alarmOnErrors(stack, fn, JANITOR_FUNCTION_NAME, alarmTopic, 'mail that no mailbox uses stays in S3', 1);
+  alarmOnErrors(stack, fn, JANITOR_FUNCTION_NAME, alarmTopic, 'mail that no mailbox uses stays in S3', RARE_RUN_ALARM);
   return fn;
 }

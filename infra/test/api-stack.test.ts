@@ -635,7 +635,10 @@ describe('domain checker (#16)', () => {
   it('raises an alarm when a round fails', () => {
     synth().hasResourceProperties('AWS::CloudWatch::Alarm', {
       Dimensions: [{ Name: 'FunctionName', Value: Match.anyValue() }],
-      AlarmDescription: Match.stringLikeRegexp('domain-checker'),
+      AlarmDescription: Match.stringLikeRegexp('domain-checker.* 2 times in 15 minutes'),
+      // It runs every 5 minutes, so it could never fail 3 times in 5.
+      Period: 900,
+      Threshold: 2,
     });
   });
 });
