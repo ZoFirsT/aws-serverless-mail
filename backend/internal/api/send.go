@@ -111,7 +111,7 @@ func (req sendRequest) message() outbound.Message {
 func addresses(list []addressJSON) []mail.Address {
 	out := make([]mail.Address, len(list))
 	for i, a := range list {
-		out[i] = mail.Address(a)
+		out[i] = mail.Address{Name: a.Name, Address: outbound.ASCIIEmail(a.Address)}
 	}
 	return out
 }

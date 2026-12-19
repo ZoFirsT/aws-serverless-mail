@@ -54,10 +54,17 @@ describe('parseAddresses', () => {
     })
   })
 
-  it('refuses what the API would: dot rules, #, lengths, IDN', () => {
+  it('takes a domain in any script, which the API turns into ASCII, but not such a mailbox name', () => {
+    expect(parseAddresses('somchai@ไทย.com, a@exämple.org, สมชาย@example.org')).toEqual({
+      addresses: [{ address: 'somchai@ไทย.com' }, { address: 'a@exämple.org' }],
+      invalid: ['สมชาย@example.org'],
+    })
+  })
+
+  it('refuses what the API would: dot rules, #, lengths', () => {
     const long = `${'a'.repeat(65)}@example.org`
     const label = `a@${'b'.repeat(64)}.org`
-    expect(parseAddresses(['a..b@x.org', '.a@x.org', 'a.@x.org', 'a#b@x.org', long, label, 'a@exämple.org'].join(',')).addresses).toEqual([])
+    expect(parseAddresses(['a..b@x.org', '.a@x.org', 'a.@x.org', 'a#b@x.org', long, label].join(',')).addresses).toEqual([])
   })
 
   it('keeps a quoted name with a comma together', () => {

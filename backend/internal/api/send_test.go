@@ -87,6 +87,16 @@ func TestSend_QueuesTheMessageAsTheSignedInUser(t *testing.T) {
 	}
 }
 
+func TestSend_TakesARecipientOnAThaiDomain(t *testing.T) {
+	_, sends, h := sendFixture()
+
+	rec := postSend(t, h, strings.Replace(goodSend, "carol@example.org", "carol@ไทย.com", 1))
+
+	if rec.Code != http.StatusAccepted || len(sends.messages) != 1 || sends.messages[0].To[0].Address != "carol@xn--o3cw4h.com" {
+		t.Errorf("status %d, messages %+v; want the domain in ASCII", rec.Code, sends.messages)
+	}
+}
+
 func TestSend_AnswersEachRefusalWithWhatToDo(t *testing.T) {
 	cases := []struct {
 		err      error
