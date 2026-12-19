@@ -255,7 +255,11 @@ describe('ApiStack domain-management function', () => {
       StringEquals: { 'aws:RequestTag/managed-by': 'aws-serverless-mail' },
       'ForAllValues:StringEquals': { 'aws:TagKeys': ['managed-by'] },
     });
-    expect(actionsOf(manage!).sort()).toEqual(['ses:GetEmailIdentity', 'ses:PutEmailIdentityMailFromAttributes']);
+    expect(actionsOf(manage!).sort()).toEqual([
+      'ses:GetEmailIdentity',
+      'ses:PutEmailIdentityFeedbackAttributes',
+      'ses:PutEmailIdentityMailFromAttributes',
+    ]);
     expect(manage?.Condition).toEqual({
       StringEquals: { 'aws:ResourceTag/managed-by': 'aws-serverless-mail' },
     });

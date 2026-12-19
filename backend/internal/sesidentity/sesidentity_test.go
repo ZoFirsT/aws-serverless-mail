@@ -19,12 +19,14 @@ var testTokens = []string{strings.Repeat("a", 32), strings.Repeat("b", 32), stri
 
 // fakeSES is one account's SES: identities by name, and what was asked.
 type fakeSES struct {
-	identities map[string]*sesv2.GetEmailIdentityOutput
-	createErr  error
-	getErr     error
-	putErr     error
-	created    []*sesv2.CreateEmailIdentityInput
-	mailFrom   []*sesv2.PutEmailIdentityMailFromAttributesInput
+	identities  map[string]*sesv2.GetEmailIdentityOutput
+	createErr   error
+	getErr      error
+	putErr      error
+	created     []*sesv2.CreateEmailIdentityInput
+	mailFrom    []*sesv2.PutEmailIdentityMailFromAttributesInput
+	feedback    []*sesv2.PutEmailIdentityFeedbackAttributesInput
+	feedbackErr error
 }
 
 func (f *fakeSES) CreateEmailIdentity(_ context.Context, in *sesv2.CreateEmailIdentityInput, _ ...func(*sesv2.Options)) (*sesv2.CreateEmailIdentityOutput, error) {
@@ -39,6 +41,8 @@ func (f *fakeSES) CreateEmailIdentity(_ context.Context, in *sesv2.CreateEmailId
 	f.identities[name] = &sesv2.GetEmailIdentityOutput{
 		DkimAttributes: &types.DkimAttributes{SigningAttributesOrigin: types.DkimSigningAttributesOriginAwsSes, Tokens: testTokens},
 		Tags:           in.Tags,
+		// SES forwards bounces and complaints by email until told not to.
+		FeedbackForwardingStatus: true,
 	}
 	return &sesv2.CreateEmailIdentityOutput{}, nil
 }
@@ -61,6 +65,15 @@ func (f *fakeSES) PutEmailIdentityMailFromAttributes(_ context.Context, in *sesv
 	}
 	f.identities[aws.ToString(in.EmailIdentity)].MailFromAttributes = &types.MailFromAttributes{MailFromDomain: in.MailFromDomain}
 	return &sesv2.PutEmailIdentityMailFromAttributesOutput{}, nil
+}
+
+func (f *fakeSES) PutEmailIdentityFeedbackAttributes(_ context.Context, in *sesv2.PutEmailIdentityFeedbackAttributesInput, _ ...func(*sesv2.Options)) (*sesv2.PutEmailIdentityFeedbackAttributesOutput, error) {
+	f.feedback = append(f.feedback, in)
+	if f.feedbackErr != nil {
+		return nil, f.feedbackErr
+	}
+	f.identities[aws.ToString(in.EmailIdentity)].FeedbackForwardingStatus = in.EmailForwardingEnabled
+	return &sesv2.PutEmailIdentityFeedbackAttributesOutput{}, nil
 }
 
 func newFake() *fakeSES { return &fakeSES{identities: map[string]*sesv2.GetEmailIdentityOutput{}} }
@@ -235,5 +248,43 @@ func TestStatus_SaysWhatSESHasFound(t *testing.T) {
 	}
 	if _, err := ids.Status(context.Background(), "missing.com"); !errors.Is(err, ErrNoIdentity) {
 		t.Errorf("Status(missing) = %v, want ErrNoIdentity", err)
+	}
+}
+
+func TestProvision_TurnsOffEmailFeedbackForwarding(t *testing.T) {
+	ses := newFake()
+
+	if _, err := (Identities{Client: ses}).Provision(context.Background(), "example.com"); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+
+	// The platform writes its own delivery reports from SES events (#20); SES's
+	// bounce emails would reach the sender a second time.
+	if len(ses.feedback) != 1 || aws.ToString(ses.feedback[0].EmailIdentity) != "example.com" || ses.feedback[0].EmailForwardingEnabled {
+		t.Errorf("feedback calls = %+v, want one that turns email forwarding off for example.com", ses.feedback)
+	}
+}
+
+func TestProvision_LeavesFeedbackForwardingAloneWhenAlreadyOff(t *testing.T) {
+	ses := newFake()
+	ses.identities["example.com"] = &sesv2.GetEmailIdentityOutput{
+		DkimAttributes:     &types.DkimAttributes{SigningAttributesOrigin: types.DkimSigningAttributesOriginAwsSes, Tokens: testTokens},
+		MailFromAttributes: &types.MailFromAttributes{MailFromDomain: aws.String("bounce.example.com")},
+		Tags:               ours(),
+	}
+
+	if _, err := (Identities{Client: ses}).Provision(context.Background(), "example.com"); err != nil || len(ses.feedback) != 0 {
+		t.Errorf("Provision = %v with %d feedback calls, want no call", err, len(ses.feedback))
+	}
+}
+
+func TestProvision_ReportsAFeedbackFailure(t *testing.T) {
+	ses := newFake()
+	ses.feedbackErr = errors.New("throttled")
+
+	_, err := Identities{Client: ses}.Provision(context.Background(), "example.com")
+
+	if err == nil || !strings.Contains(err.Error(), "feedback") {
+		t.Errorf("Provision = %v, want an error about feedback forwarding", err)
 	}
 }
