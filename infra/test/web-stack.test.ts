@@ -54,16 +54,19 @@ describe('WebStack site bucket', () => {
     });
   });
 
-  it('may be read only by this distribution, through origin access control', () => {
+  it('may be read and listed only by this distribution, through origin access control', () => {
     const template = synth();
 
     template.resourceCountIs('AWS::CloudFront::OriginAccessControl', 1);
     const policy = Object.values(template.findResources('AWS::S3::BucketPolicy'))[0];
     const statements = policy?.Properties.PolicyDocument.Statement as Record<string, unknown>[];
-    const cloudfrontRead = statements.filter((s) => JSON.stringify(s.Principal).includes('cloudfront.amazonaws.com'));
-    expect(cloudfrontRead).toHaveLength(1);
-    expect(cloudfrontRead[0]).toMatchObject({ Effect: 'Allow', Action: 's3:GetObject' });
-    expect(JSON.stringify(cloudfrontRead[0]?.Condition)).toContain('AWS:SourceArn');
+    const cloudfront = statements.filter((s) => JSON.stringify(s.Principal).includes('cloudfront.amazonaws.com'));
+    // ListBucket makes S3 answer 404, not 403, for a file that is not there (#114, T3).
+    expect(cloudfront.flatMap((s) => s.Action).sort()).toEqual(['s3:GetObject', 's3:ListBucket']);
+    for (const s of cloudfront) {
+      expect(s.Effect).toBe('Allow');
+      expect(JSON.stringify(s.Condition)).toContain('AWS:SourceArn');
+    }
     expect(JSON.stringify(statements)).toContain('aws:SecureTransport');
   });
 });
