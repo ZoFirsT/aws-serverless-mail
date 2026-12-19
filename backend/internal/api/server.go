@@ -381,15 +381,16 @@ func limitParam(v string) (int32, bool) {
 	if v == "" {
 		return defaultPageSize, true
 	}
-	n, err := strconv.ParseInt(v, 10, 64)
+	// Parsed into 32 bits, so the conversion below cannot wrap; a limit past
+	// that range comes back as the largest int32 and is capped like any other.
+	n, err := strconv.ParseInt(v, 10, 32)
+	if errors.Is(err, strconv.ErrRange) && n > 0 {
+		err = nil
+	}
 	if err != nil || n <= 0 {
 		return 0, false
 	}
-	// Bounded before the conversion, so a large limit is capped, never wrapped.
-	if n > int64(maxPageSize) {
-		n = int64(maxPageSize)
-	}
-	return int32(n), true
+	return int32(min(n, int64(maxPageSize))), true
 }
 
 type envelope struct {

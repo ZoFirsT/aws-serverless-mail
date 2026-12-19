@@ -686,9 +686,10 @@ func TestLimitParam_CapsLargeLimitsAndRejectsBadOnes(t *testing.T) {
 		{"", defaultPageSize, true},
 		{"7", 7, true},
 		{"100000", maxPageSize, true},
-		// Past int32 and int64: capped or refused, never wrapped to a small or negative size.
+		// Past int32 and int64: capped, never wrapped to a small or negative size.
 		{"4294967297", maxPageSize, true},
-		{"99999999999999999999", 0, false},
+		{"99999999999999999999", maxPageSize, true},
+		{"-99999999999999999999", 0, false},
 		{"0", 0, false},
 		{"-3", 0, false},
 		{"x", 0, false},
