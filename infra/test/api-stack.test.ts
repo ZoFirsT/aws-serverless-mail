@@ -29,7 +29,15 @@ function synth(noticeFrom: string | null = 'noreply@example.net'): Template {
 }
 
 type Statement = { Effect: string; Action: string | string[]; Resource: unknown; Condition?: unknown };
-type FunctionId = 'TrashPurgerFunction' | 'ApiFunction' | 'AdminUsersFunction' | 'AdminDomainsFunction' | 'SubmitFunction' | 'MailboxFunction' | 'DomainCheckerFunction';
+type FunctionId =
+  | 'TrashPurgerFunction'
+  | 'JanitorFunction'
+  | 'ApiFunction'
+  | 'AdminUsersFunction'
+  | 'AdminDomainsFunction'
+  | 'SubmitFunction'
+  | 'MailboxFunction'
+  | 'DomainCheckerFunction';
 
 function statementsOf(template: Template, fn: FunctionId): Statement[] {
   return Object.values(template.findResources('AWS::IAM::Policy'))
@@ -651,5 +659,50 @@ describe('trash purger (#114)', () => {
       AlarmName: 'aws-serverless-mail-trash-purger-errors',
       Threshold: 1,
     });
+  });
+});
+
+describe('janitor (#114)', () => {
+  it('runs once a week, after the trash purger, with the table and the bucket', () => {
+    const template = synth();
+    const fn = Object.values(template.findResources('AWS::Lambda::Function')).find((f) => f.Properties.FunctionName === 'aws-serverless-mail-janitor');
+
+    expect(fn?.Properties.Environment.Variables).toEqual({ TABLE_NAME: expect.anything(), BUCKET_NAME: expect.anything() });
+    template.hasResourceProperties('AWS::Events::Rule', {
+      Name: 'aws-serverless-mail-janitor',
+      ScheduleExpression: 'cron(0 20 ? * SUN *)',
+      State: 'ENABLED',
+    });
+  });
+
+  it('reads only keys and reference counts, and can delete no item but a count', () => {
+    const dynamodb = statementsOf(synth(), 'JanitorFunction').filter((s) => actionsOf(s).some((a) => a.startsWith('dynamodb:')));
+
+    expect(dynamodb.map(actionsOf)).toEqual([['dynamodb:Scan'], ['dynamodb:DeleteItem']]);
+    expect(dynamodb[0]?.Condition).toEqual({
+      StringEquals: { 'dynamodb:Select': 'SPECIFIC_ATTRIBUTES' },
+      'ForAllValues:StringEquals': { 'dynamodb:Attributes': ['PK', 'SK', 'blobKey', 'refs'] },
+      Null: { 'dynamodb:Attributes': 'false' },
+    });
+    expect(dynamodb[1]?.Condition).toEqual({
+      'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['BLOB#*'] },
+      Null: { 'dynamodb:LeadingKeys': 'false' },
+    });
+  });
+
+  it('lists and deletes stored mail, but cannot read it or destroy its old versions', () => {
+    const s3 = statementsOf(synth(), 'JanitorFunction').filter((s) => actionsOf(s).some((a) => a.startsWith('s3:')));
+
+    expect(s3.map(actionsOf)).toEqual([['s3:ListBucket'], ['s3:DeleteObject']]);
+    expect(s3[0]?.Condition).toEqual({ StringEquals: { 's3:prefix': ['inbound/', 'outbound/', 'dsn/', 'drafts/'] } });
+    const resources = JSON.stringify(s3[1]?.Resource);
+    for (const prefix of ['inbound', 'outbound', 'dsn', 'drafts', 'parsed', 'envelopes']) {
+      expect(resources).toContain(`/${prefix}/*"`);
+    }
+    expect(resources).not.toContain('tmp/');
+  });
+
+  it('raises an alarm on the first failed run, because the next is a week away', () => {
+    synth().hasResourceProperties('AWS::CloudWatch::Alarm', { AlarmName: 'aws-serverless-mail-janitor-errors', Threshold: 1 });
   });
 });
