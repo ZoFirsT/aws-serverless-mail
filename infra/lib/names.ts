@@ -87,3 +87,7 @@ export function webBucketName(account: string, region: string): string {
  * Automatic replies have their own, lower limit (#23).
  */
 export const SEND_LIMITS = { perUser: 200, perDomain: 1000 };
+
+/** CDK bootstrap guard (#35): the CloudFormation execution role's only policy, and the boundary on it and on every role it creates. */
+export const CDK_EXECUTION_POLICY_NAME = `${PROJECT_NAME}-cdk-execution`;
+export const CDK_BOUNDARY_POLICY_NAME = `${PROJECT_NAME}-cdk-boundary`;

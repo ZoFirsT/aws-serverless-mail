@@ -199,7 +199,7 @@
 - root ใช้เฉพาะงานที่ต้องใช้ root จริงๆ เท่านั้น
 
 **ผลที่ตามมา**
-- **operator ที่ `cdk deploy` ได้ มีสิทธิ์ระดับ admin ทางอ้อม** เพราะ CloudFormation execution role ของ CDK เป็น `AdministratorAccess` stack ใดๆ จึงสร้าง IAM role หรือ Lambda ที่มีสิทธิ์อะไรก็ได้ และ account นี้เป็น management account ที่ SCP ใช้ไม่ได้ สองระดับจึงกันความผิดพลาดและการแก้ตรงผ่าน API/console ได้ แต่ไม่กัน session ของ operator ที่ถูกขโมย ตัวช่วยตอนนี้คือ MFA ทุกครั้ง, session 8 ชม., code review และ CI ทางแก้จริงอยู่ใน #35
+- **operator ที่ `cdk deploy` ได้ มีสิทธิ์ระดับ admin ทางอ้อม** เพราะ CloudFormation execution role ของ CDK เป็น `AdministratorAccess` stack ใดๆ จึงสร้าง IAM role หรือ Lambda ที่มีสิทธิ์อะไรก็ได้ และ account นี้เป็น management account ที่ SCP ใช้ไม่ได้ สองระดับจึงกันความผิดพลาดและการแก้ตรงผ่าน API/console ได้ แต่ไม่กัน session ของ operator ที่ถูกขโมย ตัวช่วยตอนนี้คือ MFA ทุกครั้ง, session 8 ชม., code review และ CI **แก้แล้วใน [ADR-016](#adr-016)**: execution role ถูกจำกัดสิทธิ์และมี permissions boundary
 - ทุก resource ของโปรเจกต์ต้องตั้งชื่อขึ้นต้นด้วย `aws-serverless-mail-` operator ถึงจะแก้ข้อมูลได้ จะบังคับด้วย test ใน #36
 - `ReadOnlyAccess` อ่านข้อมูลทั้ง account รวมถึงข้อมูลของ workload อื่น, Organizations และ Identity Center ยอมรับได้เพราะเจ้าของคนเดียวกัน
 - ทบทวนเมื่อ: มีคนอื่นเข้าร่วม หรือย้ายโปรเจกต์ไป account แยก
@@ -232,3 +232,21 @@
 - ส่งเมลแจ้งจากที่อยู่เดียวกับที่ Cognito ใช้ส่งคำเชิญ (`authMailFrom`) ถ้าไม่ได้ตั้งค่าไว้ จะไม่มีการแจ้ง
   - `ACTIVE`: แจ้งคนที่เพิ่มโดเมนและ domain admin ของโดเมนนั้น
   - `FAILED`: แจ้งเฉพาะคนที่เพิ่มโดเมน เพราะกล่องจดหมายบนโดเมนนั้นยังรับเมลไม่ได้
+
+## ADR-016: จำกัดสิทธิ์ CloudFormation execution role ของ CDK ด้วย policy ของโปรเจกต์และ permissions boundary
+
+**บริบท**: execution role ของ CDK bootstrap เป็น `AdministratorAccess` ใครก็ตามที่ `cdk deploy` ได้ (operator, CI บน `main`) จึงสร้าง role หรือ Lambda ที่มีสิทธิ์อะไรก็ได้ ใน management account ของ Organizations ซึ่ง SCP ใช้ไม่ได้ ([ADR-014](#adr-014), #35) ตอนตรวจ (2026-12-18) ใน ap-southeast-1 มีแค่ stack ของโปรเจกต์นี้ที่ใช้ bootstrap `hnb659fds`
+
+**การตัดสินใจ**
+- Stack `MailCdkGuard` สร้าง managed policy 2 ตัว และ deploy ด้วยสิทธิ์ admin โดยตรงเท่านั้นแบบเดียวกับ `MailAccess`
+  - `aws-serverless-mail-cdk-execution`: policy เดียวของ execution role อนุญาตเฉพาะ service ที่ resource ของแอปใช้ ส่วน IAM แก้ได้เฉพาะ role ที่ชื่อขึ้นต้น `Mail` (role ที่ CloudFormation ตั้งชื่อให้ตามชื่อ stack) หรือ `aws-serverless-mail-` และ GitHub OIDC provider
+  - `aws-serverless-mail-cdk-boundary`: ครอบ execution role และทุก role ที่มันสร้าง ปฏิเสธ Organizations, Identity Center, account และ IAM user ปฏิเสธการสร้าง role ที่ไม่มี boundary นี้และการถอด boundary และปฏิเสธการแก้ IAM role หรือ policy นอกโปรเจกต์ (รวม `PassRole` และ policy สองตัวนี้เอง)
+- `cdk bootstrap` ใช้ `--cloudformation-execution-policies` และ `--custom-permissions-boundary` ที่ชี้ policy สองตัวนี้
+- `lib/app.ts` ใส่ `PermissionsBoundary` ให้ทุก stack ที่ deploy ผ่าน CDK role
+- ใช้ bootstrap qualifier เดิม เพราะไม่มี workload อื่นใช้ร่วม
+
+**ผลที่ตามมา**
+- ทุก role ของแอปต้องมีชื่อตาม pattern และทุก resource type ต้องอยู่ใน execution policy (test ใน `infra/test/cdk-guard-stack.test.ts` บังคับทั้งสองข้อ) service ใหม่ต้องแก้ `MailCdkGuard` แล้ว deploy ด้วยมือก่อน merge
+- ยังเหลือสิทธิ์ระดับข้อมูลกว้าง: execution role อ่านเขียน S3, DynamoDB และอื่นๆ ได้ทุก resource ใน account ยอมรับได้เพราะเจ้าของคนเดียวกัน
+- ทางเลือกที่ยังไม่ทำ: ย้าย workload ไป member account ([ADR-012](#adr-012)) ซึ่งจะใช้ SCP ได้
+- ทบทวนเมื่อ: มี workload อื่นใช้ CDK ใน account นี้ หรือย้าย account

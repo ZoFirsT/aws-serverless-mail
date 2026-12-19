@@ -18,6 +18,7 @@ describe('parseConfig', () => {
       identityCenter: undefined,
       authMailFrom: undefined,
       web: undefined,
+      cdkGuard: false,
     });
   });
 
@@ -163,5 +164,10 @@ describe('parseConfig', () => {
     ['not a certificate', { webDomain: 'portal.example.net', webCertificateArn: 'arn:aws:s3:::bucket' }, /us-east-1/],
   ])('rejects %s', (_name, web, error) => {
     expect(() => parseConfig(contextOf({ alertEmail: 'ops@example.com', ...web }))).toThrow(error);
+  });
+
+  it('adds the CDK guard only when asked for', () => {
+    expect(parseConfig(contextOf({ alertEmail: 'ops@example.com', cdkGuard: 'true' })).cdkGuard).toBe(true);
+    expect(parseConfig(contextOf({ alertEmail: 'ops@example.com', cdkGuard: 'yes' })).cdkGuard).toBe(false);
   });
 });

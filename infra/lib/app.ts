@@ -1,9 +1,12 @@
-import { type App, Tags } from 'aws-cdk-lib';
+import { type App, Stack, Tags } from 'aws-cdk-lib';
+import { ManagedPolicy, PermissionsBoundary } from 'aws-cdk-lib/aws-iam';
 import { AccessStack } from './access-stack';
 import { ApiStack } from './api-stack';
 import { AuthStack } from './auth-stack';
+import { CdkGuardStack } from './cdk-guard-stack';
 import { type AppConfig, PROJECT_NAME, REGION } from './config';
 import { DataStack } from './data-stack';
+import { CDK_BOUNDARY_POLICY_NAME } from './names';
 import { FoundationStack } from './foundation-stack';
 import { GithubOidcStack } from './github-oidc-stack';
 import { InboundStack } from './inbound-stack';
@@ -22,6 +25,7 @@ export const STACK_IDS = {
   api: 'MailApi',
   web: 'MailWeb',
   observability: 'MailObservability',
+  cdkGuard: 'MailCdkGuard',
 } as const;
 
 export interface BuildOptions {
@@ -108,6 +112,20 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     siteDir: options.siteDir ?? WEB_DIST_DIR,
     web: config.web,
   });
+
+  // Every stack deployed through the CDK roles: each role it creates carries
+  // the boundary the execution role itself is held to (#35).
+  for (const stack of app.node.children.filter((c): c is Stack => c instanceof Stack)) {
+    PermissionsBoundary.of(stack).apply(ManagedPolicy.fromManagedPolicyName(stack, 'CdkBoundary', CDK_BOUNDARY_POLICY_NAME));
+  }
+
+  // Deployed only with direct admin credentials, never by CI.
+  if (config.cdkGuard) {
+    new CdkGuardStack(app, STACK_IDS.cdkGuard, {
+      env,
+      description: 'Execution policy and permissions boundary for the CDK bootstrap roles of aws-serverless-mail',
+    });
+  }
 
   if (config.identityCenter) {
     new AccessStack(app, STACK_IDS.access, {
