@@ -62,7 +62,8 @@ const MAX_LOCAL_BYTES = 64
 const MAX_ADDRESS_BYTES = 254
 /** An ASCII local part of dot-separated atoms, without '#'. */
 const LOCAL = /^[A-Za-z0-9!$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!$%&'*+/=?^_`{|}~-]+)*$/
-const LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/
+/** A domain's label in any script; the API turns it into ASCII (punycode). */
+const LABEL = /^[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}-]{0,61}[\p{L}\p{M}\p{N}])?$/u
 const MESSAGE_ID = /^<[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,200}@[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,200}>$/
 /** Control characters and bidirectional overrides, which the API refuses in headers. */
 const HIDDEN = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/u

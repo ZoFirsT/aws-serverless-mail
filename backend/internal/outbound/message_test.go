@@ -127,6 +127,23 @@ func TestBuild_KeepsASubjectWholeWhenItsLastWordIsASCII(t *testing.T) {
 	}
 }
 
+func TestASCIIEmail_TurnsOnlyTheDomainIntoASCII(t *testing.T) {
+	for in, want := range map[string]string{
+		"a@ไทย.com":           "a@xn--o3cw4h.com",
+		"a@Exämple.org":       "a@xn--exmple-cua.org",
+		"a@example.org":       "a@example.org",
+		"A+b@EXAMPLE.org":     "A+b@EXAMPLE.org",
+		"สมชาย@example.org":   "สมชาย@example.org",
+		"no address":          "no address",
+		"a@\u0e48.com":        "a@\u0e48.com",
+		"a@ไทย.com@elsewhere": "a@ไทย.com@elsewhere",
+	} {
+		if got := ASCIIEmail(in); got != want {
+			t.Errorf("ASCIIEmail(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestValidate_AcceptsAGoodMessage(t *testing.T) {
 	if err := sample().Validate(); err != nil {
 		t.Errorf("Validate = %v", err)

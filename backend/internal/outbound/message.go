@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	gomail "github.com/emersion/go-message/mail"
+	"golang.org/x/net/idna"
 )
 
 const (
@@ -148,6 +149,21 @@ func checkAddress(a mail.Address) error {
 		return errors.New("name looks encoded")
 	}
 	return checkHeaderText(a.Name, maxNameRunes*utf8.UTFMax, maxNameRunes)
+}
+
+// ASCIIEmail is email with its domain in ASCII, as DNS and SES take it: a
+// Thai domain becomes punycode (xn--…). An address whose domain has no such
+// form comes back as it was, for the caller's own check to refuse.
+func ASCIIEmail(email string) string {
+	at := strings.LastIndexByte(email, '@')
+	if at < 0 || strings.IndexFunc(email[at+1:], func(r rune) bool { return r > unicode.MaxASCII }) < 0 {
+		return email
+	}
+	domain, err := idna.Lookup.ToASCII(email[at+1:])
+	if err != nil {
+		return email
+	}
+	return email[:at+1] + domain
 }
 
 func checkEmail(email string) error {
