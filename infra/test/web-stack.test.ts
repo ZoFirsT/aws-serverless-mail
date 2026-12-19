@@ -60,7 +60,7 @@ describe('WebStack site bucket', () => {
     template.resourceCountIs('AWS::CloudFront::OriginAccessControl', 1);
     const policy = Object.values(template.findResources('AWS::S3::BucketPolicy'))[0];
     const statements = policy?.Properties.PolicyDocument.Statement as Record<string, unknown>[];
-    const cloudfront = statements.filter((s) => JSON.stringify(s.Principal).includes('cloudfront.amazonaws.com'));
+    const cloudfront = statements.filter((s) => (s.Principal as { Service?: unknown } | undefined)?.Service === 'cloudfront.amazonaws.com');
     // ListBucket makes S3 answer 404, not 403, for a file that is not there (#114, T3).
     expect(cloudfront.flatMap((s) => s.Action).sort()).toEqual(['s3:GetObject', 's3:ListBucket']);
     for (const s of cloudfront) {
