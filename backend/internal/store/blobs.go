@@ -32,12 +32,13 @@ type BlobUse struct {
 // BlobUse reads which raw mail is in use, from the messages themselves and
 // from the counts. It scans the whole table, but only four attributes, all
 // that the janitor's role may read. It fails on a message it cannot read, so
-// that nobody deletes mail on an incomplete answer.
+// that nobody deletes mail on an incomplete answer. A scan is no snapshot: a
+// message moved while it runs can be missed, so read twice before deleting.
 func (s *Store) BlobUse(ctx context.Context, scanner Scanner) (BlobUse, error) {
 	use := BlobUse{Kept: map[string]bool{}, Refs: map[string]int64{}}
 	in := &dynamodb.ScanInput{
 		TableName: aws.String(s.table), Select: types.SelectSpecificAttributes,
-		ProjectionExpression: aws.String("PK, SK, blobKey, refs"),
+		ProjectionExpression: aws.String("PK, SK, blobKey, refs"), ConsistentRead: aws.Bool(true),
 	}
 	for {
 		out, err := scanner.Scan(ctx, in)
@@ -82,11 +83,11 @@ func (u BlobUse) add(item blobItem) error {
 	return nil
 }
 
-// ForgetBlob removes the count of raw mail that is gone. A count that is in
-// use again, or not there, stays as it is.
-func (s *Store) ForgetBlob(ctx context.Context, key string) error {
+// ForgetBlob removes the count of raw mail that is gone, and says whether no
+// count is left: one that is in use again stays.
+func (s *Store) ForgetBlob(ctx context.Context, key string) (bool, error) {
 	if key == "" {
-		return ErrInvalidKey
+		return false, ErrInvalidKey
 	}
 	_, err := s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
 		{Delete: &types.Delete{
@@ -98,10 +99,10 @@ func (s *Store) ForgetBlob(ctx context.Context, key string) error {
 	var cancelled *types.TransactionCanceledException
 	if errors.As(err, &cancelled) && len(cancelled.CancellationReasons) == 1 &&
 		aws.ToString(cancelled.CancellationReasons[0].Code) == conditionFailed {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return fmt.Errorf("store: forget the count of %s: %w", key, err)
+		return false, fmt.Errorf("store: forget the count of %s: %w", key, err)
 	}
-	return nil
+	return true, nil
 }

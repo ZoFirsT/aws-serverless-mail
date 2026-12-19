@@ -28,6 +28,8 @@ type fakeBucket struct {
 	listErr error
 	// failAt makes the nth delete fail, counted from 1.
 	failAt int
+	// listed runs after each prefix is listed.
+	listed func()
 }
 
 func (b *fakeBucket) List(_ context.Context, prefix string, visit func([]Object) error) error {
@@ -41,6 +43,9 @@ func (b *fakeBucket) List(_ context.Context, prefix string, visit func([]Object)
 				return err
 			}
 		}
+	}
+	if b.listed != nil {
+		b.listed()
 	}
 	return nil
 }
@@ -59,20 +64,34 @@ func (b *fakeBucket) Delete(_ context.Context, keys []string) error {
 func (b *fakeBucket) keys() []string { return slices.Sorted(maps.Keys(b.objects)) }
 
 type fakeRecords struct {
-	use       store.BlobUse
+	use store.BlobUse
+	// again is what the second scan finds, when it differs from the first.
+	again     *store.BlobUse
+	scans     int
 	err       error
+	againErr  error
+	inUse     map[string]bool
 	forgotten []string
 	forgetErr error
 }
 
-func (r *fakeRecords) BlobUse(context.Context) (store.BlobUse, error) { return r.use, r.err }
+func (r *fakeRecords) BlobUse(context.Context) (store.BlobUse, error) {
+	r.scans++
+	if r.scans == 2 && r.againErr != nil {
+		return store.BlobUse{}, r.againErr
+	}
+	if r.scans == 2 && r.again != nil {
+		return *r.again, nil
+	}
+	return r.use, r.err
+}
 
-func (r *fakeRecords) ForgetBlob(_ context.Context, key string) error {
-	if r.forgetErr != nil {
-		return r.forgetErr
+func (r *fakeRecords) ForgetBlob(_ context.Context, key string) (bool, error) {
+	if r.forgetErr != nil || r.inUse[key] {
+		return false, r.forgetErr
 	}
 	r.forgotten = append(r.forgotten, key)
-	return nil
+	return true, nil
 }
 
 func fixture(objects map[string]time.Time, kept []string, refs map[string]int64) (Janitor, *fakeBucket, *fakeRecords, *bytes.Buffer) {
@@ -151,8 +170,9 @@ func TestRun_LeavesWhatItCannotBeSureOf(t *testing.T) {
 func TestRun_StopsBeforeDeletingWithoutAWholeAnswer(t *testing.T) {
 	down := errors.New("table busy")
 	for name, spoil := range map[string]func(*Janitor, *fakeBucket, *fakeRecords){
-		"the table cannot be read":  func(_ *Janitor, _ *fakeBucket, r *fakeRecords) { r.err = down },
-		"the bucket cannot be read": func(_ *Janitor, b *fakeBucket, _ *fakeRecords) { b.listErr = down },
+		"the table cannot be read":       func(_ *Janitor, _ *fakeBucket, r *fakeRecords) { r.err = down },
+		"the bucket cannot be read":      func(_ *Janitor, b *fakeBucket, _ *fakeRecords) { b.listErr = down },
+		"the table cannot be read again": func(_ *Janitor, _ *fakeBucket, r *fakeRecords) { r.againErr = down },
 	} {
 		j, bucket, records, _ := fixture(map[string]time.Time{"outbound/a": old}, nil, map[string]int64{"outbound/a": 0})
 		spoil(&j, bucket, records)
@@ -217,14 +237,69 @@ func TestRun_DeletesInBatches(t *testing.T) {
 	}
 }
 
-func TestRun_LeavesTheRestToTheNextRunWhenTimeIsShort(t *testing.T) {
-	j, bucket, records, logs := fixture(map[string]time.Time{"inbound/a": old}, nil, map[string]int64{"inbound/a": 0})
+func TestRun_FailsWhenOutOfTimeSoThatSomebodyHears(t *testing.T) {
+	refs := map[string]int64{"inbound/a": 0, "drafts/gone": 0}
+	j, bucket, records, _ := fixture(map[string]time.Time{"inbound/a": old}, nil, refs)
 	ctx, cancel := context.WithTimeout(context.Background(), timeToStop/2)
 	defer cancel()
 
 	sum, err := j.Run(ctx)
 
-	if err != nil || sum.Deleted != 0 || len(bucket.calls) != 0 || len(records.forgotten) != 0 || !strings.Contains(logs.String(), "stopped before its deadline") {
-		t.Errorf("Run = %+v, %v; deletes %v\n%s", sum, err, bucket.calls, logs)
+	if !errors.Is(err, errStopped) || sum.Deleted != 0 || len(bucket.calls) != 0 || len(records.forgotten) != 0 {
+		t.Errorf("Run = %+v, %v; deletes %v, forgot %v", sum, err, bucket.calls, records.forgotten)
+	}
+}
+
+// A message moved while the table is scanned can be missed. Sent mail from
+// before mail was counted then looks unused to that scan.
+func TestRun_DeletesNothingThatTheSecondScanFindsInUse(t *testing.T) {
+	for name, again := range map[string]store.BlobUse{
+		"moved during the first scan":     {Kept: map[string]bool{"outbound/a": true}, Refs: map[string]int64{"inbound/b": 1}},
+		"delivered again in the meantime": {Refs: map[string]int64{"outbound/a": 1}},
+	} {
+		j, bucket, records, _ := fixture(map[string]time.Time{"outbound/a": old}, nil, map[string]int64{"inbound/b": 1})
+		records.again = &again
+
+		if sum, err := j.Run(context.Background()); err != nil || sum != (Summary{Kept: 1}) || len(bucket.calls) != 0 {
+			t.Errorf("%s: Run = %+v, %v; deletes %v", name, sum, err, bucket.calls)
+		}
+	}
+}
+
+func TestRun_ReadsTheTableAfterTheBucketAndOnlyOnceIfAllIsInUse(t *testing.T) {
+	j, bucket, records, _ := fixture(map[string]time.Time{"outbound/a": old}, []string{"outbound/a"}, map[string]int64{"outbound/a": 1})
+	bucket.listed = func() {
+		if records.scans != 0 {
+			t.Error("the table was read before the whole bucket was listed: mail delivered in between would look unused")
+		}
+	}
+
+	if sum, err := j.Run(context.Background()); err != nil || sum != (Summary{Kept: 1}) || records.scans != 1 {
+		t.Errorf("Run = %+v, %v in %d scans", sum, err, records.scans)
+	}
+}
+
+func TestRun_TellsWhenDeletedMailIsInUseAgain(t *testing.T) {
+	j, _, records, _ := fixture(map[string]time.Time{"outbound/a": old}, nil, map[string]int64{"outbound/a": 0})
+	records.inUse = map[string]bool{"outbound/a": true}
+
+	if _, err := j.Run(context.Background()); !errors.Is(err, errInUse) || !strings.Contains(err.Error(), "outbound/a") {
+		t.Errorf("Run = %v, want it to name the mail to restore", err)
+	}
+}
+
+func TestRun_GoesOnAfterABatchThatFails(t *testing.T) {
+	objects, refs := map[string]time.Time{}, map[string]int64{"drafts/gone": 0}
+	for i := range batch + 1 {
+		key := "inbound/" + strconv.Itoa(i)
+		objects[key], refs[key] = old, 0
+	}
+	j, bucket, records, _ := fixture(objects, nil, refs)
+	bucket.failAt = 1
+
+	sum, err := j.Run(context.Background())
+
+	if err == nil || sum.Deleted != 1 || sum.Forgotten != 1 || len(records.forgotten) != 2 {
+		t.Errorf("Run = %+v, %v; want the failure told, and the rest done", sum, err)
 	}
 }

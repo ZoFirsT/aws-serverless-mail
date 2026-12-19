@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -48,7 +49,9 @@ type Bucket interface {
 // Records says which raw mail is in use.
 type Records interface {
 	BlobUse(ctx context.Context) (store.BlobUse, error)
-	ForgetBlob(ctx context.Context, key string) error
+	// ForgetBlob removes the count of raw mail unless it is in use, and says
+	// whether the count is gone.
+	ForgetBlob(ctx context.Context, key string) (bool, error)
 }
 
 // Janitor removes unused mail.
@@ -92,17 +95,35 @@ func areas() []area {
 	}
 }
 
-// unused is raw mail to delete, with the objects beside it.
-type unused struct {
-	key     string
-	beside  []string
-	counted bool
+// rawMail is one stored raw message, with the names of the objects beside it.
+type rawMail struct {
+	key      string
+	beside   []string
+	modified time.Time
+	received bool
 }
 
+// verdict is what the janitor makes of one raw message.
+type verdict int
+
+const (
+	unused verdict = iota
+	young
+	kept
+	unclaimed
+	mismatched
+)
+
 // Run compares the bucket with the mailboxes once and deletes what is unused.
-// A run out of time leaves the rest to the next one.
+// The bucket is listed first, so every message written since is seen. The
+// table is then read twice, because a scan is no snapshot: a message moved
+// while it runs can be missed, and one scan's word deletes nothing.
 func (j Janitor) Run(ctx context.Context) (Summary, error) {
 	var sum Summary
+	stored, err := j.list(ctx)
+	if err != nil {
+		return sum, err
+	}
 	use, err := j.Records.BlobUse(ctx)
 	if err != nil {
 		return sum, fmt.Errorf("janitor: %w", err)
@@ -113,125 +134,171 @@ func (j Janitor) Run(ctx context.Context) (Summary, error) {
 		j.Log.InfoContext(ctx, "no mail counted: nothing to clean")
 		return sum, nil
 	}
-	found, seen, err := j.find(ctx, use, &sum)
-	if err != nil {
-		return sum, err
+	found := j.findUnused(ctx, stored, use, &sum)
+	if len(found) > 0 {
+		again, err := j.Records.BlobUse(ctx)
+		if err != nil {
+			return sum, fmt.Errorf("janitor: look again: %w", err)
+		}
+		found = stillUnused(found, again, &sum)
 	}
-	err = j.remove(ctx, found, &sum)
-	if err == nil {
-		err = j.forget(ctx, use, seen, &sum)
-	}
-	if errors.Is(err, errStopped) {
-		j.Log.WarnContext(ctx, "janitor stopped before its deadline: the next run continues")
-		err = nil
-	}
+	err = errors.Join(j.remove(ctx, found, use, &sum), j.forget(ctx, stored, use, &sum))
 	j.Log.InfoContext(ctx, "janitor done", "young", sum.Young, "kept", sum.Kept, "deleted", sum.Deleted,
 		"forgotten", sum.Forgotten, "unclaimed", sum.Unclaimed, "mismatched", sum.Mismatched)
 	return sum, err
 }
 
-// find sorts every stored raw message, and returns the unused ones and the
-// keys of all.
-func (j Janitor) find(ctx context.Context, use store.BlobUse, sum *Summary) ([]unused, map[string]bool, error) {
-	before := j.Now().AddDate(0, 0, -KeepDays)
-	var found []unused
-	seen := map[string]bool{}
+// list reads every stored raw message.
+func (j Janitor) list(ctx context.Context) ([]rawMail, error) {
+	var stored []rawMail
 	for _, a := range areas() {
 		err := j.Bucket.List(ctx, a.prefix, func(page []Object) error {
 			for _, o := range page {
-				seen[o.Key] = true
-				if j.isUnused(ctx, a, o, use, before, sum) {
-					_, counted := use.Refs[o.Key]
-					found = append(found, unused{key: o.Key, beside: a.beside(strings.TrimPrefix(o.Key, a.prefix)), counted: counted})
-				}
+				stored = append(stored, rawMail{
+					key: o.Key, beside: a.beside(strings.TrimPrefix(o.Key, a.prefix)), modified: o.Modified, received: a.received,
+				})
 			}
 			return ctx.Err()
 		})
 		if err != nil {
-			return nil, nil, fmt.Errorf("janitor: list %s: %w", a.prefix, err)
+			return nil, fmt.Errorf("janitor: list %s: %w", a.prefix, err)
 		}
 	}
-	return found, seen, nil
+	return stored, nil
 }
 
-// isUnused decides about one object. Both the messages and the count must say
-// that nobody uses it; when they disagree it stays.
-func (j Janitor) isUnused(ctx context.Context, a area, o Object, use store.BlobUse, before time.Time, sum *Summary) bool {
-	kept := use.Kept[o.Key]
-	refs, counted := use.Refs[o.Key]
-	switch {
-	case !o.Modified.Before(before):
-		sum.Young++
-		return false
-	case counted && kept != (refs > 0):
-		sum.Mismatched++
-		if sum.Mismatched <= maxNamed {
-			j.Log.WarnContext(ctx, "raw mail left alone: its count and its messages disagree", "key", o.Key, "refs", refs, "kept", kept)
+// findUnused counts what is stored by verdict, names what is odd in the log,
+// and returns the rest: what the first reading of the table calls unused.
+func (j Janitor) findUnused(ctx context.Context, stored []rawMail, use store.BlobUse, sum *Summary) []rawMail {
+	before := j.Now().AddDate(0, 0, -KeepDays)
+	var found []rawMail
+	for _, m := range stored {
+		switch judge(m, use, before) {
+		case unused:
+			found = append(found, m)
+		case young:
+			sum.Young++
+		case kept:
+			sum.Kept++
+		case unclaimed:
+			if sum.Unclaimed++; sum.Unclaimed <= maxNamed {
+				j.Log.WarnContext(ctx, "received mail that never reached a mailbox is kept", "key", m.key)
+			}
+		case mismatched:
+			if sum.Mismatched++; sum.Mismatched <= maxNamed {
+				j.Log.WarnContext(ctx, "raw mail left alone: its count and its messages disagree",
+					"key", m.key, "refs", use.Refs[m.key], "kept", use.Kept[m.key])
+			}
 		}
-		return false
-	case kept:
-		sum.Kept++
-		return false
-	case !counted && a.received:
-		sum.Unclaimed++
-		if sum.Unclaimed <= maxNamed {
-			j.Log.WarnContext(ctx, "received mail that never reached a mailbox is kept", "key", o.Key)
-		}
-		return false
 	}
-	return true
+	return found
+}
+
+// judge decides about one raw message. Both the messages and the count must
+// say that nobody uses it; when they disagree it stays.
+func judge(m rawMail, use store.BlobUse, before time.Time) verdict {
+	inMailbox := use.Kept[m.key]
+	refs, counted := use.Refs[m.key]
+	switch {
+	case !m.modified.Before(before):
+		return young
+	case counted && inMailbox != (refs > 0):
+		return mismatched
+	case inMailbox:
+		return kept
+	case !counted && m.received:
+		return unclaimed
+	}
+	return unused
+}
+
+// stillUnused leaves out what the second reading of the table found in use.
+func stillUnused(found []rawMail, again store.BlobUse, sum *Summary) []rawMail {
+	var still []rawMail
+	for _, m := range found {
+		if again.Kept[m.key] || again.Refs[m.key] > 0 {
+			sum.Kept++
+			continue
+		}
+		still = append(still, m)
+	}
+	return still
 }
 
 // remove deletes the raw mail last, and then its count: after a failure the
-// next run finds what is left.
-func (j Janitor) remove(ctx context.Context, found []unused, sum *Summary) error {
-	for len(found) > 0 {
+// next run finds what is left. A batch that fails does not stop the others.
+func (j Janitor) remove(ctx context.Context, found []rawMail, use store.BlobUse, sum *Summary) error {
+	var errs []error
+	for now := range slices.Chunk(found, batch) {
 		if timeIsUp(ctx) {
-			return errStopped
+			return errors.Join(append(errs, errStopped)...)
 		}
-		now := found[:min(batch, len(found))]
-		found = found[len(now):]
-		var beside, raw []string
-		for _, u := range now {
-			beside, raw = append(beside, u.beside...), append(raw, u.key)
-		}
-		for _, keys := range [][]string{beside, raw} {
-			if err := j.Bucket.Delete(ctx, keys); err != nil {
-				return fmt.Errorf("janitor: delete unused mail: %w", err)
-			}
+		if err := j.removeBatch(ctx, now, use); err != nil {
+			errs = append(errs, err)
+			continue
 		}
 		sum.Deleted += len(now)
-		for _, u := range now {
-			if !u.counted {
-				continue
-			}
-			if err := j.Records.ForgetBlob(ctx, u.key); err != nil {
-				return fmt.Errorf("janitor: %w", err)
-			}
+	}
+	return errors.Join(errs...)
+}
+
+func (j Janitor) removeBatch(ctx context.Context, now []rawMail, use store.BlobUse) error {
+	var beside, raw []string
+	for _, m := range now {
+		beside, raw = append(beside, m.beside...), append(raw, m.key)
+	}
+	for _, keys := range [][]string{beside, raw} {
+		if err := j.Bucket.Delete(ctx, keys); err != nil {
+			return fmt.Errorf("janitor: delete unused mail: %w", err)
+		}
+	}
+	for _, m := range now {
+		if _, counted := use.Refs[m.key]; !counted {
+			continue
+		}
+		gone, err := j.Records.ForgetBlob(ctx, m.key)
+		if err != nil {
+			return fmt.Errorf("janitor: %w", err)
+		}
+		if !gone {
+			// Someone began to use it after the second look. The bucket
+			// still has it as an old version: an operator can restore it.
+			return fmt.Errorf("%w: restore %s", errInUse, m.key)
 		}
 	}
 	return nil
 }
 
 // forget removes the counts of raw mail that was gone before this run.
-func (j Janitor) forget(ctx context.Context, use store.BlobUse, seen map[string]bool, sum *Summary) error {
+func (j Janitor) forget(ctx context.Context, stored []rawMail, use store.BlobUse, sum *Summary) error {
+	there := make(map[string]bool, len(stored))
+	for _, m := range stored {
+		there[m.key] = true
+	}
 	for key, refs := range use.Refs {
-		if refs > 0 || use.Kept[key] || seen[key] {
+		if refs > 0 || use.Kept[key] || there[key] {
 			continue
 		}
 		if timeIsUp(ctx) {
 			return errStopped
 		}
-		if err := j.Records.ForgetBlob(ctx, key); err != nil {
+		gone, err := j.Records.ForgetBlob(ctx, key)
+		if err != nil {
 			return fmt.Errorf("janitor: %w", err)
 		}
-		sum.Forgotten++
+		if gone {
+			sum.Forgotten++
+		}
 	}
 	return nil
 }
 
-// errStopped ends a run that is out of time.
-var errStopped = errors.New("janitor: out of time")
+var (
+	// errStopped ends a run that is out of time. It fails the run, so that an
+	// operator hears of a job that no longer finishes; the next run goes on.
+	errStopped = errors.New("janitor: out of time before everything was cleaned")
+	errInUse   = errors.New("janitor: deleted raw mail is in use again")
+)
 
 // timeIsUp tells whether the context is done, or its deadline is too near to
 // start another batch.

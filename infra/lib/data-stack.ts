@@ -101,7 +101,8 @@ export class DataStack extends Stack {
           expiration: SHORT_LIVED_RETENTION,
           noncurrentVersionExpiration: TMP_RETENTION,
         })),
-        { id: 'expire-noncurrent', noncurrentVersionExpiration: NONCURRENT_RETENTION },
+        // Deleted mail can be restored for this long; then the marker of its deletion goes too.
+        { id: 'expire-noncurrent', noncurrentVersionExpiration: NONCURRENT_RETENTION, expiredObjectDeleteMarker: true },
         { id: 'abort-uploads', abortIncompleteMultipartUploadAfter: TMP_RETENTION },
         {
           id: 'expire-unrouted',
