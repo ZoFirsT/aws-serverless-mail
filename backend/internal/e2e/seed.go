@@ -28,7 +28,7 @@ const (
 // logoPNG is a picture of one pixel, inside the welcome message.
 const logoPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
-var operator = store.Actor{UserID: "e2e-seed"}
+var operator = store.SystemActor("e2e-seed")
 
 // SubFor is the sub the fake Cognito puts in the tokens of email, and the
 // one every seeded or created sign-in is linked to.

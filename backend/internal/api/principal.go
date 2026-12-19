@@ -48,8 +48,9 @@ func (c *PrincipalCache) Authorize(ctx context.Context, sub string) (auth.Princi
 }
 
 // AuthorizeFresh reads the principal of sub from the table, never from the
-// cache, and caches the result. Writes use it, so a demotion or suspension
-// stops them at once instead of after the cache TTL.
+// cache, and caches the result. Writes, admin routes and links use it
+// (needsFreshPrincipal), so a demotion or suspension stops them at once
+// instead of after the cache TTL.
 func (c *PrincipalCache) AuthorizeFresh(ctx context.Context, sub string) (auth.Principal, error) {
 	p, err := auth.Authorize(ctx, c.dir, sub)
 	switch {

@@ -231,9 +231,16 @@ func TestUpdateDomain_MakesAnAliasDomainAndBack(t *testing.T) {
 	s, _ := newTestStore(t)
 	ctx := context.Background()
 	host(t, s, "company-a.com")
-	mustCreateUser(t, s, "info@company-a.net", 0)
+	host(t, s, "company-a.net")
+	if err := s.PutAlias(ctx, testActor, "info@company-a.net", []string{"x@company-a.com"}); err != nil {
+		t.Fatalf("PutAlias: %v", err)
+	}
 	if err := s.UpdateDomain(ctx, testActor, "company-a.net", DomainChange{CatchAll: stringP("info@company-a.net"), ExpectStatus: routing.DomainActive}); err != nil {
 		t.Fatalf("set catch-all: %v", err)
+	}
+	// The catch-all outlives its alias, and the domain is empty.
+	if err := s.DeleteAlias(ctx, testActor, "info@company-a.net"); err != nil {
+		t.Fatalf("DeleteAlias: %v", err)
 	}
 
 	err := s.UpdateDomain(ctx, testActor, "company-a.net", DomainChange{AliasOf: stringP("company-a.com"), ExpectStatus: routing.DomainActive})

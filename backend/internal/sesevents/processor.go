@@ -60,7 +60,9 @@ var (
 
 // platformActor is the author of an automatic pause in the audit log.
 func platformActor() store.Actor {
-	return store.Actor{UserID: "platform", Email: "auto-pause"}
+	by := store.SystemActor("platform")
+	by.Email = "auto-pause"
+	return by
 }
 
 // Store is what the events need from the table.

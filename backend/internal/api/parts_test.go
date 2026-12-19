@@ -20,6 +20,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
 )
 
@@ -43,7 +44,10 @@ func (f *fakeParts) PresignPart(_ context.Context, blobKey string, part mailpars
 }
 
 func partsFixture() (*fakeParts, http.Handler) {
-	f := newFixture()
+	return partsFixtureOf(newFixture())
+}
+
+func partsFixtureOf(f *fixture) (*fakeParts, http.Handler) {
 	f.blobs.parsed["parsed/ses-alice-1.json"] = parsedWithFiles
 	parts := &fakeParts{}
 	h := Server{
@@ -263,5 +267,28 @@ func TestServedType_KeepsOnlyTypesThatCannotRun(t *testing.T) {
 		if got := servedType(in); got != want {
 			t.Errorf("servedType(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A link outlives the cached principal, so a suspended user gets no new one,
+// while the messages already allowed stay readable until the cache expires.
+func TestLinks_ReadThePrincipalAgain(t *testing.T) {
+	f := newFixture()
+	parts, h := partsFixtureOf(f)
+	if rec := getPart(t, h, "/api/messages/inbox/1", "sub-alice"); rec.Code != http.StatusOK {
+		t.Fatalf("message before the suspension = %d", rec.Code)
+	}
+	f.dir.principals["sub-alice"].Status = auth.StatusSuspended
+
+	if rec := getPart(t, h, "/api/messages/inbox/1", "sub-alice"); rec.Code != http.StatusOK {
+		t.Errorf("a cached read = %d, want 200 until the cache expires", rec.Code)
+	}
+	for _, path := range []string{"/api/messages/inbox/1/parts/2", "/api/messages/inbox/1/raw"} {
+		if rec := getPart(t, h, path, "sub-alice"); rec.Code != http.StatusForbidden {
+			t.Errorf("GET %s after the suspension = %d, want 403", path, rec.Code)
+		}
+	}
+	if len(parts.asked) != 0 {
+		t.Errorf("links made for %+v, want none", parts.asked)
 	}
 }

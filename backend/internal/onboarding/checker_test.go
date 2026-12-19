@@ -202,7 +202,7 @@ func TestRun_ActivatesADomainWithEverythingInPlaceAndTellsItsAdmins(t *testing.T
 	if want := []move{{"example.net", routing.DomainVerifying, routing.DomainActive}}; !reflect.DeepEqual(f.domains.moves, want) {
 		t.Errorf("moves = %+v, want %+v", f.domains.moves, want)
 	}
-	if f.domains.actors[0] != store.DomainCheckerActor {
+	if f.domains.actors[0] != store.DomainCheckerActor() {
 		t.Errorf("actor = %+v, want the checker", f.domains.actors[0])
 	}
 	var to []string

@@ -17,8 +17,8 @@ import (
 )
 
 // DomainCheckerActor is the audit log's actor for the domain checker's
-// changes (#16): the one actor without a sign-in SetOnboardingStatus takes.
-var DomainCheckerActor = Actor{UserID: "domain-checker"}
+// changes (#16): the one system actor SetOnboardingStatus takes.
+func DomainCheckerActor() Actor { return SystemActor("domain-checker") }
 
 // onboardingMoves are the status changes of domain onboarding (architecture
 // section 6) that the domain checker, or a super admin's "check again", makes.
@@ -129,12 +129,12 @@ func (s *Store) RecordDNSCheck(ctx context.Context, name string, check DNSCheck)
 // VERIFYING to VERIFYING, ACTIVE or FAILED, and FAILED back to VERIFYING
 // (check again), which starts the 72-hour clock again. The domain must
 // still be in status from (ErrDomainChanged). A person must be a super
-// admin; the domain checker acts with no Sub, and IAM limits it.
+// admin; the domain checker is a system actor, and IAM limits it.
 func (s *Store) SetOnboardingStatus(ctx context.Context, by Actor, name string, from, to routing.DomainStatus) error {
 	if err := by.validate(); err != nil {
 		return err
 	}
-	if by.Sub == "" && by != DomainCheckerActor {
+	if by.system && by != DomainCheckerActor() {
 		return ErrActorNotAllowed
 	}
 	if !onboardingMove(from, to) {

@@ -38,15 +38,12 @@ type DomainChecks interface {
 }
 
 var (
-	errSetDomainStatus = errForbiddenChange{"only a super admin changes a domain's status"}
-	errSetAliasOf      = errForbiddenChange{"only a super admin makes a domain an alias of another"}
-	errPauseSending    = errForbiddenChange{"only a super admin pauses or resumes a domain's sending"}
-	errCheckAgain      = errForbiddenChange{"only a super admin checks a failed domain again"}
-	errNotFailed       = errors.New("api: only a failed domain is checked again")
-	errAliasCatchAll   = fmt.Errorf("%w: an alias domain has no catch-all", store.ErrInvalidChange)
-	// errDomainInUse means the domain has its own mailboxes or aliases, or
-	// other domains are aliases of it, so it cannot become an alias.
-	errDomainInUse      = errors.New("api: the domain is in use")
+	errSetDomainStatus  = errForbiddenChange{"only a super admin changes a domain's status"}
+	errSetAliasOf       = errForbiddenChange{"only a super admin makes a domain an alias of another"}
+	errPauseSending     = errForbiddenChange{"only a super admin pauses or resumes a domain's sending"}
+	errCheckAgain       = errForbiddenChange{"only a super admin checks a failed domain again"}
+	errNotFailed        = errors.New("api: only a failed domain is checked again")
+	errAliasCatchAll    = fmt.Errorf("%w: an alias domain has no catch-all", store.ErrInvalidChange)
 	errDomainSuspended  = errForbiddenChange{"the domain is suspended; only a super admin changes it"}
 	errSuperAdminsOnly  = errForbiddenChange{"only a super admin adds domains or sets up their SES identities"}
 	errSuspendNotActive = errors.New("api: only an active domain can be suspended")
@@ -220,7 +217,7 @@ func (s Server) updateDomain(w http.ResponseWriter, r *http.Request, info store.
 		s.writeDomain(w, r, info.Domain.Name, http.StatusOK) // already as asked
 		return
 	}
-	if err := s.checkAliasChange(r.Context(), info, change); err != nil {
+	if err := checkCatchAll(info, change); err != nil {
 		s.failDomain(w, r, err)
 		return
 	}
@@ -291,39 +288,16 @@ func (req domainChangeRequest) change(domain string) (store.DomainChange, error)
 	return c, nil
 }
 
-// checkAliasChange keeps alias domains one hop deep and loses no mail: a
-// domain becomes an alias only when it has no mailboxes or aliases of its
-// own and no other domain is an alias of it; an alias domain has no
-// catch-all.
-func (s Server) checkAliasChange(ctx context.Context, info store.DomainInfo, c store.DomainChange) error {
-	becomesAlias := c.AliasOf != nil && *c.AliasOf != ""
-	isAlias := info.Domain.Type == routing.DomainAlias && c.AliasOf == nil
-	switch {
-	case (becomesAlias || isAlias) && c.CatchAll != nil && *c.CatchAll != "":
+// checkCatchAll refuses a catch-all on a domain that is an alias, or becomes
+// one. The store checks the rest of an alias change: only an empty domain
+// becomes an alias, of a primary domain.
+func checkCatchAll(info store.DomainInfo, c store.DomainChange) error {
+	isAlias := info.Domain.Type == routing.DomainAlias
+	if c.AliasOf != nil {
+		isAlias = *c.AliasOf != ""
+	}
+	if isAlias && c.CatchAll != nil && *c.CatchAll != "" {
 		return errAliasCatchAll
-	case !becomesAlias:
-		return nil
-	}
-	name := info.Domain.Name
-	users, err := s.Admin.ListUsers(ctx, name, "", 1)
-	if err != nil {
-		return err
-	}
-	aliases, err := s.Admin.ListAliases(ctx, name)
-	if err != nil {
-		return err
-	}
-	if len(users.Users) > 0 || len(aliases) > 0 {
-		return errDomainInUse
-	}
-	domains, err := s.Admin.ListDomains(ctx)
-	if err != nil {
-		return err
-	}
-	for _, d := range domains {
-		if d.Domain.AliasOf == name {
-			return errDomainInUse
-		}
 	}
 	return nil
 }
@@ -432,7 +406,7 @@ func (s Server) failDomain(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "conflict", "only an active domain can be suspended")
 	case errors.Is(err, errNotFailed):
 		writeError(w, http.StatusConflict, "conflict", "only a failed domain is checked again")
-	case errors.Is(err, errDomainInUse):
+	case errors.Is(err, store.ErrDomainInUse):
 		writeError(w, http.StatusConflict, "domain_in_use", "only a domain with no mailboxes or aliases, that no other domain is an alias of, can become an alias")
 	case errors.Is(err, store.ErrBadAliasTarget):
 		writeError(w, http.StatusBadRequest, "bad_request", "the alias target must be a hosted domain that is not itself an alias")

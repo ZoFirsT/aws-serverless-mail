@@ -224,7 +224,7 @@ func (c Checker) move(ctx context.Context, info store.DomainInfo, found findings
 		return nil
 	}
 	name := info.Domain.Name
-	if err := c.Domains.SetOnboardingStatus(ctx, store.DomainCheckerActor, name, info.Domain.Status, to); err != nil {
+	if err := c.Domains.SetOnboardingStatus(ctx, store.DomainCheckerActor(), name, info.Domain.Status, to); err != nil {
 		return err
 	}
 	if to != routing.DomainVerifying {

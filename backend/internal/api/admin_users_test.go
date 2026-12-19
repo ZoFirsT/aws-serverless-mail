@@ -180,7 +180,7 @@ func TestCreateUser_ADomainAdminCreatesAMailboxWithItsSignIn(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST users = %d %s", rec.Code, rec.Body)
 	}
-	if want := []store.NewUser{{Email: "dave@example.com", QuotaBytes: DefaultQuotaBytes}}; !reflect.DeepEqual(f.users.created, want) {
+	if want := []store.NewUser{{Email: "dave@example.com", QuotaBytes: store.DefaultQuotaBytes}}; !reflect.DeepEqual(f.users.created, want) {
 		t.Errorf("created %+v, want %+v", f.users.created, want)
 	}
 	if want := []string{"dave@example.com example.com"}; !reflect.DeepEqual(f.logins.created, want) {

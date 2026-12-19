@@ -104,6 +104,10 @@ func (s *Store) GetAddress(ctx context.Context, email string) (*routing.AddressE
 	}, nil
 }
 
+// DefaultQuotaBytes is the quota of a mailbox a domain admin creates: only a
+// super admin sets another one, because 0 means unlimited.
+const DefaultQuotaBytes = 5 << 30
+
 // NewUser is the input to CreateUser. QuotaBytes 0 means unlimited.
 type NewUser struct {
 	Email      string
@@ -118,7 +122,8 @@ type User struct {
 
 // CreateUser claims the address and creates the user's state, directory entry,
 // system folders and audit entry in one transaction. It returns
-// ErrAddressTaken if the address exists.
+// ErrAddressTaken if the address exists. A quota other than
+// DefaultQuotaBytes needs a super admin.
 func (s *Store) CreateUser(ctx context.Context, by Actor, in NewUser) (User, error) {
 	if err := by.validate(); err != nil {
 		return User{}, err
@@ -159,7 +164,11 @@ func (s *Store) CreateUser(ctx context.Context, by Actor, in NewUser) (User, err
 	}
 	detail := []string{"quotaBytes=" + strconv.FormatInt(in.QuotaBytes, 10)}
 	items = append(items, types.TransactWriteItem{Put: s.auditPut(domain, by, AuditUserCreate, email, detail)})
-	err = s.transact(ctx, by, domain, items)
+	check := s.actorCheck(by, domain)
+	if in.QuotaBytes != DefaultQuotaBytes {
+		check = s.superCheck(by)
+	}
+	err = s.transactChecked(ctx, by, check, items)
 	if cancellationCode(err, 0) == conditionFailed {
 		return User{}, ErrAddressTaken
 	}

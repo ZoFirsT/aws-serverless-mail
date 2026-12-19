@@ -44,18 +44,31 @@ var (
 	ErrNoSuchAlias = errors.New("store: no such alias")
 	// ErrActorNotAllowed means the actor's principal no longer allows the
 	// change when it is written: suspended, demoted or moved since the request
-	// was authorized.
+	// was authorized. An actor that is neither a person with a sign-in nor
+	// the system is never allowed.
 	ErrActorNotAllowed = errors.New("store: the actor may no longer make this change")
 )
 
-// Actor is who makes a change: the signed-in admin, or "mailctl" for the
-// operator CLI. Email is kept as it was at the time of the change. Sub is
-// the admin's Cognito sub: each write checks, in its transaction, that this
-// principal is still an active admin of the domain. mailctl has no sub.
+// Actor is who makes a change. A person has the Sub of their Cognito user:
+// each write checks, in its transaction, that this principal is still an
+// active admin of the domain. Code that acts by itself has no principal to
+// check, and says so with SystemActor (#78). Email is kept as it was at the
+// time of the change.
 type Actor struct {
 	UserID string
 	Email  string
 	Sub    string
+	// system is set by SystemActor only, so no other package can make an
+	// actor that skips the check by leaving a field out.
+	system bool
+}
+
+// SystemActor is the platform itself: the operator CLI, the domain checker or
+// an automatic pause, under the name the audit log shows. The store does not
+// check its rights, which are those of its IAM role, so code that serves a
+// request must never use it (internal/integration checks that it does not).
+func SystemActor(name string) Actor {
+	return Actor{UserID: name, system: true}
 }
 
 // transact writes items, plus a check that the actor may still change the
@@ -71,11 +84,11 @@ func (s *Store) transactSuper(ctx context.Context, by Actor, items []types.Trans
 }
 
 func (s *Store) transactChecked(ctx context.Context, by Actor, check *types.ConditionCheck, items []types.TransactWriteItem) error {
-	if by.Sub != "" {
+	if !by.system {
 		items = append(items, types.TransactWriteItem{ConditionCheck: check})
 	}
 	_, err := s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
-	if by.Sub != "" && cancellationCode(err, len(items)-1) == conditionFailed {
+	if !by.system && cancellationCode(err, len(items)-1) == conditionFailed {
 		return ErrActorNotAllowed
 	}
 	if conflicted(err) {
@@ -127,8 +140,11 @@ func (s *Store) superCheck(by Actor) *types.ConditionCheck {
 }
 
 func (a Actor) validate() error {
-	if a.UserID == "" {
+	switch {
+	case a.UserID == "":
 		return ErrInvalidActor
+	case a.system != (a.Sub == ""):
+		return ErrActorNotAllowed
 	}
 	return nil
 }
