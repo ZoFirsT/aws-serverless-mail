@@ -113,11 +113,14 @@ async function composeDrawer(name: string): Promise<HTMLElement> {
 }
 
 /**
- * Waits until a confirmation has left the page, hidden or not. Asking again
- * while it is still closing races Fluent's exit and fails on slow runners.
+ * Waits until a confirmation has left the page, hidden or not, and focus is
+ * back in the drawer. Until then focus sits on the page body, the drawer is not
+ * the active modal, and Fluent's focus manager may mark it aria-hidden; acting
+ * in that moment fails on slow runners (#114).
  */
-async function confirmClosed(): Promise<void> {
+async function confirmClosed(drawer: HTMLElement): Promise<void> {
   await waitFor(() => expect(screen.queryByRole('alertdialog', { hidden: true })).not.toBeInTheDocument())
+  await waitFor(() => expect(drawer).toContainElement(document.activeElement as HTMLElement))
 }
 
 /** Each message carries one idempotency key, the same on every try. */
@@ -437,7 +440,7 @@ describe('Compose', () => {
     const confirm = await screen.findByRole('alertdialog', { name: 'Close without saving?' })
     expect(confirm).toHaveTextContent('Not an address: carol@exa')
     await user.click(within(confirm).getByRole('button', { name: 'Cancel' }))
-    await confirmClosed()
+    await confirmClosed(drawer)
     expect(within(drawer).getByRole('textbox', { name: 'To' })).toHaveValue('carol@exa')
 
     await user.click(within(drawer).getByRole('button', { name: 'Close' }))
@@ -455,7 +458,7 @@ describe('Compose', () => {
     await user.click(within(drawer).getByRole('button', { name: 'Discard' }))
     const confirm = await screen.findByRole('alertdialog', { name: 'Discard this draft?' })
     await user.click(within(confirm).getByRole('button', { name: 'Cancel' }))
-    await confirmClosed()
+    await confirmClosed(drawer)
     expect(within(drawer).getByRole('textbox', { name: 'Subject' })).toHaveValue('Draft')
 
     await user.click(within(drawer).getByRole('button', { name: 'Discard' }))
