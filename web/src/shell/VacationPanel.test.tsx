@@ -79,7 +79,7 @@ describe('VacationPanel', () => {
 
     await user.clear(within(panel).getByLabelText('Last day'))
     await user.click(within(panel).getByRole('button', { name: 'Save' }))
-    expect(await within(panel).findByText('an automatic reply has a one-line subject')).toBeInTheDocument()
+    expect(await within(panel).findByText('This could not be done: an automatic reply has a one-line subject.')).toBeInTheDocument()
   })
 
   it('turns a day into its start and the end of a last day into the next day’s start, in local time', () => {

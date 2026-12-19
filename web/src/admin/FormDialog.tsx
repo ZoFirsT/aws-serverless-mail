@@ -12,7 +12,7 @@ import {
   tokens,
 } from '@fluentui/react-components'
 import type { FormEvent, ReactNode } from 'react'
-import { adminErrorMessage } from './labels'
+import { errorMessage } from '../api/client'
 import { useI18n } from '../i18n/useI18n'
 import { ReturnFocus } from '../ui/ReturnFocus'
 
@@ -53,7 +53,7 @@ export function FormDialog({ title, submitLabel, pendingLabel, isPending, error,
               {children}
               {error !== undefined && error !== null && (
                 <MessageBar intent="error">
-                  <MessageBarBody>{adminErrorMessage(error, t.admin)}</MessageBarBody>
+                  <MessageBarBody>{errorMessage(error, t.errors)}</MessageBarBody>
                 </MessageBar>
               )}
             </DialogContent>

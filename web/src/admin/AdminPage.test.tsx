@@ -131,7 +131,7 @@ describe('AdminPage: domains', () => {
   it('explains an unknown domain', async () => {
     renderAt('/admin/domains/gone.example')
 
-    expect(await screen.findByText('no fake answer for /api/admin/domains/gone.example')).toBeInTheDocument()
+    expect(await screen.findByText(/It is no longer there/)).toBeInTheDocument()
   })
 })
 

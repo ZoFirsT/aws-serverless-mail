@@ -155,7 +155,7 @@ describe('Message actions', () => {
 
   it('shows only the last action\'s failure', async () => {
     const user = userEvent.setup()
-    const flagFailed = new ApiError(409, 'conflict', 'flag failed')
+    const flagFailed = new ApiError(503, 'busy', 'the mailbox is busy; try again')
     const api = fakeApi(
       routes({
         '/api/messages/inbox/2': { data: { message: message('inbox', 2, ['\\Seen']), body: { subject: 'Lunch', text: 'hi' } }, meta: {} },
@@ -166,11 +166,11 @@ describe('Message actions', () => {
     renderAt('/mail/inbox/2', api)
 
     await user.click(await screen.findByRole('button', { name: 'Flag' }))
-    expect(await screen.findByText('flag failed')).toBeInTheDocument()
+    expect(await screen.findByText(/Something else was changing this/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Delete' }))
 
-    expect(await screen.findByText('no such message')).toBeInTheDocument()
-    expect(screen.queryByText('flag failed')).not.toBeInTheDocument()
+    expect(await screen.findByText(/It is no longer there/)).toBeInTheDocument()
+    expect(screen.queryByText(/Something else was changing this/)).not.toBeInTheDocument()
   })
 
   it('says when a change failed', async () => {
@@ -180,6 +180,6 @@ describe('Message actions', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Delete' }))
 
-    expect(await screen.findByText('no such message')).toBeInTheDocument()
+    expect(await screen.findByText(/It is no longer there/)).toBeInTheDocument()
   })
 })

@@ -6,7 +6,7 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry: () => 
   const { t } = useI18n()
   return (
     <MessageBar intent="error">
-      <MessageBarBody>{errorMessage(error)}</MessageBarBody>
+      <MessageBarBody>{errorMessage(error, t.errors)}</MessageBarBody>
       <MessageBarActions>
         <Button size="small" onClick={onRetry}>
           {t.common.retry}

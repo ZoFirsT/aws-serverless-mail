@@ -213,7 +213,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
       await saver.discard()
       onClose()
     } catch (error) {
-      setProblem(errorMessage(error))
+      setProblem(errorMessage(error, t.errors))
     }
   }
 
@@ -247,7 +247,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   }
 
   // Each says what to fix: the files picked, and the message as sent.
-  const errors = [files.problem, problem ?? (send.isError ? errorMessage(send.error) : undefined)].filter((e) => e !== undefined)
+  const errors = [files.problem, problem ?? (send.isError ? errorMessage(send.error, t.errors) : undefined)].filter((e) => e !== undefined)
   return (
     <OverlayDrawer position="end" size="large" open onOpenChange={(_, data) => !data.open && void requestClose()}>
       {/* After Send or Close, focus goes back to what opened the message. */}

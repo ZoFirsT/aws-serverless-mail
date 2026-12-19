@@ -76,7 +76,7 @@ export function FolderMessages({ folder, label, selectedUid, onOpen, onOpenLeft 
         <MessageBar intent={outcome.error ? 'error' : 'warning'}>
           <MessageBarBody role="alert">
             {t.bulk.failed(outcome.failed.length)}
-            {outcome.error && ` ${errorMessage(outcome.error)}`}
+            {outcome.error && ` ${errorMessage(outcome.error, t.errors)}`}
           </MessageBarBody>
         </MessageBar>
       )}

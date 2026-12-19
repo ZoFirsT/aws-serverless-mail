@@ -1,9 +1,9 @@
 import { Button, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, type MessageBarProps } from '@fluentui/react-components'
 import { useEffect, useState } from 'react'
+import { errorMessage } from '../api/client'
 import { useI18n } from '../i18n/useI18n'
 import { dnsSetup, setupTitle, type SetupPhase } from './dnsSetup'
 import { formatAuditTime } from './format'
-import { adminErrorMessage } from './labels'
 import { useCheckDomain, useUpdateDomain } from './queries'
 import type { DomainDetail } from './types'
 
@@ -67,7 +67,7 @@ export function DnsSetupBar({ detail, isSuperAdmin }: DnsSetupBarProps) {
       </MessageBar>
       {error && (
         <MessageBar intent="error">
-          <MessageBarBody role="alert">{adminErrorMessage(error, t.admin)}</MessageBarBody>
+          <MessageBarBody role="alert">{errorMessage(error, t.errors)}</MessageBarBody>
         </MessageBar>
       )}
     </>

@@ -4,9 +4,12 @@
  * Words with something in them are functions.
  */
 
+import { enErrors, thErrors } from './errorWords'
+
 export type Language = 'en' | 'th'
 
 export const en = {
+  errors: enErrors,
   common: {
     retry: 'Retry',
     close: 'Close',
@@ -185,8 +188,6 @@ export const en = {
     back: 'Back',
     notAnAddress: 'Enter one email address.',
     changeStops: (address: string) => `Sending a code to a new address stops forwarding to ${address} until the new one is confirmed.`,
-    wrongCode: 'The code is wrong, used up or expired. Send a new one.',
-    tooMany: 'Too many codes today. Try again tomorrow.',
   },
   security: {
     title: 'Security',
@@ -226,7 +227,6 @@ export const en = {
     notSavedYet: 'Draft not saved yet',
     notSaved: 'Draft not saved',
     notSavedBecause: (reason: string) => `Draft not saved: ${reason}`,
-    mailboxFull: 'Your mailbox is full.',
     draftGone:
       'This draft was sent or deleted elsewhere, and its attached files went with it. Remove them and attach them again to save the draft.',
     waitForUploads: 'Wait until the files are uploaded.',
@@ -327,18 +327,6 @@ export const en = {
       dkim: 'Signs outgoing mail (DKIM)',
       'mail-from': 'Bounce domain (MAIL FROM)',
       dmarc: 'Mail policy (DMARC)',
-    },
-    retryable: {
-      identity_failed: "SES could not set up the domain's identity. Try again.",
-      ses_unavailable: 'SES cannot be reached to check the domain. Try again later.',
-      check_failed: 'The DNS records could not be looked up. Try again in a minute.',
-      invite_failed: 'The mailbox exists, but its sign-in could not be created. Use Invite to try again.',
-      signout_failed: 'The user is suspended, but their sessions could not be ended. Save again to finish.',
-      reset_failed: 'The sign-in could not be reset completely. Use Reset sign-in on the mailbox to try again.',
-    },
-    refused: {
-      domain_in_use:
-        'This domain still has mailboxes or aliases, or another domain is an alias of it. Only a domain without them can become an alias.',
     },
     aliasSection: 'Alias',
     aliasExplain: 'An alias domain has no mailboxes of its own: mail to name@this domain goes to name@the other domain.',
@@ -569,6 +557,7 @@ export const en = {
 export type Messages = typeof en
 
 export const th: Messages = {
+  errors: thErrors,
   common: {
     retry: 'ลองอีกครั้ง',
     close: 'ปิด',
@@ -745,8 +734,6 @@ export const th: Messages = {
     back: 'ย้อนกลับ',
     notAnAddress: 'ที่อยู่อีเมลไม่ถูกต้อง',
     changeStops: (address: string) => `เมื่อส่งรหัสไปที่อยู่ใหม่ การส่งต่อไปที่ ${address} จะหยุดจนกว่าจะยืนยันที่อยู่ใหม่`,
-    wrongCode: 'รหัสไม่ถูกต้อง ใช้ไปแล้ว หรือหมดอายุ ส่งรหัสใหม่',
-    tooMany: 'ส่งรหัสเกินจำนวนของวันนี้แล้ว ลองอีกครั้งพรุ่งนี้',
   },
   security: {
     title: 'ความปลอดภัย',
@@ -786,7 +773,6 @@ export const th: Messages = {
     notSavedYet: 'ยังไม่ได้บันทึกฉบับร่าง',
     notSaved: 'บันทึกฉบับร่างไม่สำเร็จ',
     notSavedBecause: (reason: string) => `บันทึกฉบับร่างไม่สำเร็จ: ${reason}`,
-    mailboxFull: 'กล่องจดหมายของคุณเต็มแล้ว',
     draftGone: 'ฉบับร่างนี้ถูกส่งหรือลบจากที่อื่นไปแล้ว และไฟล์แนบหายไปด้วย นำไฟล์ออกแล้วแนบใหม่เพื่อบันทึกฉบับร่าง',
     waitForUploads: 'รอให้อัปโหลดไฟล์เสร็จก่อน',
     removeFailedUploads: 'นำไฟล์ที่อัปโหลดไม่สำเร็จออก แล้วแนบใหม่',
@@ -884,17 +870,6 @@ export const th: Messages = {
       dkim: 'ลงลายมือชื่อเมลขาออก (DKIM)',
       'mail-from': 'โดเมนรับเมลตีกลับ (MAIL FROM)',
       dmarc: 'นโยบายเมล (DMARC)',
-    },
-    retryable: {
-      identity_failed: 'SES ตั้งค่า identity ของโดเมนไม่สำเร็จ ลองอีกครั้ง',
-      ses_unavailable: 'ติดต่อ SES เพื่อตรวจโดเมนไม่ได้ ลองอีกครั้งภายหลัง',
-      check_failed: 'ตรวจ DNS ไม่สำเร็จ ลองอีกครั้งในอีกหนึ่งนาที',
-      invite_failed: 'สร้างกล่องจดหมายแล้ว แต่สร้างบัญชีเข้าสู่ระบบไม่สำเร็จ กด "เชิญ" เพื่อลองอีกครั้ง',
-      signout_failed: 'ระงับผู้ใช้แล้ว แต่ยังออกจากระบบทุกเครื่องไม่สำเร็จ กดบันทึกอีกครั้งเพื่อให้เสร็จ',
-      reset_failed: 'รีเซ็ตการเข้าสู่ระบบไม่ครบทุกขั้น กด "รีเซ็ตการเข้าสู่ระบบ" ของกล่องนั้นเพื่อลองอีกครั้ง',
-    },
-    refused: {
-      domain_in_use: 'โดเมนนี้ยังมีกล่องจดหมายหรือชื่อแฝง หรือมีโดเมนอื่นเป็นชื่อแฝงของโดเมนนี้อยู่ จึงเปลี่ยนเป็นชื่อแฝงไม่ได้',
     },
     aliasSection: 'โดเมนแฝง',
     aliasExplain: 'โดเมนแฝงไม่มีกล่องจดหมายของตัวเอง เมลถึง name@โดเมนนี้ จะไปที่ name@ของอีกโดเมน',

@@ -93,7 +93,7 @@ describe('SignaturePanel', () => {
 
     const panel = await screen.findByRole('dialog', { name: 'Signature' })
 
-    expect(await within(panel).findByText(/try again later/)).toBeInTheDocument()
+    expect(await within(panel).findByText(/Try again later/)).toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: 'Save' })).toBeDisabled()
   })
 })

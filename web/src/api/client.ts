@@ -1,7 +1,10 @@
+import type { Messages } from '../i18n/messages'
+
 /**
- * Codes from the API's error envelope (unauthorized, forbidden, bad_request,
- * not_found, internal); `unavailable` also covers network failures and
- * answers that are not the envelope.
+ * A failed request. The code comes from the API's error envelope, or is the
+ * client's own: `unavailable` for an answer that is not the envelope,
+ * `unreachable` and `unreachable_write` for none. The message is English and
+ * for developers; people read errorMessage's words.
  */
 export class ApiError extends Error {
   readonly status: number
@@ -87,7 +90,7 @@ export function createApiClient(getToken: TokenSource): ApiClient {
       if (init.signal?.aborted) {
         throw error
       }
-      throw new ApiError(0, 'unavailable', init.method ? UNREACHABLE_WRITE : UNREACHABLE)
+      throw init.method ? new ApiError(0, 'unreachable_write', UNREACHABLE_WRITE) : new ApiError(0, 'unreachable', UNREACHABLE)
     }
     if (response.status === NO_CONTENT) {
       return { data: undefined as T, meta: {} }
@@ -114,7 +117,18 @@ export function createApiClient(getToken: TokenSource): ApiClient {
   }
 }
 
-/** API messages are written for users; anything else gets a generic line. */
-export function errorMessage(error: unknown): string {
-  return error instanceof ApiError ? error.message : 'Something went wrong. Try again.'
+/** Says what failed in the reader's language, by the error's code. */
+export function errorMessage(error: unknown, words: Messages['errors']): string {
+  if (!(error instanceof ApiError)) {
+    return words.unknown
+  }
+  const codes: Readonly<Record<string, string>> = words.codes
+  if (Object.hasOwn(codes, error.code)) {
+    return codes[error.code]!
+  }
+  if (error.status >= SERVER_ERROR) {
+    return words.codes.unavailable
+  }
+  const detailed: Readonly<Record<string, (detail: string) => string>> = words.detailed
+  return (Object.hasOwn(detailed, error.code) ? detailed[error.code]! : words.detailed.bad_request)(error.message)
 }

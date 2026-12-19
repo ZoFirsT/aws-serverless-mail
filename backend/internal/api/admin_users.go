@@ -113,7 +113,7 @@ func (s Server) inviteUser(w http.ResponseWriter, r *http.Request, info store.Do
 		return
 	}
 	if target.SignIn {
-		writeError(w, http.StatusConflict, "conflict", "the mailbox already has a sign-in")
+		writeError(w, http.StatusConflict, "has_sign_in", "the mailbox already has a sign-in")
 		return
 	}
 	s.finishInvite(w, r, target.UserID, email, info.Domain.Name, role, http.StatusOK)
@@ -131,7 +131,7 @@ func (s Server) finishInvite(w http.ResponseWriter, r *http.Request, userID, ema
 	}
 	switch {
 	case errors.Is(err, store.ErrPrincipalConflict):
-		writeError(w, http.StatusConflict, "conflict",
+		writeError(w, http.StatusConflict, "sign_in_taken",
 			"the sign-in belongs to another mailbox; an operator must resolve it (mailctl user invite says how)")
 		return
 	case errors.Is(err, store.ErrActorNotAllowed), errors.Is(err, store.ErrBusy):
@@ -281,7 +281,7 @@ func (s Server) failUser(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, store.ErrNoSignIn):
 		writeError(w, http.StatusConflict, "no_sign_in", "the mailbox has no sign-in yet; invite it first")
 	case errors.Is(err, store.ErrUserChanged):
-		writeError(w, http.StatusConflict, "conflict", "the user changed since it was read; reload and try again")
+		writeError(w, http.StatusConflict, "changed", "the user changed since it was read; reload and try again")
 	default:
 		s.failWrite(w, r, err)
 	}

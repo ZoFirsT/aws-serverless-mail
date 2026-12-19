@@ -320,8 +320,8 @@ func TestInviteUser_MapsLinkFailures(t *testing.T) {
 		code   string
 	}{
 		{errors.New("throttled"), http.StatusBadGateway, "invite_failed"},
-		{store.ErrPrincipalConflict, http.StatusConflict, "conflict"},
-		{store.ErrActorNotAllowed, http.StatusForbidden, "forbidden"},
+		{store.ErrPrincipalConflict, http.StatusConflict, "sign_in_taken"},
+		{store.ErrActorNotAllowed, http.StatusForbidden, "rights_changed"},
 		{store.ErrBusy, http.StatusConflict, "busy"},
 	}
 	for _, tc := range cases {

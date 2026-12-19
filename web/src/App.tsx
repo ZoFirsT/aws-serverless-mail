@@ -137,7 +137,7 @@ export default function App({ boot }: { boot: () => Promise<Services> }) {
         return (
           <div className={styles.center} role="alert">
             <MessageBar intent="error">
-              <MessageBarBody>{state.message ?? <CouldNotStart />}</MessageBarBody>
+              <MessageBarBody><CouldNotStart detail={state.message} /></MessageBarBody>
             </MessageBar>
           </div>
         )
@@ -223,6 +223,7 @@ function Busy({ label }: { readonly label: 'starting' | 'loading' }) {
   return <Spinner className={styles.center} label={t.app[label]} />
 }
 
-function CouldNotStart() {
-  return <>{useI18n().t.app.couldNotStart}</>
+function CouldNotStart({ detail }: { readonly detail: string | undefined }) {
+  const { t } = useI18n()
+  return <>{detail ? `${t.app.couldNotStart} (${detail})` : t.app.couldNotStart}</>
 }

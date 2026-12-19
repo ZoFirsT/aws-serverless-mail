@@ -298,7 +298,7 @@ describe('MailPage', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Load older messages' }))
 
-    expect(await screen.findByText('try again later')).toBeInTheDocument()
+    expect(await screen.findByText('The mail service is not available. Try again later.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Lunch/ })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(api.get.mock.calls.filter(([path]) => path === '/api/folders/inbox/messages?limit=50')).toHaveLength(1)
@@ -307,7 +307,7 @@ describe('MailPage', () => {
   it('says so when the folders cannot load', async () => {
     renderAt('/mail/inbox', fakeApi(routes({ '/api/folders': new ApiError(503, 'unavailable', 'folders are down') })))
 
-    expect(await screen.findByText('folders are down')).toBeInTheDocument()
+    expect(await screen.findByText('The mail service is not available. Try again later.')).toBeInTheDocument()
   })
 
   it('explains when a body is too large to show', async () => {
@@ -323,7 +323,7 @@ describe('MailPage', () => {
     const api = fakeApi(routes({ '/api/folders/inbox/messages?limit=50': new ApiError(503, 'unavailable', 'try again later') }))
     renderAt('/mail/inbox', api)
 
-    expect(await screen.findByText('try again later')).toBeInTheDocument()
+    expect(await screen.findByText('The mail service is not available. Try again later.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 

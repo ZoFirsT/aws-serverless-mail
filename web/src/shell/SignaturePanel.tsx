@@ -81,7 +81,7 @@ export function SignaturePanel({ open, onClose }: SignaturePanelProps) {
       <SignatureForm
         key={String(open)}
         saved={signature.data?.text}
-        loadError={signature.isError ? errorMessage(signature.error) : undefined}
+        loadError={signature.isError ? errorMessage(signature.error, t.errors) : undefined}
         onClose={onClose}
       />
     </OverlayDrawer>
@@ -105,7 +105,7 @@ function SignatureForm({ saved, loadError, onClose }: SignatureFormProps) {
   const ready = saved !== undefined
   const left = MAX_SIGNATURE_CHARS - [...text].length
   const problem = left < 0 ? t.signature.tooLong : signatureProblem(text, t)
-  const error = loadError ?? (save.isError ? errorMessage(save.error) : undefined)
+  const error = loadError ?? (save.isError ? errorMessage(save.error, t.errors) : undefined)
 
   return (
     <>

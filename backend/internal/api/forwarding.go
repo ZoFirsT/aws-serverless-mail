@@ -109,7 +109,7 @@ func (s Server) startForwarding(w http.ResponseWriter, r *http.Request) {
 	address := strings.ToLower(strings.TrimSpace(req.Address))
 	parsed, err := mail.ParseAddress(address)
 	if err != nil || parsed.Name != "" || parsed.Address != address || strings.Contains(address, "@[") {
-		writeError(w, http.StatusBadRequest, "bad_request", "give one plain email address")
+		writeError(w, http.StatusBadRequest, "not_an_address", "give one plain email address")
 		return
 	}
 	p := principalFrom(r.Context())
@@ -120,7 +120,7 @@ func (s Server) startForwarding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if hosted != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "an address on this platform needs no forwarding; use an alias")
+		writeError(w, http.StatusBadRequest, "address_hosted", "an address on this platform needs no forwarding; use an alias")
 		return
 	}
 	if !s.allowStart(w, r, p.UserID) {

@@ -10,13 +10,14 @@ import {
   tokens,
 } from '@fluentui/react-components'
 import { useState } from 'react'
+import { errorMessage } from '../api/client'
 import { handleInAppClick } from '../links'
 import { navigateTo } from '../navigation'
 import { AliasOfDialog } from './AliasOfDialog'
 import { CatchAllDialog } from './CatchAllDialog'
 import { dnsSetup, setupTitle } from './dnsSetup'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
-import { adminErrorMessage, domainStatusLabel, typeLabel } from './labels'
+import { domainStatusLabel, typeLabel } from './labels'
 import { useUpdateDomain } from './queries'
 import { formatAdminRoute } from './routes'
 import type { DomainDetail } from './types'
@@ -125,7 +126,7 @@ function SendingPaused({ name, isSuperAdmin }: { readonly name: string; readonly
       )}
       {update.isError && (
         <MessageBar intent="error">
-          <MessageBarBody>{adminErrorMessage(update.error, t.admin)}</MessageBarBody>
+          <MessageBarBody>{errorMessage(update.error, t.errors)}</MessageBarBody>
         </MessageBar>
       )}
     </>
@@ -175,7 +176,7 @@ function StatusActions({ detail }: { readonly detail: DomainDetail }) {
       </div>
       {update.isError && (
         <MessageBar intent="error">
-          <MessageBarBody>{adminErrorMessage(update.error, t.admin)}</MessageBarBody>
+          <MessageBarBody>{errorMessage(update.error, t.errors)}</MessageBarBody>
         </MessageBar>
       )}
       <ConfirmDialog

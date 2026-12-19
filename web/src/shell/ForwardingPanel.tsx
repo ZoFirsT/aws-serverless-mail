@@ -17,10 +17,9 @@ import { Dismiss24Regular } from '@fluentui/react-icons'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import { useApi } from '../api/ApiContext'
-import { ApiError, errorMessage } from '../api/client'
+import { errorMessage } from '../api/client'
 import { FORWARDING_KEY, useForwarding } from '../api/queries'
 import type { Forwarding } from '../api/types'
-import type { Messages } from '../i18n/messages'
 import { useI18n } from '../i18n/useI18n'
 import { ReturnFocus } from '../ui/ReturnFocus'
 import { ACCOUNT_BUTTON_ID } from './accountMenu'
@@ -83,7 +82,7 @@ export function ForwardingPanel({ open, onClose }: ForwardingPanelProps) {
         <Caption1 className={styles.muted}>{t.forwarding.rules}</Caption1>
         {forwarding.isError && (
           <MessageBar intent="error" politeness="assertive">
-            <MessageBarBody>{errorMessage(forwarding.error)}</MessageBarBody>
+            <MessageBarBody>{errorMessage(forwarding.error, t.errors)}</MessageBarBody>
           </MessageBar>
         )}
         {/* A fresh form each time the panel opens. */}
@@ -95,17 +94,6 @@ export function ForwardingPanel({ open, onClose }: ForwardingPanelProps) {
 
 type Actions = ReturnType<typeof useForwardingActions>
 type State = 'address' | 'code' | 'running'
-
-/** Says what the API refused in the user's language, where the API's code is known. */
-function failureText(error: Error, t: Messages): string {
-  if (error instanceof ApiError && error.code === 'wrong_code') {
-    return t.forwarding.wrongCode
-  }
-  if (error instanceof ApiError && error.code === 'too_many') {
-    return t.forwarding.tooMany
-  }
-  return errorMessage(error)
-}
 
 function ForwardingForm({ current }: { readonly current: Forwarding }) {
   const styles = useStyles()
@@ -167,7 +155,7 @@ function ForwardingForm({ current }: { readonly current: Forwarding }) {
       )}
       {error && (
         <MessageBar intent="error" politeness="assertive">
-          <MessageBarBody>{failureText(error, t)}</MessageBarBody>
+          <MessageBarBody>{errorMessage(error, t.errors)}</MessageBarBody>
         </MessageBar>
       )}
     </>
