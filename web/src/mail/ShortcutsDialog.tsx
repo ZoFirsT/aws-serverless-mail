@@ -1,6 +1,7 @@
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, makeStyles, tokens } from '@fluentui/react-components'
 import { useI18n } from '../i18n/useI18n'
 import type { Messages } from '../i18n/messages'
+import { ReturnFocus } from '../ui/ReturnFocus'
 
 const useStyles = makeStyles({
   table: { borderCollapse: 'collapse', width: '100%' },
@@ -31,6 +32,7 @@ export function ShortcutsDialog({ open, onClose }: { readonly open: boolean; rea
   return (
     <Dialog open={open} onOpenChange={(_, data) => !data.open && onClose()}>
       <DialogSurface>
+        <ReturnFocus />
         <DialogBody>
           <DialogTitle>{t.shortcuts.title}</DialogTitle>
           <DialogContent>

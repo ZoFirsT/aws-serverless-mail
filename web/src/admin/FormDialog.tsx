@@ -14,6 +14,7 @@ import {
 import type { FormEvent, ReactNode } from 'react'
 import { adminErrorMessage } from './labels'
 import { useI18n } from '../i18n/useI18n'
+import { ReturnFocus } from '../ui/ReturnFocus'
 
 const useStyles = makeStyles({
   content: { display: 'grid', gap: tokens.spacingVerticalM },
@@ -44,6 +45,7 @@ export function FormDialog({ title, submitLabel, pendingLabel, isPending, error,
   return (
     <Dialog open onOpenChange={(_, data) => !data.open && !isPending && onClose()}>
       <DialogSurface>
+        <ReturnFocus />
         <form onSubmit={handleSubmit} noValidate>
           <DialogBody>
             <DialogTitle>{title}</DialogTitle>

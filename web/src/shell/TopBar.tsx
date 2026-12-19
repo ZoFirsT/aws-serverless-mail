@@ -12,6 +12,7 @@ import {
   Text,
   makeStyles,
   tokens,
+  useRestoreFocusTarget,
 } from '@fluentui/react-components'
 import {
   CalendarArrowRight20Regular,
@@ -75,6 +76,9 @@ export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity
   const shortcutsOn = useShortcutsEnabled()
   const { t } = useI18n()
   const styles = useStyles()
+  // The panels opened from this menu give focus back here when they close
+  // (Fluent restores it only to a trigger it knows; these open from state).
+  const restoreFocusHere = useRestoreFocusTarget()
   const me = useMe()
   const email = me.data?.email ?? ''
   return (
@@ -112,6 +116,7 @@ export function TopBar({ section, canAdmin, navOpen, onToggleNav, onOpenSecurity
         <Menu positioning="below-end">
           <MenuTrigger disableButtonEnhancement>
             <Button
+              {...restoreFocusHere}
               appearance="subtle"
               className={styles.account}
               aria-label={t.shell.account(email ?? '')}

@@ -52,3 +52,20 @@ test('a message with an attachment goes to a local mailbox and to the outside', 
   expect(outside?.to).toEqual(['partner@example.info'])
   expect(outside?.raw).toContain('report.txt')
 })
+
+// #114: a settings panel opens from state, so Fluent did not give focus back
+// when it closed; it was left on the page body. jsdom cannot check this.
+test('a settings panel gives focus back to the account menu when it closes', async ({ page }) => {
+  await signInToMail(page, user)
+  const account = page.getByRole('button', { name: /^Account:/ })
+
+  for (const panel of ['Automatic reply', 'Security']) {
+    await account.click()
+    await page.getByRole('menuitem', { name: panel }).click()
+    const drawer = page.getByRole('dialog', { name: panel })
+    await drawer.getByRole('button', { name: 'Close' }).first().click()
+    await expect(drawer).toBeHidden()
+
+    await expect(account).toBeFocused()
+  }
+})

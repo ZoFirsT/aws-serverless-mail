@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ApiError } from '../api/client'
@@ -117,6 +117,18 @@ describe('Users tab', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
 
     expect(api.send).toHaveBeenCalledWith('POST', `${BASE}/users`, { local: 'big', role: 'USER', quotaBytes: 20 * GIB })
+  })
+
+  it('gives focus back to Add mailbox when the dialog is cancelled', async () => {
+    open('users')
+    const add = await screen.findByRole('button', { name: 'Add mailbox' })
+
+    await userEvent.click(add)
+    const dialog = await screen.findByRole('dialog', { name: 'Add mailbox' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { hidden: true })).not.toBeInTheDocument())
+    expect(add).toHaveFocus()
   })
 
   it('refuses a mailbox name the API would refuse', async () => {
