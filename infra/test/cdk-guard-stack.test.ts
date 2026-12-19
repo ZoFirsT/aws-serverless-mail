@@ -29,6 +29,21 @@ function statementsOf(template: Template, name: string): Statement[] {
   return policy?.Properties.PolicyDocument.Statement as Statement[];
 }
 
+/** Resolves Fn::Join with this stack's partition, region and account. */
+const resolve = (v: unknown): unknown => {
+  if (Array.isArray(v)) return v.map(resolve);
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    if ('Fn::Join' in o) {
+      const [sep, parts] = o['Fn::Join'] as [string, unknown[]];
+      return parts.map(resolve).join(sep);
+    }
+    if ('Ref' in o) return ({ 'AWS::Partition': 'aws', 'AWS::Region': ENV.region, 'AWS::AccountId': ENV.account } as Record<string, string>)[o.Ref as string];
+    return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, resolve(x)]));
+  }
+  return v;
+};
+
 const actionsOf = (s: Statement): string[] => (Array.isArray(s.Action) ? s.Action : [s.Action]);
 const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : [v]);
 const bySid = (statements: Statement[], sid: string): Statement => {
@@ -130,6 +145,27 @@ describe('CdkGuardStack (#35)', () => {
       expect(JSON.stringify(required)).toContain(`:policy/${CDK_BOUNDARY_POLICY_NAME}`);
     });
 
+    it('denies stopping, changing or deleting a trail, and any use of the audit bucket', () => {
+      const trail = bySid(boundary(), 'DenyChangingTheAuditTrail');
+      expect(trail.Effect).toBe('Deny');
+      expect(actionsOf(trail).sort()).toEqual([
+        'cloudtrail:DeleteEventDataStore',
+        'cloudtrail:DeleteTrail',
+        'cloudtrail:PutEventSelectors',
+        'cloudtrail:PutInsightSelectors',
+        'cloudtrail:RemoveTags',
+        'cloudtrail:StopLogging',
+        'cloudtrail:UpdateTrail',
+      ]);
+      expect(trail.Resource).toBe('*');
+      const bucket = bySid(boundary(), 'DenyTheAuditBucket');
+      expect([bucket.Effect, actionsOf(bucket)]).toEqual(['Deny', ['s3:*']]);
+      expect(listOf(resolve(bucket.Resource))).toEqual([
+        'arn:aws:s3:::aws-serverless-mail-audit-123456789012-ap-southeast-1',
+        'arn:aws:s3:::aws-serverless-mail-audit-123456789012-ap-southeast-1/*',
+      ]);
+    });
+
     it('denies removing a boundary', () => {
       const deny = bySid(boundary(), 'DenyRemovingBoundaries');
       expect(deny.Effect).toBe('Deny');
@@ -177,20 +213,6 @@ describe('CdkGuardStack (#35)', () => {
 
     it('names project resources with the ARN form each service uses', () => {
       const arns = (Template.fromStack(build()).toJSON() as unknown as { Resources: Record<string, unknown> }).Resources;
-      // Resolve Fn::Join with this stack's partition, region and account.
-      const resolve = (v: unknown): unknown => {
-        if (Array.isArray(v)) return v.map(resolve);
-        if (v && typeof v === 'object') {
-          const o = v as Record<string, unknown>;
-          if ('Fn::Join' in o) {
-            const [sep, parts] = o['Fn::Join'] as [string, unknown[]];
-            return parts.map(resolve).join(sep);
-          }
-          if ('Ref' in o) return ({ 'AWS::Partition': 'aws', 'AWS::Region': ENV.region, 'AWS::AccountId': ENV.account } as Record<string, string>)[o.Ref as string];
-          return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, resolve(x)]));
-        }
-        return v;
-      };
       const text = JSON.stringify(resolve(arns));
       const acct = `${ENV.region}:${ENV.account}`;
       for (const arn of [

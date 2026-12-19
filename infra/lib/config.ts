@@ -51,6 +51,8 @@ export interface AppConfig {
   readonly web: WebConfig | undefined;
   /** Adds MailCdkGuard (#35), deployed by hand with admin credentials: `-c cdkGuard=true`. */
   readonly cdkGuard: boolean;
+  /** Adds MailAudit (the CloudTrail trail), deployed by hand with admin credentials: `-c audit=true`. */
+  readonly audit: boolean;
 }
 
 /** Reads one CDK context value, e.g. `(key) => app.node.tryGetContext(key)`. */
@@ -79,6 +81,7 @@ export function parseConfig(read: ContextReader): AppConfig {
     authMailFrom: parseAuthMailFrom(read('authMailFrom')),
     web: parseWeb(read('webDomain'), read('webCertificateArn')),
     cdkGuard: read('cdkGuard') === true || read('cdkGuard') === 'true',
+    audit: read('audit') === true || read('audit') === 'true',
   });
 }
 

@@ -76,6 +76,14 @@ export function mailStoreBucketName(account: string, region: string): string {
   return `${PROJECT_NAME}-store-${account}-${region}`;
 }
 
+/** The account's CloudTrail trail (MailAudit, #114). */
+export const AUDIT_TRAIL_NAME = `${PROJECT_NAME}-trail`;
+
+/** The trail's log files; S3 names are global like the mail store's. */
+export function auditBucketName(account: string, region: string): string {
+  return `${PROJECT_NAME}-audit-${account}-${region}`;
+}
+
 /** The webmail's static files; S3 names are global like the mail store's. */
 export function webBucketName(account: string, region: string): string {
   return `${PROJECT_NAME}-web-${account}-${region}`;

@@ -19,6 +19,7 @@ describe('parseConfig', () => {
       authMailFrom: undefined,
       web: undefined,
       cdkGuard: false,
+      audit: false,
     });
   });
 
@@ -164,6 +165,12 @@ describe('parseConfig', () => {
     ['not a certificate', { webDomain: 'portal.example.net', webCertificateArn: 'arn:aws:s3:::bucket' }, /us-east-1/],
   ])('rejects %s', (_name, web, error) => {
     expect(() => parseConfig(contextOf({ alertEmail: 'ops@example.com', ...web }))).toThrow(error);
+  });
+
+  it('adds the audit trail only when asked for', () => {
+    expect(parseConfig(contextOf({ alertEmail: 'ops@example.com', audit: 'true' })).audit).toBe(true);
+    expect(parseConfig(contextOf({ alertEmail: 'ops@example.com', audit: true })).audit).toBe(true);
+    expect(parseConfig(contextOf({ alertEmail: 'ops@example.com', audit: '1' })).audit).toBe(false);
   });
 
   it('adds the CDK guard only when asked for', () => {

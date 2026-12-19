@@ -42,6 +42,15 @@ npx cdk deploy MailGithubOidc MailFoundation -c alertEmail=you@example.com
   Rollback: run `cdk bootstrap` again with `--no-previous-parameters --cloudformation-execution-policies arn:aws:iam::aws:policy/AdministratorAccess`. This restores the default execution policy and drops the permissions boundary (without `--no-previous-parameters`, bootstrap keeps the previous values)
 - `MailCdkGuard` and bootstrapping require direct admin permissions; CI cannot deploy them. Every `cdk bootstrap` run must include these two flags, or the execution role may revert to `AdministratorAccess`
 - If a deploy fails with `AccessDenied` from the execution role, the stack uses a service the policy does not cover yet. Add it to `infra/lib/cdk-guard-stack.ts` (the test in `infra/test/cdk-guard-stack.test.ts` already checks the resource types the app creates), then redeploy `MailCdkGuard` by hand
+- **Audit trail (`MailAudit`, #114).** A CloudTrail trail of every management event in every region, kept for a year in the `aws-serverless-mail-audit-<account>-<region>` bucket. Like `MailCdkGuard`, it is deployed only by hand with direct admin credentials, and the CDK boundary denies every project role any change to the trail or its bucket. Deploy `MailCdkGuard` first, so the denial is in place before the trail exists:
+
+  ```bash
+  npx cdk deploy MailCdkGuard -c alertEmail=you@example.com -c cdkGuard=true
+  npx cdk deploy MailAudit -c alertEmail=you@example.com -c audit=true
+  aws cloudtrail get-trail-status --name aws-serverless-mail-trail --query IsLogging   # true
+  ```
+
+  One trail of management events is free. Only the bucket's storage is paid, which is a few cents a month. The stack has termination protection, and the bucket is kept if the stack is deleted.
 - Change the budget limit with `-c monthlyBudgetUsd=25` (default $10; alerts at 80% / forecast 100% / 250%)
 
 ## 2. Configure GitHub
