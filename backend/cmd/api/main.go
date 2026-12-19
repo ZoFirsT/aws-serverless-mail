@@ -50,7 +50,7 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 	}
 	db := store.New(dynamodb.NewFromConfig(cfg), table)
 	s3Client := s3.NewFromConfig(cfg)
-	return api.Server{
+	server := api.Server{
 		Principals:  api.NewPrincipalCache(db, principalTTL),
 		Mailbox:     db,
 		Search:      db,
@@ -68,5 +68,6 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		ClientID: clientID,
 		Issuer:   fmt.Sprintf("https://cognito-idp.%s.amazonaws.com/%s", cfg.Region, poolID),
 		Log:      log,
-	}, nil
+	}
+	return server, server.Check(api.WebmailFunction)
 }

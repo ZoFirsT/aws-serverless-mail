@@ -62,7 +62,7 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 	})
 	newID := func() string { return ulid.Make().String() }
-	return api.Server{
+	server := api.Server{
 		Principals: api.NewPrincipalCache(db, principalTTL),
 		Sends: outbound.Submitter{
 			Directory: db, Limits: db, SendLimits: limits, SendKeys: db, Log: log,
@@ -78,5 +78,6 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		ClientID: clientID,
 		Issuer:   fmt.Sprintf("https://cognito-idp.%s.amazonaws.com/%s", cfg.Region, poolID),
 		Log:      log,
-	}, nil
+	}
+	return server, server.Check(api.SubmitFunction)
 }
