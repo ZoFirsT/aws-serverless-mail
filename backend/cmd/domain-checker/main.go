@@ -19,6 +19,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/onboarding"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/platformmail"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/sesidentity"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -55,7 +56,7 @@ func newChecker(ctx context.Context, log *slog.Logger) (onboarding.Checker, erro
 		Log:        log,
 	}
 	if from := os.Getenv("NOTICE_FROM"); from != "" {
-		checker.Notifier = onboarding.SESNotifier{Client: ses, From: from}
+		checker.Notifier = onboarding.SESNotifier{Mail: platformmail.Sender{Client: ses, From: from}}
 	}
 	return checker, nil
 }

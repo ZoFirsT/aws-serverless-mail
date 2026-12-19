@@ -64,12 +64,13 @@ type world struct {
 
 	super, adminA, alice, adminB, bob person
 
-	reads, users, domains, mailbox, submit http.Handler
+	reads, users, domains, mailbox, submit, recovery http.Handler
 
-	logins *logins
-	bucket *bucket
-	outbox *outbox
-	ids    atomic.Int64
+	logins  *logins
+	bucket  *bucket
+	outbox  *outbox
+	letters *letters
+	ids     atomic.Int64
 }
 
 func newWorld(t *testing.T) *world {
@@ -77,7 +78,7 @@ func newWorld(t *testing.T) *world {
 	client, table := storetest.Table(t)
 	w := &world{
 		db: store.New(client, table), client: client, table: table,
-		logins: &logins{}, bucket: newBucket(), outbox: &outbox{},
+		logins: &logins{}, bucket: newBucket(), outbox: &outbox{}, letters: &letters{},
 	}
 	ctx := context.Background()
 	for _, d := range []string{domainA, domainB, domainC} {
@@ -163,10 +164,15 @@ func (w *world) wire() {
 	}
 	submit.Uploads = api.S3Uploads{Presigner: w.bucket, Bucket: "mail", NewID: w.newID, Now: time.Now}
 	w.submit = handler(submit)
+
+	recovery := base() // cmd/recovery
+	recovery.Recoveries, recovery.Logins, recovery.Mail = w.db, w.logins, w.letters
+	w.recovery = handler(recovery)
 }
 
 // handler serves requests the way API Gateway hands them to the Lambda,
-// with the claims of a verified access token for the X-Test-Sub header.
+// with the claims of a verified access token for the X-Test-Sub header, or
+// with none when the request has no such header.
 func handler(s api.Server) http.Handler {
 	lambdaHandler := api.LambdaHandler(s.Handler())
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -183,12 +189,14 @@ func handler(s api.Server) http.Handler {
 			RawPath: r.URL.EscapedPath(), RawQueryString: r.URL.RawQuery, Body: string(body), Headers: headers,
 			RequestContext: events.APIGatewayV2HTTPRequestContext{
 				HTTP: events.APIGatewayV2HTTPRequestContextHTTPDescription{Method: r.Method},
-				Authorizer: &events.APIGatewayV2HTTPRequestContextAuthorizerDescription{
-					JWT: &events.APIGatewayV2HTTPRequestContextAuthorizerJWTDescription{Claims: map[string]string{
-						"sub": r.Header.Get("X-Test-Sub"), "token_use": "access", "client_id": clientID, "iss": issuer,
-					}},
-				},
 			},
+		}
+		if sub := r.Header.Get("X-Test-Sub"); sub != "" {
+			event.RequestContext.Authorizer = &events.APIGatewayV2HTTPRequestContextAuthorizerDescription{
+				JWT: &events.APIGatewayV2HTTPRequestContextAuthorizerJWTDescription{Claims: map[string]string{
+					"sub": sub, "token_use": "access", "client_id": clientID, "iss": issuer,
+				}},
+			}
 		}
 		resp, err := lambdaHandler(r.Context(), event)
 		if err != nil {

@@ -48,17 +48,17 @@ func TestForwarding_RefusesAnExpiredCodeOrTooManyTries(t *testing.T) {
 	if _, err := s.StartForwarding(ctx, "u1", "me@example.org", "123456"); err != nil {
 		t.Fatal(err)
 	}
-	for range maxForwardingAttempts {
+	for range maxAddressAttempts {
 		_, _ = s.VerifyForwarding(ctx, "u1", "000000")
 	}
 	if ok, _ := s.VerifyForwarding(ctx, "u1", "123456"); ok {
-		t.Errorf("the right code after %d wrong ones verified", maxForwardingAttempts)
+		t.Errorf("the right code after %d wrong ones verified", maxAddressAttempts)
 	}
 
 	if _, err := s.StartForwarding(ctx, "u1", "me@example.org", "222222"); err != nil {
 		t.Fatal(err)
 	}
-	later := s.now().Add(forwardingCodeTTL + time.Minute)
+	later := s.now().Add(addressCodeTTL + time.Minute)
 	s.now = func() time.Time { return later }
 	if ok, _ := s.VerifyForwarding(ctx, "u1", "222222"); ok {
 		t.Errorf("an expired code verified")

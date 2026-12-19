@@ -2,9 +2,6 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
 	"fmt"
 	"net/mail"
 	"strings"
@@ -18,14 +15,6 @@ import (
 
 // forwardingSK is where the user forwards their mail, one of their settings (#23).
 const forwardingSK = "SET#forwarding"
-
-const (
-	// forwardingCodeTTL is how long a confirmation code sent to the new
-	// address stays good.
-	forwardingCodeTTL = time.Hour
-	// maxForwardingAttempts bounds the wrong codes before a new one is needed.
-	maxForwardingAttempts = 5
-)
 
 // Forwarding is the address outside the platform that gets a copy of the
 // user's mail. Mail is forwarded only once the address is Verified, by the
@@ -74,14 +63,6 @@ func (i forwardingItem) forwarding() (Forwarding, error) {
 	return f, nil
 }
 
-// codeHash keeps a confirmation code only as a hash, tied to its user. The
-// code is random enough (internal/onetimecode) that nobody who reads the
-// table can find it from the hash while it is good.
-func codeHash(userID, code string) string {
-	sum := sha256.Sum256([]byte(userID + ":" + code))
-	return hex.EncodeToString(sum[:])
-}
-
 func (s *Store) forwardingItem(ctx context.Context, userID string) (forwardingItem, bool, error) {
 	var item forwardingItem
 	found, err := s.get(ctx, "USR#"+userID, forwardingSK, &item)
@@ -123,7 +104,7 @@ func (s *Store) StartForwarding(ctx context.Context, userID, address, code strin
 	}
 	now := s.now().UTC()
 	item := forwardingItem{
-		Address: address, CodeHash: codeHash(userID, code), CodeExpires: now.Add(forwardingCodeTTL).Unix(),
+		Address: address, CodeHash: codeHash(userID, code), CodeExpires: now.Add(addressCodeTTL).Unix(),
 		UpdatedAt: now.Format(time.RFC3339Nano),
 	}
 	if err := s.putForwarding(ctx, userID, item); err != nil {
@@ -132,51 +113,17 @@ func (s *Store) StartForwarding(ctx context.Context, userID, address, code strin
 	return Forwarding{Address: address, Pending: true, UpdatedAt: now}, nil
 }
 
-// VerifyForwarding says whether code confirms the pending address. Every
-// try is counted first, atomically, so tries at once cannot pass
-// maxForwardingAttempts; a right code is used up.
+// VerifyForwarding says whether code confirms the pending address; a right
+// code is used up.
 func (s *Store) VerifyForwarding(ctx context.Context, userID, code string) (bool, error) {
 	if !validKeyPart(userID) {
 		return false, ErrInvalidKey
 	}
-	key := itemKey("USR#"+userID, forwardingSK)
-	counted, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
-		TableName:           aws.String(s.table),
-		Key:                 key,
-		UpdateExpression:    aws.String("ADD attempts :one"),
-		ConditionExpression: aws.String("attribute_exists(codeHash) AND attempts < :max AND codeExpires > :now"),
-		ExpressionAttributeValues: map[string]types.AttributeValue{
-			":one": num(1), ":max": num(maxForwardingAttempts), ":now": num(s.now().Unix()),
-		},
-		ReturnValues: types.ReturnValueAllNew,
-	})
-	switch {
-	case isConditionFailed(err):
-		return false, nil // no code waits, it expired, or it has had its tries
-	case err != nil:
-		return false, fmt.Errorf("count forwarding attempt: %w", err)
-	}
-	var item forwardingItem
-	if err := attributevalue.UnmarshalMap(counted.Attributes, &item); err != nil {
-		return false, fmt.Errorf("read forwarding: %w", err)
-	}
-	if subtle.ConstantTimeCompare([]byte(codeHash(userID, code)), []byte(item.CodeHash)) != 1 {
-		return false, nil
-	}
-	// The code is used once: only while it is still the one stored.
-	_, err = s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
-		TableName: aws.String(s.table), Key: key,
-		UpdateExpression:          aws.String("SET verified = :yes, updatedAt = :now REMOVE codeHash, codeExpires"),
-		ConditionExpression:       aws.String("codeHash = :hash"),
-		ExpressionAttributeValues: map[string]types.AttributeValue{":yes": &types.AttributeValueMemberBOOL{Value: true}, ":now": str(s.now().UTC().Format(time.RFC3339Nano)), ":hash": str(item.CodeHash)},
-	})
-	switch {
-	case isConditionFailed(err):
-		return false, nil
-	case err != nil:
+	ok, err := s.confirmAddress(ctx, itemKey("USR#"+userID, forwardingSK), userID, code)
+	if err != nil {
 		return false, fmt.Errorf("verify forwarding: %w", err)
 	}
-	return true, nil
+	return ok, nil
 }
 
 // StopForwarding turns forwarding off and forgets the address.

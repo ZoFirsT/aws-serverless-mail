@@ -13,6 +13,9 @@ import (
 // RecordReset writes the audit entry of a password or authenticator reset
 // (AuditPasswordReset, AuditTotpReset) and checks, in the same transaction,
 // that the actor may make it and that the target's role is still expectRole.
+// It also forgets the user's recovery address: an admin resets the sign-in of
+// someone who lost access to it, or whose account someone else got into, who
+// may then have set that address. The user sets it again once signed in.
 // The caller changes Cognito only after it succeeds, so no reset goes
 // unrecorded; an entry whose Cognito call then failed is a reset that was tried.
 func (s *Store) RecordReset(ctx context.Context, by Actor, email, action string, expectRole auth.Role) error {
@@ -46,6 +49,7 @@ func (s *Store) RecordReset(ctx context.Context, by Actor, email, action string,
 			},
 		}},
 		{Put: s.auditPut(domain, by, action, email, nil)},
+		{Delete: &types.Delete{TableName: aws.String(s.table), Key: recoveryKey(entry.UserID)}},
 	})
 	if cancellationCode(err, 0) == conditionFailed {
 		return ErrUserChanged

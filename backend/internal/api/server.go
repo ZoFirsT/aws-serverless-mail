@@ -89,6 +89,12 @@ type Server struct {
 	Codes           CodeSender
 	// Drafts saves and discards the user's drafts; the mailbox function has it.
 	Drafts Drafts
+	// Recoveries, Logins and Mail make this the password-recovery API (#114),
+	// from its own function and role: the only one that also serves people
+	// who are not signed in. RecoveryTime is the least time such an answer takes.
+	Recoveries   Recoveries
+	Mail         PlatformMail
+	RecoveryTime time.Duration
 	// Region is the SES region, for the DNS records a domain must publish.
 	Region string
 	// ClientID and Issuer are the web app client and the user pool. The JWT
@@ -99,7 +105,8 @@ type Server struct {
 	Log      *slog.Logger
 }
 
-// Handler returns the API. Every route needs an allowed principal. Mail reads
+// Handler returns the API. Every route needs an allowed principal, except the
+// two of password recovery for someone who cannot sign in. Mail reads
 // are keyed by that principal's user ID, never by anything else in the
 // request, so one user cannot name another user's mail (IDOR). Admin reads
 // name a domain, which must be in the caller's scope (admin.go).
@@ -114,6 +121,8 @@ func (s Server) Handler() http.Handler {
 		s.registerSend(mux)
 	case s.Changes != nil:
 		s.registerChanges(mux)
+	case s.Recoveries != nil:
+		s.registerRecovery(mux)
 	default:
 		mux.HandleFunc("GET /api/me", s.me)
 		mux.HandleFunc("GET /api/folders", s.folders)
@@ -148,6 +157,9 @@ func (s Server) Handler() http.Handler {
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such route")
 	})
+	if s.Recoveries != nil {
+		return s.accessLog(s.withPublicRecovery(s.authenticate(mux)))
+	}
 	return s.accessLog(s.authenticate(mux))
 }
 
@@ -259,7 +271,9 @@ func (w *statusWriter) WriteHeader(status int) {
 }
 
 func (w *statusWriter) Write(b []byte) (int, error) {
-	w.WriteHeader(http.StatusOK)
+	if !w.info.wrote {
+		w.WriteHeader(http.StatusOK)
+	}
 	return w.ResponseWriter.Write(b)
 }
 

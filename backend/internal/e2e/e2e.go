@@ -61,6 +61,7 @@ type Env struct {
 	// downloads signs the links the browser opens, for PublicS3Origin.
 	downloads *s3.PresignClient
 	Mailer    *Mailer
+	Letters   *Letters
 	log       *slog.Logger
 	s3        *http.Server
 	// s3Local is the in-process S3's endpoint, http://host:port.
@@ -110,7 +111,7 @@ func Start(ctx context.Context, cfg Config) (*Env, error) {
 	s3Client := s3For(s3Endpoint)
 	env := &Env{
 		S3: s3Client, downloads: s3.NewPresignClient(s3For(PublicS3Origin)),
-		Mailer: &Mailer{}, log: cfg.Log, s3: s3Server, s3Local: s3Endpoint, dynamo: db,
+		Mailer: &Mailer{}, Letters: &Letters{}, log: cfg.Log, s3: s3Server, s3Local: s3Endpoint, dynamo: db,
 	}
 	env.Table = fmt.Sprintf("e2e-%d", time.Now().UnixNano())
 	if err := storetest.Create(ctx, db, env.Table); err != nil {

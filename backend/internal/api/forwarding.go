@@ -95,10 +95,8 @@ func (s Server) startForwarding(w http.ResponseWriter, r *http.Request) {
 	if !readBody(w, r, &req) {
 		return
 	}
-	address := outbound.ASCIIEmail(strings.ToLower(strings.TrimSpace(req.Address)))
-	parsed, err := mail.ParseAddress(address)
-	if err != nil || parsed.Name != "" || parsed.Address != address || strings.Contains(address, "@[") {
-		writeError(w, http.StatusBadRequest, "not_an_address", "give one plain email address")
+	address, ok := plainAddress(w, req.Address)
+	if !ok {
 		return
 	}
 	p := principalFrom(r.Context())
