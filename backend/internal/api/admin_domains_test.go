@@ -67,6 +67,9 @@ func (f *fakeDomains) UpdateDomain(_ context.Context, by store.Actor, name strin
 	if f.updateErr != nil {
 		return f.updateErr
 	}
+	if c.AliasOf != nil && *c.AliasOf != "" && name == "example.com" {
+		return store.ErrDomainInUse // the fake's one domain with mailboxes
+	}
 	f.actors = append(f.actors, by)
 	f.changes = append(f.changes, domainUpdate{name: name, change: c})
 	info := f.admin.domains[name]
@@ -550,10 +553,6 @@ func TestUpdateDomain_AliasRefusals(t *testing.T) {
 		{"not a hostname", "example.org", `{"aliasOf":"not a name"}`, superAdminSub, nil, http.StatusBadRequest, "bad_request"},
 		{"a domain with mailboxes", "example.com", `{"aliasOf":"example.org"}`, superAdminSub, nil, http.StatusConflict, "domain_in_use"},
 		{
-			"a domain other domains alias", "example.org", `{"aliasOf":"example.com"}`, superAdminSub,
-			func(f *fixture) { aliasDomain(f, "example.net", "example.org") }, http.StatusConflict, "domain_in_use",
-		},
-		{
 			"a target that is not a hosted primary domain", "example.org", `{"aliasOf":"example.net"}`, superAdminSub,
 			func(f *fixture) { f.domains.updateErr = store.ErrBadAliasTarget }, http.StatusBadRequest, "bad_request",
 		},
@@ -594,17 +593,6 @@ func TestUpdateDomain_AliasAsItIsWritesNothing(t *testing.T) {
 
 	if rec.Code != http.StatusOK || len(f.domains.changes) != 0 {
 		t.Errorf("status = %d, changes = %+v; want 200 and nothing written", rec.Code, f.domains.changes)
-	}
-}
-
-func TestUpdateDomain_AliasCheckFailsWhenTheListsCannotBeRead(t *testing.T) {
-	f := newFixture()
-	f.admin.listErr = errors.New("throttled")
-
-	rec := f.sendDomain(t, http.MethodPatch, "/api/admin/domains/example.org", `{"aliasOf":"example.com"}`, superAdminSub)
-
-	if rec.Code < http.StatusInternalServerError || len(f.domains.changes) != 0 {
-		t.Errorf("status = %d, changes = %+v; want a server error and nothing written", rec.Code, f.domains.changes)
 	}
 }
 

@@ -58,7 +58,7 @@ const (
 )
 
 // operator is the audit log's actor for changes made with mailctl.
-var operator = store.Actor{UserID: "mailctl"}
+var operator = store.SystemActor("mailctl")
 
 var errUsage = errors.New("usage: mailctl domain add | domain dns-sync | user add | user invite | alias add | directory reindex | dns (see the package comment)")
 

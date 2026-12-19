@@ -125,7 +125,8 @@ func (s *Store) SetDomainDNS(ctx context.Context, by Actor, name string, dns Dom
 
 // UpdateDomain changes a domain's status, sending or catch-all. A status or
 // sending change needs a super admin; the domain's admin may change its catch-all, which must be
-// an existing mailbox or alias on the domain.
+// an existing mailbox or alias on the domain. Only an empty domain becomes an
+// alias (ErrDomainInUse): its own addresses would get no more mail.
 func (s *Store) UpdateDomain(ctx context.Context, by Actor, name string, c DomainChange) error {
 	if err := by.validate(); err != nil {
 		return err
@@ -136,7 +137,18 @@ func (s *Store) UpdateDomain(ctx context.Context, by Actor, name string, c Domai
 	if err := c.validate(name); err != nil {
 		return err
 	}
-	items := []types.TransactWriteItem{{Update: s.domainUpdate(name, c)}}
+	if c.AliasOf == nil || *c.AliasOf == "" {
+		return s.writeDomainChange(ctx, by, name, c, "")
+	}
+	return s.whileEmpty(ctx, by, name, func(ctx context.Context, held string) error {
+		return s.writeDomainChange(ctx, by, name, c, held)
+	})
+}
+
+// writeDomainChange writes a checked change. held is the mark of whileEmpty,
+// or "" for a change any domain may have.
+func (s *Store) writeDomainChange(ctx context.Context, by Actor, name string, c DomainChange, held string) error {
+	items := []types.TransactWriteItem{{Update: s.domainUpdate(name, c, held)}}
 	check, checksTarget := -1, false // the item that checks the catch-all or the alias target
 	switch {
 	case c.CatchAll != nil && *c.CatchAll != "":
@@ -146,13 +158,16 @@ func (s *Store) UpdateDomain(ctx context.Context, by Actor, name string, c Domai
 			ConditionExpression: aws.String("attribute_exists(PK)"),
 		}})
 	case c.AliasOf != nil && *c.AliasOf != "":
-		// The target is hosted and primary: aliases never chain.
+		// The target is hosted and primary, and not about to become an alias
+		// itself: aliases never chain.
 		check, checksTarget = len(items), true
 		items = append(items, types.TransactWriteItem{ConditionCheck: &types.ConditionCheck{
 			TableName: aws.String(s.table), Key: itemKey("DOM#"+*c.AliasOf, domainMetaSK),
-			ConditionExpression:       aws.String("attribute_exists(PK) AND #type <> :alias"),
-			ExpressionAttributeNames:  map[string]string{"#type": "type"},
-			ExpressionAttributeValues: map[string]types.AttributeValue{":alias": str(string(routing.DomainAlias))},
+			ConditionExpression:      aws.String("attribute_exists(PK) AND #type <> :alias AND " + notEmptying),
+			ExpressionAttributeNames: map[string]string{"#type": "type"},
+			ExpressionAttributeValues: map[string]types.AttributeValue{
+				":alias": str(string(routing.DomainAlias)), ":emptyingOver": s.emptyingOver(),
+			},
 		}})
 	}
 	items = append(items, types.TransactWriteItem{Put: s.auditPut(name, by, AuditDomainUpdate, name, c.detail())})
@@ -175,7 +190,7 @@ func (s *Store) UpdateDomain(ctx context.Context, by Actor, name string, c Domai
 	return nil
 }
 
-func (s *Store) domainUpdate(name string, c DomainChange) *types.Update {
+func (s *Store) domainUpdate(name string, c DomainChange, held string) *types.Update {
 	var set []string
 	remove := ""
 	names := map[string]string{"#status": "status"}
@@ -217,11 +232,18 @@ func (s *Store) domainUpdate(name string, c DomainChange) *types.Update {
 			removed = append(removed, "sendingPaused")
 		}
 	}
+	if held != "" {
+		removed = append(removed, "emptyingSince")
+		values[":held"] = str(held)
+	}
 	if len(removed) > 0 {
 		remove = " REMOVE " + strings.Join(removed, ", ")
 	}
 	expr := strings.TrimSpace(setClause(set) + remove)
 	condition := "attribute_exists(PK) AND #status = :expect"
+	if held != "" {
+		condition += " AND emptyingSince = :held"
+	}
 	if c.SendingPaused != nil && *c.SendingPaused {
 		condition += " AND attribute_not_exists(sendingPaused)"
 	}

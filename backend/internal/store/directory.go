@@ -288,12 +288,12 @@ func (s *Store) summarize(ctx context.Context, entries []userEntry) ([]UserSumma
 func (s *Store) domainHosted(domain string) *types.ConditionCheck {
 	return &types.ConditionCheck{
 		TableName: aws.String(s.table), Key: itemKey("DOM#"+domain, domainMetaSK),
-		ConditionExpression:      aws.String("attribute_exists(PK) AND #status IN (:pending, :verifying, :active, :failed) AND #type <> :alias"),
+		ConditionExpression:      aws.String("attribute_exists(PK) AND #status IN (:pending, :verifying, :active, :failed) AND #type <> :alias AND " + notEmptying),
 		ExpressionAttributeNames: map[string]string{"#status": "status", "#type": "type"},
 		ExpressionAttributeValues: map[string]types.AttributeValue{
 			":pending": str(string(routing.DomainPendingDNS)), ":verifying": str(string(routing.DomainVerifying)),
 			":active": str(string(routing.DomainActive)), ":failed": str(string(routing.DomainFailed)),
-			":alias": str(string(routing.DomainAlias)),
+			":alias": str(string(routing.DomainAlias)), ":emptyingOver": s.emptyingOver(),
 		},
 	}
 }

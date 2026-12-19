@@ -216,7 +216,7 @@ func TestWrites_CheckTheActorInTheSameTransaction(t *testing.T) {
 				s.PutAlias(ctx, by, "team@company-a.com", []string{"x@company-a.com"}),
 				s.UpdateUser(ctx, by, "alice@company-a.com", UserChange{Status: auth.StatusSuspended, ExpectRole: auth.RoleUser}),
 			}
-			_, createErr := s.CreateUser(ctx, by, NewUser{Email: "dave@company-a.com"})
+			_, createErr := s.CreateUser(ctx, by, NewUser{Email: "dave@company-a.com", QuotaBytes: DefaultQuotaBytes})
 			errs = append(errs, createErr)
 
 			for i, err := range errs {

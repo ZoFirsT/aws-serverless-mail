@@ -46,7 +46,7 @@ const (
 )
 
 // seeder is the operator: it seeds the table as mailctl would.
-var seeder = store.Actor{UserID: "integration-seed"}
+var seeder = store.SystemActor("integration-seed")
 
 // person is a seeded mailbox with a linked sign-in.
 type person struct {

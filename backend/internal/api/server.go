@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
@@ -169,7 +170,7 @@ type requestInfoKey struct{}
 
 // authenticate trusts only the sub of an access token the authorizer
 // verified. Role, domain and status come from the table.
-func (s Server) authenticate(next http.Handler) http.Handler {
+func (s Server) authenticate(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		claims := ClaimsFrom(r.Context())
 		sub := claims["sub"]
@@ -179,8 +180,8 @@ func (s Server) authenticate(next http.Handler) http.Handler {
 			return
 		}
 		authorize := s.Principals.Authorize
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			authorize = s.Principals.AuthorizeFresh // a write must see a demotion at once
+		if _, pattern := mux.Handler(r); needsFreshPrincipal(r.Method, pattern) {
+			authorize = s.Principals.AuthorizeFresh
 		}
 		p, err := authorize(r.Context(), sub)
 		if errors.Is(err, auth.ErrNotActive) {
@@ -197,11 +198,22 @@ func (s Server) authenticate(next http.Handler) http.Handler {
 			info.userID = p.UserID
 		}
 		req := r.WithContext(context.WithValue(r.Context(), principalKey{}, p))
-		next.ServeHTTP(w, req)
+		mux.ServeHTTP(w, req)
 		if info != nil {
 			info.route = req.Pattern // set by the mux on the request it served
 		}
 	})
+}
+
+// needsFreshPrincipal tells which requests must see a demotion or suspension
+// at once, not within the cache's TTL: every change, every admin route, and
+// the reads that hand out a link, which keeps working after the cache expires.
+func needsFreshPrincipal(method, pattern string) bool {
+	if method != http.MethodGet && method != http.MethodHead {
+		return true
+	}
+	return strings.Contains(pattern, " /api/admin/") ||
+		strings.HasSuffix(pattern, "/raw") || strings.HasSuffix(pattern, "/parts/{part}")
 }
 
 // accessLog logs one line per request with IDs only, never emails or mail

@@ -12,7 +12,7 @@ import (
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 )
 
-var checkerActor = DomainCheckerActor
+var checkerActor = DomainCheckerActor()
 
 // hostPending adds company-b.com, waiting for its DNS.
 func hostPending(t *testing.T, s *Store) {
@@ -189,13 +189,13 @@ func TestSetOnboardingStatus_ByAPersonNeedsASuperAdmin(t *testing.T) {
 	}
 }
 
-func TestSetOnboardingStatus_OnlyTheCheckerActsWithoutASignIn(t *testing.T) {
+func TestSetOnboardingStatus_OfTheSystemActorsOnlyTheChecker(t *testing.T) {
 	s, _ := newTestStore(t)
 	hostPending(t, s)
 
-	err := s.SetOnboardingStatus(context.Background(), Actor{UserID: "mailctl"}, "company-b.com", routing.DomainPendingDNS, routing.DomainVerifying)
+	err := s.SetOnboardingStatus(context.Background(), SystemActor("mailctl"), "company-b.com", routing.DomainPendingDNS, routing.DomainVerifying)
 
 	if !errors.Is(err, ErrActorNotAllowed) {
-		t.Fatalf("SetOnboardingStatus without a Sub = %v, want ErrActorNotAllowed", err)
+		t.Fatalf("SetOnboardingStatus by mailctl = %v, want ErrActorNotAllowed", err)
 	}
 }

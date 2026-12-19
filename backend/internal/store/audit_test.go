@@ -10,7 +10,8 @@ import (
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 )
 
-var testActor = Actor{UserID: "u-admin", Email: "admin@company-a.com"}
+// testActor is a system actor, so a test needs no linked admin.
+var testActor = Actor{UserID: "u-admin", Email: "admin@company-a.com", system: true}
 
 func TestPutAlias_RecordsWhoChangedIt(t *testing.T) {
 	s, _ := newTestStore(t)

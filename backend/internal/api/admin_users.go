@@ -33,10 +33,6 @@ type errForbiddenChange struct{ reason string }
 
 func (e errForbiddenChange) Error() string { return e.reason }
 
-// DefaultQuotaBytes is the quota of a mailbox a domain admin creates: only a
-// super admin sets quotas, because 0 means unlimited.
-const DefaultQuotaBytes = 5 << 30
-
 var (
 	errSetQuota        = errForbiddenChange{"only a super admin sets a mailbox quota"}
 	errGrantSuperAdmin = errForbiddenChange{"only an operator (mailctl) grants or changes the super admin role"}
@@ -71,7 +67,7 @@ func (s Server) createUser(w http.ResponseWriter, r *http.Request, info store.Do
 	}
 	viewer := principalFrom(r.Context())
 	role, err := grantableRole(req.Role, auth.RoleUser)
-	quota := int64(DefaultQuotaBytes)
+	quota := int64(store.DefaultQuotaBytes)
 	switch {
 	case !store.ValidLocalPart(req.Local) || (req.QuotaBytes != nil && *req.QuotaBytes < 0):
 		err = store.ErrInvalidChange

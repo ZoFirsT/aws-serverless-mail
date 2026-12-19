@@ -14,9 +14,8 @@ import (
 // PutAlias creates an alias or replaces its targets, and records the change
 // in the domain's audit log in the same transaction. The domain must be
 // hosted and not suspended (ErrNoSuchDomain), and an alias never takes over a mailbox's
-// address (ErrAddressTaken). Duplicate targets are dropped. Whether a target
-// may be on another domain is the caller's decision (it depends on the role).
-// Errors name no address (ADR-013).
+// address (ErrAddressTaken). Duplicate targets are dropped. Only a super admin
+// points an alias at another domain. Errors name no address (ADR-013).
 func (s *Store) PutAlias(ctx context.Context, by Actor, email string, targets []string) error {
 	local, domain, err := splitAddress(email)
 	if err != nil {
@@ -29,10 +28,13 @@ func (s *Store) PutAlias(ctx context.Context, by Actor, email string, targets []
 	if len(targets) == 0 || len(targets) > MaxAliasTargets {
 		return fmt.Errorf("%w: needs 1 to %d targets, got %d", ErrInvalidAlias, MaxAliasTargets, len(targets))
 	}
+	leavesDomain := false
 	for i, target := range targets {
-		if _, _, err := splitAddress(target); err != nil {
+		_, targetDomain, err := splitAddress(target)
+		if err != nil {
 			return fmt.Errorf("%w: target %d is not a valid address", ErrInvalidAlias, i+1)
 		}
+		leavesDomain = leavesDomain || targetDomain != domain
 	}
 	list, err := attributevalue.Marshal(targets)
 	if err != nil {
@@ -40,7 +42,11 @@ func (s *Store) PutAlias(ctx context.Context, by Actor, email string, targets []
 	}
 	address := map[string]types.AttributeValue{"PK": str("ADDR#" + email), "SK": str("#"), "type": str(string(routing.AddressAlias)), "targets": list}
 	entry := map[string]types.AttributeValue{"PK": str(aliasPKPrefix + domain), "SK": str(local), "email": str(email), "targets": list}
-	err = s.transact(ctx, by, domain, []types.TransactWriteItem{
+	check := s.actorCheck(by, domain)
+	if leavesDomain {
+		check = s.superCheck(by)
+	}
+	err = s.transactChecked(ctx, by, check, []types.TransactWriteItem{
 		{Put: &types.Put{
 			TableName: aws.String(s.table), Item: address,
 			ConditionExpression:       aws.String("attribute_not_exists(PK) OR #type = :alias"),

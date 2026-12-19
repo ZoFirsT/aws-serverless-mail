@@ -193,18 +193,26 @@ func TestAliasWrites_FollowTheReadRules(t *testing.T) {
 	}
 }
 
-func TestWrites_ReadThePrincipalAgain(t *testing.T) {
+func TestAdminRoutes_ReadThePrincipalAgain(t *testing.T) {
 	f := newFixture()
 	// A GET caches bob as a domain admin; then he is demoted.
-	f.get(t, "/api/admin/domains", domainAdminSub)
+	f.get(t, "/api/folders", domainAdminSub)
 	f.dir.principals[domainAdminSub].Role = auth.RoleUser
+	f.admin.askedFor = nil
 
-	read := f.get(t, "/api/admin/domains", domainAdminSub)
-	write := f.send(t, http.MethodDelete, "/api/admin/domains/example.com/aliases/team", "", domainAdminSub)
-
-	if read.Code != http.StatusOK {
-		t.Errorf("cached read = %d, want 200 until the cache expires", read.Code)
+	reads := []string{
+		"/api/admin/domains", "/api/admin/domains/example.com", "/api/admin/domains/example.com/users",
+		"/api/admin/domains/example.com/aliases", "/api/admin/domains/example.com/audit",
 	}
+	for _, path := range reads {
+		if rec := f.get(t, path, domainAdminSub); rec.Code != http.StatusForbidden {
+			t.Errorf("GET %s after the demotion = %d, want 403", path, rec.Code)
+		}
+	}
+	if len(f.admin.askedFor) != 0 {
+		t.Errorf("the table was read for %v", f.admin.askedFor)
+	}
+	write := f.send(t, http.MethodDelete, "/api/admin/domains/example.com/aliases/team", "", domainAdminSub)
 	if write.Code != http.StatusForbidden || len(f.admin.writes) != 0 {
 		t.Errorf("write after demotion = %d, writes %+v; want 403 and no write", write.Code, f.admin.writes)
 	}

@@ -86,7 +86,7 @@ func (s *Store) GetUser(ctx context.Context, email string) (UserSummary, error) 
 // UpdateUser changes a mailbox's role, status or quota, with an audit entry,
 // in one transaction. The role and status live on the principal (SUB#), so
 // changing them needs a sign-in (ErrNoSignIn). A suspension is also copied to
-// the address (ADDR#).
+// the address (ADDR#). A quota needs a super admin.
 func (s *Store) UpdateUser(ctx context.Context, by Actor, email string, c UserChange) error {
 	if err := by.validate(); err != nil {
 		return err
@@ -101,7 +101,7 @@ func (s *Store) UpdateUser(ctx context.Context, by Actor, email string, c UserCh
 	if c.touchesPrincipal() && entry.CognitoSub == "" {
 		return ErrNoSignIn
 	}
-	if c.touchesPrincipal() && by.Sub != "" && by.Sub == entry.CognitoSub {
+	if c.touchesPrincipal() && by.Sub == entry.CognitoSub {
 		return fmt.Errorf("%w: an admin cannot change its own role or status", ErrInvalidChange)
 	}
 	_, domain, _ := splitAddress(email)
@@ -121,7 +121,11 @@ func (s *Store) UpdateUser(ctx context.Context, by Actor, email string, c UserCh
 		}})
 	}
 	items = append(items, types.TransactWriteItem{Put: s.auditPut(domain, by, AuditUserUpdate, email, c.detail())})
-	err = s.transact(ctx, by, domain, items)
+	check := s.actorCheck(by, domain)
+	if c.QuotaBytes != nil {
+		check = s.superCheck(by)
+	}
+	err = s.transactChecked(ctx, by, check, items)
 	for i := range len(items) - 1 {
 		if cancellationCode(err, i) == conditionFailed {
 			return ErrUserChanged
