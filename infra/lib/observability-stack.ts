@@ -52,6 +52,9 @@ const QUEUES = [
   [SES_EVENTS_QUEUE_NAME, SES_EVENTS_DLQ_NAME],
 ] as const;
 
+/** The services that offer a new message for an automatic reply and forwarding (backend/internal/newmail). */
+const FORWARDING_SERVICES = ['Ingest', 'Sender'] as const;
+
 function mailMetric(service: string, metricName: string): cloudwatch.Metric {
   return new cloudwatch.Metric({
     namespace: MAIL_NAMESPACE,
@@ -96,6 +99,7 @@ export class ObservabilityStack extends Stack {
     // Read at deploy time from the parameter MailApi writes: no export ties the stacks.
     this.createDashboard(ssm.StringParameter.valueForStringParameter(this, HTTP_API_ID_PARAMETER));
     this.createThrottleAlarm(props.alarmTopic);
+    this.createForwardFailureAlarm(props.alarmTopic);
   }
 
   private createDashboard(httpApiId: string): void {
@@ -140,6 +144,16 @@ export class ObservabilityStack extends Stack {
         ],
         [
           new cloudwatch.GraphWidget({
+            title: 'Automatic replies and forwarding',
+            width: WIDE,
+            // Ingest offers mail from outside; Sender offers mail between users of the platform.
+            left: FORWARDING_SERVICES.flatMap((service) =>
+              ['AutoReplies', 'Forwards', 'ForwardFailures'].map((name) => mailMetric(service, name)),
+            ),
+          }),
+        ],
+        [
+          new cloudwatch.GraphWidget({
             title: 'Queues: oldest message (s)',
             width: NARROW,
             left: QUEUES.map(([queue]) => queueMetric('ApproximateAgeOfOldestMessage', queue)),
@@ -176,6 +190,28 @@ export class ObservabilityStack extends Stack {
         ],
       ],
     });
+  }
+
+  /**
+   * A copy that could not be forwarded is not retried (a retry would store the
+   * message twice), so one failure is worth a look: the user expects the copy.
+   */
+  private createForwardFailureAlarm(topic: sns.ITopic): void {
+    const alarm = new cloudwatch.MathExpression({
+      expression: 'ingest + sender',
+      usingMetrics: { ingest: mailMetric('Ingest', 'ForwardFailures'), sender: mailMetric('Sender', 'ForwardFailures') },
+      period: PERIOD,
+      label: 'ForwardFailures',
+    }).createAlarm(this, 'ForwardFailureAlarm', {
+      alarmName: `${PROJECT_NAME}-forward-failed`,
+      alarmDescription:
+        'A copy of a new message could not be forwarded to a user\'s forwarding address, and it is not retried. Search the Ingest and Sender logs for "forwarding failed".',
+      threshold: 1,
+      evaluationPeriods: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    alarm.addAlarmAction(new cloudwatchActions.SnsAction(topic));
   }
 
   /** Any throttle in the account: the concurrency quota is one for all functions (#3). */

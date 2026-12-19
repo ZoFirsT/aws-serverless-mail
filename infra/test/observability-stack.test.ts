@@ -50,4 +50,40 @@ describe('ObservabilityStack', () => {
       AlarmActions: Match.anyValue(),
     });
   });
+
+  it('alarms when a copy could not be forwarded, from either the inbound or the local path (#114)', () => {
+    const template = synth();
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'aws-serverless-mail-forward-failed',
+      Threshold: 1,
+      ComparisonOperator: 'GreaterThanOrEqualToThreshold',
+      TreatMissingData: 'notBreaching',
+      AlarmActions: Match.anyValue(),
+      Metrics: Match.arrayWith([
+        Match.objectLike({ Expression: Match.stringLikeRegexp('ingest.*sender|sender.*ingest'), ReturnData: true }),
+        Match.objectLike({
+          MetricStat: Match.objectLike({
+            Metric: { Namespace: 'aws-serverless-mail', MetricName: 'ForwardFailures', Dimensions: [{ Name: 'Service', Value: 'Ingest' }] },
+            Stat: 'Sum',
+          }),
+          ReturnData: false,
+        }),
+        Match.objectLike({
+          MetricStat: Match.objectLike({
+            Metric: { Namespace: 'aws-serverless-mail', MetricName: 'ForwardFailures', Dimensions: [{ Name: 'Service', Value: 'Sender' }] },
+          }),
+        }),
+      ]),
+    });
+  });
+
+  it('shows automatic replies and forwarding on the dashboard', () => {
+    const dashboards = synth().findResources('AWS::CloudWatch::Dashboard');
+    const body = JSON.stringify(Object.values(dashboards)[0]?.Properties.DashboardBody);
+
+    expect(body).toContain('Automatic replies and forwarding');
+    for (const name of ['AutoReplies', 'Forwards', 'ForwardFailures']) {
+      expect(body).toContain(name);
+    }
+  });
 });
