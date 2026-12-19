@@ -21,6 +21,17 @@ Element.prototype.getBoundingClientRect = function () {
 }
 Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 800 })
 Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 1000 })
+// jsdom has no layout, so offsetParent is always null. Fluent's focus manager
+// (tabster) takes that for display:none: it finds nothing focusable in a dialog,
+// focuses the dialog itself, and then marks the open dialog aria-hidden as an
+// inactive modal. Tests that ran before its timer passed, and slow runners
+// failed (#114). Elements in the page have a parent, as in a browser.
+Object.defineProperty(HTMLElement.prototype, 'offsetParent', {
+  configurable: true,
+  get(this: HTMLElement) {
+    return this.isConnected ? this.parentElement : null
+  },
+})
 
 // The message editor (ProseMirror) measures the selection to scroll it into view.
 const NO_RECTS = { length: 0, item: () => null, [Symbol.iterator]: function* () {} }
