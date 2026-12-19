@@ -9,6 +9,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 )
 
 // conflictDB serves a user with state and an inbox, and cancels every
@@ -141,5 +143,38 @@ func TestDeliver_UnexpectedTransactionErrorIsReturned(t *testing.T) {
 func TestCutBytes_KeepsWholeCharacters(t *testing.T) {
 	if got := cutBytes("กขค", 4); got != "ก" {
 		t.Errorf("cutBytes = %q, want %q", got, "ก")
+	}
+}
+
+// Another transaction on the same items wins the race: the admin is asked to
+// try again (409), not told the server failed (500, #114).
+func TestAdminWrites_AreBusyOnATransactionConflict(t *testing.T) {
+	ctx := context.Background()
+	catchAll := "info@a.com"
+	writes := map[string]func(*Store) error{
+		"update domain": func(s *Store) error {
+			return s.UpdateDomain(ctx, testActor, "a.com", DomainChange{CatchAll: &catchAll, ExpectStatus: routing.DomainActive})
+		},
+		"put alias": func(s *Store) error { return s.PutAlias(ctx, testActor, "team@a.com", []string{"x@a.com"}) },
+	}
+	for name, write := range writes {
+		t.Run(name, func(t *testing.T) {
+			err := write(New(&conflictDB{reasons: reasons("None", "TransactionConflict", "None")}, "t"))
+
+			if !errors.Is(err, ErrBusy) {
+				t.Errorf("error = %v, want ErrBusy", err)
+			}
+		})
+	}
+}
+
+func TestAdminWrites_KeepTheirOwnConditionErrors(t *testing.T) {
+	catchAll := "info@a.com"
+	s := New(&conflictDB{reasons: reasons(conditionFailed, "None", "None")}, "t")
+
+	err := s.UpdateDomain(context.Background(), testActor, "a.com", DomainChange{CatchAll: &catchAll, ExpectStatus: routing.DomainActive})
+
+	if !errors.Is(err, ErrDomainChanged) || errors.Is(err, ErrBusy) {
+		t.Errorf("error = %v, want ErrDomainChanged only", err)
 	}
 }

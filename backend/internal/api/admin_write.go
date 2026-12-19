@@ -203,6 +203,8 @@ func (s Server) failWrite(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, store.ErrActorNotAllowed):
 		writeError(w, http.StatusForbidden, "forbidden", "your admin rights changed; sign in again")
+	case errors.Is(err, store.ErrBusy):
+		writeError(w, http.StatusConflict, "busy", "another change to the same mailbox, alias or domain was in progress; try again")
 	case errors.Is(err, store.ErrAddressTaken):
 		writeError(w, http.StatusConflict, "conflict", "the address is already in use")
 	case errors.Is(err, store.ErrInvalidAlias), errors.Is(err, store.ErrInvalidEmail):

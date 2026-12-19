@@ -457,6 +457,10 @@ func TestUpdateDomain_Refusals(t *testing.T) {
 			func(f *fixture) { f.domains.updateErr = store.ErrDomainChanged }, http.StatusConflict, "conflict",
 		},
 		{
+			"another change in progress", `{"catchAll":"info@example.com"}`, domainAdminSub,
+			func(f *fixture) { f.domains.updateErr = store.ErrBusy }, http.StatusConflict, "busy",
+		},
+		{
 			"admin rights gone", `{"catchAll":"info@example.com"}`, domainAdminSub,
 			func(f *fixture) { f.domains.updateErr = store.ErrActorNotAllowed }, http.StatusForbidden, "forbidden",
 		},

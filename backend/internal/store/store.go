@@ -41,6 +41,9 @@ var (
 	ErrInvalidDelivery = errors.New("store: invalid delivery")
 	// ErrContention means concurrent deliveries or changes kept winning the race.
 	ErrContention = errors.New("store: too much contention on the mailbox counters")
+	// ErrBusy means another transaction on the same items was in progress:
+	// nothing was written, and the same change may be tried again.
+	ErrBusy = errors.New("store: another change to the same items was in progress")
 )
 
 var systemFolders = []routing.Folder{routing.FolderInbox, "sent", "drafts", routing.FolderJunk, "trash", "archive"}
