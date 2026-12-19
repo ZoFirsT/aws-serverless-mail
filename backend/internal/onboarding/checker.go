@@ -1,10 +1,13 @@
 // Package onboarding checks domains that are being set up (#16): every few
-// minutes it asks SES whether it has found the domain's DKIM and MAIL FROM
-// records and looks up the MX, SPF and DMARC records over DNS-over-HTTPS. A
-// domain with everything in place becomes ACTIVE; one that has published
-// something moves from PENDING_DNS to VERIFYING; one still not set up 72
-// hours after the first look fails. The people concerned are told by mail.
-// Logs carry counts and causes, never a domain or an address.
+// minutes, or when an admin asks, it asks SES whether it has found the
+// domain's DKIM and MAIL FROM records and looks the others up over
+// DNS-over-HTTPS. What it finds of each record is stored with the domain, for
+// the admin pages. A domain with everything in place but, perhaps, its MX
+// record becomes ACTIVE, so its mail can move here without loss; its records
+// are then followed until the MX record points here too. A domain that has
+// published something moves from PENDING_DNS to VERIFYING; one still not set
+// up 72 hours after the first look fails. The people concerned are told by
+// mail. Logs carry counts and causes, never a domain or an address.
 package onboarding
 
 import (
@@ -25,6 +28,9 @@ import (
 // MaxCheckingAge is how long a domain may take to be set up before it fails.
 const MaxCheckingAge = 72 * time.Hour
 
+// CheckCooldown is how long CheckNow takes the last check as fresh enough.
+const CheckCooldown = 30 * time.Second
+
 // timeToStop is how long before the round's deadline no new domain is
 // started: one domain takes a few lookups of at most 5 seconds each.
 const timeToStop = 20 * time.Second
@@ -33,6 +39,7 @@ const timeToStop = 20 * time.Second
 type Domains interface {
 	ListDomains(ctx context.Context) ([]store.DomainInfo, error)
 	MarkChecking(ctx context.Context, name string, now time.Time) (time.Time, error)
+	RecordDNSCheck(ctx context.Context, name string, check store.DNSCheck) error
 	SetOnboardingStatus(ctx context.Context, by store.Actor, name string, from, to routing.DomainStatus) error
 	ListUsers(ctx context.Context, domain, cursor string, limit int) (store.UserPage, error)
 	ListAudit(ctx context.Context, domain, cursor string, limit int) (store.AuditPage, error)
@@ -71,7 +78,8 @@ type Summary struct {
 	Checked, Verifying, Activated, Failed, Errors int
 }
 
-// Run checks every domain being set up. One domain's failure is counted and
+// Run checks every domain being set up, and every active one whose records
+// are not all in place yet. One domain's failure is counted and
 // logged and does not stop the others; only a failure to list the domains
 // fails the round.
 func (c Checker) Run(ctx context.Context) (Summary, error) {
@@ -81,7 +89,7 @@ func (c Checker) Run(ctx context.Context) (Summary, error) {
 	}
 	var summary Summary
 	for _, info := range domains {
-		if !beingSetUp(info.Domain.Status) {
+		if !beingSetUp(info.Domain.Status) && !stillMoving(info) {
 			continue
 		}
 		if timeIsUp(ctx) {
@@ -123,38 +131,88 @@ func beingSetUp(status routing.DomainStatus) bool {
 	return status == routing.DomainPendingDNS || status == routing.DomainVerifying
 }
 
-// check moves one domain along, and says to which status ("" for none).
+// stillMoving tells whether an active domain has records left to publish,
+// as far as the last check knows: most often its MX record, the last step.
+func stillMoving(info store.DomainInfo) bool {
+	return info.Domain.Status == routing.DomainActive && len(info.DNS.DKIMTokens) > 0 && !info.DNSCheck.Complete()
+}
+
+// check looks at one domain, moves it along, and says to which status (""
+// for none).
 func (c Checker) check(ctx context.Context, info store.DomainInfo) (routing.DomainStatus, error) {
-	name, from := info.Domain.Name, info.Domain.Status
 	since := info.CheckingSince
-	if since.IsZero() {
+	if since.IsZero() && beingSetUp(info.Domain.Status) {
 		var err error
-		if since, err = c.Domains.MarkChecking(ctx, name, c.Now()); err != nil {
+		if since, err = c.Domains.MarkChecking(ctx, info.Domain.Name, c.Now()); err != nil {
 			return "", err
 		}
 	}
-	found, err := c.inspect(ctx, info)
+	found, err := c.look(ctx, info)
 	if err != nil {
 		return "", err
 	}
-	var to routing.DomainStatus
-	switch {
-	case found.complete() && len(info.DNS.DKIMTokens) > 0:
-		to = routing.DomainActive
-	case c.Now().Sub(since) > MaxCheckingAge:
+	to := next(info.Domain.Status, found)
+	if to != routing.DomainActive && beingSetUp(info.Domain.Status) && c.Now().Sub(since) > MaxCheckingAge {
 		to = routing.DomainFailed
-	case found.any() && from == routing.DomainPendingDNS:
-		to = routing.DomainVerifying
-	default:
-		return "", nil
 	}
-	if err := c.Domains.SetOnboardingStatus(ctx, store.DomainCheckerActor, name, from, to); err != nil {
-		return "", err
+	return to, c.move(ctx, info, found, to)
+}
+
+// CheckNow looks at one domain at once, for an admin who asks, and moves it
+// along as a round does, except that it never fails a domain: the next round
+// does, and tells people. Nothing is done while the last check is fresh. A
+// check that cannot be made is logged here, without the domain.
+func (c Checker) CheckNow(ctx context.Context, info store.DomainInfo) error {
+	if c.Now().Sub(info.DNSCheck.At) < CheckCooldown {
+		return nil
+	}
+	found, err := c.look(ctx, info)
+	if err == nil {
+		err = c.move(ctx, info, found, next(info.Domain.Status, found))
+	}
+	if err != nil && !errors.Is(err, store.ErrDomainChanged) && !errors.Is(err, store.ErrNoSuchDomain) {
+		c.Log.WarnContext(ctx, "domain check failed", "cause", cause(err))
+	}
+	return err
+}
+
+// look finds out what is in place and stores it with the domain.
+func (c Checker) look(ctx context.Context, info store.DomainInfo) (findings, error) {
+	found, err := c.inspect(ctx, info)
+	if err != nil || len(found.records) == 0 {
+		return found, err
+	}
+	return found, c.Domains.RecordDNSCheck(ctx, info.Domain.Name, store.DNSCheck{At: c.Now(), States: found.byKey()})
+}
+
+// next is the status the records found bring a domain being set up to.
+func next(from routing.DomainStatus, found findings) routing.DomainStatus {
+	switch {
+	case !beingSetUp(from):
+		return ""
+	case found.ready():
+		return routing.DomainActive
+	case found.any() && from == routing.DomainPendingDNS:
+		return routing.DomainVerifying
+	default:
+		return ""
+	}
+}
+
+// move stores the new status, if there is one, and tells people about it.
+func (c Checker) move(ctx context.Context, info store.DomainInfo, found findings, to routing.DomainStatus) error {
+	if to == "" {
+		return nil
+	}
+	name := info.Domain.Name
+	if err := c.Domains.SetOnboardingStatus(ctx, store.DomainCheckerActor, name, info.Domain.Status, to); err != nil {
+		return err
 	}
 	if to != routing.DomainVerifying {
-		c.tell(ctx, info, Notice{Domain: name, Kind: noticeKind(to)})
+		active := to == routing.DomainActive
+		c.tell(ctx, info, Notice{Domain: name, Kind: noticeKind(to), MailElsewhere: active && found.mailElsewhere()})
 	}
-	return to, nil
+	return nil
 }
 
 func noticeKind(status routing.DomainStatus) NoticeKind {

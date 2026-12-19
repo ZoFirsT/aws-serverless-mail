@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/dnsrecords"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/sesidentity"
@@ -13,72 +14,172 @@ import (
 )
 
 const (
-	spfPrefix    = "v=spf1 "
-	spfInclude   = "include:amazonses.com"
-	dmarcPrefix  = "v=dmarc1"
-	dmarcLabel   = "_dmarc."
-	inboundHosts = "inbound-smtp.%s.amazonaws.com"
+	spfPrefix   = "v=spf1 "
+	spfInclude  = "include:amazonses.com"
+	dmarcPrefix = "v=dmarc1"
 )
 
-// findings are the records of a domain that are in place.
+// findings are the records a domain must publish, and what was found of each.
 type findings struct {
-	DKIM, MailFrom, MX, SPF, DMARC bool
+	records []dnsrecords.Record
+	states  []dnsrecords.State // by record
 }
 
-func (f findings) complete() bool { return f.DKIM && f.MailFrom && f.MX && f.SPF && f.DMARC }
-func (f findings) any() bool      { return f.DKIM || f.MailFrom || f.MX || f.SPF || f.DMARC }
-
-// inspect asks SES and DNS which of the domain's records are in place. An
-// identity SES does not have, or that is not the project's, has nothing in
-// place; a failed lookup is an error, as nothing can be said this time.
-func (c Checker) inspect(ctx context.Context, info store.DomainInfo) (findings, error) {
-	name := info.Domain.Name
-	var f findings
-	status, err := c.Identities.Status(ctx, name)
-	switch {
-	case errors.Is(err, sesidentity.ErrNoIdentity), errors.Is(err, sesidentity.ErrNotManaged):
-	case err != nil:
-		return f, fmt.Errorf("onboarding: SES: %w", err)
-	default:
-		f.DKIM, f.MailFrom = status.DKIM, status.MailFrom
-	}
-	mx, err := c.DNS.Lookup(ctx, name, dnsrecords.TypeMX)
-	if err != nil {
-		return f, err
-	}
-	txt, err := c.DNS.Lookup(ctx, name, dnsrecords.TypeTXT)
-	if err != nil {
-		return f, err
-	}
-	dmarc, err := c.DNS.Lookup(ctx, dmarcLabel+name, dnsrecords.TypeTXT)
-	if err != nil {
-		return f, err
-	}
-	f.MX = slices.Contains(mxHosts(mx), fmt.Sprintf(inboundHosts, c.Region))
-	f.SPF = spfAllowsSES(txt)
-	f.DMARC = hasDMARC(dmarc)
-	return f, nil
-}
-
-// spfAllowsSES needs exactly one SPF record (two are a permanent error, RFC
-// 7208 4.5), and that one to include SES.
-func spfAllowsSES(txt []string) bool {
-	var spf []string
-	for _, r := range txt {
-		if strings.HasPrefix(strings.ToLower(r), spfPrefix) {
-			spf = append(spf, strings.ToLower(r))
+// ready tells whether the domain can be activated: everything is in place
+// but, perhaps, the MX record that brings its mail here. That one comes
+// last: mail that arrives before the domain is active is refused.
+func (f findings) ready() bool {
+	for i, r := range f.records {
+		if r.Purpose != dnsrecords.PurposeInbound && f.states[i] != dnsrecords.StateFound {
+			return false
 		}
 	}
-	return len(spf) == 1 && slices.Contains(strings.Fields(spf[0]), spfInclude)
+	return len(f.records) > 0
 }
 
-// hasDMARC needs exactly one DMARC record (RFC 7489 6.6.3).
-func hasDMARC(txt []string) bool {
+// mailElsewhere tells whether the domain's mail does not (all) come here yet.
+func (f findings) mailElsewhere() bool {
+	for i, r := range f.records {
+		if r.Purpose == dnsrecords.PurposeInbound {
+			return f.states[i] != dnsrecords.StateFound
+		}
+	}
+	return false
+}
+
+// any tells whether something has been published.
+func (f findings) any() bool {
+	return slices.ContainsFunc(f.states, func(s dnsrecords.State) bool {
+		return s == dnsrecords.StateFound || s == dnsrecords.StateWaiting
+	})
+}
+
+func (f findings) byKey() map[string]dnsrecords.State {
+	states := make(map[string]dnsrecords.State, len(f.records))
+	for i, r := range f.records {
+		states[r.Key()] = f.states[i]
+	}
+	return states
+}
+
+// inspect asks SES and DNS what is in place of each record the domain must
+// publish; a domain SES has given no DKIM tokens has none yet. An identity
+// SES does not have, or that is not the project's, has seen nothing. A
+// failed lookup is an error, as nothing can be said this time.
+func (c Checker) inspect(ctx context.Context, info store.DomainInfo) (findings, error) {
+	if len(info.DNS.DKIMTokens) == 0 {
+		return findings{}, nil
+	}
+	records, err := dnsrecords.Required(dnsrecords.Params{
+		Domain: info.Domain.Name, Region: c.Region, DKIMTokens: info.DNS.DKIMTokens, MailFromLabel: info.DNS.MailFromLabel,
+	})
+	if err != nil {
+		return findings{}, fmt.Errorf("onboarding: the domain's records: %w", err)
+	}
+	seen, err := c.Identities.Status(ctx, info.Domain.Name)
+	if err != nil && !errors.Is(err, sesidentity.ErrNoIdentity) && !errors.Is(err, sesidentity.ErrNotManaged) {
+		return findings{}, fmt.Errorf("onboarding: SES: %w", err)
+	}
+	states := make([]dnsrecords.State, len(records))
+	errs := make([]error, len(records))
+	var lookups sync.WaitGroup
+	for i, r := range records {
+		if seenBySES(seen, r.Purpose) {
+			states[i] = dnsrecords.StateFound // SES decides; no lookup can add to it
+			continue
+		}
+		lookups.Go(func() { states[i], errs[i] = c.lookUp(ctx, r) })
+	}
+	lookups.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return findings{}, err
+	}
+	return findings{records: records, states: states}, nil
+}
+
+func seenBySES(seen sesidentity.Status, purpose dnsrecords.Purpose) bool {
+	return (purpose == dnsrecords.PurposeDKIM && seen.DKIM) || (purpose == dnsrecords.PurposeMailFrom && seen.MailFrom)
+}
+
+// lookUp says what DNS has where the record should be. SES checks the DKIM
+// and MAIL FROM records itself and uses them only once it has seen them, so
+// one found here before that is still waiting for SES.
+func (c Checker) lookUp(ctx context.Context, r dnsrecords.Record) (dnsrecords.State, error) {
+	published, err := c.DNS.Lookup(ctx, r.Name, r.Type)
+	if err != nil {
+		return "", err
+	}
+	state := stateOf(r, published)
+	if state == dnsrecords.StateFound && (r.Purpose == dnsrecords.PurposeDKIM || r.Purpose == dnsrecords.PurposeMailFrom) {
+		return dnsrecords.StateWaiting, nil
+	}
+	return state, nil
+}
+
+func stateOf(r dnsrecords.Record, published []string) dnsrecords.State {
+	switch {
+	case r.Type == dnsrecords.TypeMX:
+		return hostState(mxHosts(published), r.Value)
+	case r.Type == dnsrecords.TypeCNAME:
+		return hostState(hostNames(published), r.Value)
+	case r.Purpose == dnsrecords.PurposeDMARC:
+		return dmarcState(published)
+	default:
+		return spfState(published)
+	}
+}
+
+// hostState needs want to be the only host: mail goes to every MX host
+// listed, and to another one first if its priority is lower.
+func hostState(hosts []string, want string) dnsrecords.State {
+	switch {
+	case len(hosts) == 0:
+		return dnsrecords.StateMissing
+	case !slices.Contains(hosts, want):
+		return dnsrecords.StateDifferent
+	case slices.ContainsFunc(hosts, func(h string) bool { return h != want }):
+		return dnsrecords.StateDuplicate
+	default:
+		return dnsrecords.StateFound
+	}
+}
+
+// spfState needs exactly one SPF record (two are a permanent error, RFC
+// 7208 4.5), and that one to include SES.
+func spfState(txt []string) dnsrecords.State {
+	var spf []string
+	for _, r := range txt {
+		if r = strings.ToLower(r); strings.HasPrefix(r, spfPrefix) {
+			spf = append(spf, r)
+		}
+	}
+	switch {
+	case len(spf) == 0:
+		return dnsrecords.StateMissing
+	case len(spf) > 1:
+		return dnsrecords.StateDuplicate
+	case !slices.Contains(strings.Fields(spf[0]), spfInclude):
+		return dnsrecords.StateDifferent
+	default:
+		return dnsrecords.StateFound
+	}
+}
+
+// dmarcState needs exactly one DMARC record (RFC 7489 6.6.3), with any
+// policy: a stricter one than the platform's is the domain's own choice.
+func dmarcState(txt []string) dnsrecords.State {
 	count := 0
 	for _, r := range txt {
 		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(r)), dmarcPrefix) {
 			count++
 		}
 	}
-	return count == 1
+	switch count {
+	case 0:
+		return dnsrecords.StateMissing
+	case 1:
+		return dnsrecords.StateFound
+	default:
+		return dnsrecords.StateDuplicate
+	}
 }

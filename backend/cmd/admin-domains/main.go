@@ -20,6 +20,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/api"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/onboarding"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/sesidentity"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -47,14 +48,19 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		return api.Server{}, fmt.Errorf("load AWS config: %w", err)
 	}
 	db := store.New(dynamodb.NewFromConfig(cfg), table)
+	identities := sesidentity.Identities{Client: sesv2.NewFromConfig(cfg)}
 	return api.Server{
 		Principals: api.NewPrincipalCache(db, principalTTL),
 		Admin:      db,
 		Domains:    db,
-		Identities: sesidentity.Identities{Client: sesv2.NewFromConfig(cfg)},
-		Region:     cfg.Region,
-		ClientID:   clientID,
-		Issuer:     fmt.Sprintf("https://cognito-idp.%s.amazonaws.com/%s", cfg.Region, poolID),
-		Log:        log,
+		Identities: identities,
+		// No Notifier: this role sends no mail, and whoever asks sees the outcome.
+		Checks: onboarding.Checker{
+			Domains: db, Identities: identities, DNS: onboarding.NewDoH(), Region: cfg.Region, Now: time.Now, Log: log,
+		},
+		Region:   cfg.Region,
+		ClientID: clientID,
+		Issuer:   fmt.Sprintf("https://cognito-idp.%s.amazonaws.com/%s", cfg.Region, poolID),
+		Log:      log,
 	}, nil
 }

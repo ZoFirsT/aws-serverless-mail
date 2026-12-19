@@ -31,6 +31,12 @@ type Identities interface {
 	Verified(ctx context.Context, domain string) (bool, error)
 }
 
+// DomainChecks checks a domain's DNS records at once and stores what it
+// finds; a domain that is ready becomes active. It logs what went wrong.
+type DomainChecks interface {
+	CheckNow(ctx context.Context, info store.DomainInfo) error
+}
+
 var (
 	errSetDomainStatus = errForbiddenChange{"only a super admin changes a domain's status"}
 	errSetAliasOf      = errForbiddenChange{"only a super admin makes a domain an alias of another"}
@@ -69,6 +75,7 @@ type domainChangeRequest struct {
 func (s Server) registerDomains(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/domains", s.superOnly(s.createDomain))
 	mux.HandleFunc("POST /api/admin/domains/{domain}/identity", s.superOnly(s.forDomain(s.provisionDomain)))
+	mux.HandleFunc("POST /api/admin/domains/{domain}/check", s.adminOnly(s.forDomain(s.checkDomain)))
 	mux.HandleFunc("PATCH /api/admin/domains/{domain}", s.adminOnly(s.forDomain(s.updateDomain)))
 }
 
@@ -152,6 +159,18 @@ func (s Server) provisionDomain(w http.ResponseWriter, r *http.Request, info sto
 	}
 	if err := s.Domains.SetDomainDNS(r.Context(), actorOf(principalFrom(r.Context())), info.Domain.Name, dns); err != nil {
 		s.failDomain(w, r, err)
+		return
+	}
+	s.writeDomain(w, r, info.Domain.Name, http.StatusOK)
+}
+
+// checkDomain looks at the domain's DNS records now instead of at the next
+// round, and answers with the domain as it then is. The domain's own admin
+// may ask too: the outcome depends on DNS and SES, not on who asks.
+func (s Server) checkDomain(w http.ResponseWriter, r *http.Request, info store.DomainInfo) {
+	err := s.Checks.CheckNow(r.Context(), info)
+	if err != nil && !errors.Is(err, store.ErrDomainChanged) && !errors.Is(err, store.ErrNoSuchDomain) {
+		writeError(w, http.StatusBadGateway, "check_failed", "the DNS records could not be checked; try again")
 		return
 	}
 	s.writeDomain(w, r, info.Domain.Name, http.StatusOK)

@@ -143,6 +143,7 @@ func (w *world) wire() {
 
 	domains := base() // cmd/admin-domains
 	domains.Admin, domains.Domains, domains.Identities = w.db, w.db, refusingIdentities{}
+	domains.Checks = storingChecks{w.db}
 	w.domains = handler(domains)
 
 	mailbox := base() // cmd/mailbox

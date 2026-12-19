@@ -7,12 +7,14 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/cognito"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/dnsrecords"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
@@ -167,4 +169,13 @@ func (refusingIdentities) Provision(context.Context, string) (store.DomainDNS, e
 
 func (refusingIdentities) Verified(context.Context, string) (bool, error) {
 	return false, fmt.Errorf("SES must not be called")
+}
+
+// storingChecks stands in for the domain checker: it looks nothing up, and
+// stores a check as the checker does, so one on the wrong domain shows.
+type storingChecks struct{ db *store.Store }
+
+func (c storingChecks) CheckNow(ctx context.Context, info store.DomainInfo) error {
+	states := map[string]dnsrecords.State{"MX " + info.Domain.Name: dnsrecords.StateMissing}
+	return c.db.RecordDNSCheck(ctx, info.Domain.Name, store.DNSCheck{At: time.Now(), States: states})
 }

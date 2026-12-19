@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/dnsrecords"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 )
 
@@ -44,6 +46,60 @@ func (s *Store) MarkChecking(ctx context.Context, name string, now time.Time) (t
 		return time.Time{}, fmt.Errorf("store: mark checking: %w", err)
 	}
 	return parseTime(attrString(out.Attributes, "checkingSince")), nil
+}
+
+// DNSCheck is what one check found of the records a domain must publish:
+// a state for each, by dnsrecords.Record.Key.
+type DNSCheck struct {
+	At     time.Time
+	States map[string]dnsrecords.State
+}
+
+// Complete tells whether every record was in place.
+func (c DNSCheck) Complete() bool {
+	for _, state := range c.States {
+		if state != dnsrecords.StateFound {
+			return false
+		}
+	}
+	return len(c.States) > 0
+}
+
+// dnsCheckItem is a DNSCheck as the domain's item keeps it; At is RFC 3339.
+type dnsCheckItem struct {
+	At     string                      `dynamodbav:"at"`
+	States map[string]dnsrecords.State `dynamodbav:"states"`
+}
+
+func (item *dnsCheckItem) check() DNSCheck {
+	if item == nil {
+		return DNSCheck{}
+	}
+	return DNSCheck{At: parseTime(item.At), States: item.States}
+}
+
+// RecordDNSCheck stores what a check found, in place of the last check. It
+// changes nothing else, and is not audited: it says what DNS has, not what
+// someone did.
+func (s *Store) RecordDNSCheck(ctx context.Context, name string, check DNSCheck) error {
+	value, err := attributevalue.Marshal(dnsCheckItem{At: check.At.UTC().Format(time.RFC3339), States: check.States})
+	if err != nil {
+		return fmt.Errorf("store: encode a DNS check: %w", err)
+	}
+	_, err = s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName: aws.String(s.table), Key: itemKey("DOM#"+name, domainMetaSK),
+		UpdateExpression:          aws.String("SET dnsCheck = :check"),
+		ConditionExpression:       aws.String("attribute_exists(PK)"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{":check": value},
+	})
+	var failed *types.ConditionalCheckFailedException
+	switch {
+	case errors.As(err, &failed):
+		return ErrNoSuchDomain
+	case err != nil:
+		return fmt.Errorf("store: record a DNS check: %w", err)
+	}
+	return nil
 }
 
 // SetOnboardingStatus moves a domain along onboarding: PENDING_DNS or

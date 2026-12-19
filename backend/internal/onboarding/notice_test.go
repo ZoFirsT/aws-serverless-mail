@@ -105,15 +105,19 @@ func (auditFails) ListAudit(context.Context, string, string, int) (store.AuditPa
 	return store.AuditPage{}, errors.New("throttled")
 }
 
-func TestRecordChecks(t *testing.T) {
-	if hasDMARC([]string{"v=DMARC1; p=none", "v=DMARC1; p=reject"}) {
-		t.Error("two DMARC records pass, want them refused")
-	}
-	if spfAllowsSES([]string{"v=spf1 include:_spf.example ~all"}) {
-		t.Error("an SPF record without SES passes")
-	}
-	if !spfAllowsSES([]string{"V=SPF1 INCLUDE:AMAZONSES.COM -all"}) {
-		t.Error("an SPF record in capitals fails")
+func TestSESNotifier_SaysToMoveTheMailWhenItStillGoesElsewhere(t *testing.T) {
+	for _, movesLater := range []bool{true, false} {
+		ses := &fakeSend{}
+		n := SESNotifier{Client: ses, From: "noreply@example.org"}
+
+		if err := n.Notify(context.Background(), "root@example.org", Notice{Domain: "example.net", Kind: NoticeActive, MailElsewhere: movesLater}); err != nil {
+			t.Fatalf("Notify: %v", err)
+		}
+
+		body := aws.ToString(ses.in[0].Content.Simple.Body.Text.Data)
+		if got := strings.Contains(body, "MX record"); got != movesLater {
+			t.Errorf("mail elsewhere %t: body %q names the MX record = %t", movesLater, body, got)
+		}
 	}
 }
 

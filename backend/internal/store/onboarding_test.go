@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/dnsrecords"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 )
 
@@ -47,6 +48,40 @@ func TestMarkChecking_MissingDomain(t *testing.T) {
 
 	if _, err := s.MarkChecking(context.Background(), "nobody.example", time.Now()); !errors.Is(err, ErrNoSuchDomain) {
 		t.Fatalf("MarkChecking = %v, want ErrNoSuchDomain", err)
+	}
+}
+
+func TestRecordDNSCheck_KeepsTheLastCheckWithTheDomain(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	hostPending(t, s)
+	at := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
+	first := DNSCheck{At: at, States: map[string]dnsrecords.State{"MX company-b.com": dnsrecords.StateMissing, "TXT company-b.com": dnsrecords.StateFound}}
+	second := DNSCheck{At: at.Add(time.Minute), States: map[string]dnsrecords.State{"MX company-b.com": dnsrecords.StateFound}}
+
+	for _, check := range []DNSCheck{first, second} {
+		if err := s.RecordDNSCheck(ctx, "company-b.com", check); err != nil {
+			t.Fatalf("RecordDNSCheck: %v", err)
+		}
+		info, err := s.GetDomainInfo(ctx, "company-b.com")
+		if err != nil || !reflect.DeepEqual(info.DNSCheck, check) {
+			t.Errorf("DNSCheck = %+v, %v; want %+v", info.DNSCheck, err, check)
+		}
+		if info.Domain.Status != routing.DomainPendingDNS {
+			t.Errorf("status = %s, want it unchanged", info.Domain.Status)
+		}
+	}
+	listed, err := s.ListDomains(ctx)
+	if err != nil || len(listed) == 0 || !reflect.DeepEqual(listed[len(listed)-1].DNSCheck, second) {
+		t.Errorf("ListDomains = %+v, %v; want the check listed too", listed, err)
+	}
+}
+
+func TestRecordDNSCheck_MissingDomain(t *testing.T) {
+	s, _ := newTestStore(t)
+
+	if err := s.RecordDNSCheck(context.Background(), "nobody.example", DNSCheck{At: time.Now()}); !errors.Is(err, ErrNoSuchDomain) {
+		t.Fatalf("RecordDNSCheck = %v, want ErrNoSuchDomain", err)
 	}
 }
 
