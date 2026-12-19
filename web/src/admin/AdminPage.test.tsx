@@ -262,6 +262,8 @@ describe('AdminPage: deleting a domain', () => {
 
     expect(within(dialog).getByText('That is not the name of this domain.')).toBeInTheDocument()
     expect(api.send).not.toHaveBeenCalled()
+    await userEvent.clear(within(dialog).getByRole('textbox'))
+    expect(within(dialog).queryByText('That is not the name of this domain.')).not.toBeInTheDocument()
   })
 
   it('says why a domain in use stays, and keeps the dialog open', async () => {

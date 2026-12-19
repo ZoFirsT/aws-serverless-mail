@@ -172,7 +172,7 @@ func (s Server) deleteDomain(w http.ResponseWriter, r *http.Request, info store.
 	err := s.Domains.DeleteDomain(r.Context(), actorOf(principalFrom(r.Context())), name, func(ctx context.Context) error {
 		err := s.Identities.Delete(ctx, name)
 		if errors.Is(err, sesidentity.ErrNoIdentity) || errors.Is(err, sesidentity.ErrNotManaged) {
-			s.Log.WarnContext(ctx, "domain deleted without an SES identity of ours", "requestId", RequestIDFrom(ctx))
+			s.Log.WarnContext(ctx, "no SES identity of ours to delete with the domain", "requestId", RequestIDFrom(ctx), "sesError", sesErrorCode(err))
 			return nil
 		}
 		if err != nil {
@@ -380,12 +380,17 @@ func (s Server) checkDomainChange(ctx context.Context, viewer auth.Principal, in
 
 // logSES logs an SES failure by its error code, never the domain.
 func (s Server) logSES(r *http.Request, err error) {
-	code := "none"
+	s.Log.ErrorContext(r.Context(), "SES identity call failed", "requestId", RequestIDFrom(r.Context()), "sesError", sesErrorCode(err))
+}
+
+// sesErrorCode is the code of the SES answer behind err, or "none" if err is
+// not one, such as a tag that is missing.
+func sesErrorCode(err error) string {
 	var apiErr smithy.APIError
 	if errors.As(err, &apiErr) {
-		code = apiErr.ErrorCode()
+		return apiErr.ErrorCode()
 	}
-	s.Log.ErrorContext(r.Context(), "SES identity call failed", "requestId", RequestIDFrom(r.Context()), "sesError", code)
+	return "none"
 }
 
 // The answers to SES conditions retrying cannot change.
