@@ -29,7 +29,7 @@ function synth(noticeFrom: string | null = 'noreply@example.net'): Template {
 }
 
 type Statement = { Effect: string; Action: string | string[]; Resource: unknown; Condition?: unknown };
-type FunctionId = 'ApiFunction' | 'AdminUsersFunction' | 'AdminDomainsFunction' | 'SubmitFunction' | 'MailboxFunction' | 'DomainCheckerFunction';
+type FunctionId = 'TrashPurgerFunction' | 'ApiFunction' | 'AdminUsersFunction' | 'AdminDomainsFunction' | 'SubmitFunction' | 'MailboxFunction' | 'DomainCheckerFunction';
 
 function statementsOf(template: Template, fn: FunctionId): Statement[] {
   return Object.values(template.findResources('AWS::IAM::Policy'))
@@ -595,6 +595,37 @@ describe('domain checker (#16)', () => {
     synth().hasResourceProperties('AWS::CloudWatch::Alarm', {
       Dimensions: [{ Name: 'FunctionName', Value: Match.anyValue() }],
       AlarmDescription: Match.stringLikeRegexp('domain-checker'),
+    });
+  });
+});
+
+describe('trash purger (#114)', () => {
+  it('runs once a day with the table', () => {
+    const template = synth();
+    const fn = Object.values(template.findResources('AWS::Lambda::Function')).find(
+      (f) => f.Properties.FunctionName === 'aws-serverless-mail-trash-purger',
+    );
+
+    expect(fn?.Properties.Environment.Variables).toEqual({ TABLE_NAME: expect.anything() });
+    template.hasResourceProperties('AWS::Events::Rule', {
+      Name: 'aws-serverless-mail-trash-purger',
+      ScheduleExpression: 'cron(0 19 * * ? *)',
+      State: 'ENABLED',
+    });
+  });
+
+  it('changes only mailboxes and the reference counts of raw mail, and has no access to S3', () => {
+    expect(unscopedActions('TrashPurgerFunction')).toEqual(TABLE_READS);
+    expectScopedWrites('TrashPurgerFunction', [
+      { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'], keys: ['USR#*'] },
+      { actions: ['dynamodb:UpdateItem'], keys: ['BLOB#*'] },
+    ]);
+  });
+
+  it('raises an alarm on the first failed run, because the next is a day away', () => {
+    synth().hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'aws-serverless-mail-trash-purger-errors',
+      Threshold: 1,
     });
   });
 });

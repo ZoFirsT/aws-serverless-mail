@@ -7,11 +7,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
 
 // trashFolder is where a delete moves a message; a delete there is final.
-const trashFolder = "trash"
+const trashFolder = string(routing.FolderTrash)
 
 // Changes changes the signed-in user's own messages (#21). The store builds
 // every key from the user's ID, so another user's message is not found.

@@ -46,7 +46,7 @@ var (
 	ErrBusy = errors.New("store: another change to the same items was in progress")
 )
 
-var systemFolders = []routing.Folder{routing.FolderInbox, "sent", "drafts", routing.FolderJunk, "trash", "archive"}
+var systemFolders = []routing.Folder{routing.FolderInbox, "sent", "drafts", routing.FolderJunk, routing.FolderTrash, "archive"}
 
 // SystemFolders lists the folders every user has; their IDs equal their roles.
 func SystemFolders() []routing.Folder {
