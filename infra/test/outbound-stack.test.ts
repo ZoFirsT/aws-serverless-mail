@@ -107,7 +107,12 @@ describe('OutboundStack', () => {
       FunctionName: 'aws-serverless-mail-sender',
       Timeout: 60,
       Environment: {
-        Variables: Match.objectLike({ CONFIGURATION_SET: 'aws-serverless-mail', TABLE_NAME: Match.anyValue(), BUCKET_NAME: Match.anyValue() }),
+        Variables: Match.objectLike({
+          CONFIGURATION_SET: 'aws-serverless-mail',
+          TABLE_NAME: Match.anyValue(),
+          BUCKET_NAME: Match.anyValue(),
+          OUTBOUND_QUEUE_URL: { Ref: Match.stringLikeRegexp('^OutboundQueue') },
+        }),
       },
     });
     template.hasResourceProperties('AWS::Lambda::EventSourceMapping', {
@@ -117,18 +122,27 @@ describe('OutboundStack', () => {
     });
   });
 
-  it('lets the sender read the outbox and envelopes, save parsed messages and reports, and nothing else in the bucket', () => {
+  it('lets the sender read the outbox and envelopes, save parsed messages, reports and replies or forwards, and nothing else in the bucket', () => {
     const statements = senderStatements(synth());
     const s3 = statements.filter((s) => actions(s).some((a) => a.startsWith('s3:')));
 
-    expect(s3.map((s) => actions(s)).sort()).toEqual([['s3:GetObject'], ['s3:PutObject']]);
+    expect(s3.map((s) => actions(s)).sort()).toEqual([['s3:GetObject'], ['s3:PutObject'], ['s3:PutObject']]);
     const get = JSON.stringify(s3.find((s) => actions(s)[0] === 's3:GetObject')?.Resource);
     expect([get.includes('/outbound/*'), get.includes('/envelopes/*')]).toEqual([true, true]);
-    const put = JSON.stringify(s3.find((s) => actions(s)[0] === 's3:PutObject')?.Resource);
-    expect([put.includes('/parsed/*'), put.includes('/dsn/*'), put.includes('/outbound/*')]).toEqual([true, true, false]);
+    const put = JSON.stringify(s3.filter((s) => actions(s)[0] === 's3:PutObject').map((s) => s.Resource));
+    const prefixes = [...put.matchAll(/\/([a-z]+)\/\*/g)].map((m) => m[1]).sort();
+    expect(prefixes).toEqual(['dsn', 'envelopes', 'outbound', 'parsed']);
   });
 
-  it('writes only deliveries and its SES marker in the table, each limited by partition', () => {
+  it('queues automatic replies and forwards of local mail on its own queue only (#114)', () => {
+    const send = senderStatements(synth()).filter((s) => actions(s).includes('sqs:SendMessage'));
+
+    expect(send).toHaveLength(1);
+    expect(actions(send[0]!)).toEqual(['sqs:SendMessage']);
+    expect(send[0]!.Resource).toEqual({ 'Fn::GetAtt': [expect.stringMatching(/^OutboundQueue[0-9A-F]+$/), 'Arn'] });
+  });
+
+  it('writes only deliveries, its SES marker and reply or forward limits in the table, each limited by partition', () => {
     const statements = senderStatements(synth());
     const writes = statements
       .filter((s) => s.Condition !== undefined)
@@ -138,11 +152,16 @@ describe('OutboundStack', () => {
       }))
       .sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
 
-    expect(writes).toEqual([
+    const want = [
       { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], keys: ['USR#*'] },
       { actions: ['dynamodb:PutItem'], keys: ['SNT#*'] },
       { actions: ['dynamodb:UpdateItem'], keys: ['MID#*', 'BLOB#*'] },
-    ]);
+      // One reply per sender and one forward per message (#23, #114).
+      { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], keys: ['VAC#*', 'FWD#*'] },
+      // Daily counts of replies and forwards.
+      { actions: ['dynamodb:UpdateItem'], keys: ['ARC#*', 'FWC#*'] },
+    ].sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
+    expect(writes).toEqual(want);
     const unscoped = statements.filter((s) => s.Condition === undefined).flatMap(actions);
     expect(unscoped.filter((a) => a.startsWith('dynamodb:')).sort()).toEqual(['dynamodb:BatchGetItem', 'dynamodb:GetItem', 'dynamodb:Query']);
   });

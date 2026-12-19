@@ -89,7 +89,15 @@ type Sender struct {
 	// Forwardings, when set, checks a forward job against the user's
 	// verified address; without it, forward jobs are refused.
 	Forwardings Forwardings
-	Log         *slog.Logger
+	// Arrivals, when set, is offered each new local Inbox delivery, as
+	// ingest offers mail from outside: automatic replies and forwarding.
+	Arrivals Arrivals
+	Log      *slog.Logger
+}
+
+// Arrivals takes a message the sender stored in a local Inbox (#23).
+type Arrivals interface {
+	Offer(ctx context.Context, a routing.Arrival, log *slog.Logger)
 }
 
 // Forwardings reads where a user forwards their mail (#23).
@@ -183,7 +191,7 @@ func (s *Sender) deliver(ctx context.Context, job Job, raw []byte, msg *mailpars
 		SESMessageID: job.ID, BlobKey: OutboxPrefix + job.ID, Size: int64(len(raw)),
 		InternalDate: job.SubmittedAt, Message: msg,
 	}
-	res, err := s.deliverLocal(ctx, local, delivery)
+	res, err := s.deliverLocal(ctx, job, local, delivery, log)
 	if err != nil {
 		return outcome{}, err
 	}
@@ -378,10 +386,10 @@ func (s *Sender) split(ctx context.Context, recipients []string) (local, externa
 }
 
 // deliverLocal stores a copy per local mailbox, through the same routing as
-// inbound mail. Recipients with no mailbox here (or on an inactive domain),
+// inbound mail, and offers each new Inbox copy (offer). Recipients with no mailbox here (or on an inactive domain),
 // mailboxes that are full and mailboxes deleted meanwhile are counted and
 // reported to the sender (reportFailures).
-func (s *Sender) deliverLocal(ctx context.Context, recipients []string, d store.Delivery) (outcome, error) {
+func (s *Sender) deliverLocal(ctx context.Context, job Job, recipients []string, d store.Delivery, log *slog.Logger) (outcome, error) {
 	if len(recipients) == 0 {
 		return outcome{}, nil
 	}
@@ -396,7 +404,7 @@ func (s *Sender) deliverLocal(ctx context.Context, recipients []string, d store.
 	for _, t := range decision.Deliver {
 		target := d
 		target.UserID, target.Folder = t.UserID, t.Folder
-		_, err := s.Mailboxes.Deliver(ctx, target)
+		stored, err := s.Mailboxes.Deliver(ctx, target)
 		switch {
 		case errors.Is(err, store.ErrQuotaExceeded):
 			res.full++
@@ -408,9 +416,26 @@ func (s *Sender) deliverLocal(ctx context.Context, recipients []string, d store.
 			return outcome{}, fmt.Errorf("outbound: deliver to user %s: %w", t.UserID, err)
 		default:
 			res.local++
+			if !stored.Duplicate {
+				s.offer(ctx, job, t, d, log)
+			}
 		}
 	}
 	return res, nil
+}
+
+// offer gives a new local delivery to automatic replies and forwarding. An
+// automatic reply is never offered, so two away users cannot answer each
+// other forever (RFC 3834); forwards and confirmations have no local
+// recipients.
+func (s *Sender) offer(ctx context.Context, job Job, t routing.Target, d store.Delivery, log *slog.Logger) {
+	if s.Arrivals == nil || job.Auto || job.Forward || job.Confirm {
+		return
+	}
+	s.Arrivals.Offer(ctx, routing.Arrival{
+		Target: t, ReturnPath: job.From, Verdicts: clean, Message: d.Message,
+		RawKey: d.BlobKey, MessageID: job.ID,
+	}, log)
 }
 
 func (s *Sender) sendExternal(ctx context.Context, job Job, recipients []string, raw []byte) error {

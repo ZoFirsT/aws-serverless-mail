@@ -491,3 +491,108 @@ func TestSend_AConfirmationCodeGoesOnlyToTheAddressWaitingForIt(t *testing.T) {
 		}
 	}
 }
+
+// fakeArrivals records what the sender offered for automatic replies and
+// forwarding (#23).
+type fakeArrivals struct{ offered []routing.Arrival }
+
+func (f *fakeArrivals) Offer(_ context.Context, a routing.Arrival, _ *slog.Logger) {
+	f.offered = append(f.offered, a)
+}
+
+func TestSend_OffersEachNewLocalInboxDeliveryLikeMailFromOutside(t *testing.T) {
+	f := newSender(t, "carol@company-a.com", "alice@example.org")
+	arrivals := &fakeArrivals{}
+	f.sender.Arrivals = arrivals
+
+	if err := f.send(); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	// Only carol's Inbox copy: not the remote recipient, not hello's Sent copy.
+	if len(arrivals.offered) != 1 {
+		t.Fatalf("offered %d arrivals, want carol's only: %+v", len(arrivals.offered), arrivals.offered)
+	}
+	a := arrivals.offered[0]
+	wantTarget := routing.Target{UserID: "u-carol", Email: "carol@company-a.com", Folder: routing.FolderInbox, Recipient: "carol@company-a.com"}
+	if a.Target != wantTarget || a.ReturnPath != "hello@company-a.com" || a.Verdicts != clean ||
+		a.RawKey != OutboxPrefix+"01OUT" || a.MessageID != "01OUT" || a.Message == nil || a.Message.Subject != "สวัสดี: plans" {
+		t.Errorf("arrival = %+v, want carol's Inbox, from hello, clean verdicts, the outbox copy and the outbound ID", a)
+	}
+}
+
+func TestSend_OffersEachMailboxAnAliasReaches(t *testing.T) {
+	f := newSender(t, "sales@company-a.com")
+	arrivals := &fakeArrivals{}
+	f.sender.Arrivals = arrivals
+
+	if err := f.send(); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	var users []string
+	for _, a := range arrivals.offered {
+		users = append(users, a.Target.UserID)
+		if a.Target.Recipient != "sales@company-a.com" {
+			t.Errorf("arrival for %s came to %q, want the alias", a.Target.UserID, a.Target.Recipient)
+		}
+	}
+	if !reflect.DeepEqual(users, []string{"u-hello", "u-carol"}) {
+		t.Errorf("offered to %v, want both mailboxes behind the alias", users)
+	}
+}
+
+func TestSend_DoesNotOfferAgainOnARetry(t *testing.T) {
+	f := newSender(t, "carol@company-a.com")
+	f.mailboxes.stored = map[string]bool{"u-carol": true}
+	arrivals := &fakeArrivals{}
+	f.sender.Arrivals = arrivals
+
+	if err := f.send(); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	if len(arrivals.offered) != 0 {
+		t.Errorf("offered a copy carol already had: %+v", arrivals.offered)
+	}
+}
+
+func TestSend_DoesNotOfferAFullMailbox(t *testing.T) {
+	f := newSender(t, "carol@company-a.com")
+	f.mailboxes.full = map[string]bool{"u-carol": true}
+	arrivals := &fakeArrivals{}
+	f.sender.Arrivals = arrivals
+
+	if err := f.send(); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	if len(arrivals.offered) != 0 {
+		t.Errorf("offered a message that was not stored: %+v", arrivals.offered)
+	}
+}
+
+func TestSend_NeverOffersAnAutomaticReply(t *testing.T) {
+	// An away user answering another away user must not start a loop (RFC 3834).
+	f := newSender(t, "carol@company-a.com")
+	reply := Message{From: sample().From, To: []mail.Address{{Address: "carol@company-a.com"}}, Subject: "Automatic reply", Text: "Away.", AutoReply: true}
+	raw, err := Build(reply, "01OUT@company-a.com", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.objects.blobs[OutboxPrefix+"01OUT"] = raw
+	f.job.Auto = true
+	arrivals := &fakeArrivals{}
+	f.sender.Arrivals = arrivals
+
+	if err := f.send(); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	if got := folders(f.mailboxes.delivered); !reflect.DeepEqual(got, []string{"u-carol/inbox"}) {
+		t.Errorf("deliveries = %v, want the reply in carol's Inbox", got)
+	}
+	if len(arrivals.offered) != 0 {
+		t.Errorf("offered an automatic reply: %+v", arrivals.offered)
+	}
+}

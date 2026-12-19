@@ -11,14 +11,20 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
+	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	"github.com/oklog/ulid/v2"
 
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/autoreply"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/forwarding"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/ingest"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/newmail"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -35,20 +41,32 @@ func main() {
 
 func newHandler(ctx context.Context, log *slog.Logger) (outbound.Handler, error) {
 	table, bucket, configSet := os.Getenv("TABLE_NAME"), os.Getenv("BUCKET_NAME"), os.Getenv("CONFIGURATION_SET")
-	if table == "" || bucket == "" || configSet == "" {
-		return outbound.Handler{}, errors.New("TABLE_NAME, BUCKET_NAME and CONFIGURATION_SET must be set")
+	queueURL := os.Getenv("OUTBOUND_QUEUE_URL")
+	if table == "" || bucket == "" || configSet == "" || queueURL == "" {
+		return outbound.Handler{}, errors.New("TABLE_NAME, BUCKET_NAME, CONFIGURATION_SET and OUTBOUND_QUEUE_URL must be set")
 	}
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
 		return outbound.Handler{}, fmt.Errorf("load AWS config: %w", err)
 	}
 	db := store.New(dynamodb.NewFromConfig(cfg), table)
+	s3Client := s3.NewFromConfig(cfg)
+	objects := ingest.S3Objects{Client: s3Client, Bucket: bucket}
+	outbox := outbound.QueueOutbox{S3: s3Client, Bucket: bucket, SQS: sqs.NewFromConfig(cfg), QueueURL: queueURL}
+	newID := func() string { return ulid.Make().String() }
 	sender := &outbound.Sender{
 		Mailboxes:   db,
 		Forwardings: db,
-		Objects:     ingest.S3Objects{Client: s3.NewFromConfig(cfg), Bucket: bucket},
+		Objects:     objects,
 		Mailer:      outbound.SESMailer{Client: sesv2.NewFromConfig(cfg), ConfigurationSet: configSet},
-		Log:         log,
+		// Mail between users of the platform is answered and forwarded as
+		// mail from outside is (#23, #114); both go back through the outbox.
+		Arrivals: newmail.Offers{
+			Replies:  autoreply.Responder{Settings: db, Directory: db, Outbox: outbox, Now: time.Now, NewID: newID},
+			Forwards: forwarding.Forwarder{Settings: db, Objects: objects, Outbox: outbox, Now: time.Now, NewID: newID},
+			Service:  "Sender",
+		},
+		Log: log,
 	}
 	return outbound.Handler{Sender: sender, Log: log}, nil
 }
