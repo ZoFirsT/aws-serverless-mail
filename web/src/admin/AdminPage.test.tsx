@@ -409,10 +409,10 @@ describe('AdminPage: DNS records', () => {
       const table = await screen.findByRole('table', { name: 'Step 1: verify the domain' })
 
       await user.click(within(table).getAllByRole('button', { name: /Copy value of/ })[0]!)
-      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Copied to the clipboard.'))
+      expect(await screen.findByText('Copied to the clipboard.')).toHaveAttribute('role', 'status')
 
       await act(() => vi.advanceTimersByTimeAsync(2000))
-      expect(screen.getByRole('status')).toHaveTextContent('')
+      expect(screen.queryByText('Copied to the clipboard.')).not.toBeInTheDocument()
       expect(within(table).queryByRole('button', { name: /Copied/ })).not.toBeInTheDocument()
     } finally {
       vi.useRealTimers()

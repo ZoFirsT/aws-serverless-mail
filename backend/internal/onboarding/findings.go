@@ -84,7 +84,7 @@ func (c Checker) inspect(ctx context.Context, info store.DomainInfo) (findings, 
 	errs := make([]error, len(records))
 	var lookups sync.WaitGroup
 	for i, r := range records {
-		if seenBySES(seen, r.Purpose) {
+		if seenBySES(seen, r) {
 			states[i] = dnsrecords.StateFound // SES decides; no lookup can add to it
 			continue
 		}
@@ -97,20 +97,32 @@ func (c Checker) inspect(ctx context.Context, info store.DomainInfo) (findings, 
 	return findings{records: records, states: states}, nil
 }
 
-func seenBySES(seen sesidentity.Status, purpose dnsrecords.Purpose) bool {
-	return (purpose == dnsrecords.PurposeDKIM && seen.DKIM) || (purpose == dnsrecords.PurposeMailFrom && seen.MailFrom)
+// checkedBySES tells whether SES looks at the record itself, and uses it only
+// once it has seen it: the DKIM records and the MX record of the MAIL FROM
+// domain, but not that domain's SPF record.
+func checkedBySES(r dnsrecords.Record) bool {
+	return r.Purpose == dnsrecords.PurposeDKIM || (r.Purpose == dnsrecords.PurposeMailFrom && r.Type == dnsrecords.TypeMX)
 }
 
-// lookUp says what DNS has where the record should be. SES checks the DKIM
-// and MAIL FROM records itself and uses them only once it has seen them, so
-// one found here before that is still waiting for SES.
+func seenBySES(seen sesidentity.Status, r dnsrecords.Record) bool {
+	if !checkedBySES(r) {
+		return false
+	}
+	if r.Purpose == dnsrecords.PurposeDKIM {
+		return seen.DKIM
+	}
+	return seen.MailFrom
+}
+
+// lookUp says what DNS has where the record should be. A record SES checks
+// itself that is found here is still waiting for SES.
 func (c Checker) lookUp(ctx context.Context, r dnsrecords.Record) (dnsrecords.State, error) {
 	published, err := c.DNS.Lookup(ctx, r.Name, r.Type)
 	if err != nil {
 		return "", err
 	}
 	state := stateOf(r, published)
-	if state == dnsrecords.StateFound && (r.Purpose == dnsrecords.PurposeDKIM || r.Purpose == dnsrecords.PurposeMailFrom) {
+	if state == dnsrecords.StateFound && checkedBySES(r) {
 		return dnsrecords.StateWaiting, nil
 	}
 	return state, nil
@@ -158,7 +170,7 @@ func spfState(txt []string) dnsrecords.State {
 		return dnsrecords.StateMissing
 	case len(spf) > 1:
 		return dnsrecords.StateDuplicate
-	case !slices.Contains(strings.Fields(spf[0]), spfInclude):
+	case !slices.ContainsFunc(strings.Fields(spf[0]), func(term string) bool { return strings.TrimPrefix(term, "+") == spfInclude }):
 		return dnsrecords.StateDifferent
 	default:
 		return dnsrecords.StateFound

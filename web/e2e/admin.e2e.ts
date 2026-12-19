@@ -22,7 +22,7 @@ test('a super admin adds a domain, then a mailbox whose owner can sign in', asyn
   await expect(detail.getByText('Active', { exact: true })).toBeVisible()
   await expect(detail.getByRole('table', { name: 'Step 1: verify the domain' }).getByText('Found', { exact: true })).toHaveCount(7)
   await expect(detail.getByRole('table', { name: 'Step 2: move the mail here' })).toContainText('Points elsewhere')
-  await expect(detail.getByRole('button', { name: 'Check now' })).toBeDisabled()
+  await expect(detail.getByRole('button', { name: 'Checked just now' })).toBeDisabled()
 
   await page.goto('/')
   await page.getByRole('link', { name: 'Admin' }).click()

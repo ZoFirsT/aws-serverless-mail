@@ -23,6 +23,7 @@ import { adminErrorMessage, purposeLabel } from './labels'
 import { isHostname } from './routes'
 import { useProvisionDomain } from './queries'
 import type { DnsRecord, DomainDetail } from './types'
+import type { Messages } from '../i18n/messages'
 import { useI18n } from '../i18n/useI18n'
 import { useCopy } from '../ui/useCopy'
 
@@ -76,7 +77,7 @@ export function DnsRecords({ detail, isSuperAdmin }: DnsRecordsProps) {
   if (!dns) {
     return <DnsPending name={domain.name} isSuperAdmin={isSuperAdmin} />
   }
-  const takesMail = domain.status === 'ACTIVE' || domain.status === 'SUSPENDED'
+  const takesMail = domain.status === 'ACTIVE'
   return (
     <div className={styles.stack}>
       <DnsSetupBar detail={detail} isSuperAdmin={isSuperAdmin} />
@@ -97,7 +98,7 @@ export function DnsRecords({ detail, isSuperAdmin }: DnsRecordsProps) {
       </section>
       <section className={styles.step}>
         <Subtitle2 as="h2">{t.admin.dns.steps.move}</Subtitle2>
-        <Caption1 className={styles.hint}>{takesMail ? t.admin.dns.steps.moveNow : t.admin.dns.steps.moveLater}</Caption1>
+        <Caption1 className={styles.hint}>{moveAdvice(detail, t.admin.dns.steps)}</Caption1>
         <DnsTable label={t.admin.dns.steps.move} records={dns.records.filter(isInbound)} copied={copied} copy={copy} />
       </section>
       <div className={styles.toolbar}>
@@ -111,6 +112,19 @@ export function DnsRecords({ detail, isSuperAdmin }: DnsRecordsProps) {
       </div>
     </div>
   )
+}
+
+/** What to do about the MX record: nothing yet, put it in place, or nothing more. */
+function moveAdvice({ domain, dns }: DomainDetail, steps: Messages['admin']['dns']['steps']): string {
+  const mailboxes = steps.mailboxes(domain.aliasOf ?? domain.name)
+  if (domain.status === 'SUSPENDED') {
+    return steps.moveSuspended
+  }
+  if (domain.status !== 'ACTIVE') {
+    return `${steps.moveLater} ${mailboxes}`
+  }
+  const isHere = dns?.records.filter(isInbound).every((r) => r.state === 'found')
+  return isHere ? steps.keepOld : `${mailboxes} ${steps.moveNow} ${steps.keepOld}`
 }
 
 interface DnsTableProps {
