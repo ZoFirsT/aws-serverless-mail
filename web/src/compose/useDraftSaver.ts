@@ -142,7 +142,7 @@ export function useDraftSaver(pending: PendingDraft, savedUid: number | undefine
         const ownFiles = request.forward?.folder === 'drafts' && request.forward.uid === replaces
         if (replaces && error instanceof ApiError && error.status === NOT_FOUND) {
           if (ownFiles) {
-            throw new DraftGoneError(error.message, { cause: error })
+            throw new DraftGoneError('the draft it replaces is gone, with the files it names as parts', { cause: error })
           }
           return saveAs(0)
         }
