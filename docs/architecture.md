@@ -176,7 +176,7 @@ sequenceDiagram
 - **Mail probe** (#114, `internal/probe`): every hour `λ mail-prober` sends a message through SES from the platform's address (`authMailFrom`) to a new `mail-probe+{time}` address at the same domain. It must come back through the MX record, the receipt rule, S3, SNS and SQS. Ingest recognizes it (one recipient, the same sender domain, DMARC passed), deletes it and counts `ProbesReceived`. The alarm `mail-stopped` fires when none was counted for 3 hours, and reports again when mail returns. A quiet day is therefore never mistaken for an outage. It covers the platform domain only: another domain whose own MX record is removed is not noticed. The alarm topic must reach an address outside the platform, or the outage hides its own alarm. A new alarm has no probe behind it yet, so it may report once right after the first deploy
 - **Dedupe**: SES writes one object per message regardless of the number of recipients. Every mailbox references the same object through a `BLOB#` refcount.
 - **Filters (Sieve-lite)**: from/to/subject/header conditions → move/flag/forward/discard, applied before the message is written.
-- **Auto-reply (#23)** per RFC 3834 (`internal/autoreply`): after a new message is delivered to the Inbox (not a redelivery), ingest calls the `Responder`, which does the following in order. λ sender offers mail between users of the platform the same way (`internal/newmail`, #114), except automatic replies themselves, so two users who are both away cannot answer each other forever:
+- **Auto-reply (#23)** per RFC 3834 (`internal/autoreply`): after a message is delivered to the Inbox, ingest calls the `Responder`, which does the following in order. λ sender offers mail between users of the platform the same way (`internal/newmail`, #114), except automatic replies themselves, so two users who are both away cannot answer each other forever:
   1. Reads the user's `SET#vacation`; it must be enabled and within its date range.
   2. `Skip` replies only to mail that **passes DMARC** and is not spam or a virus. The reply goes to the From address the domain has authenticated, so the sender cannot aim the reply at someone else (the earlier check used SPF on the Return-Path, which an attacker can set). It does not reply to:
      - an empty Return-Path (bounce), or one belonging to a program or bulk mail service (`noreply`, `mailer-daemon`, `bounces+…`, `owner-*`, `*-request`, etc.); the same rule applies to From
@@ -202,12 +202,15 @@ sequenceDiagram
   A failed reply is logged as a warning only and does not fail delivery. Settings are read through `GET /api/settings/vacation` (webmail) and saved through `PUT` (mailbox function).
 - **Forwarding to external addresses (#23)** (`internal/forwarding`): a user can set one destination address.
   - **The address must be verified before use:**
-    - `PUT /api/settings/forwarding` (mailbox function) sends an 8-digit code through the outbox (`Job.Confirm`) to that address. It rejects addresses on the platform's own domains and `[IP]` addresses. The sender sends this job type only to that user's pending address.
+    - `PUT /api/settings/forwarding` (mailbox function) sends a code through the outbox (`Job.Confirm`) to that address. The code is 12 random characters (60 bits, Crockford base32, written `01AB-CD23-WXYZ`, `internal/onetimecode`). It rejects addresses on the platform's own domains and `[IP]` addresses. The sender sends this job type only to that user's pending address.
     - At most 5 codes per day (`FWS#`).
-    - The store keeps the code as a hash valid for 1 hour, counts every attempt atomically up to 5, and allows a single use.
+    - The store keeps the code as a hash valid for 1 hour, counts every attempt atomically up to 5, and allows a single use. The hash needs no server secret: someone who could read it would have to try 2^60 codes within the hour.
     - `POST …/verify` verifies the code, `DELETE` stops forwarding, and `GET` (webmail) reads the setting.
   - **Ingest forwards only mail that** lands in the Inbox (λ sender also forwards mail from another user of the platform that lands in an Inbox, keyed by its outbound ID, but never an automatic reply. SES never scanned that mail, so it gets the clean verdicts all local mail gets; this is accepted, as the author is a signed-in user held to `MaySendAs` and the send quotas, and the forward address is one the recipient verified), **passes DMARC**, passes the spam check and is not a virus (based on the receipt verdicts, not headers). The copy goes out under the user's domain, so forged mail is never forwarded. Loops are blocked two ways: a per-user marker (`X-Mailbox-Forwarded`, which stores no address) and a From equal to the user's own address, which a forwarded copy always has even if the destination strips the marker.
   - **Duplicate prevention:** reserved by SES message ID (`FWD#`, 7 days), which the sender cannot choose, and capped at 200 per day (`FWC#`), counted after the header rewrite succeeds. If enqueuing fails, the reservation is released.
+  - **Retries (#114):** a copy that cannot be queued fails the job after everything else is done (other mailboxes, bounces, the Sent copy), so SQS tries again and, after 5 attempts, the DLQ alarm fires. The retry finds the mail delivered already and offers it once more. The copy's outbound ID is a hash of the user and the message, so if the first attempt reached the queue after all, the sender finds that ID sent and does not send it twice.
+  - **A dead address stops forwarding (#114):** when a forwarded copy bounces because the address does not exist or is turned off (SES subtype `NoEmail`, `Suppressed` or `OnAccountSuppressionList`, or status 5.1.x or 5.2.1), or its owner reports it as spam, λ events marks the setting `stopped` and puts one notice in the user's Inbox. A refusal of one message (such as 5.7.1) or a full mailbox does not stop it. The user can confirm the address again. Mail queued before the stop is refused by the sender.
+  - **Retention:** nobody keeps a copy of a forward or a code, so their outbound IDs start with `TMP` and the bucket deletes their objects after 30 days. The sender refuses such an ID on any other job. An automatic reply does not have one, because a user of the platform who receives it keeps its object.
   - **`Rewrite`:**
     - Reads headers line by line the same way a real mail reader does (LF with or without a preceding CR, ending at the first empty line)
     - Rejects NUL, bare CR, repeated single-instance fields, and headers over 256 KB
@@ -269,7 +272,7 @@ sequenceDiagram
   - `λ sender`:
     - Reads `outbound/*` and `envelopes/*`, writes `parsed/*` and `dsn/*`
     - Can write to the table only what mailbox delivery needs (`USR#*`, `MID#*`, `BLOB#*`), the `SNT#*` marker, and the automatic reply and forwarding limits (`VAC#*`, `FWD#*`, `ARC#*`, `FWC#*`), restricted by partition, so it cannot change the domain, address or principal data that `MaySendAs` reads.
-    - Offers each new local Inbox delivery to automatic replies and forwarding, as ingest does (#114). Those jobs go back through the outbox, so the role can also write `outbound/*` and `envelopes/*` and send to its own queue; every job is checked again when it comes back.
+    - Offers each local Inbox delivery to automatic replies and forwarding, as ingest does (#114). Those jobs go back through the outbox, so the role can also write `outbound/*` and `envelopes/*` and send to its own queue; every job is checked again when it comes back.
     - Sends with SES API v2 `SendEmail` raw (up to 40 MB; v1 `SendRawEmail` allows only 10 MB, which is not enough for attachments, #18). The role has `ses:SendEmail` and `ses:SendRawEmail` on the account's identities and on configuration set `aws-serverless-mail` (reputation metrics; the event destination comes in #20). `Destination` is the envelope, including Bcc.
     - **Limitation:** the identity resource type of `SendRawEmail` does not support condition keys (no tag filtering), so this role can send as identities of other workloads in the same account (ADR-012). The safeguard is `MaySendAs`, based on data this role cannot change, which the sender checks on every job, whoever wrote its envelope (λ submit, ingest, or the sender itself for automatic replies and forwards). The next fix is to move to SES v2 `SendEmail`, which supports tag filtering, after the existing identities are tagged.
   - The envelope (with Bcc) lives under `envelopes/`, separate from `outbound/`, so anyone who downloads the raw message cannot see who else received it.
@@ -282,7 +285,7 @@ sequenceDiagram
   - Counted after the MIME is built; if enqueuing fails, the count is refunded (`RefundSend`, best effort)
   - A limit of 0 means no sending at all
 - **Message:**
-  - At most 50 recipients, and addresses must be ASCII that SES accepts (no IDN, IP literals or `#`; local part at most 64, full address at most 254)
+  - At most 50 recipients, and addresses must be ASCII that SES accepts (no IP literals or `#`; the API turns a recipient's IDN domain, such as a Thai one, into punycode first; local part at most 64, full address at most 254)
   - Subject at most 250 characters, recipient or sender names at most 64 characters; no line breaks, control characters or bidi overrides, and names must not contain `=?`
   - text + html at most 1 MiB
   - MIME is built with go-message using quoted-printable, so no line exceeds 998
@@ -292,7 +295,7 @@ sequenceDiagram
 - **Queue:**
   - The raw MIME is stored at `outbound/{id}` and the envelope `{id, userId, from, recipients, submittedAt}` at `envelopes/{id}.json`, in the bucket, where only the submitter can write them
   - SQS carries only `{"id"}`, so anyone who can inject a fake queue message can at most trigger a resend of mail that was already submitted
-  - The raw is kept permanently, because the Sent copy and copies delivered to local recipients reference it
+  - The raw is kept permanently, because the Sent copy and copies delivered to local recipients reference it (except `outbound/TMP…`: forwards and codes, deleted after 30 days)
   - If the object is stored but enqueuing fails, the object is orphaned (lifecycle for this case belongs to the infra PR)
 - **λ sender re-validates the job:** the envelope belongs to this id, recipients are lowercase and pass the address rules, From in the MIME matches the envelope, and `MaySendAs` still passes. If not, it drops the job and logs it. If the only reason is that the domain was suspended or its sending paused after the message was queued, the user's Sent copy is kept and a report (5.7.1) in their Inbox says why. A job whose From the user may not use gets neither, because the job may not be theirs; this includes a suspended user's mail.
 - **λ sender is safe to retry:**
@@ -303,13 +306,13 @@ sequenceDiagram
   - SES errors are stored as error codes only, because the error messages contain email addresses
   - Finally, it stores a read copy in the sender's Sent (`DLV#{id}:sent`, so it does not collide with a copy sent to oneself)
   - Local recipients that do not exist (5.1.1) or have a full mailbox (5.2.2), and all external recipients when SES rejects at send time (5.7.1, which produces no later event), are counted in the log (without addresses), and the sender delivers one DSN per message (`dsn-{id}-sender`) to the sender's Inbox after storing the Sent copy. Other external recipient failures get a DSN from λ events
-  - SES is called with message tag `outbound-id={id}`, and the `SNT#{id}` marker stores `sesMessageId`, `userId`, `domain`, `recipients` (only those sent through SES) and `sentAt` for λ events. If the store rejects this record, the sender logs it and finishes the job (a retry would send again)
+  - SES is called with message tag `outbound-id={id}`, and the `SNT#{id}` marker stores `sesMessageId`, `userId`, `domain`, `recipients` (only those sent through SES), `kind` (empty for mail the user wrote; `reply`, `forward` or `code` for mail sent for them) and `sentAt` for λ events. If the store rejects this record, the sender logs it and finishes the job (a retry would send again)
 
 **Delivery events (`internal/sesevents`, `cmd/events`, #20)**
 
 - **Path:** configuration set → EventBridge default event bus (Send, Delivery, DeliveryDelay, Bounce, Complaint, Reject) → rule `aws-serverless-mail-ses-events` (source `aws.ses`, the 6 event types, and our `ses:configuration-set` tag, because the SES account is shared) → SQS (the queue policy allows only this rule to send; a 30-second delay gives the sender time to write `SNT#`) → `λ events` (batch 10, concurrency 2). Untrusted events are dropped with a log entry; the rest retry every 6 minutes, up to 10 times (about 1 hour, longer than the 15 minutes allowed for the sender), then go to the DLQ, which has an alarm. Events that EventBridge cannot deliver to the queue go to the same DLQ.
 - **λ events permissions:** writes table items `USR#`, `MID#`, `BLOB#` (status and reports, as in delivery), `EVT#`, `EVC#`, `AUD#`, and on `DOM#` only the `sendingPaused` attribute (via `dynamodb:Attributes`; it also names `status`, which it compares). It does not write `SNT#`. In S3 it can write only `dsn/*` and `parsed/*`. In SNS it can publish only to the alarm topic.
-- **Checks before acting:** the source must be `aws.ses`, the event must carry an `outbound-id` tag that `SNT#` knows, and `mail.messageId` must match `sesMessageId` in `SNT#`. Only what `SNT#` recorded is trusted: recipients not in `recipients` are dropped, the counting date is `sentAt`, and records written before #20 (without `recipients`) cause the event to be dropped. If `SNT#` or the Sent copy does not exist yet within 15 minutes of sending, the event is retried (the sender may not have finished writing). After that, or if the timestamp is in the future, it is dropped.
+- **Checks before acting:** the source must be `aws.ses`, the event must carry an `outbound-id` tag that `SNT#` knows, and `mail.messageId` must match `sesMessageId` in `SNT#`. Only what `SNT#` recorded is trusted: recipients not in `recipients` are dropped, the counting date is `sentAt`, and records written before #20 (without `recipients`) cause the event to be dropped. If `SNT#` or the Sent copy does not exist yet within 15 minutes of sending, the event is retried (the sender may not have finished writing). After that, or if the timestamp is in the future, it is dropped. An automatic reply, a forward or a code (`kind`) has no Sent copy: its events only count toward the rates, and can turn forwarding off (section 4).
 - **Status on the Sent copy:** attribute `delivery` = map of recipient → `{status, at, detail}`, where status ranks `delayed` < `delivered` < `bounced`/`rejected` < `complained`. A weaker status never overwrites a stronger one (events can arrive out of order). Every change bumps the message's and the user's modseq in one transaction (visible to delta sync). The copy is found through the `DLV#{id}:sent` marker, which now also stores `folderId` and `uid`. If the user has moved or deleted the copy, it is not updated (an accepted limitation). `detail` is truncated to a single line of 200 bytes.
 - **DSN:** bounces (all types) and rejects produce an RFC 3464 report (`multipart/report; report-type=delivery-status`, From `mailer-daemon@<sender domain>`, `Auto-Submitted: auto-replied`, In-Reply-To the original), stored raw at `dsn/{id}` and parsed at `parsed/{id}.json`, then delivered to the sender's Inbox. The report ID derives from a hash of the set of failed recipients (not from an event ID), so it is sent once per recipient set. The remote server's message is flattened to a single line (the machine-readable part is ASCII). A full or deleted mailbox does not receive the report.
 - **Per-domain rates:** counts `EVC#{domain}` / send date (`sent` = number of `recipients` in `SNT#`, counted once per message; `bounced` = hard bounces not caused by the suppression list; `complained`). Bounces and complaints are counted once per (type, SES message, recipient) using `EVT#{key}` (TTL 15 days), so forged or duplicate events can raise the rate by no more than the real number of recipients.
@@ -431,12 +434,12 @@ A single table, `aws-serverless-mail-data` (on-demand, PITR, TTL attribute `expi
 | Message | `USR#{userId}` | `MSG#{folderId}#{uid:010d}` | blobKey, threadId, internalDate, enteredAt (when it entered this folder), size, flags, from, to, subject, snippet, hasAttachments, modseq |
 | Thread index | `MID#{userId}#{sha1(Message-ID)}` | `#` | threadId (computed from References/In-Reply-To) |
 | Blob refcount | `BLOB#{s3Key}` | `#` | refs, size |
-| Settings | `USR#{userId}` | `SET#{name}` | `SET#signature`: text, updatedAt (#18); later vacation, forwarding, filters |
+| Settings | `USR#{userId}` | `SET#{name}` | `SET#signature`: text, updatedAt (#18); `SET#vacation`; `SET#forwarding`: address, verified, code hash and expiry, stopped (why the platform turned it off), updatedAt; later filters |
 | App password | `USR#{userId}` | `APP#{id}` | name, argon2Hash, lastUsedAt |
 | Contact | `USR#{userId}` | `CON#{id}` | name, emails (autocomplete) |
 | Idempotency | `ING#{sesMessageId}` | `#` | TTL 7 days |
 | Send key | `SNDK#{userId}` | `{idempotencyKey}` | id (outbound), messageId, state (pending / done), fingerprint (sha256 of the message), claimedAt (token that fences off stale holders), TTL 1 day (#18) |
-| Sent through SES | `SNT#{outboundId}` | `#` | sesMessageId, userId, domain, recipients, sentAt (the only data λ events trusts) |
+| Sent through SES | `SNT#{outboundId}` | `#` | sesMessageId, userId, domain, recipients, kind, sentAt (the only data λ events trusts) |
 | Domain event counts | `EVC#{domain}` | `{yyyy-mm-dd}` | sent, bounced, complained, TTL 32 days |
 | Event seen | `EVT#{key}` | `#` | Prevents counting an event twice, TTL 15 days |
 | Rate limit | `RL#{scope}#{yyyymmdd}` | `#` | counter, TTL 2 days |
@@ -458,7 +461,9 @@ A single table, `aws-serverless-mail-data` (on-demand, PITR, TTL attribute `expi
 
 ```
 inbound/{sesMessageId}            ← written by SES (raw MIME, source of truth)
-sent/{userId}/{ulid}.eml          ← sent mail
+outbound/{ulid}                   ← sent mail (raw MIME; the Sent copy and local copies point at it)
+envelopes/{ulid}.json             ← its envelope, with Bcc (read by λ sender only)
+outbound/TMP…, envelopes/TMP…, parsed/TMP…   ← forwarded copies and confirmation codes (lifecycle deletes after 30 days)
 parsed/{blobId}.json              ← headers, text, sanitized HTML, attachment list (MIME part path)
 dsn/{reportId}                    ← delivery report (DSN) delivered to the sender's Inbox (#20)
 drafts/{ulid}                     ← draft in progress (MIME with Bcc); parsed copy at parsed/draft-{ulid}.json (#18)
