@@ -352,3 +352,30 @@ func (d *deadlineSES) Status(ctx context.Context, _ string) (sesidentity.Status,
 	_, d.bounded = ctx.Deadline()
 	return sesidentity.Status{}, nil
 }
+
+func TestStateOf_OptionalRecords(t *testing.T) {
+	const endpoint = "d111111abcdef8.cloudfront.net"
+	records, err := dnsrecords.Hosts(dnsrecords.HostParams{Domain: "example.net", Endpoint: endpoint})
+	if err != nil {
+		t.Fatalf("Hosts: %v", err)
+	}
+	webmail, policy, reports := records[0], records[2], records[3]
+	for _, c := range []struct {
+		name      string
+		record    dnsrecords.Record
+		published []string
+		want      dnsrecords.State
+	}{
+		{"the name points here", webmail, []string{"D111111abcdef8.cloudfront.net."}, dnsrecords.StateFound},
+		{"the name points elsewhere", webmail, []string{"mail.other.example."}, dnsrecords.StateDifferent},
+		{"no such name", webmail, nil, dnsrecords.StateMissing},
+		{"an MTA-STS record with another ID", policy, []string{"v=STSv1; id=1"}, dnsrecords.StateFound},
+		{"two MTA-STS records", policy, []string{"v=STSv1; id=1", "v=STSv1; id=2"}, dnsrecords.StateDuplicate},
+		{"reports to another mailbox", reports, []string{"v=TLSRPTv1; rua=mailto:tls@other.example"}, dnsrecords.StateFound},
+		{"something else at the name", reports, []string{"v=STSv1; id=1"}, dnsrecords.StateMissing},
+	} {
+		if got := StateOf(c.record, c.published); got != c.want {
+			t.Errorf("%s = %s, want %s", c.name, got, c.want)
+		}
+	}
+}

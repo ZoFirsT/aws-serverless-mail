@@ -28,6 +28,13 @@ const (
 	PurposeDMARC    Purpose = "dmarc"
 )
 
+// Purposes of the optional records (Hosts).
+const (
+	PurposeWebmail    Purpose = "webmail"
+	PurposeMTASTS     Purpose = "mta-sts"
+	PurposeTLSReports Purpose = "tls-reports"
+)
+
 const (
 	mxPriority         = 10
 	spfValue           = "v=spf1 include:amazonses.com ~all"
@@ -82,7 +89,7 @@ func Required(p Params) ([]Record, error) {
 func build(c resolved) []Record {
 	records := make([]Record, 0, recordsPerDomain)
 	records = append(records,
-		Record{Type: TypeMX, Name: c.domain, Value: sprintf(inboundHostFormat, c.region), Priority: mxPriority, Purpose: PurposeInbound},
+		Inbound(c.domain, c.region),
 		Record{Type: TypeTXT, Name: c.domain, Value: spfValue, Purpose: PurposeSPF},
 	)
 
