@@ -1,78 +1,78 @@
 # DNS setup (Cloudflare)
 
-ระบบมีโดเมน 2 ประเภท
+The system has 2 types of domain.
 
-| ประเภท | ตัวอย่าง | ใช้ทำอะไร |
+| Type | Example | Purpose |
 |---|---|---|
-| **Platform domain** (ตั้งครั้งเดียว) | `example.net` | ที่อยู่ของ webmail/admin (`<web-host>.example.net`) และ gateway (`<gateway-host>.example.net`) |
-| **Mail domain** (ทุกบริษัท/โดเมนที่เพิ่ม) | `company-a.com` | ที่อยู่อีเมลของผู้ใช้ `alice@company-a.com` |
+| **Platform domain** (set up once) | `example.net` | Address of the webmail/admin (`<web-host>.example.net`) and the gateway (`<gateway-host>.example.net`) |
+| **Mail domain** (each company/domain added) | `company-a.com` | User email addresses, e.g. `alice@company-a.com` |
 
-ผู้ใช้ทุกโดเมนเข้า webmail ที่ `https://<web-host>.example.net` แล้ว login ด้วยอีเมลเต็ม (แบบเดียวกับ Mailu ที่มี hostname เดียวแต่รองรับหลายโดเมน)
+Users on every domain open webmail at `https://<web-host>.example.net` and log in with their full email address (the same model as Mailu, which has one hostname but supports many domains).
 
-> `<web-host>`, `<gateway-host>` และ label ของ MAIL FROM (ค่าเริ่มต้น `bounce`) ตั้งเป็นคำที่ไม่บอกว่าเป็นระบบเมล เพื่อลดการโดนสแกน ดู [ADR-013](decisions.md#adr-013)
+> `<web-host>`, `<gateway-host>` and the MAIL FROM label (default `bounce`) are set to words that do not reveal a mail system, to reduce scanning. See [ADR-013](decisions.md#adr-013)
 
-> **กฎสำหรับ Cloudflare**: ทุก record ในเอกสารนี้ต้องเป็น **DNS only (เมฆสีเทา)**. CNAME ของ DKIM ที่เปิด proxy จะทำให้ verify ไม่ผ่าน
-> และถ้าโดเมนเคยเปิด **Cloudflare Email Routing** ต้องปิดก่อน เพราะ Email Routing จะยึด MX record ไว้
+> **Cloudflare rule**: every record in this document must be **DNS only (gray cloud)**. A proxied DKIM CNAME fails verification.
+> Also, if the domain has ever used **Cloudflare Email Routing**, disable it first, because Email Routing takes over the MX records.
 
 ---
 
-## 1. Mail domain: record ที่ต้องตั้งต่อโดเมน
+## 1. Mail domain: records to set per domain
 
-ค่าจริง (DKIM tokens) ระบบจะแสดงในหน้า admin หลังเพิ่มโดเมน พร้อมไฟล์ BIND zone ให้ import ได้ทันที
+The system shows the real values (DKIM tokens) on the admin page after you add the domain, along with a BIND zone file you can import right away.
 
-| # | Type | Name | Content | หน้าที่ |
+| # | Type | Name | Content | Purpose |
 |---|---|---|---|---|
-| 1 | MX | `@` | `inbound-smtp.ap-southeast-1.amazonaws.com` (priority 10) | รับเมลเข้าผ่าน SES |
-| 2 | TXT | `@` | `v=spf1 include:amazonses.com ~all` | SPF ของโดเมนหลัก |
-| 3 | CNAME | `{token1}._domainkey` | `{token1}.dkim.amazonses.com` | Easy DKIM (verify โดเมน + เซ็นเมล) |
+| 1 | MX | `@` | `inbound-smtp.ap-southeast-1.amazonaws.com` (priority 10) | Receives inbound mail through SES |
+| 2 | TXT | `@` | `v=spf1 include:amazonses.com ~all` | SPF for the main domain |
+| 3 | CNAME | `{token1}._domainkey` | `{token1}.dkim.amazonses.com` | Easy DKIM (verifies the domain + signs mail) |
 | 4 | CNAME | `{token2}._domainkey` | `{token2}.dkim.amazonses.com` | 〃 |
 | 5 | CNAME | `{token3}._domainkey` | `{token3}.dkim.amazonses.com` | 〃 |
 | 6 | MX | `bounce` | `feedback-smtp.ap-southeast-1.amazonses.com` (priority 10) | Custom MAIL FROM (SPF alignment) |
-| 7 | TXT | `bounce` | `v=spf1 include:amazonses.com ~all` | SPF ของ MAIL FROM |
-| 8 | TXT | `_dmarc` | `v=DMARC1; p=none; rua=mailto:dmarc@company-a.com; adkim=s` | DMARC (เริ่มที่ `p=none` → `quarantine` เมื่อรายงานสะอาด) |
+| 7 | TXT | `bounce` | `v=spf1 include:amazonses.com ~all` | SPF for MAIL FROM |
+| 8 | TXT | `_dmarc` | `v=DMARC1; p=none; rua=mailto:dmarc@company-a.com; adkim=s` | DMARC (start at `p=none` → `quarantine` once reports are clean) |
 
-**ทำไมต้องมีครบ 8 record**
-- Gmail/Yahoo/Outlook บังคับให้ผู้ส่งผ่าน SPF + DKIM + DMARC แบบ align. Record #3–5 ทำให้ DKIM align กับ `company-a.com` และ #6–7 ทำให้ SPF align ผ่าน `bounce.company-a.com`
-- ถ้าโดเมนมีบริการอื่นส่งเมลในนามโดเมนด้วย (เช่น ระบบ marketing) ให้รวม SPF เป็น record เดียว เช่น `v=spf1 include:amazonses.com include:other.example ~all`
-- เมื่อแน่ใจว่าทุกระบบส่งผ่าน SES แล้ว เปลี่ยน `~all` เป็น `-all`
+**Why all 8 records are required**
+- Gmail/Yahoo/Outlook require senders to pass aligned SPF + DKIM + DMARC. Records #3–5 align DKIM with `company-a.com`, and #6–7 align SPF through `bounce.company-a.com`
+- If other services also send mail on behalf of the domain (for example, a marketing system), merge SPF into a single record, e.g. `v=spf1 include:amazonses.com include:other.example ~all`
+- Once you are sure every system sends through SES, change `~all` to `-all`
 
 ### Optional (Phase 2–3)
 
-| Type | Name | Content | หน้าที่ |
+| Type | Name | Content | Purpose |
 |---|---|---|---|
-| SRV | `_imaps._tcp` | `0 1 993 <gateway-host>.example.net` | ให้แอปเมลค้นหา IMAP server เอง (RFC 6186) |
+| SRV | `_imaps._tcp` | `0 1 993 <gateway-host>.example.net` | Lets mail apps discover the IMAP server automatically (RFC 6186) |
 | SRV | `_submissions._tcp` | `0 1 465 <gateway-host>.example.net` | SMTP submission (implicit TLS) |
 | SRV | `_submission._tcp` | `0 1 587 <gateway-host>.example.net` | SMTP submission (STARTTLS) |
-| TXT | `_mta-sts` | `v=STSv1; id=2026120101` | MTA-STS (ต้องมีไฟล์ policy ที่ `https://mta-sts.company-a.com`) |
-| TXT | `_smtp._tls` | `v=TLSRPTv1; rua=mailto:tlsrpt@company-a.com` | รายงานปัญหา TLS |
+| TXT | `_mta-sts` | `v=STSv1; id=2026120101` | MTA-STS (requires a policy file at `https://mta-sts.company-a.com`) |
+| TXT | `_smtp._tls` | `v=TLSRPTv1; rua=mailto:tlsrpt@company-a.com` | TLS problem reporting |
 
-SRV records ทำให้ตั้งค่าแอปเมลง่ายขึ้น แต่เปิดเผยชื่อ gateway ถ้าต้องการซ่อนชื่อ ([ADR-013](decisions.md#adr-013)) ให้ข้ามไป
+SRV records make mail app setup easier, but they reveal the gateway name. If you want to hide the name ([ADR-013](decisions.md#adr-013)), skip them.
 
 ---
 
-## 2. Platform domain: ตั้งครั้งเดียว
+## 2. Platform domain: set up once
 
-| Type | Name | Content | หน้าที่ |
+| Type | Name | Content | Purpose |
 |---|---|---|---|
 | CNAME | `<web-host>` | `dxxxxxxxxxxxx.cloudfront.net` | webmail + admin + API |
-| CNAME | `_xxxxxxxx` | `_yyyyyyyy.acm-validations.aws` | validate wildcard certificate `*.example.net` ของ ACM |
-| A | `<gateway-host>` | Elastic IP ของ gateway (IMAP + SMTP submission) | Phase 2 |
-| AAAA | `<gateway-host>` | IPv6 ของ gateway (ฟรี) | Phase 2 (ไม่บังคับ) |
+| CNAME | `_xxxxxxxx` | `_yyyyyyyy.acm-validations.aws` | validates the ACM wildcard certificate `*.example.net` |
+| A | `<gateway-host>` | Elastic IP of the gateway (IMAP + SMTP submission) | Phase 2 |
+| AAAA | `<gateway-host>` | IPv6 address of the gateway (free) | Phase 2 (optional) |
 
-ถ้า platform domain ใช้รับ-ส่งเมลด้วย ให้ตั้ง record ทั้ง 8 ตัวในข้อ 1 เพิ่ม
+If the platform domain also sends and receives mail, add all 8 records from section 1 as well.
 
 ---
 
-## 3. Auto-setup ด้วย Cloudflare API (ตัวเลือก)
+## 3. Auto-setup with the Cloudflare API (optional)
 
 1. Cloudflare Dashboard → My Profile → API Tokens → Create Token
-2. Permission: **Zone → DNS → Edit**, Zone Resources: **เฉพาะ zone ของโดเมนนั้น**
-3. วาง token ในหน้า admin → ระบบเรียก Cloudflare API สร้าง record ทั้งหมดด้วย `proxied: false`
-4. ระบบเก็บ token ใน SSM Parameter Store (SecureString) เฉพาะเท่าที่จำเป็น ลบทิ้งได้หลังตั้งเสร็จ
+2. Permission: **Zone → DNS → Edit**, Zone Resources: **only that domain's zone**
+3. Paste the token on the admin page → the system calls the Cloudflare API to create every record with `proxied: false`
+4. The system stores the token in SSM Parameter Store (SecureString) only as long as needed; you can delete it once setup is done
 
 ---
 
-## 4. ตรวจสอบด้วยตัวเอง
+## 4. Verify manually
 
 ```bash
 dig +short MX company-a.com
@@ -82,4 +82,4 @@ dig +short MX bounce.company-a.com
 dig +short CNAME {token1}._domainkey.company-a.com
 ```
 
-จากนั้นส่งเมลทดสอบไปที่ mail-tester.com เป้าหมาย 10/10 และเปิด "Show original" ใน Gmail ต้องเห็น `SPF: PASS`, `DKIM: PASS`, `DMARC: PASS`
+Then send a test email to mail-tester.com (target 10/10) and open "Show original" in Gmail. You must see `SPF: PASS`, `DKIM: PASS`, `DMARC: PASS`.
