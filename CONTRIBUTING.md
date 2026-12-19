@@ -7,7 +7,7 @@ Before you start anything large, open an issue so we can agree on it first.
 ## Before you start
 
 - Design: [docs/architecture.md](docs/architecture.md). Decisions and their reasons: [docs/decisions.md](docs/decisions.md). Plan: [docs/roadmap.md](docs/roadmap.md). Status is tracked in GitHub milestones and issues.
-- Most docs are in Thai. Code, comments, commit messages and PRs are in English.
+- Everything is written in English: docs, code, comments, commit messages and PRs.
 
 ## Repository layout
 

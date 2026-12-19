@@ -1,263 +1,271 @@
 # Architecture Decision Records
 
-รูปแบบย่อ: **บริบท → การตัดสินใจ → ผลที่ตามมา → ทบทวนเมื่อ**
+Short format: **Context → Decision → Consequences → Revisit when**
 
-| ADR | เรื่อง | สถานะ |
+| ADR | Title | Status |
 |---|---|---|
-| [001](#adr-001) | ใช้ SES เป็น MTA กับโลกภายนอก แทน Postfix บน EC2 | Accepted |
-| [002](#adr-002) | ใช้ SES receipt rules แบบเดิม ไม่ใช้ Mail Manager | Accepted |
+| [001](#adr-001) | Use SES as the MTA to the outside world instead of Postfix on EC2 | Accepted |
+| [002](#adr-002) | Use classic SES receipt rules, not Mail Manager | Accepted |
 | [003](#adr-003) | Region `ap-southeast-1` | Accepted |
-| [004](#adr-004) | DynamoDB single-table on-demand แทน RDS/Aurora | Accepted |
-| [005](#adr-005) | Raw MIME บน S3 เป็น source of truth, แตกไฟล์แนบเมื่อมีคนขอ | Accepted |
-| [006](#adr-006) | Lambda อยู่นอก VPC, ไม่มี NAT Gateway | Accepted |
-| [007](#adr-007) | Cognito Lite สำหรับเว็บ + app passwords สำหรับ IMAP/SMTP | Accepted |
-| [008](#adr-008) | การจัดการผู้รับที่ไม่มีอยู่จริง | Accepted |
-| [009](#adr-009) | Search แบบไม่มีค่าคงที่ แทน OpenSearch | Accepted |
-| [010](#adr-010) | Go backend ใช้ร่วม Lambda + gateway, React frontend, CDK TypeScript | Accepted |
-| [011](#adr-011) | Webmail เขียนเองบน API ของเรา, IMAP เป็น Phase 2 | Accepted |
-| [012](#adr-012) | แยก AWS account + SES à la carte | Amended (2026-12-13) |
-| [013](#adr-013) | Hostname ที่ไม่บอกว่าเป็นระบบเมล + wildcard certificate | Accepted |
-| [014](#adr-014) | คนเข้า AWS ผ่าน IAM Identity Center, permission sets เป็นโค้ด | Accepted |
+| [004](#adr-004) | DynamoDB single-table on-demand instead of RDS/Aurora | Accepted |
+| [005](#adr-005) | Raw MIME on S3 as the source of truth; extract attachments on demand | Accepted |
+| [006](#adr-006) | Lambda outside the VPC, no NAT Gateway | Accepted |
+| [007](#adr-007) | Cognito Lite for the web + app passwords for IMAP/SMTP | Accepted |
+| [008](#adr-008) | Handling nonexistent recipients | Accepted |
+| [009](#adr-009) | Search with no fixed cost instead of OpenSearch | Accepted |
+| [010](#adr-010) | Go backend shared by Lambda + gateway, React frontend, CDK TypeScript | Accepted |
+| [011](#adr-011) | Custom webmail on our own API; IMAP in Phase 2 | Accepted |
+| [012](#adr-012) | Separate AWS account + SES à la carte | Amended (2026-12-13) |
+| [013](#adr-013) | Hostnames that do not reveal a mail system + wildcard certificate | Accepted |
+| [014](#adr-014) | Human access to AWS through IAM Identity Center, permission sets as code | Accepted |
+| [015](#adr-015) | Check domains under setup with a scheduled Lambda, not Step Functions | Accepted |
+| [016](#adr-016) | Restrict the CDK CloudFormation execution role with a project policy and a permissions boundary | Accepted |
 
 ---
 
 <a id="adr-001"></a>
-## ADR-001: ใช้ SES เป็น MTA กับโลกภายนอก แทน Postfix บน EC2
+## ADR-001: Use SES as the MTA to the outside world instead of Postfix on EC2
 
-**บริบท**: EC2 ถูกบล็อก port 25 ขาออกตั้งแต่แรก ต้องยื่นขอปลด และ IP ใหม่ของ EC2 มักมี reputation ต่ำ ทำให้เมลตกสแปม การรัน Postfix + Rspamd + ClamAV ต้องใช้ instance ที่มี RAM 2–4 GB เปิดตลอด และต้อง patch/ดูแลเอง
+**Context**: EC2 blocks outbound port 25 by default, and lifting the block requires a request. New EC2 IPs often have poor reputation, so mail lands in spam. Running Postfix + Rspamd + ClamAV needs an always-on instance with 2–4 GB of RAM that we must patch and maintain ourselves.
 
-**การตัดสินใจ**: ใช้ SES รับเมลเข้า (receipt rules) และส่งเมลออก (SESv2 API) โค้ดของเราไม่คุย SMTP port 25 กับใครเลย
+**Decision**: Use SES to receive mail (receipt rules) and to send mail (SESv2 API). Our code never speaks SMTP on port 25 to anyone.
 
-**ผลที่ตามมา**: (+) ไม่มีค่าคงที่, deliverability ดีตั้งแต่วันแรก, ได้ spam/virus scan และ DKIM signing ฟรี (−) ปฏิเสธผู้รับตอน SMTP ไม่ได้ ([ADR-008](#adr-008)), forward ไปภายนอกต้อง rewrite From, ทุก tenant ใช้ reputation ของ SES account ร่วมกัน
+**Consequences**: (+) No fixed cost, good deliverability from day one, free spam/virus scanning and DKIM signing. (−) Recipients cannot be rejected at SMTP time ([ADR-008](#adr-008)), forwarding to external addresses requires rewriting From, and all tenants share the reputation of the SES account.
 
-**ทบทวนเมื่อ**: เมลเข้าเกิน ≈ 80,000 ฉบับ/เดือน ซึ่งเป็นจุดที่ inbound MTA ของตัวเองเริ่มถูกกว่า ([cost-estimate](cost-estimate.md))
+**Revisit when**: Inbound mail exceeds ≈ 80,000 messages/month, the point at which running our own inbound MTA becomes cheaper ([cost-estimate](cost-estimate.md)).
 
 ---
 
 <a id="adr-002"></a>
-## ADR-002: ใช้ SES receipt rules แบบเดิม ไม่ใช้ Mail Manager
+## ADR-002: Use classic SES receipt rules, not Mail Manager
 
-**บริบท**: SES Mail Manager มีความสามารถมากกว่า (recipient address lists, ปฏิเสธตอน SMTP, archiving, add-ons) แต่มีค่า ingress endpoint $50/เดือน (คิดแม้สถานะ Closed) และค่า processing $0.15/1,000 ฉบับ
+**Context**: SES Mail Manager is more capable (recipient address lists, SMTP-time rejection, archiving, add-ons), but it charges $50/month for an ingress endpoint (even in the Closed state) plus $0.15/1,000 messages for processing.
 
-**การตัดสินใจ**: ใช้ receipt rule set แบบเดิม: rule เดียว ไม่ระบุ recipient, `ScanEnabled`, action S3 + SNS
+**Decision**: Use the classic receipt rule set: a single rule with no recipient filter, `ScanEnabled`, and S3 + SNS actions.
 
-**ผลที่ตามมา**: ประหยัด $50+/เดือน แลกกับการตรวจผู้รับในโค้ดเอง
+**Consequences**: Saves $50+/month in exchange for checking recipients in our own code.
 
-**ทบทวนเมื่อ**: ลูกค้าต้องการ SMTP-time rejection หรือ archiving ตามกฎหมายจริงจัง
+**Revisit when**: A customer genuinely needs SMTP-time rejection or legally mandated archiving.
 
 ---
 
 <a id="adr-003"></a>
 ## ADR-003: Region `ap-southeast-1` (Singapore)
 
-**บริบท**: ผู้ใช้อยู่ไทย region Thailand (`ap-southeast-7`) มี SES ส่งออกได้ แต่**ไม่รองรับ SES email receiving** ส่วน Singapore รองรับ (`inbound-smtp.ap-southeast-1.amazonaws.com`) และ latency จากไทยต่ำ
+**Context**: Users are in Thailand. The Thailand region (`ap-southeast-7`) supports SES sending but **does not support SES email receiving**. Singapore supports it (`inbound-smtp.ap-southeast-1.amazonaws.com`) and has low latency from Thailand.
 
-**การตัดสินใจ**: วางทุก resource ไว้ที่ Singapore (resource สำหรับ receiving ต้องอยู่ region เดียวกับ SES endpoint)
+**Decision**: Place all resources in Singapore (receiving resources must be in the same region as the SES endpoint).
 
-**ผลที่ตามมา**: latency API จากไทยต่ำ ราคาสูงกว่า us-east-1 เล็กน้อย ส่วน webmail ผ่าน CloudFront edge ในไทยอยู่แล้ว
+**Consequences**: Low API latency from Thailand and prices slightly higher than us-east-1. The webmail is already served through CloudFront edges in Thailand.
 
-**ทบทวนเมื่อ**: SES receiving เปิดใน `ap-southeast-7`
+**Revisit when**: SES receiving becomes available in `ap-southeast-7`.
 
 ---
 
 <a id="adr-004"></a>
-## ADR-004: DynamoDB single-table on-demand แทน RDS/Aurora
+## ADR-004: DynamoDB single-table on-demand instead of RDS/Aurora
 
-**บริบท**: Access pattern ของ mailbox ชัดเจนและเป็น key-based เกือบทั้งหมด (ตามผู้ใช้ → folder → UID) RDS ตัวเล็กสุดมีค่าคงที่ ≈ $15+/เดือน, Aurora Serverless v2 scale-to-zero ได้แต่ resume ช้าหลายวินาที
+**Context**: Mailbox access patterns are well defined and almost entirely key-based (by user → folder → UID). The smallest RDS instance has a fixed cost of ≈ $15+/month. Aurora Serverless v2 can scale to zero but takes several seconds to resume.
 
-**การตัดสินใจ**: DynamoDB ตารางเดียว on-demand + 2 GSI (thread, delta sync), PITR, TTL, Streams
+**Decision**: A single on-demand DynamoDB table + 2 GSIs (thread, delta sync), PITR, TTL, Streams.
 
-**ผลที่ตามมา**: (+) ไม่มี idle cost, latency ระดับ ms, TTL ลบฟรี (−) ต้องออกแบบ key ล่วงหน้า, ค้นหาแบบ ad-hoc ยาก (แก้ใน [ADR-009](#adr-009))
+**Consequences**: (+) No idle cost, millisecond latency, free deletes through TTL. (−) Keys must be designed up front, and ad-hoc queries are hard (addressed in [ADR-009](#adr-009)).
 
 ---
 
 <a id="adr-005"></a>
-## ADR-005: Raw MIME บน S3 เป็น source of truth, แตกไฟล์แนบเมื่อมีคนขอ
+## ADR-005: Raw MIME on S3 as the source of truth; extract attachments on demand
 
-**บริบท**: IMAP ต้องคืน byte ของเมลต้นฉบับได้ตรงทุกตัว การแตกไฟล์แนบเก็บแยกตอน ingest ทำให้พื้นที่ซ้ำสองเท่า
+**Context**: IMAP must return the exact bytes of the original message. Extracting attachments and storing them separately at ingest doubles the storage.
 
-**การตัดสินใจ**: เก็บ raw `.eml` หนึ่งชุดต่อฉบับ (ใช้ร่วมกันทุกผู้รับผ่าน refcount) + `parsed.json` ขนาดเล็ก ไฟล์แนบแตกจาก raw ตอนกดดาวน์โหลดแล้ว cache ใน `tmp/` 1 วัน Lifecycle ย้าย object > 128 KB อายุ > 180 วันไป Glacier Instant Retrieval
+**Decision**: Store one raw `.eml` per message (shared by all recipients through a refcount) + a small `parsed.json`. Attachments are extracted from the raw message when the user downloads them, then cached in `tmp/` for 1 day. A lifecycle rule moves objects > 128 KB that are older than 180 days to Glacier Instant Retrieval.
 
-**ผลที่ตามมา**: พื้นที่น้อยที่สุด และ metadata พังเมื่อไรก็ rebuild จาก S3 ได้ ดาวน์โหลดไฟล์แนบครั้งแรกช้ากว่าเล็กน้อย
+**Consequences**: Minimal storage, and the metadata can be rebuilt from S3 whenever it breaks. The first download of an attachment is slightly slower.
 
 ---
 
 <a id="adr-006"></a>
-## ADR-006: Lambda อยู่นอก VPC, ไม่มี NAT Gateway
+## ADR-006: Lambda outside the VPC, no NAT Gateway
 
-**บริบท**: NAT Gateway ใน Singapore ≈ $43/เดือนต่อ AZ บวกค่า data processing มากกว่าค่าระบบทั้งหมดใน Scenario A หลายเท่า Lambda ใช้แค่ AWS APIs ที่เข้าถึงผ่าน IAM อยู่แล้ว
+**Context**: A NAT Gateway in Singapore costs ≈ $43/month per AZ plus data processing, several times the cost of the whole system in Scenario A. Lambda uses only AWS APIs, which it already reaches through IAM.
 
-**การตัดสินใจ**: Lambda ไม่ผูก VPC, gateway EC2 อยู่ public subnet (security group เปิดเฉพาะ 993/465/587) + VPC gateway endpoints ของ S3 และ DynamoDB (ฟรี)
+**Decision**: Lambdas are not attached to a VPC. The gateway EC2 instance sits in a public subnet (the security group opens only 993/465/587) + VPC gateway endpoints for S3 and DynamoDB (free).
 
-**ผลที่ตามมา**: ไม่มีค่าเครือข่ายคงที่ ความปลอดภัยพึ่ง IAM + security group (ไม่มีฐานข้อมูลที่ต้องซ่อนใน private subnet)
+**Consequences**: No fixed networking cost. Security relies on IAM + security groups (there is no database that needs to hide in a private subnet).
 
 ---
 
 <a id="adr-007"></a>
-## ADR-007: Cognito Lite สำหรับเว็บ + app passwords สำหรับ IMAP/SMTP
+## ADR-007: Cognito Lite for the web + app passwords for IMAP/SMTP
 
-**บริบท**: ต้องการ MFA บนเว็บ แต่ IMAP/SMTP ส่ง MFA ไม่ได้ การเขียนระบบ auth เองเสี่ยงด้านความปลอดภัย
+**Context**: We want MFA on the web, but IMAP/SMTP cannot carry MFA. Writing our own auth system is a security risk.
 
-**การตัดสินใจ**: Cognito User Pool tier Lite (ฟรี 10,000 MAU) username = อีเมลเต็ม, `custom:domain` แบบ immutable role/สถานะโหลดจาก DynamoDB ทุก request (cache 60 วินาที) IMAP/SMTP ใช้ app passwords (argon2id) ที่ผู้ใช้สร้าง/เพิกถอนได้เอง
+**Decision**: Cognito User Pool on the Lite tier (free for 10,000 MAU). The username is the full email address, with an immutable `custom:domain`. Role and status are loaded from DynamoDB on every request (cached for 60 seconds). IMAP/SMTP use app passwords (argon2id) that users create and revoke themselves.
 
-**ผลที่ตามมา**: auth ระดับ production ไม่มีค่าใช้จ่าย, ระงับผู้ใช้มีผลทันที, ไม่ต้องใช้ access-token customization (ต้องใช้ tier Essentials)
+**Consequences**: Production-grade auth at no cost, suspending a user takes effect immediately, and no access-token customization is needed (it requires the Essentials tier).
 
 ---
 
 <a id="adr-008"></a>
-## ADR-008: การจัดการผู้รับที่ไม่มีอยู่จริง
+## ADR-008: Handling nonexistent recipients
 
-**บริบท**: SES ตอบ 250 OK ทุกที่อยู่ในโดเมนที่ verify แล้ว ถ้าเรา bounce ทุกฉบับ จะส่ง bounce ไปหาผู้ส่งที่ถูกปลอม (backscatter) ซึ่งทำลาย reputation
+**Context**: SES answers 250 OK for every address in a verified domain. If we bounced every such message, we would send bounces to forged senders (backscatter), which destroys reputation.
 
-**การตัดสินใจ**: ingest เรียก `SendBounce` (5.1.1) **เฉพาะเมื่อ SPF = PASS และ DMARC ≠ FAIL** นอกจากนั้นทิ้งเงียบๆ และนับ metric `UnknownRecipientDropped` โดเมนที่เปิด catch-all ส่งเข้า mailbox ที่กำหนด
+**Decision**: Ingest calls `SendBounce` (5.1.1) **only when SPF = PASS and DMARC ≠ FAIL**. Otherwise it drops the message silently and increments the `UnknownRecipientDropped` metric. Domains with catch-all enabled deliver to a designated mailbox.
 
-**ผลที่ตามมา**: ผู้ส่งจริงยังได้รับแจ้งว่าที่อยู่ผิด และไม่เกิด backscatter
+**Consequences**: Legitimate senders still learn that the address is wrong, and no backscatter occurs.
 
 ---
 
 <a id="adr-009"></a>
-## ADR-009: Search แบบไม่มีค่าคงที่ แทน OpenSearch
+## ADR-009: Search with no fixed cost instead of OpenSearch
 
-**บริบท**: OpenSearch Serverless มีค่า OCU ขั้นต่ำหลักร้อยดอลลาร์ต่อเดือน มากกว่าทั้งระบบ ภาษาไทยไม่มีช่องว่างระหว่างคำ tokenizer ทั่วไปจึงค้นไม่เจอ
+**Context**: OpenSearch Serverless has a minimum OCU cost in the hundreds of dollars per month, more than the whole system. Thai has no spaces between words, so generic tokenizers fail to find matches.
 
-**การตัดสินใจ**: Phase 1 ใช้ DynamoDB query + filter บนฟิลด์ lowercase (substring ทำงานกับภาษาไทย) Phase 3 ใช้ดัชนี SQLite FTS5 tokenizer `trigram` ต่อผู้ใช้ เก็บบน S3 อัปเดตผ่าน SQS FIFO (writer เดียวต่อผู้ใช้)
+**Decision**: Phase 1 uses a DynamoDB query + filter on lowercased fields (substring matching works for Thai). Phase 3 uses a per-user SQLite FTS5 index with the `trigram` tokenizer, stored on S3 and updated through SQS FIFO (one writer per user).
 
-**ผลที่ตามมา**: ค้นหาได้ทั้งไทยและอังกฤษแบบแทบไม่มีค่าใช้จ่าย Phase 1 ช้าลงเมื่อ mailbox เกินหลายหมื่นฉบับ
+**Consequences**: Search works in both Thai and English at almost no cost. Phase 1 slows down once a mailbox exceeds tens of thousands of messages.
 
-**ทบทวนเมื่อ**: ผู้ใช้หลักพันคนหรือต้องการ relevance ranking ขั้นสูง
+**Revisit when**: There are thousands of users, or advanced relevance ranking is needed.
 
 ---
 
 <a id="adr-010"></a>
-## ADR-010: Go backend ใช้ร่วม Lambda + gateway, React frontend, CDK TypeScript
+## ADR-010: Go backend shared by Lambda + gateway, React frontend, CDK TypeScript
 
-**บริบท**: logic ของ mailbox (routing, MIME, UID/modseq, store) ต้องใช้ทั้งใน Lambda และ IMAP gateway ถ้าเขียนสองภาษาจะ drift
+**Context**: Mailbox logic (routing, MIME, UID/modseq, store) is needed in both Lambda and the IMAP gateway. Writing it in two languages would lead to drift.
 
-**การตัดสินใจ**: backend เป็น Go module เดียว (`internal/` ใช้ร่วม, `cmd/` แยกตาม entrypoint) Lambda รัน `provided.al2023` บน arm64 frontend เป็น React + TypeScript ส่วน IaC ใช้ AWS CDK (TypeScript)
+**Decision**: The backend is a single Go module (`internal/` is shared, `cmd/` is split per entrypoint). Lambdas run `provided.al2023` on arm64. The frontend is React + TypeScript, and IaC uses AWS CDK (TypeScript).
 
-**ผลที่ตามมา**: cold start สั้น, memory 128–256 MB พอ, ไลบรารี IMAP/SMTP/MIME ของ Go ครบ ใน portfolio เห็นทั้ง Go, TypeScript และ IaC
+**Consequences**: Short cold starts, 128–256 MB of memory is enough, and Go has complete IMAP/SMTP/MIME libraries. The portfolio shows Go, TypeScript and IaC.
 
 ---
 
 <a id="adr-011"></a>
-## ADR-011: Webmail เขียนเองบน API ของเรา, IMAP เป็น Phase 2
+## ADR-011: Custom webmail on our own API; IMAP in Phase 2
 
-**บริบท**: Roundcube/SnappyMail ต้องมี IMAP server + PHP server เปิดตลอด และไม่ได้แสดงฝีมือของเรา
+**Context**: Roundcube/SnappyMail need an always-on IMAP server + PHP server, and they do not showcase our own work.
 
-**การตัดสินใจ**: เขียน React webmail ที่ให้ความรู้สึกแบบ Roundcube บน REST API + delta sync ของเราเอง IMAP/SMTP gateway มาใน Phase 2 โดยใช้ข้อมูลชุดเดียวกัน
+**Decision**: Write a React webmail with a Roundcube-like feel on our own REST API + delta sync. The IMAP/SMTP gateway comes in Phase 2 and uses the same data.
 
-**ผลที่ตามมา**: Phase 1 ไม่มี server เลย แต่แอปเมลบนมือถือ/เดสก์ท็อปจะใช้ได้หลัง Phase 2
+**Consequences**: Phase 1 has no servers at all, but mobile and desktop mail apps work only after Phase 2.
 
 ---
 
 <a id="adr-012"></a>
-## ADR-012: แยก AWS account + SES à la carte
+## ADR-012: Separate AWS account + SES à la carte
 
-**บริบท**: ใน region หนึ่ง account มี active receipt rule set ได้ชุดเดียว, SES reputation ผูกกับ account, และตั้งแต่ 21 ก.ค. 2026 บัญชีใหม่เริ่มที่ plan Essentials ซึ่งค่าส่งออกแพงกว่า à la carte
+**Context**: In a given region, an account can have only one active receipt rule set, and SES reputation is tied to the account. Since July 21, 2026, new accounts start on the Essentials plan, whose outbound pricing is higher than à la carte.
 
-**การตัดสินใจ**: สร้าง AWS account ใหม่ใน AWS Organizations สำหรับโปรเจกต์นี้ แล้วเปลี่ยน SES เป็น à la carte
+**Decision**: Create a new AWS account in AWS Organizations for this project, then switch SES to à la carte.
 
-**ผลที่ตามมา**: แยกค่าใช้จ่ายและ blast radius ได้ชัดเจน ค่าส่งออก $0.10 แทน $0.16 ต่อ 1,000 ฉบับ (ก่อนเปลี่ยนควรตรวจราคา inbound ของแต่ละ plan ใน console)
+**Consequences**: Clear separation of costs and blast radius. Outbound costs $0.10 instead of $0.16 per 1,000 messages (before switching, check each plan's inbound pricing in the console).
 
-**แก้ไข (2026-12-13)**: deployment จริงใช้ AWS account ที่มีอยู่แล้ว ซึ่ง SES ได้ production access แล้วและยังไม่มี active receipt rule set
-- ทุก resource ขึ้นต้นด้วย `aws-serverless-mail` และติด tag `Project` เพื่อแยกค่าใช้จ่าย
-- ก่อน stack เปิดใช้ receipt rule set ต้องตรวจว่าไม่มีชุดอื่น active อยู่ เพราะการ activate จะปิดชุดเดิมของ account
-- คง SES plan Essentials ไว้: ที่ปริมาณ < 10,000 ฉบับ/เดือน ส่วนต่างไม่ถึง $0.60/เดือน, Essentials รวม Virtual Deliverability Manager แล้ว และ plan เป็นค่าระดับ account ที่กระทบ workload อื่น
-- ทบทวนเมื่อส่งเกิน 100,000 ฉบับ/เดือน หรือเมื่อ workload อื่นต้องการ SES reputation แยก
+**Amendment (2026-12-13)**: The actual deployment uses an existing AWS account, where SES already has production access and there is no active receipt rule set yet.
+- Every resource name starts with `aws-serverless-mail` and carries the `Project` tag, to separate costs.
+- Before a stack activates the receipt rule set, verify that no other set is active, because activation deactivates the account's current set.
+- Keep the SES Essentials plan: below 10,000 messages/month the difference is under $0.60/month, Essentials already includes Virtual Deliverability Manager, and the plan is an account-level setting that affects other workloads.
+- Revisit when sending exceeds 100,000 messages/month, or when another workload needs separate SES reputation.
 
 ---
 
 <a id="adr-013"></a>
-## ADR-013: Hostname ที่ไม่บอกว่าเป็นระบบเมล + wildcard certificate
+## ADR-013: Hostnames that do not reveal a mail system + wildcard certificate
 
-**บริบท**: บอทสแกนหา `mail.`, `webmail.`, `imap.`, `smtp.` จาก wordlist ทุกวัน และทุกใบรับรอง TLS ถูกบันทึกใน Certificate Transparency (CT) log สาธารณะ ทำให้ hostname ใหม่ถูกพบภายในไม่กี่นาที
+**Context**: Bots scan for `mail.`, `webmail.`, `imap.` and `smtp.` from wordlists every day, and every TLS certificate is recorded in public Certificate Transparency (CT) logs, so new hostnames are discovered within minutes.
 
-**การตัดสินใจ**
-- ตั้งชื่อ host ของ webmail และ gateway เป็นคำที่ไม่บอกหน้าที่ (เช่น ศัพท์ distributed systems) และให้ตั้งค่าได้ ไม่ hardcode
-- ใช้ wildcard certificate `*.<platform-domain>` ทั้ง ACM (CloudFront) และ Let's Encrypt (gateway, DNS-01) ใน CT log จึงเห็นแค่ `*`
-- ไม่ประกาศ SRV/autoconfig records สำหรับแอปเมล ผู้ใช้กรอก server เองครั้งเดียว
-- ชื่อจริงอยู่ใน GitHub secrets และ CDK context บนเครื่องเท่านั้น ไม่อยู่ใน repo, issue หรือ log ของ CI
+**Decision**
+- Name the webmail and gateway hosts with words that do not reveal their function (for example, distributed-systems terms), and make the names configurable rather than hardcoded.
+- Use a wildcard certificate `*.<platform-domain>` for both ACM (CloudFront) and Let's Encrypt (gateway, DNS-01), so CT logs show only `*`.
+- Do not publish SRV/autoconfig records for mail apps. Users enter the server by hand once.
+- The real names live only in GitHub secrets and local CDK context, never in the repo, issues or CI logs.
 
-**ผลที่ตามมา**: ลดการโดนสแกนแบบหว่าน แต่เป็นแค่ชั้นเสริม (security through obscurity) ความปลอดภัยหลักยังเป็น auth, rate limit, MFA และ TLS ตามเดิม ผู้ใช้แอปเมลต้องตั้งค่าเอง
+**Consequences**: Reduces untargeted scanning, but this is only an extra layer (security through obscurity). The primary security controls remain auth, rate limiting, MFA and TLS. Mail app users must configure the server themselves.
 
 ---
 
 <a id="adr-014"></a>
-## ADR-014: คนเข้า AWS ผ่าน IAM Identity Center, permission sets เป็นโค้ด
+## ADR-014: Human access to AWS through IAM Identity Center, permission sets as code
 
-**บริบท**: ใช้ root ทำงานประจำเสี่ยงเกินไป, IAM user มี credential ระยะยาว และ account นี้มี workload อื่นอยู่ด้วย ([ADR-012](#adr-012))
+**Context**: Using root for day-to-day work is too risky, IAM users have long-term credentials, and this account also hosts other workloads ([ADR-012](#adr-012)).
 
-**การตัดสินใจ**
-- เปิด AWS Organizations (account นี้เป็น management account) เพื่อใช้ organization instance ของ IAM Identity Center ที่ `ap-southeast-1` เพราะ account instance ให้สิทธิ์เข้า AWS account ไม่ได้
-- Stack `MailAccess` สร้าง group `aws-serverless-mail-owners` และ permission set 2 ระดับ
-  - `aws-serverless-mail-operator` (session 8 ชม.): `ReadOnlyAccess`, assume ได้เฉพาะ CDK bootstrap role ที่ระบุชื่อ (deploy, file-publishing, image-publishing, lookup), แก้ข้อมูลได้เฉพาะ resource ที่ชื่อขึ้นต้น `aws-serverless-mail-` (Lambda invoke, SQS redrive, DynamoDB, S3, Step Functions), จัดการผู้ใช้ Cognito เฉพาะ pool ที่มี tag `Project` และขอเพิ่ม quota ไม่มีสิทธิ์เขียน SES เพราะ identity และ suppression list ใช้ร่วมกับ workload อื่น
-  - `aws-serverless-mail-admin` (session 1 ชม.): `AdministratorAccess` สำหรับ `cdk bootstrap`, แก้ IAM และงานที่ operator ทำไม่ได้
-- `MailAccess` deploy ด้วยสิทธิ์ admin โดยตรงเท่านั้น (`CliCredentialsStackSynthesizer`, เปิด termination protection) ไม่อยู่ใน app ที่ CI deploy การ merge เข้า `main` จึงแก้สิทธิ์ของคนไม่ได้
-- group ตั้ง `RemovalPolicy.RETAIN` เพราะ membership อยู่นอก stack ลบ group เท่ากับล็อกทุกคนออก
-- เพิ่มคนเข้า group ผ่าน CLI/console ชื่อและอีเมลของคนจึงไม่อยู่ใน repo
-- ตั้ง MFA ให้ถามทุกครั้งที่ sign in และบังคับลงทะเบียน MFA device
-- root ใช้เฉพาะงานที่ต้องใช้ root จริงๆ เท่านั้น
+**Decision**
+- Enable AWS Organizations (this account becomes the management account) to use an organization instance of IAM Identity Center in `ap-southeast-1`, because an account instance cannot grant access to AWS accounts.
+- The `MailAccess` stack creates the `aws-serverless-mail-owners` group and permission sets at two levels:
+  - `aws-serverless-mail-operator` (8-hour session): `ReadOnlyAccess`; can assume only the named CDK bootstrap roles (deploy, file-publishing, image-publishing, lookup); can modify data only on resources whose names start with `aws-serverless-mail-` (Lambda invoke, SQS redrive, DynamoDB, S3, Step Functions); can manage Cognito users only in pools tagged `Project`; and can request quota increases. It has no SES write permissions, because identities and the suppression list are shared with other workloads.
+  - `aws-serverless-mail-admin` (1-hour session): `AdministratorAccess` for `cdk bootstrap`, IAM changes and tasks the operator cannot perform.
+- `MailAccess` is deployed only directly with admin credentials (`CliCredentialsStackSynthesizer`, termination protection enabled) and is not part of the app that CI deploys, so a merge to `main` cannot change human permissions.
+- The group uses `RemovalPolicy.RETAIN` because membership lives outside the stack; deleting the group would lock everyone out.
+- People are added to the group through the CLI/console, so their names and emails never appear in the repo.
+- MFA is required at every sign-in, and MFA device registration is enforced.
+- Root is used only for tasks that truly require root.
 
-**ผลที่ตามมา**
-- **operator ที่ `cdk deploy` ได้ มีสิทธิ์ระดับ admin ทางอ้อม** เพราะ CloudFormation execution role ของ CDK เป็น `AdministratorAccess` stack ใดๆ จึงสร้าง IAM role หรือ Lambda ที่มีสิทธิ์อะไรก็ได้ และ account นี้เป็น management account ที่ SCP ใช้ไม่ได้ สองระดับจึงกันความผิดพลาดและการแก้ตรงผ่าน API/console ได้ แต่ไม่กัน session ของ operator ที่ถูกขโมย ตัวช่วยตอนนี้คือ MFA ทุกครั้ง, session 8 ชม., code review และ CI **แก้แล้วใน [ADR-016](#adr-016)**: execution role ถูกจำกัดสิทธิ์และมี permissions boundary
-- ทุก resource ของโปรเจกต์ต้องตั้งชื่อขึ้นต้นด้วย `aws-serverless-mail-` operator ถึงจะแก้ข้อมูลได้ จะบังคับด้วย test ใน #36
-- `ReadOnlyAccess` อ่านข้อมูลทั้ง account รวมถึงข้อมูลของ workload อื่น, Organizations และ Identity Center ยอมรับได้เพราะเจ้าของคนเดียวกัน
-- ทบทวนเมื่อ: มีคนอื่นเข้าร่วม หรือย้ายโปรเจกต์ไป account แยก
+**Consequences**
+- **An operator who can run `cdk deploy` effectively has admin privileges**, because the CDK CloudFormation execution role has `AdministratorAccess`. Any stack can therefore create an IAM role or Lambda with arbitrary permissions, and this account is the management account, where SCPs do not apply. The two levels guard against mistakes and direct changes through the API/console, but not against a stolen operator session. Current mitigations are MFA at every sign-in, 8-hour sessions, code review and CI. **Fixed in [ADR-016](#adr-016)**: the execution role is restricted and has a permissions boundary.
+- Every project resource must have a name that starts with `aws-serverless-mail-` for the operator to be able to modify its data. A test in #36 will enforce this.
+- `ReadOnlyAccess` reads data across the whole account, including other workloads, Organizations and Identity Center. This is acceptable because they all have the same owner.
+- Revisit when: someone else joins, or the project moves to a separate account.
 
-## ADR-015: ตรวจโดเมนที่กำลังตั้งค่าด้วย Lambda ตามเวลา ไม่ใช้ Step Functions
+---
 
-**บริบท**: architecture §6 เดิมวางไว้ให้ Step Functions วนตรวจแต่ละโดเมนทุก 5 นาที จนผ่านหรือครบ 72 ชั่วโมง (#16)
+<a id="adr-015"></a>
+## ADR-015: Check domains under setup with a scheduled Lambda, not Step Functions
 
-**การตัดสินใจ** (เจ้าของเลือก 2026-12-16)
-- EventBridge rule `rate(5 minutes)` เรียก Lambda `aws-serverless-mail-domain-checker` ตัวเดียว ซึ่งตรวจทุกโดเมนที่เป็น `PENDING_DNS` หรือ `VERIFYING` ในรอบเดียว
-- สิ่งที่ตรวจ:
-  - SES: DKIM ของ identity เอง และ MAIL FROM (`GetEmailIdentity`)
-  - MX, SPF และ DMARC ผ่าน DNS-over-HTTPS ของ Cloudflare
-- ผล:
-  - ผ่านครบและมี DKIM token → `ACTIVE`
-  - ผ่านบางส่วน → `VERIFYING`
-  - เกิน 72 ชั่วโมงนับจากที่ตรวจครั้งแรก (`checkingSince`) → `FAILED`
-  - super admin กด "ตรวจอีกครั้ง" ได้ (`FAILED → VERIFYING`) และนาฬิกาจะเริ่มนับใหม่
-- รอบที่ล้มเหลวไม่ retry เพราะอีก 5 นาทีจะมีรอบใหม่ ถ้า Lambda error จะมี alarm
-- สถานะเปลี่ยนด้วยเงื่อนไขว่าสถานะยังเป็นค่าเดิม รอบที่ทับกันจึงไม่เปลี่ยนซ้ำและไม่แจ้งซ้ำ
+**Context**: architecture §6 originally had Step Functions check each domain every 5 minutes until it passed or 72 hours elapsed (#16).
 
-**เหตุผล**:
-- มี resource เดียวและโค้ดเดียว เทสต์ได้ครบด้วย Go
-- ไม่ต้องเริ่ม state machine ตอนเพิ่มโดเมน ทำให้โดเมนที่เพิ่มด้วย `mailctl` หรือก่อนมีตัวตรวจถูกตรวจด้วยเหมือนกัน
-- ค่าใช้จ่ายราว 8,640 invocation ต่อเดือน อยู่ใน free tier
+**Decision** (owner's choice, 2026-12-16)
+- An EventBridge rule `rate(5 minutes)` invokes a single Lambda, `aws-serverless-mail-domain-checker`, which checks every domain in `PENDING_DNS` or `VERIFYING` in one run.
+- What it checks:
+  - SES: the identity's own DKIM and MAIL FROM (`GetEmailIdentity`)
+  - MX, SPF and DMARC through Cloudflare DNS-over-HTTPS
+- Outcomes:
+  - All checks pass and a DKIM token exists → `ACTIVE`
+  - Some checks pass → `VERIFYING`
+  - More than 72 hours since the first check (`checkingSince`) → `FAILED`
+  - A super admin can click "Check again" (`FAILED → VERIFYING`), which restarts the clock
+- A failed run is not retried, because a new run starts 5 minutes later. A Lambda error raises an alarm.
+- Each status change is conditional on the status still having its previous value, so overlapping runs neither change the status twice nor notify twice.
 
-**ผลที่ตามมา**:
-- ไม่มีประวัติรายโดเมนใน console ของ Step Functions แต่ทุกการเปลี่ยนสถานะอยู่ใน audit log (actor `domain-checker`)
-- log ไม่มีชื่อโดเมนหรืออีเมล มีแค่จำนวน
-- ส่งเมลแจ้งจากที่อยู่เดียวกับที่ Cognito ใช้ส่งคำเชิญ (`authMailFrom`) ถ้าไม่ได้ตั้งค่าไว้ จะไม่มีการแจ้ง
-  - `ACTIVE`: แจ้งคนที่เพิ่มโดเมนและ domain admin ของโดเมนนั้น
-  - `FAILED`: แจ้งเฉพาะคนที่เพิ่มโดเมน เพราะกล่องจดหมายบนโดเมนนั้นยังรับเมลไม่ได้
+**Rationale**:
+- One resource and one piece of code, fully testable in Go.
+- No state machine has to start when a domain is added, so domains added with `mailctl` or before the checker existed are checked as well.
+- The cost is about 8,640 invocations per month, within the free tier.
 
-## ADR-016: จำกัดสิทธิ์ CloudFormation execution role ของ CDK ด้วย policy ของโปรเจกต์และ permissions boundary
+**Consequences**:
+- There is no per-domain history in the Step Functions console, but every status change is in the audit log (actor `domain-checker`).
+- Logs contain no domain names or email addresses, only counts.
+- Notifications are sent from the same address that Cognito uses for invitations (`authMailFrom`). If it is not configured, no notifications are sent.
+  - `ACTIVE`: notify the person who added the domain and the domain admins of that domain
+  - `FAILED`: notify only the person who added the domain, because mailboxes on that domain cannot receive mail yet
 
-**บริบท**: execution role ของ CDK bootstrap เป็น `AdministratorAccess` ใครก็ตามที่ `cdk deploy` ได้ (operator, CI บน `main`) จึงสร้าง role หรือ Lambda ที่มีสิทธิ์อะไรก็ได้ ใน management account ของ Organizations ซึ่ง SCP ใช้ไม่ได้ ([ADR-014](#adr-014), #35) ตอนตรวจ (2026-12-18) ใน ap-southeast-1 มีแค่ stack ของโปรเจกต์นี้ที่ใช้ bootstrap `hnb659fds`
+---
 
-**การตัดสินใจ**
-- Stack `MailCdkGuard` สร้าง managed policy 2 ตัว และ deploy ด้วยสิทธิ์ admin โดยตรงเท่านั้นแบบเดียวกับ `MailAccess`
-  - `aws-serverless-mail-cdk-execution`: policy เดียวของ execution role
-    - service ที่มี resource ชื่อขึ้นต้น `aws-serverless-mail-` (DynamoDB, SQS, SNS, EventBridge rule, S3, Lambda, Logs, SSM `/mail/*`) อนุญาตเฉพาะ resource ของโปรเจกต์
-    - API Gateway, CloudFront, Cognito, CloudWatch, Budgets และ SES อนุญาตทั้ง service เพราะ resource มี ID ที่ระบบสร้าง หรือเป็นค่าตั้งของ account
-    - IAM แก้ได้เฉพาะ role ที่ชื่อขึ้นต้น `Mail` (CloudFormation ตั้งชื่อตาม stack) หรือ `aws-serverless-mail-` แก้ policy ได้เฉพาะ role ที่มี boundary นี้แล้ว และ `PassRole` ให้ Lambda เท่านั้น
-    - อ่าน asset ของ CDK ได้ แต่เขียนไม่ได้
-  - `aws-serverless-mail-cdk-boundary`: ครอบ execution role และทุก role ที่มันสร้าง เป็น allowlist คือสิ่งที่ execution policy อนุญาต บวกสิ่งที่ role ของแอปใช้ตอนรัน (deploy role ของ GitHub assume ได้แค่ CDK bootstrap role `deploy` และ `file-publishing` ไม่รวม execution role, lookup หรือ image-publishing ส่วน diff role อ่าน CloudFormation) นอกนั้นห้ามทั้งหมด และมี deny กันไว้อีกชั้นสำหรับ Organizations, Identity Center, account, RAM, `sts:AssumeRoot`, IAM user, การสร้าง role ที่ไม่มี boundary และการถอด boundary
-- `lib/app.ts` ใส่ `PermissionsBoundary` ให้ทุก stack ที่ deploy ผ่าน CDK role
-- ลำดับ: deploy `MailCdkGuard` → merge ให้ CI ใส่ boundary ให้ทุก role ด้วย execution role เดิม → ตรวจว่าไม่มี role ของโปรเจกต์ที่ไม่มี boundary → `cdk bootstrap` ด้วย `--cloudformation-execution-policies` และ `--custom-permissions-boundary` ถ้าทำ bootstrap ก่อน role เดิมที่ยังไม่มี boundary จะถูก execution role แก้ให้มีสิทธิ์ admin ได้
-- ใช้ bootstrap qualifier เดิม เพราะไม่มี workload อื่นใช้ร่วม
+<a id="adr-016"></a>
+## ADR-016: Restrict the CDK CloudFormation execution role with a project policy and a permissions boundary
 
-**ผลที่ตามมา**
-- ทุก role ของแอปต้องมีชื่อตาม pattern และทุก resource type ต้องอยู่ใน execution policy (test ใน `infra/test/cdk-guard-stack.test.ts` บังคับทั้งสองข้อ) service ใหม่ต้องแก้ `MailCdkGuard` แล้ว deploy ด้วยมือก่อน merge
-- สิ่งที่ยอมรับไว้:
-  - 6 service ที่อนุญาตทั้ง service แตะ resource ประเภทเดียวกันของ workload อื่นได้ รวมถึง SES ที่ใช้ร่วมกัน
-  - role ของ project ที่ถูกแก้ trust policy ยังทำได้แค่สิ่งที่ boundary อนุญาต
-  - role ที่อยู่ใต้ boundary assume `file-publishing` ได้ จึงเขียน asset ของ CDK ได้ทางอ้อม เพราะ deploy role ของ GitHub ต้องใช้ role นี้
-  - `logs:PutResourcePolicy` อนุญาตบน `*` เพราะ access log ของ HTTP API ต้องใช้ และจำกัด resource ไม่ได้
-  - `UpdateAssumeRolePolicy`, `UpdateRole`, `DeleteRole` และ `TagRole` ใส่เงื่อนไข boundary ไม่ได้ จึงห้ามสร้าง role ที่ชื่อขึ้นต้น `Mail` หรือ `aws-serverless-mail-` ด้วยมือ และควรรันคำสั่งตรวจใน `docs/deployment.md` เป็นระยะ
-  - สร้าง GitHub OIDC provider ใหม่ได้เฉพาะด้วยสิทธิ์ admin
-  - CDK bootstrap role อื่น (deploy, file-publishing, lookup) ไม่มี boundary เพราะต้องเขียน asset และส่ง execution role ต่อ ซึ่ง boundary นี้ห้าม แต่ role เหล่านี้ไม่มีสิทธิ์เขียน IAM อยู่แล้ว
-- ทางเลือกที่ยังไม่ทำ: ย้าย workload ไป member account ([ADR-012](#adr-012)) ซึ่งจะใช้ SCP ได้
-- ทบทวนเมื่อ: มี workload อื่นใช้ CDK ใน account นี้ หรือย้าย account
+**Context**: The CDK bootstrap execution role has `AdministratorAccess`, so anyone who can run `cdk deploy` (the operator, CI on `main`) can create a role or Lambda with arbitrary permissions, in the Organizations management account, where SCPs do not apply ([ADR-014](#adr-014), #35). At the time of review (2026-12-18), only this project's stacks used the `hnb659fds` bootstrap in ap-southeast-1.
+
+**Decision**
+- The `MailCdkGuard` stack creates two managed policies and, like `MailAccess`, is deployed only directly with admin credentials.
+  - `aws-serverless-mail-cdk-execution`: the only policy of the execution role
+    - Services whose resources are named with the `aws-serverless-mail-` prefix (DynamoDB, SQS, SNS, EventBridge rules, S3, Lambda, Logs, SSM `/mail/*`) are allowed only on project resources.
+    - API Gateway, CloudFront, Cognito, CloudWatch, Budgets and SES are allowed service-wide, because their resources have system-generated IDs or are account-level settings.
+    - IAM can modify only roles whose names start with `Mail` (CloudFormation names them after the stack) or `aws-serverless-mail-`. It can modify policies only on roles that already have this boundary, and `PassRole` is allowed only to Lambda.
+    - CDK assets can be read but not written.
+  - `aws-serverless-mail-cdk-boundary`: applies to the execution role and every role it creates. It is an allowlist: what the execution policy allows, plus what the app's roles use at runtime (the GitHub deploy role can assume only the CDK bootstrap roles `deploy` and `file-publishing`, not the execution role, lookup or image-publishing; the diff role reads CloudFormation). Everything else is denied, with an extra layer of explicit denies for Organizations, Identity Center, account, RAM, `sts:AssumeRoot`, IAM users, creating roles without the boundary, and removing the boundary.
+- `lib/app.ts` sets `PermissionsBoundary` on every stack deployed through the CDK role.
+- Order: deploy `MailCdkGuard` → merge so that CI applies the boundary to every role using the existing execution role → verify that no project role lacks the boundary → `cdk bootstrap` with `--cloudformation-execution-policies` and `--custom-permissions-boundary`. If bootstrap ran first, the execution role could modify existing roles that do not yet have the boundary to give them admin permissions.
+- Keep the existing bootstrap qualifier, because no other workload shares it.
+
+**Consequences**
+- Every app role must be named according to the pattern, and every resource type must be in the execution policy (tests in `infra/test/cdk-guard-stack.test.ts` enforce both). A new service requires changing `MailCdkGuard` and deploying it by hand before merging.
+- Accepted trade-offs:
+  - The 6 services allowed service-wide can touch resources of the same types that belong to other workloads, including the shared SES.
+  - A project role whose trust policy is modified can still do only what the boundary allows.
+  - Roles under the boundary can assume `file-publishing` and can therefore write CDK assets indirectly, because the GitHub deploy role needs this role.
+  - `logs:PutResourcePolicy` is allowed on `*` because HTTP API access logs need it and it cannot be scoped to a resource.
+  - `UpdateAssumeRolePolicy`, `UpdateRole`, `DeleteRole` and `TagRole` cannot take a boundary condition, so roles whose names start with `Mail` or `aws-serverless-mail-` must not be created by hand, and the check commands in `docs/deployment.md` should be run periodically.
+  - A new GitHub OIDC provider can be created only with admin credentials.
+  - The other CDK bootstrap roles (deploy, file-publishing, lookup) have no boundary, because they must write assets and pass the execution role, which this boundary forbids. These roles have no IAM write permissions anyway.
+- Alternative not yet taken: move the workload to a member account ([ADR-012](#adr-012)), where SCPs would apply.
+- Revisit when: another workload uses CDK in this account, or the project moves to another account.

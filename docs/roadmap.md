@@ -1,31 +1,31 @@
 # Roadmap
 
-แต่ละ phase จบแล้ว deploy ได้จริง และเขียนลง README ได้ว่าทำอะไรเสร็จแล้ว
+Each phase ends with something that actually deploys and that the README can list as done.
 
-> สถานะล่าสุดของแต่ละงานอยู่ใน [GitHub Milestones และ Issues](https://github.com/ZoFirsT/aws-serverless-mail/milestones) ไฟล์นี้เป็นภาพรวมของแผน
+> The current status of each task is in [GitHub Milestones and Issues](https://github.com/ZoFirsT/aws-serverless-mail/milestones). This file is an overview of the plan.
 
-## Phase 0: Foundations (≈ 1 สัปดาห์)
+## Phase 0: Foundations (≈ 1 week)
 
-- [x] AWS account พร้อม MFA ของ root (ใช้ account ที่มีอยู่ ดู [ADR-012](decisions.md#adr-012))
-- [ ] IAM Identity Center user สำหรับงานประจำ แทน root
-- [x] AWS Budgets $10 แจ้งเตือนที่ 80% / forecast 100% / 250%
+- [x] AWS account with root MFA (an existing account; see [ADR-012](decisions.md#adr-012))
+- [ ] IAM Identity Center user for daily work, instead of root
+- [x] AWS Budgets $10, alerts at 80% / forecast 100% / 250%
 - [ ] Cost Anomaly Detection
-- [x] ตรวจ Lambda concurrency quota (บัญชีนี้ได้ 10) และยื่นขอเพิ่มเป็น 1,000
+- [x] Check the Lambda concurrency quota (this account has 10) and request an increase to 1,000
 - [x] SES production access
-- [ ] SES: verify platform domain + custom MAIL FROM (ทำผ่าน domain onboarding ใน Phase 1)
-- [x] Cloudflare: เลือก platform domain และชื่อ host ([ADR-013](decisions.md#adr-013)), ปิด Email Routing
+- [ ] SES: verify platform domain + custom MAIL FROM (done through domain onboarding in Phase 1)
+- [x] Cloudflare: choose the platform domain and hostnames ([ADR-013](decisions.md#adr-013)), disable Email Routing
 - [x] Monorepo: `infra/` (CDK), `backend/` (Go), `web/` (Vite) + lint/format/test
-- [x] GitHub Actions: OIDC → AWS role, `cdk diff` บน PR, deploy บน `main`
+- [x] GitHub Actions: OIDC → AWS role, `cdk diff` on PRs, deploy on `main`
 - [ ] GitHub environments `staging` / `prod`
 
-**เสร็จเมื่อ**: push แล้ว CI deploy stack ว่างขึ้น staging ได้ และ SES ออกจาก sandbox แล้ว
+**Done when**: a push lets CI deploy an empty stack to staging, and SES is out of the sandbox
 
-## Phase 1: MVP, webmail หลายโดเมน (≈ 4–6 สัปดาห์)
+## Phase 1: MVP, multi-domain webmail (≈ 4–6 weeks)
 
 **1a: Data & inbound**
 - [ ] CDK: DynamoDB table + GSIs, S3 mail store + lifecycle + bucket policy
 - [ ] SES receipt rule set → S3 + SNS → SQS (+ DLQ) → λ ingest
-- [x] `internal/mailparse`: parse (รวม TIS-620), sanitize, snippet, thread keys + fixture tests
+- [x] `internal/mailparse`: parse (including TIS-620), sanitize, snippet, thread keys + fixture tests
 - [ ] `internal/routing`: user / alias / catch-all / alias domain, idempotency, conditional SendBounce
 - [ ] UID/modseq allocation, quota, refcount
 
@@ -41,34 +41,34 @@
 - [ ] λ sender + SQS outbound + guardrails + local delivery
 - [ ] λ events: bounce/complaint → status, DSN, auto-suspend
 - [ ] Delta sync (`/changes`), flags, move, delete, Trash auto-purge (TTL)
-- [ ] Search Phase 1, signatures, i18n ไทย/อังกฤษ, dark mode
+- [ ] Search Phase 1, signatures, i18n Thai/English, dark mode
 
 **1d: Quality**
 - [ ] Integration tests (DynamoDB Local + MinIO), Playwright E2E, tenant-isolation tests
 - [ ] Alarms + dashboard, mail-tester.com 10/10
 
-**เสร็จเมื่อ**: เพิ่มโดเมนใหม่ → ตั้ง DNS ใน Cloudflare → สร้างผู้ใช้ → รับ-ส่งกับ Gmail ได้และไม่ตกสแปม ทั้งหมดผ่านหน้าเว็บ
+**Done when**: add a new domain → set up DNS in Cloudflare → create users → send and receive with Gmail without landing in spam, all through the web UI
 
-## Phase 2: Mail apps & realtime (≈ 3–4 สัปดาห์)
+## Phase 2: Mail apps & realtime (≈ 3–4 weeks)
 
 - [ ] `cmd/gateway`: IMAP4rev1 + IDLE + MOVE + UIDPLUS, SMTP submission 465/587
-- [ ] App passwords (สร้าง/เพิกถอน/last used)
+- [ ] App passwords (create/revoke/last used)
 - [ ] EC2 Spot ASG (1 instance) + Elastic IP + certmagic (Cloudflare DNS-01) + SSM Session Manager
-- [ ] `.mobileconfig` สำหรับ iOS/macOS + SRV records
-- [ ] WebSocket push สำหรับ webmail, SNS → SQS แจ้ง IDLE
-- [ ] แจ้งเตือนเมลใหม่ด้วย Web Push (PWA) รวมถึง iPhone ผ่าน Add to Home Screen
+- [ ] `.mobileconfig` for iOS/macOS + SRV records
+- [ ] WebSocket push for webmail, SNS → SQS to notify IDLE
+- [ ] New-mail notifications with Web Push (PWA), including iPhone through Add to Home Screen
 - [ ] Conversation/thread view, vacation auto-reply, forwarding, filters UI
-- [ ] ทดสอบกับ Thunderbird, iOS Mail, Outlook + imaptest
+- [ ] Test with Thunderbird, iOS Mail, Outlook + imaptest
 
-**เสร็จเมื่อ**: ตั้งค่าบัญชีบน iPhone ด้วย `.mobileconfig` แล้วรับ-ส่งได้ และเห็นเมลชุดเดียวกับ webmail
+**Done when**: an account set up on iPhone with `.mobileconfig` can send and receive, and shows the same mail as webmail
 
 ## Phase 3: Polish & showcase
 
-- [ ] Full-text search: SQLite FTS5 trigram ต่อผู้ใช้บน S3
+- [ ] Full-text search: per-user SQLite FTS5 trigram on S3
 - [ ] Cloudflare auto-DNS (API token)
-- [ ] แจ้งเตือนผ่าน webhook: Telegram / Slack / Discord / LINE Messaging API
-- [ ] DMARC aggregate report viewer (parse `rua` → กราฟว่าใครส่งในนามโดเมน)
+- [ ] Webhook notifications: Telegram / Slack / Discord / LINE Messaging API
+- [ ] DMARC aggregate report viewer (parse `rua` → charts of who sends on behalf of the domain)
 - [ ] MTA-STS + TLS-RPT
-- [ ] Branded webmail ต่อโดเมน (`mail.company-a.com`) ด้วย CloudFront alternate domains หรือ multi-tenant distribution (ตรวจราคาก่อน)
-- [ ] Load test (เช่น k6 + สคริปต์ส่ง SES) + รายงานค่าใช้จ่ายจริงจาก Cost Explorer เทียบกับ [cost-estimate](cost-estimate.md)
-- [ ] README ภาษาอังกฤษ + demo GIF + บทความอธิบาย design (ADR)
+- [ ] Per-domain branded webmail (`mail.company-a.com`) with CloudFront alternate domains or a multi-tenant distribution (check pricing first)
+- [ ] Load test (e.g. k6 + an SES sending script) + a report of actual costs from Cost Explorer compared with [cost-estimate](cost-estimate.md)
+- [ ] English README + demo GIF + an article explaining the design (ADR)
