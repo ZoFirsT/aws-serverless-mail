@@ -26,6 +26,3 @@ backend/bin/
 *.out
 coverage.html
 
-# Claude Code local state (handoffs may hold real hostnames and IDs)
-.claude/handoffs/
-.claude/settings.local.json
