@@ -239,14 +239,21 @@
 
 **การตัดสินใจ**
 - Stack `MailCdkGuard` สร้าง managed policy 2 ตัว และ deploy ด้วยสิทธิ์ admin โดยตรงเท่านั้นแบบเดียวกับ `MailAccess`
-  - `aws-serverless-mail-cdk-execution`: policy เดียวของ execution role อนุญาตเฉพาะ service ที่ resource ของแอปใช้ ส่วน IAM แก้ได้เฉพาะ role ที่ชื่อขึ้นต้น `Mail` (role ที่ CloudFormation ตั้งชื่อให้ตามชื่อ stack) หรือ `aws-serverless-mail-` และ GitHub OIDC provider
-  - `aws-serverless-mail-cdk-boundary`: ครอบ execution role และทุก role ที่มันสร้าง ปฏิเสธ Organizations, Identity Center, account และ IAM user ปฏิเสธการสร้าง role ที่ไม่มี boundary นี้และการถอด boundary และปฏิเสธการแก้ IAM role หรือ policy นอกโปรเจกต์ (รวม `PassRole` และ policy สองตัวนี้เอง)
-- `cdk bootstrap` ใช้ `--cloudformation-execution-policies` และ `--custom-permissions-boundary` ที่ชี้ policy สองตัวนี้
+  - `aws-serverless-mail-cdk-execution`: policy เดียวของ execution role
+    - service ที่มี resource ชื่อขึ้นต้น `aws-serverless-mail-` (DynamoDB, SQS, SNS, EventBridge rule, S3, Lambda, Logs, SSM `/mail/*`) อนุญาตเฉพาะ resource ของโปรเจกต์
+    - API Gateway, CloudFront, Cognito, CloudWatch, Budgets และ SES อนุญาตทั้ง service เพราะ resource มี ID ที่ระบบสร้าง หรือเป็นค่าตั้งของ account
+    - IAM แก้ได้เฉพาะ role ที่ชื่อขึ้นต้น `Mail` (CloudFormation ตั้งชื่อตาม stack) หรือ `aws-serverless-mail-` แก้ policy ได้เฉพาะ role ที่มี boundary นี้แล้ว และ `PassRole` ให้ Lambda เท่านั้น
+    - อ่าน asset ของ CDK ได้ แต่เขียนไม่ได้
+  - `aws-serverless-mail-cdk-boundary`: ครอบ execution role และทุก role ที่มันสร้าง เป็น allowlist คือสิ่งที่ execution policy อนุญาต บวกสิ่งที่ role ของแอปใช้ตอนรัน (deploy role ของ GitHub assume CDK bootstrap role ได้ 4 ตัว แต่ไม่รวม execution role, diff role อ่าน CloudFormation) นอกนั้นห้ามทั้งหมด และมี deny กันไว้อีกชั้นสำหรับ Organizations, Identity Center, account, RAM, `sts:AssumeRoot`, IAM user, การสร้าง role ที่ไม่มี boundary และการถอด boundary
 - `lib/app.ts` ใส่ `PermissionsBoundary` ให้ทุก stack ที่ deploy ผ่าน CDK role
+- ลำดับ: deploy `MailCdkGuard` → merge ให้ CI ใส่ boundary ให้ทุก role ด้วย execution role เดิม → ตรวจว่าไม่มี role ของโปรเจกต์ที่ไม่มี boundary → `cdk bootstrap` ด้วย `--cloudformation-execution-policies` และ `--custom-permissions-boundary` ถ้าทำ bootstrap ก่อน role เดิมที่ยังไม่มี boundary จะถูก execution role แก้ให้มีสิทธิ์ admin ได้
 - ใช้ bootstrap qualifier เดิม เพราะไม่มี workload อื่นใช้ร่วม
 
 **ผลที่ตามมา**
 - ทุก role ของแอปต้องมีชื่อตาม pattern และทุก resource type ต้องอยู่ใน execution policy (test ใน `infra/test/cdk-guard-stack.test.ts` บังคับทั้งสองข้อ) service ใหม่ต้องแก้ `MailCdkGuard` แล้ว deploy ด้วยมือก่อน merge
-- ยังเหลือสิทธิ์ระดับข้อมูลกว้าง: execution role อ่านเขียน S3, DynamoDB และอื่นๆ ได้ทุก resource ใน account ยอมรับได้เพราะเจ้าของคนเดียวกัน
+- สิ่งที่ยอมรับไว้:
+  - 6 service ที่อนุญาตทั้ง service แตะ resource ประเภทเดียวกันของ workload อื่นได้ รวมถึง SES ที่ใช้ร่วมกัน
+  - role ของ project ที่ถูกแก้ trust policy ยังทำได้แค่สิ่งที่ boundary อนุญาต
+  - CDK bootstrap role อื่น (deploy, file-publishing, lookup) ไม่มี boundary เพราะต้องเขียน asset และส่ง execution role ต่อ ซึ่ง boundary นี้ห้าม แต่ role เหล่านี้ไม่มีสิทธิ์เขียน IAM อยู่แล้ว
 - ทางเลือกที่ยังไม่ทำ: ย้าย workload ไป member account ([ADR-012](#adr-012)) ซึ่งจะใช้ SCP ได้
 - ทบทวนเมื่อ: มี workload อื่นใช้ CDK ใน account นี้ หรือย้าย account
