@@ -194,9 +194,10 @@ gh secret set WEB_CERTIFICATE_ARN --body "$ARN"
 
 `MailHosts` is deployed together with the webmail hostname (`webDomain`), and uses its certificate for the minimum TLS version. Each hosted domain's `mail` and `mta-sts` names point to its `HostsEndpoint` output ([dns-setup](dns-setup.md#optional-its-own-address-and-tls-only-delivery), [ADR-018](decisions.md#adr-018)).
 
-- `λ domain-hosts` needs `acm:RequestCertificate` in us-east-1, which the permissions boundary must allow: in an account with an older `MailCdkGuard`, deploy that stack by hand first
-- The connection group is kept when the stack changes or is deleted, because the domains' DNS records point to its endpoint. To remove it for good, remove those records, then disable and delete it in the CloudFront console
+- CloudFront requests the certificates with the permissions of `λ domain-hosts`, so its role and the permissions boundary allow `acm:RequestCertificate`, but only through CloudFront. In an account with an older `MailCdkGuard`, deploy that stack by hand first
+- The connection group is kept when the stack changes or is deleted, because the domains' DNS records point to its endpoint. To remove it for good, remove those records, then disable and delete it in the CloudFront console. A stack created again cannot use its name until then
 - Distribution tenants are not part of the stack. Before deleting it, disable the schedule `aws-serverless-mail-domain-hosts`, then disable and delete the tenants, or CloudFormation cannot delete the distribution
+- A deploy without `webDomain` leaves `MailHosts` as it is: it does not remove the stack
 
 ## Redrive the inbound mail DLQ
 
