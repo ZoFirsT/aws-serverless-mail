@@ -15,6 +15,7 @@ import { handleInAppClick } from '../links'
 import { navigateTo } from '../navigation'
 import { AliasOfDialog } from './AliasOfDialog'
 import { CatchAllDialog } from './CatchAllDialog'
+import { DeleteDomainDialog } from './DeleteDomainDialog'
 import { dnsSetup, setupTitle } from './dnsSetup'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { domainStatusLabel, typeLabel } from './labels'
@@ -41,6 +42,7 @@ export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
   const { domain } = detail
   const [editingCatchAll, setEditingCatchAll] = useState(false)
   const [editingAlias, setEditingAlias] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   // Only super admins may change a suspended domain.
   const canEdit = isSuperAdmin || domain.status !== 'SUSPENDED'
 
@@ -86,8 +88,20 @@ export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
           </div>
         </section>
       )}
+      {isSuperAdmin && (
+        <section className={styles.section} aria-labelledby="domain-delete">
+          <Subtitle2 as="h2" id="domain-delete">
+            {t.admin.deleteDomain}
+          </Subtitle2>
+          <Caption1 className={styles.muted}>{t.admin.deleteDomainExplain}</Caption1>
+          <Button size="small" onClick={() => setDeleting(true)}>
+            {t.admin.deleteDomain}
+          </Button>
+        </section>
+      )}
       {editingCatchAll && <CatchAllDialog domain={domain} onClose={() => setEditingCatchAll(false)} />}
       {editingAlias && <AliasOfDialog domain={domain} onClose={() => setEditingAlias(false)} />}
+      {deleting && <DeleteDomainDialog name={domain.name} onClose={() => setDeleting(false)} />}
     </div>
   )
 }

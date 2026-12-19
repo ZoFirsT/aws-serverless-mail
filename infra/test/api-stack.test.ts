@@ -81,7 +81,7 @@ function expectScopedWrites(fn: FunctionId, want: { actions: string[]; keys: str
 /** Actions granted without a partition condition. */
 function unscopedActions(fn: FunctionId): string[] {
   return statementsOf(synth(), fn)
-    .filter((s) => s.Condition === undefined)
+    .filter((s) => s.Effect === 'Allow' && s.Condition === undefined)
     .flatMap(actionsOf)
     .sort();
 }
@@ -228,17 +228,19 @@ describe('ApiStack domain-management function', () => {
     expect(unscopedActions('AdminDomainsFunction')).toEqual(TABLE_READS);
   });
 
-  it('writes domains, the registry and the audit log, each limited by partition, and deletes nothing', () => {
+  it('writes and deletes domains and their registry entries, and only adds to the audit log', () => {
     expectScopedWrites('AdminDomainsFunction', [
-      { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], keys: ['DOM#*'] },
-      { actions: ['dynamodb:PutItem'], keys: ['DOMAINS'] },
+      { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'], keys: ['DOM#*'] },
+      { actions: ['dynamodb:PutItem', 'dynamodb:DeleteItem'], keys: ['DOMAINS'] },
       { actions: ['dynamodb:PutItem'], keys: ['AUD#*'] },
       { actions: ['dynamodb:ConditionCheckItem'], keys: ['ADDR#*', 'DOM#*', 'SUB#*'] },
     ]);
   });
 
-  it("creates only identities tagged as the project's, and changes no other identity", () => {
-    const ses = statementsOf(synth(), 'AdminDomainsFunction').filter((s) => actionsOf(s).some((a) => a.startsWith('ses:')));
+  it("creates only identities tagged as the project's, and changes or deletes no other identity", () => {
+    const ses = statementsOf(synth(), 'AdminDomainsFunction').filter(
+      (s) => s.Effect === 'Allow' && actionsOf(s).some((a) => a.startsWith('ses:')),
+    );
     const create = ses.find((s) => actionsOf(s).includes('ses:CreateEmailIdentity'));
     const manage = ses.find((s) => actionsOf(s).includes('ses:GetEmailIdentity'));
 
@@ -246,7 +248,6 @@ describe('ApiStack domain-management function', () => {
     expect(create).toBeDefined();
     expect(manage).toBeDefined();
     for (const s of ses) {
-      expect(s.Effect).toBe('Allow');
       // This account and region only: arn:<partition>:ses:ap-southeast-1:123456789012:identity/*
       expect(s.Resource).toEqual({
         'Fn::Join': ['', ['arn:', { Ref: 'AWS::Partition' }, ':ses:ap-southeast-1:123456789012:identity/*']],
@@ -258,6 +259,7 @@ describe('ApiStack domain-management function', () => {
       'ForAllValues:StringEquals': { 'aws:TagKeys': ['managed-by'] },
     });
     expect(actionsOf(manage!).sort()).toEqual([
+      'ses:DeleteEmailIdentity',
       'ses:GetEmailIdentity',
       'ses:PutEmailIdentityFeedbackAttributes',
       'ses:PutEmailIdentityMailFromAttributes',
@@ -265,6 +267,21 @@ describe('ApiStack domain-management function', () => {
     expect(manage?.Condition).toEqual({
       StringEquals: { 'aws:ResourceTag/managed-by': 'aws-serverless-mail' },
     });
+  });
+
+  it("can never tag or delete the platform's own identity, which invitations go out from", () => {
+    const denied = (template: Template) => statementsOf(template, 'AdminDomainsFunction').filter((s) => s.Effect === 'Deny');
+
+    expect(denied(synth())).toEqual([
+      {
+        Effect: 'Deny',
+        Action: ['ses:TagResource', 'ses:DeleteEmailIdentity'],
+        Resource: {
+          'Fn::Join': ['', ['arn:', { Ref: 'AWS::Partition' }, ':ses:ap-southeast-1:123456789012:identity/example.net']],
+        },
+      },
+    ]);
+    expect(denied(synth(null))).toEqual([]);
   });
 
   it('keeps 14 days of logs', () => {
@@ -472,6 +489,7 @@ describe('ApiStack HTTP API', () => {
       .map((r) => r.Properties.RouteKey as string)
       .sort();
     expect(toDomains).toEqual([
+      'DELETE /api/admin/domains/{domain}',
       'PATCH /api/admin/domains/{domain}',
       'POST /api/admin/domains',
       'POST /api/admin/domains/{domain}/check',
@@ -485,7 +503,7 @@ describe('ApiStack HTTP API', () => {
     const permissions = Object.values(template.findResources('AWS::Lambda::Permission'))
       .filter((p) => JSON.stringify(p.Properties.FunctionName).includes('AdminDomainsFunction'))
       .map((p) => JSON.stringify(p.Properties.SourceArn));
-    expect(permissions).toHaveLength(4);
+    expect(permissions).toHaveLength(5);
     for (const route of [
       '/api/admin/domains"',
       '/api/admin/domains/{domain}/check"',

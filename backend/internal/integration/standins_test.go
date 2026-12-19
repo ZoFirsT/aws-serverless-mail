@@ -163,7 +163,9 @@ func (l *logins) askedAbout() []string {
 // refusingIdentities stands in for SES; no isolation test may reach it.
 type refusingIdentities struct{}
 
-func (refusingIdentities) Delete(context.Context, string) error { return fmt.Errorf("SES must not be called") }
+func (refusingIdentities) Delete(context.Context, string) error {
+	return fmt.Errorf("SES must not be called")
+}
 
 func (refusingIdentities) Provision(context.Context, string) (store.DomainDNS, error) {
 	return store.DomainDNS{}, fmt.Errorf("SES must not be called")

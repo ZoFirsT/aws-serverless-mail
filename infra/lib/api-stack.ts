@@ -122,13 +122,13 @@ const USER_ADMIN_WRITES: readonly ScopedWrite[] = [
 ];
 
 /**
- * The domain-management function adds domains and changes their status and
- * catch-all. DOM#{domain} holds only the domain's metadata (#META), and
- * DOMAINS is the registry of hosted domains.
+ * The domain-management function adds domains, changes their status and
+ * catch-all, and deletes empty ones. DOM#{domain} holds only the domain's
+ * metadata (#META), and DOMAINS is the registry of hosted domains.
  */
 const DOMAIN_ADMIN_WRITES: readonly ScopedWrite[] = [
-  { keys: ['DOM#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'] },
-  { keys: ['DOMAINS'], actions: ['dynamodb:PutItem'] },
+  { keys: ['DOM#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'] },
+  { keys: ['DOMAINS'], actions: ['dynamodb:PutItem', 'dynamodb:DeleteItem'] },
   { keys: ['AUD#*'], actions: ['dynamodb:PutItem'] },
   // ADDR#: the new catch-all is an existing address. DOM#: an alias domain's target is a hosted
   // primary domain. SUB#: the acting admin's role, checked again.
@@ -215,6 +215,7 @@ const DOMAIN_ROUTES: readonly Route[] = [
   // Looks the domain's DNS records up at once (#16).
   { path: '/api/admin/domains/{domain}/check', method: apigw.HttpMethod.POST },
   { path: '/api/admin/domains/{domain}', method: apigw.HttpMethod.PATCH },
+  { path: '/api/admin/domains/{domain}', method: apigw.HttpMethod.DELETE },
 ];
 
 /**
@@ -323,9 +324,9 @@ export class ApiStack extends Stack {
     return fn;
   }
 
-  private createDomainAdminFunction({ table, userPool, userPoolClient }: ApiStackProps): lambda.Function {
+  private createDomainAdminFunction({ table, userPool, userPoolClient, noticeFrom }: ApiStackProps): lambda.Function {
     const fn = goFunction(this, 'AdminDomainsFunction', ADMIN_DOMAINS_FUNCTION_NAME, 'admin-domains', {
-      description: 'Admin API: add domains with their SES identities, change status and catch-all',
+      description: 'Admin API: add and delete domains with their SES identities, change status and catch-all',
       memorySize: API_MEMORY_MB,
       timeout: API_TIMEOUT,
       environment: {
@@ -340,7 +341,8 @@ export class ApiStack extends Stack {
     // A new identity must carry the project's tag, and only that tag. Tagging on
     // create needs ses:TagResource, which IAM cannot tell from tagging an existing
     // identity (no resource tag exists yet), so this role could tag another
-    // identity. The code never calls TagResource, and the role cannot untag or delete.
+    // workload's identity, and then change or delete it. The code never calls
+    // TagResource, and deletes only what it reads the tag on.
     fn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['ses:CreateEmailIdentity', 'ses:TagResource'],
@@ -351,14 +353,31 @@ export class ApiStack extends Stack {
         },
       }),
     );
-    // Only the project's identities are read or changed, never another workload's.
+    // Only the project's identities are read, changed or deleted, never another workload's.
     fn.addToRolePolicy(
       new iam.PolicyStatement({
-        actions: ['ses:GetEmailIdentity', 'ses:PutEmailIdentityMailFromAttributes', 'ses:PutEmailIdentityFeedbackAttributes'],
+        actions: [
+          'ses:GetEmailIdentity',
+          'ses:PutEmailIdentityMailFromAttributes',
+          'ses:PutEmailIdentityFeedbackAttributes',
+          'ses:DeleteEmailIdentity',
+        ],
         resources: [identities],
         conditions: { StringEquals: { [`aws:ResourceTag/${SES_IDENTITY_TAG.key}`]: SES_IDENTITY_TAG.value } },
       }),
     );
+    // Invitations and password codes go out from the platform's own identity:
+    // whatever its tags, this role may not tag or delete it.
+    if (noticeFrom) {
+      const platformIdentity = noticeFrom.slice(noticeFrom.indexOf('@') + 1);
+      fn.addToRolePolicy(
+        new iam.PolicyStatement({
+          effect: iam.Effect.DENY,
+          actions: ['ses:TagResource', 'ses:DeleteEmailIdentity'],
+          resources: [this.formatArn({ service: 'ses', resource: 'identity', resourceName: platformIdentity })],
+        }),
+      );
+    }
     return fn;
   }
 

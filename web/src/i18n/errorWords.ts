@@ -52,7 +52,7 @@ export const enErrors = {
 
     domain_exists: 'This domain is already here.',
     domain_in_use:
-      'This domain still has mailboxes or aliases, or another domain is an alias of it. Only a domain without them can become an alias.',
+      'This domain still has mailboxes or aliases, or another domain is an alias of it. Only a domain without them can be deleted or become an alias.',
     bad_alias_target: 'The other domain must be here already, and not be an alias itself.',
     not_active: 'Only an active domain can be suspended.',
     not_failed: 'Only a domain whose setup failed can be checked again.',
@@ -62,7 +62,7 @@ export const enErrors = {
     identity_unsupported: "The domain's SES identity is set up in a way this service does not support. The operator must sort it out.",
     reserved: 'This name is the bounce domain of a domain that is already here.',
     identity_failed: "SES could not set up the domain's identity. Try again.",
-    ses_unavailable: 'SES cannot be reached to check the domain. Try again later.',
+    ses_unavailable: 'SES cannot be reached. Try again later.',
     check_failed: 'The DNS records could not be looked up. Try again in a minute.',
   },
   /** Codes for many different mistakes: the API's text says which. */
@@ -118,7 +118,7 @@ export const thErrors: typeof enErrors = {
     reset_failed: 'รีเซ็ตการเข้าสู่ระบบไม่ครบทุกขั้น กด "รีเซ็ตการเข้าสู่ระบบ" ของกล่องนั้นเพื่อลองอีกครั้ง',
 
     domain_exists: 'มีโดเมนนี้อยู่ในระบบแล้ว',
-    domain_in_use: 'โดเมนนี้ยังมีกล่องจดหมายหรือชื่อแฝง หรือมีโดเมนอื่นเป็นชื่อแฝงของโดเมนนี้อยู่ จึงเปลี่ยนเป็นชื่อแฝงไม่ได้',
+    domain_in_use: 'โดเมนนี้ยังมีกล่องจดหมายหรือชื่อแฝง หรือมีโดเมนอื่นเป็นโดเมนแฝงของโดเมนนี้อยู่ จึงลบหรือเปลี่ยนเป็นโดเมนแฝงไม่ได้',
     bad_alias_target: 'โดเมนปลายทางต้องอยู่ในระบบแล้ว และต้องไม่ใช่โดเมนแฝง',
     not_active: 'ระงับได้เฉพาะโดเมนที่ใช้งานอยู่',
     not_failed: 'สั่งตรวจใหม่ได้เฉพาะโดเมนที่ตั้งค่าไม่สำเร็จ',
@@ -128,7 +128,7 @@ export const thErrors: typeof enErrors = {
     identity_unsupported: 'identity ของโดเมนนี้ใน SES ตั้งค่าในแบบที่ระบบไม่รองรับ ต้องให้ผู้ดูแลเซิร์ฟเวอร์แก้ไข',
     reserved: 'ชื่อนี้เป็นโดเมนรับเมลตีกลับของโดเมนที่อยู่ในระบบแล้ว',
     identity_failed: 'SES ตั้งค่า identity ของโดเมนไม่สำเร็จ ลองอีกครั้ง',
-    ses_unavailable: 'ติดต่อ SES เพื่อตรวจโดเมนไม่ได้ ลองอีกครั้งภายหลัง',
+    ses_unavailable: 'ติดต่อ SES ไม่ได้ ลองอีกครั้งภายหลัง',
     check_failed: 'ตรวจ DNS ไม่สำเร็จ ลองอีกครั้งในอีกหนึ่งนาที',
   },
   detailed: {
