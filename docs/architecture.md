@@ -341,7 +341,7 @@ stateDiagram-v2
    - Checks every domain in `PENDING_DNS` or `VERIFYING`, and every `ACTIVE` domain whose last check did not find all records (most often the MX record, the last step). An `ACTIVE` domain never changes status here:
      - `GetEmailIdentity`: the identity's own DKIM and the MAIL FROM status. SES decides on the DKIM records and the MAIL FROM MX record; until it has seen them, a DNS lookup of each record says why
      - MX, SPF (of the domain and of its MAIL FROM domain, which SES does not check) and DMARC via DNS-over-HTTPS (Cloudflare); there must be exactly one SPF record and one DMARC record, and no other MX host
-   - Stores what it found of each record in the domain's `#META` (`dnsCheck`: the time, and `found`, `waiting` for SES, `missing`, `different` or `duplicate` per record), for the admin pages. A failed lookup stores nothing, so the last good check stays
+   - Stores what it found of each record in the domain's `#META` (`dnsCheck`: the time, and `found`, `waiting` for SES, `missing`, `different` or `duplicate` per record), for the admin pages. A failed lookup stores nothing, so the last good check stays. For an active domain whose SES identity the platform did not create, SES's view cannot be read, and DNS alone decides
    - Results:
      - Everything but the MX record is in place → `ACTIVE`; email the person who added the domain and the domain admins, and say so if the mail still has to move
      - Something is published → `VERIFYING`
