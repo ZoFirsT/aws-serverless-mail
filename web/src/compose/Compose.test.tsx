@@ -377,6 +377,20 @@ describe('Compose', () => {
     await waitFor(() => expect(message).toHaveFocus())
   })
 
+  it('opens a saved draft that has recipients in the message', async () => {
+    const user = userEvent.setup()
+    renderAt('/mail/drafts/9', fakeApi(draftRoutes()))
+    const edit = await screen.findByRole('button', { name: 'Edit draft' })
+    await waitFor(() => expect(edit).toBeEnabled())
+
+    await user.click(edit)
+    const drawer = await composeDrawer('Draft')
+
+    expect(within(drawer).getByRole('textbox', { name: 'To' })).toHaveValue('carol@example.org')
+    const message = await within(drawer).findByRole('textbox', { name: 'Message' })
+    await waitFor(() => expect(message).toHaveFocus())
+  })
+
   it('starts a new message on c', async () => {
     const user = userEvent.setup()
     renderAt('/mail/inbox')

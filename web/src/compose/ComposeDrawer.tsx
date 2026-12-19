@@ -130,10 +130,12 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   const fileInput = useRef<HTMLInputElement>(null)
   const attachButton = useRef<HTMLButtonElement>(null)
   const toField = useRef<HTMLInputElement>(null)
-  const startsInTo = initial.kind !== 'reply'
+  // A message starts where it needs writing: in To while nobody is addressed
+  // (new, forward), else in the message (a reply, a saved draft with recipients).
+  const startsInTo = initial.to.trim() === ''
   // Fluent's drawer puts focus on its first focusable element (Close) and does
   // not honour autoFocus. This effect runs after the drawer's, being its parent.
-  // A reply starts in the message instead; the editor focuses itself there.
+  // The editor focuses itself, after the drawer too.
   useEffect(() => {
     if (startsInTo) {
       toField.current?.focus()
@@ -285,7 +287,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
         <RichTextEditor
           initialText={initial.text}
           initialHtml={initial.kind === 'draft' ? initial.html : undefined}
-          autoFocus={initial.kind === 'reply'}
+          autoFocus={!startsInTo}
           onChange={setBody}
         />
         <AttachmentList
