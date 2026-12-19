@@ -97,11 +97,15 @@ export interface Vacation {
 }
 
 /** Where my new mail is copied, outside the platform (#23). */
-export interface Forwarding {
+/** An address outside the platform, used once the code sent to it is entered. */
+export interface ConfirmedAddress {
   readonly address?: string
   readonly verified: boolean
   /** A code was sent and waits to be entered. */
   readonly pending: boolean
+}
+
+export interface Forwarding extends ConfirmedAddress {
   /** Why the platform turned forwarding to the address off: it takes no mail, or reported a copy as spam. */
   readonly stopped?: 'refused' | 'complained'
 }

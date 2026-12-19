@@ -39,6 +39,8 @@ export const enErrors = {
     too_many: 'Too many codes today. Try again tomorrow.',
     not_an_address: 'Enter one email address.',
     address_hosted: 'This address is on this mail service. Ask your administrator for an alias instead.',
+    recovery_hosted: 'This address is on this mail service too. Use one you can open when you cannot sign in here.',
+    recovery_failed: 'The password could not be reset. Send a new code and try again.',
 
     rights_changed: 'Your admin rights changed. Sign in again.',
     address_taken: 'This address is already in use.',
@@ -106,6 +108,8 @@ export const thErrors: typeof enErrors = {
     too_many: 'ส่งรหัสเกินจำนวนของวันนี้แล้ว ลองอีกครั้งพรุ่งนี้',
     not_an_address: 'ใส่ที่อยู่อีเมลเพียงที่อยู่เดียว',
     address_hosted: 'ที่อยู่นี้อยู่ในระบบเมลนี้แล้ว ขอให้ผู้ดูแลสร้างชื่อแฝงแทน',
+    recovery_hosted: 'ที่อยู่นี้อยู่ในระบบเมลนี้เหมือนกัน ใช้ที่อยู่อื่นที่ยังเปิดได้เมื่อเข้าสู่ระบบที่นี่ไม่ได้',
+    recovery_failed: 'ตั้งรหัสผ่านใหม่ไม่สำเร็จ ส่งรหัสใหม่แล้วลองอีกครั้ง',
 
     rights_changed: 'สิทธิ์ผู้ดูแลของคุณเปลี่ยนไปแล้ว เข้าสู่ระบบอีกครั้ง',
     address_taken: 'ที่อยู่นี้มีคนใช้แล้ว',

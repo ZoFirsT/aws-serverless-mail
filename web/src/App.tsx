@@ -18,6 +18,7 @@ import { SecurityPanel } from './shell/SecurityPanel'
 import { SignaturePanel } from './shell/SignaturePanel'
 import { VacationPanel } from './shell/VacationPanel'
 import { ForwardingPanel } from './shell/ForwardingPanel'
+import { RecoveryPanel } from './shell/RecoveryPanel'
 import { TopBar } from './shell/TopBar'
 import { appDarkTheme, appTheme } from './theme'
 import { ColorSchemeContext, useColorScheme } from './shell/useColorScheme'
@@ -173,6 +174,7 @@ function SignedInApp({ auth, onSignOut }: { auth: AuthService; onSignOut: () => 
   const [signatureOpen, setSignatureOpen] = useState(false)
   const [vacationOpen, setVacationOpen] = useState(false)
   const [forwardingOpen, setForwardingOpen] = useState(false)
+  const [recoveryOpen, setRecoveryOpen] = useState(false)
   const role = me.data?.role
   const canAdmin = isAdmin(role)
   const wantsAdmin = isAdminPath(usePathname())
@@ -213,6 +215,7 @@ function SignedInApp({ auth, onSignOut }: { auth: AuthService; onSignOut: () => 
         onOpenSignature={() => setSignatureOpen(true)}
         onOpenVacation={() => setVacationOpen(true)}
         onOpenForwarding={() => setForwardingOpen(true)}
+        onOpenRecovery={() => setRecoveryOpen(true)}
         onSignOut={onSignOut}
       />
       {section()}
@@ -222,6 +225,7 @@ function SignedInApp({ auth, onSignOut }: { auth: AuthService; onSignOut: () => 
       {me.data && <SignaturePanel open={signatureOpen} onClose={() => setSignatureOpen(false)} />}
       {me.data && <VacationPanel open={vacationOpen} onClose={() => setVacationOpen(false)} />}
       {me.data && <ForwardingPanel open={forwardingOpen} onClose={() => setForwardingOpen(false)} />}
+      {me.data && <RecoveryPanel open={recoveryOpen} onClose={() => setRecoveryOpen(false)} />}
     </div>
   )
 }

@@ -12,8 +12,12 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components'
-import { type FormEvent, type ReactNode, useId, useState } from 'react'
+import { useState } from 'react'
+import { ApiError, errorMessage } from '../api/client'
+import { AuthForm } from './AuthForm'
 import { describeAuthError } from './errors'
+import { type PasswordRecovery, passwordRecovery } from './recovery'
+import { ForgotForm, RecoveryCodeForm } from './RecoveryForms'
 import { TotpSetup } from './TotpSetup'
 import type { AuthService, SignInStep } from './types'
 import { useI18n } from '../i18n/useI18n'
@@ -27,29 +31,63 @@ const useStyles = makeStyles({
     padding: tokens.spacingHorizontalL,
   },
   card: { width: 'min(400px, 100%)', padding: tokens.spacingHorizontalXXL },
-  form: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalL },
 })
 
-type Stage = { readonly kind: 'credentials' } | Exclude<SignInStep, { kind: 'done' } | { kind: 'unsupported' }>
+type Stage =
+  | { readonly kind: 'credentials' }
+  /** Someone forgot the password: first the address, then the code mailed for it. */
+  | { readonly kind: 'forgot' | 'recoveryCode'; readonly email: string }
+  | Exclude<SignInStep, { kind: 'done' } | { kind: 'unsupported' }>
 
+/** The stages in which Cognito waits for an answer, in a session that lasts a few minutes. */
+const IN_SESSION: ReadonlySet<Stage['kind']> = new Set(['newPassword', 'totp', 'totpSetup'])
 
 interface SignInPageProps {
   readonly auth: AuthService
+  readonly recovery?: PasswordRecovery
   readonly onSignedIn: () => void
 }
 
-/** Email and password, then whatever Cognito asks next: a new password or a TOTP code. */
-export function SignInPage({ auth, onSignedIn }: SignInPageProps) {
+/**
+ * Email and password, then whatever Cognito asks next: a new password or a
+ * TOTP code. A forgotten password takes a code from the recovery address for a
+ * temporary one, and goes on from there as any sign-in.
+ */
+export function SignInPage({ auth, recovery = passwordRecovery, onSignedIn }: SignInPageProps) {
   const styles = useStyles()
   const { t } = useI18n()
   const [stage, setStage] = useState<Stage>({ kind: 'credentials' })
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
 
-  async function advance(action: () => Promise<SignInStep>): Promise<void> {
+  function goTo(next: Stage): void {
+    setError(undefined)
+    setStage(next)
+  }
+
+  /** Runs one request, shows its failure, and says whether it went through. */
+  async function attempt(action: () => Promise<void>): Promise<boolean> {
     setBusy(true)
     setError(undefined)
     try {
+      await action()
+      return true
+    } catch (e) {
+      // Once Cognito's sign-in session is gone only a fresh start works.
+      if (IN_SESSION.has(stage.kind) && e instanceof Error && e.name === 'NotAuthorizedException') {
+        setStage({ kind: 'credentials' })
+        setError(t.signIn.tookTooLong)
+      } else {
+        setError(e instanceof ApiError ? errorMessage(e, t.errors) : describeAuthError(e, t.auth))
+      }
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function advance(action: () => Promise<SignInStep>): Promise<void> {
+    await attempt(async () => {
       const step = await action()
       if (step.kind === 'done') {
         onSignedIn()
@@ -58,17 +96,14 @@ export function SignInPage({ auth, onSignedIn }: SignInPageProps) {
       } else {
         setStage(step)
       }
-    } catch (e) {
-      // Cognito's sign-in session lasts a few minutes; once it is gone only a fresh start works.
-      if (stage.kind !== 'credentials' && e instanceof Error && e.name === 'NotAuthorizedException') {
-        setStage({ kind: 'credentials' })
-        setError(t.signIn.tookTooLong)
-      } else {
-        setError(describeAuthError(e, t.auth))
-      }
-    } finally {
-      setBusy(false)
-    }
+    })
+  }
+
+  async function requestCode(email: string): Promise<void> {
+    await attempt(async () => {
+      await recovery.requestCode(email)
+      setStage({ kind: 'recoveryCode', email })
+    })
   }
 
   return (
@@ -76,7 +111,23 @@ export function SignInPage({ auth, onSignedIn }: SignInPageProps) {
       <Card className={styles.card}>
         <Title2 as="h1">Serverless Mail</Title2>
         {stage.kind === 'credentials' && (
-          <CredentialsForm busy={busy} onSubmit={(e, p) => advance(() => auth.signIn(e, p))} />
+          <CredentialsForm
+            busy={busy}
+            onSubmit={(e, p) => advance(() => auth.signIn(e, p))}
+            onForgot={(email) => goTo({ kind: 'forgot', email })}
+          />
+        )}
+        {stage.kind === 'forgot' && (
+          <ForgotForm busy={busy} initialEmail={stage.email} onSubmit={requestCode} onBack={() => goTo({ kind: 'credentials' })} />
+        )}
+        {stage.kind === 'recoveryCode' && (
+          <RecoveryCodeForm
+            busy={busy}
+            email={stage.email}
+            onSubmit={(code) => advance(async () => auth.signIn(stage.email, await recovery.redeem(stage.email, code)))}
+            onNewCode={() => attempt(() => recovery.requestCode(stage.email))}
+            onBack={() => goTo({ kind: 'credentials' })}
+          />
         )}
         {stage.kind === 'newPassword' && (
           <NewPasswordForm busy={busy} onMismatch={setError} onSubmit={(p) => advance(() => auth.confirmNewPassword(p))} />
@@ -101,28 +152,18 @@ export function SignInPage({ auth, onSignedIn }: SignInPageProps) {
   )
 }
 
-function Form({ title, onSubmit, children }: { title: string; onSubmit: () => void; children: ReactNode }) {
-  const styles = useStyles()
-  function submit(event: FormEvent): void {
-    event.preventDefault()
-    onSubmit()
-  }
-  return (
-    <form className={styles.form} onSubmit={submit} aria-label={title}>
-      <Subtitle2 as="h2">{title}</Subtitle2>
-      {children}
-    </form>
-  )
+interface CredentialsFormProps {
+  readonly busy: boolean
+  readonly onSubmit: (email: string, password: string) => void
+  readonly onForgot: (email: string) => void
 }
 
-function CredentialsForm({ busy, onSubmit }: { busy: boolean; onSubmit: (email: string, password: string) => void }) {
+function CredentialsForm({ busy, onSubmit, onForgot }: CredentialsFormProps) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [helpOpen, setHelpOpen] = useState(false)
-  const helpId = useId()
   const { t } = useI18n()
   return (
-    <Form title={t.signIn.title} onSubmit={() => onSubmit(email, password)}>
+    <AuthForm title={t.signIn.title} onSubmit={() => onSubmit(email, password)}>
       <Field label={t.signIn.email}>
         <Input type="email" autoComplete="username" required value={email} onChange={(_, d) => setEmail(d.value)} />
       </Field>
@@ -138,11 +179,10 @@ function CredentialsForm({ busy, onSubmit }: { busy: boolean; onSubmit: (email: 
       <Button appearance="primary" type="submit" disabled={busy}>
         {t.signIn.submit}
       </Button>
-      <Link as="button" type="button" aria-expanded={helpOpen} aria-controls={helpId} onClick={() => setHelpOpen((shown) => !shown)}>
+      <Link as="button" type="button" onClick={() => onForgot(email)}>
         {t.signIn.forgot}
       </Link>
-      <div id={helpId}>{helpOpen && <Text>{t.signIn.forgotHelp}</Text>}</div>
-    </Form>
+    </AuthForm>
   )
 }
 
@@ -164,7 +204,7 @@ function NewPasswordForm({ busy, onMismatch, onSubmit }: NewPasswordFormProps) {
     onSubmit(password)
   }
   return (
-    <Form title={t.signIn.newPasswordTitle} onSubmit={submit}>
+    <AuthForm title={t.signIn.newPasswordTitle} onSubmit={submit}>
       <Text>{t.signIn.passwordRules}</Text>
       <Field label={t.signIn.newPassword}>
         <Input type="password" autoComplete="new-password" required value={password} onChange={(_, d) => setPassword(d.value)} />
@@ -181,7 +221,7 @@ function NewPasswordForm({ busy, onMismatch, onSubmit }: NewPasswordFormProps) {
       <Button appearance="primary" type="submit" disabled={busy}>
         {t.signIn.setPassword}
       </Button>
-    </Form>
+    </AuthForm>
   )
 }
 
@@ -189,7 +229,7 @@ function TotpForm({ busy, onSubmit }: { busy: boolean; onSubmit: (code: string) 
   const [code, setCode] = useState('')
   const { t } = useI18n()
   return (
-    <Form title={t.signIn.totpTitle} onSubmit={() => onSubmit(code.trim())}>
+    <AuthForm title={t.signIn.totpTitle} onSubmit={() => onSubmit(code.trim())}>
       <Field label={t.auth.code}>
         <Input
           autoComplete="one-time-code"
@@ -204,6 +244,6 @@ function TotpForm({ busy, onSubmit }: { busy: boolean; onSubmit: (code: string) 
       <Button appearance="primary" type="submit" disabled={busy}>
         {t.signIn.verify}
       </Button>
-    </Form>
+    </AuthForm>
   )
 }

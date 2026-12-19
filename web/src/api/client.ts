@@ -76,38 +76,50 @@ const UNREACHABLE = 'Could not reach the mail service. Check your connection.'
 /** The change may have been made before the connection failed. */
 const UNREACHABLE_WRITE = 'Could not reach the mail service, so the change may or may not have been made. Reload before trying again.'
 
+/** Sends one request, and reads the API's envelope or throws an ApiError. */
+async function call<T>(path: string, init: RequestInit, headers: Record<string, string>): Promise<ApiResult<T>> {
+  let response: Response
+  try {
+    response = await fetch(path, {
+      ...init,
+      headers: { Accept: 'application/json', ...headers },
+      // A token, or a code for a password, must never follow a redirect.
+      redirect: 'error',
+    })
+  } catch (error) {
+    if (init.signal?.aborted) {
+      throw error
+    }
+    throw init.method ? new ApiError(0, 'unreachable_write', UNREACHABLE_WRITE) : new ApiError(0, 'unreachable', UNREACHABLE)
+  }
+  if (response.status === NO_CONTENT) {
+    return { data: undefined as T, meta: {} }
+  }
+  const body = await readJson(response)
+  if (!response.ok) {
+    throw toApiError(response.status, body)
+  }
+  if (!isObject(body) || !('data' in body)) {
+    throw new ApiError(response.status, 'unavailable', UNAVAILABLE)
+  }
+  const meta = isObject(body.meta) ? body.meta : {}
+  return { data: body.data as T, meta }
+}
+
+const JSON_BODY = { 'Content-Type': 'application/json' }
+
+/** Posts to one of the few routes that need no sign-in. */
+export function callPublicApi<T>(path: string, body: unknown): Promise<ApiResult<T>> {
+  return call<T>(path, { method: 'POST', body: JSON.stringify(body) }, JSON_BODY)
+}
+
 export function createApiClient(getToken: TokenSource): ApiClient {
   async function request<T>(path: string, init: RequestInit, extraHeaders: Record<string, string> = {}): Promise<ApiResult<T>> {
     const token = await getToken()
     if (!token) {
       throw new ApiError(401, 'unauthorized', 'Sign in again.')
     }
-    let response: Response
-    try {
-      response = await fetch(path, {
-        ...init,
-        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...extraHeaders },
-        // The token must never follow a redirect.
-        redirect: 'error',
-      })
-    } catch (error) {
-      if (init.signal?.aborted) {
-        throw error
-      }
-      throw init.method ? new ApiError(0, 'unreachable_write', UNREACHABLE_WRITE) : new ApiError(0, 'unreachable', UNREACHABLE)
-    }
-    if (response.status === NO_CONTENT) {
-      return { data: undefined as T, meta: {} }
-    }
-    const body = await readJson(response)
-    if (!response.ok) {
-      throw toApiError(response.status, body)
-    }
-    if (!isObject(body) || !('data' in body)) {
-      throw new ApiError(response.status, 'unavailable', UNAVAILABLE)
-    }
-    const meta = isObject(body.meta) ? body.meta : {}
-    return { data: body.data as T, meta }
+    return call<T>(path, init, { Authorization: `Bearer ${token}`, ...extraHeaders })
   }
 
   return {
@@ -116,7 +128,7 @@ export function createApiClient(getToken: TokenSource): ApiClient {
       const key: Record<string, string> = options.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : {}
       return body === undefined
         ? request<T>(path, { method }, key)
-        : request<T>(path, { method, body: JSON.stringify(body) }, { 'Content-Type': 'application/json', ...key })
+        : request<T>(path, { method, body: JSON.stringify(body) }, { ...JSON_BODY, ...key })
     },
   }
 }
