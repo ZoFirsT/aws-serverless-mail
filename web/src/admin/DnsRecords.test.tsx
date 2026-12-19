@@ -230,3 +230,82 @@ describe('Getting to the records', () => {
     expect(screen.getByRole('button', { name: 'ตรวจตอนนี้' })).toBeInTheDocument()
   })
 })
+
+describe("a domain's optional records", () => {
+  const ADDRESSES = 'Addresses'
+  const POLICIES = 'Delivery over TLS only'
+
+  function withHosts(changes: Record<string, unknown>, mx: DnsState = 'found') {
+    const { data, meta } = answer({ status: 'ACTIVE', mx, spf: 'found' })
+    const hosts = {
+      status: 'ready',
+      checkedAt: '2026-12-20T09:00:00Z',
+      records: [
+        { type: 'CNAME', name: 'mail.new.example', value: 'd1.cloudfront.net', purpose: 'webmail', state: 'found' },
+        { type: 'CNAME', name: 'mta-sts.new.example', value: 'd1.cloudfront.net', purpose: 'mta-sts', state: 'found' },
+        { type: 'TXT', name: '_mta-sts.new.example', value: 'v=STSv1; id=1', purpose: 'mta-sts', state: 'missing' },
+        { type: 'TXT', name: '_smtp._tls.new.example', value: 'v=TLSRPTv1; rua=mailto:dmarc@new.example', purpose: 'tls-reports', state: 'missing' },
+      ],
+      ...changes,
+    }
+    return { data: { ...data, hosts }, meta }
+  }
+
+  it('says nothing of them for a domain that has none', async () => {
+    renderPage({ [PATH]: answer({ status: 'VERIFYING', mx: 'missing', spf: 'missing' }) })
+
+    await screen.findByRole('table', { name: STEP_1 })
+    expect(screen.queryByText(/Optional/)).not.toBeInTheDocument()
+  })
+
+  it('links to the webmail at the domain once its address works, and lists the policies apart', async () => {
+    renderPage({ [PATH]: withHosts({}) })
+
+    const link = await screen.findByRole('link', { name: 'Open mail.new.example' })
+    expect(link).toHaveAttribute('href', 'https://mail.new.example/')
+    expect(within(screen.getByRole('table', { name: ADDRESSES })).getAllByRole('row')).toHaveLength(3)
+    const policies = within(screen.getByRole('table', { name: POLICIES })).getAllByRole('row')
+    expect(policies[2]).toHaveTextContent('Reports of TLS failures')
+    expect(screen.queryByText(/once the addresses above work/)).not.toBeInTheDocument()
+    expect(screen.getByText(/remove the _mta-sts record and wait a day/)).toBeInTheDocument()
+    // They are optional: the mail records alone say whether the domain is done.
+    expect(screen.getByText('All DNS records are in place')).toBeInTheDocument()
+  })
+
+  it('looks again while the certificate is on its way, and holds the policies back until then', async () => {
+    const api = renderPage({ [PATH]: withHosts({ status: 'issuing' }) })
+    expect(await screen.findByText('Getting a certificate')).toBeInTheDocument()
+    expect(screen.getByText(/once the addresses above work/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Open mail/ })).not.toBeInTheDocument()
+    api.get.mockImplementation(async () => withHosts({}))
+
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+
+    expect(await screen.findByRole('link', { name: 'Open mail.new.example' })).toBeInTheDocument()
+  })
+
+  it('holds the policies back while some mail goes elsewhere', async () => {
+    renderPage({ [PATH]: withHosts({}, 'duplicate') })
+
+    expect(await screen.findByText(/comes here and nowhere else/)).toBeInTheDocument()
+  })
+
+  it('says when a refused certificate is asked for again', async () => {
+    renderPage({ [PATH]: withHosts({ status: 'refused', retryAt: '2026-12-21T09:00:00Z' }) })
+
+    expect(await screen.findByText('No certificate')).toBeInTheDocument()
+    expect(screen.getByText(/must allow amazon\.com.*again after 21 Dec 2026/)).toBeInTheDocument()
+  })
+
+  it('copies a value from its tables too', async () => {
+    const writeText = vi.fn(async () => undefined)
+    renderPage({ [PATH]: withHosts({}) })
+    const button = await screen.findByRole('button', { name: 'Copy value of TXT _mta-sts.new.example' })
+    const events = user()
+    vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(writeText)
+
+    await events.click(button)
+
+    expect(writeText).toHaveBeenCalledWith('v=STSv1; id=1')
+  })
+})

@@ -13,7 +13,7 @@ export interface DomainSummary {
   readonly sendingPaused?: boolean
 }
 
-export type DnsPurpose = 'inbound' | 'spf' | 'dkim' | 'mail-from' | 'dmarc'
+export type DnsPurpose = 'inbound' | 'spf' | 'dkim' | 'mail-from' | 'dmarc' | 'webmail' | 'mta-sts' | 'tls-reports'
 
 /**
  * What the last check found where a record should be: `waiting` is published
@@ -38,10 +38,29 @@ export interface DomainDns {
   readonly checkedAt?: string
 }
 
-/** A domain and the DNS records it must publish; `dns` is null until SES gives it DKIM tokens. */
+/**
+ * How far the domain's own web names are: `waiting` for them to point here,
+ * `issuing` their certificate, `refused` one until `retryAt`, `taken` by
+ * another CloudFront service, `full` when the platform has no room for more.
+ */
+export type HostsStatus = 'waiting' | 'issuing' | 'ready' | 'refused' | 'taken' | 'full'
+
+/** The optional records: the domain's own web names, and TLS for its mail. */
+export interface DomainHosts {
+  readonly records: readonly DnsRecord[]
+  readonly status: HostsStatus
+  readonly checkedAt?: string
+  readonly retryAt?: string
+}
+
+/**
+ * A domain and the DNS records it must publish; `dns` is null until SES gives
+ * it DKIM tokens, `hosts` unless the domain is active.
+ */
 export interface DomainDetail {
   readonly domain: DomainSummary
   readonly dns: DomainDns | null
+  readonly hosts: DomainHosts | null
   readonly dnsPending: boolean
 }
 
