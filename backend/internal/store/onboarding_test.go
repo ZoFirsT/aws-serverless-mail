@@ -77,6 +77,29 @@ func TestRecordDNSCheck_KeepsTheLastCheckWithTheDomain(t *testing.T) {
 	}
 }
 
+func TestClaimDNSCheck_LetsOneCheckThroughPerCooldown(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	hostPending(t, s)
+	at := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
+
+	for _, step := range []struct {
+		after time.Duration
+		want  bool
+	}{{0, true}, {0, false}, {29 * time.Second, false}, {30 * time.Second, true}, {59 * time.Second, false}} {
+		got, err := s.ClaimDNSCheck(ctx, "company-b.com", at.Add(step.after), 30*time.Second)
+		if err != nil || got != step.want {
+			t.Errorf("ClaimDNSCheck after %v = %t, %v; want %t", step.after, got, err, step.want)
+		}
+	}
+	if got, err := s.ClaimDNSCheck(ctx, "nobody.example", at, 30*time.Second); err != nil || got {
+		t.Errorf("ClaimDNSCheck of a domain that is not hosted = %t, %v; want nothing to check", got, err)
+	}
+	if info, err := s.GetDomainInfo(ctx, "nobody.example"); err != nil || info != nil {
+		t.Errorf("GetDomainInfo = %+v, %v; want no domain made by the claim", info, err)
+	}
+}
+
 func TestRecordDNSCheck_MissingDomain(t *testing.T) {
 	s, _ := newTestStore(t)
 

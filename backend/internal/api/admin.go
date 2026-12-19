@@ -201,11 +201,11 @@ func (s Server) dnsFor(info store.DomainInfo) (dnsView, error) {
 	return view, nil
 }
 
-// zoneOf is what the zone file holds. Until the platform takes the domain's
+// zoneOf is what the zone file holds. Unless the platform takes the domain's
 // mail it leaves out the MX record that brings the mail here: importing the
 // file must not make that mail bounce.
 func zoneOf(status routing.DomainStatus, records []dnsrecords.Record) []dnsrecords.Record {
-	if status == routing.DomainActive || status == routing.DomainSuspended {
+	if status == routing.DomainActive {
 		return records
 	}
 	zone := make([]dnsrecords.Record, 0, len(records))

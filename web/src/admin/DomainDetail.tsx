@@ -1,4 +1,18 @@
-import { Badge, Body1, Link, Spinner, Tab, TabList, Title3, makeStyles, tokens } from '@fluentui/react-components'
+import {
+  Badge,
+  Body1,
+  Button,
+  Link,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
+  Spinner,
+  Tab,
+  TabList,
+  Title3,
+  makeStyles,
+  tokens,
+} from '@fluentui/react-components'
 import { handleInAppClick } from '../links'
 import { ErrorState } from '../mail/ErrorState'
 import { navigateTo } from '../navigation'
@@ -22,6 +36,7 @@ const useStyles = makeStyles({
   },
   tabs: { padding: `0 ${tokens.spacingHorizontalS}`, borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
   body: { padding: tokens.spacingHorizontalL },
+  stale: { marginBottom: tokens.spacingVerticalM },
 })
 
 const PANEL_ID = 'admin-tab-panel'
@@ -85,7 +100,7 @@ export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {
   if (domain.isPending) {
     return <Spinner className={styles.body} label={t.admin.loadingDomain} />
   }
-  // A failed refresh keeps the page: the next one will tell.
+  // A failed refresh keeps the page, with a note.
   if (domain.data === undefined) {
     return (
       <div className={styles.body}>
@@ -120,6 +135,14 @@ export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {
         ))}
       </TabList>
       <div className={styles.body} role="tabpanel" id={PANEL_ID} aria-labelledby={`admin-tab-${tab}`} tabIndex={0}>
+        {domain.isError && (
+          <MessageBar intent="warning" className={styles.stale}>
+            <MessageBarBody role="alert">{t.admin.staleDomain}</MessageBarBody>
+            <MessageBarActions>
+              <Button onClick={() => void domain.refetch()}>{t.common.retry}</Button>
+            </MessageBarActions>
+          </MessageBar>
+        )}
         <TabContent tab={tab} detail={detail} viewer={viewer} />
       </div>
     </>

@@ -34,6 +34,7 @@ type fakeDomains struct {
 	moveErr error
 	checks  map[string]store.DNSCheck
 	saveErr error
+	claimed map[string]time.Time
 	actors  []store.Actor
 	users   map[string][]store.UserSummary
 	audit   map[string][]store.AuditEntry
@@ -77,6 +78,17 @@ func (f *fakeDomains) RecordDNSCheck(_ context.Context, name string, check store
 	}
 	f.checks[name] = check
 	return nil
+}
+
+func (f *fakeDomains) ClaimDNSCheck(_ context.Context, name string, at time.Time, cooldown time.Duration) (bool, error) {
+	if last, ok := f.claimed[name]; ok && at.Sub(last) < cooldown {
+		return false, nil
+	}
+	if f.claimed == nil {
+		f.claimed = map[string]time.Time{}
+	}
+	f.claimed[name] = at
+	return true, nil
 }
 
 func (f *fakeDomains) ListUsers(_ context.Context, domain, _ string, _ int) (store.UserPage, error) {
@@ -135,6 +147,7 @@ func published(domain string) map[string][]string {
 	return map[string][]string{
 		domain + " MX":              {"10 inbound-smtp.ap-southeast-1.amazonaws.com."},
 		domain + " TXT":             {"google-site-verification=x", "v=spf1 include:amazonses.com ~all"},
+		"bounce." + domain + " TXT": {"v=spf1 include:amazonses.com ~all"},
 		"_dmarc." + domain + " TXT": {"v=DMARC1; p=none"},
 	}
 }

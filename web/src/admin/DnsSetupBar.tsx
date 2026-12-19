@@ -7,7 +7,7 @@ import { adminErrorMessage } from './labels'
 import { useCheckDomain, useUpdateDomain } from './queries'
 import type { DomainDetail } from './types'
 
-/** The API takes a check this recent as fresh, and does not look again. */
+/** The API does not look again within this time of a check (CheckCooldown in backend/internal/onboarding). */
 const CHECK_COOLDOWN_MS = 30_000
 
 const INTENTS: Readonly<Record<SetupPhase, MessageBarProps['intent']>> = {
@@ -39,32 +39,35 @@ export function DnsSetupBar({ detail, isSuperAdmin }: DnsSetupBarProps) {
   const { phase, checkedAt } = setup
   const body = phase === 'failed' && !isSuperAdmin ? words.failedAsk : words.bodies[phase]
   const error = phase === 'failed' ? update.error : check.error
+  const restLabel = isFresh && !check.isError ? words.justChecked : words.checkNow
+  const checkLabel = check.isPending ? words.checking : restLabel
   return (
     <>
-      {/* A new step is a new bar, so a screen reader announces it. */}
-      <MessageBar key={phase} intent={INTENTS[phase]} layout="multiline">
+      <MessageBar intent={INTENTS[phase]} layout="multiline">
         <MessageBarBody>
-          <MessageBarTitle>{setupTitle(setup, t.admin.dns)}</MessageBarTitle>
-          {body}
+          {/* Not the time of the last check: a screen reader would say it every few minutes. */}
+          <span role="status">
+            <MessageBarTitle>{setupTitle(setup, t.admin.dns)}</MessageBarTitle> {body}
+          </span>
           {checkedAt !== undefined && ` ${words.lastChecked(formatAuditTime(checkedAt, locale))}`}
         </MessageBarBody>
         <MessageBarActions>
           {phase === 'failed' ? (
             isSuperAdmin && (
-              <Button onClick={() => update.mutate({ status: 'VERIFYING' })} disabled={update.isPending}>
+              <Button onClick={() => update.mutate({ status: 'VERIFYING' })} disabledFocusable={update.isPending}>
                 {t.admin.checkAgain}
               </Button>
             )
           ) : (
-            <Button onClick={() => check.mutate(undefined, { onSuccess: setFresh })} disabled={check.isPending || isFresh}>
-              {check.isPending ? words.checking : words.checkNow}
+            <Button onClick={() => check.mutate(undefined, { onSettled: setFresh })} disabledFocusable={check.isPending || isFresh}>
+              {checkLabel}
             </Button>
           )}
         </MessageBarActions>
       </MessageBar>
       {error && (
         <MessageBar intent="error">
-          <MessageBarBody>{adminErrorMessage(error, t.admin)}</MessageBarBody>
+          <MessageBarBody role="alert">{adminErrorMessage(error, t.admin)}</MessageBarBody>
         </MessageBar>
       )}
     </>

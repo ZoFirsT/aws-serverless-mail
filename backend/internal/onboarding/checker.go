@@ -28,8 +28,16 @@ import (
 // MaxCheckingAge is how long a domain may take to be set up before it fails.
 const MaxCheckingAge = 72 * time.Hour
 
+// maxUnreadableAge is when a domain fails even though its DNS cannot be read.
+// It is longer, so that an outage of the resolver fails no domain.
+const maxUnreadableAge = 7 * 24 * time.Hour
+
 // CheckCooldown is how long CheckNow takes the last check as fresh enough.
 const CheckCooldown = 30 * time.Second
+
+// checkNowTimeout bounds CheckNow, so that the API function (10 seconds) still
+// has time to answer when SES or DNS does not.
+const checkNowTimeout = 8 * time.Second
 
 // timeToStop is how long before the round's deadline no new domain is
 // started: one domain takes a few lookups of at most 5 seconds each.
@@ -39,6 +47,7 @@ const timeToStop = 20 * time.Second
 type Domains interface {
 	ListDomains(ctx context.Context) ([]store.DomainInfo, error)
 	MarkChecking(ctx context.Context, name string, now time.Time) (time.Time, error)
+	ClaimDNSCheck(ctx context.Context, name string, now time.Time, cooldown time.Duration) (bool, error)
 	RecordDNSCheck(ctx context.Context, name string, check store.DNSCheck) error
 	SetOnboardingStatus(ctx context.Context, by store.Actor, name string, from, to routing.DomainStatus) error
 	ListUsers(ctx context.Context, domain, cursor string, limit int) (store.UserPage, error)
@@ -147,12 +156,15 @@ func (c Checker) check(ctx context.Context, info store.DomainInfo) (routing.Doma
 			return "", err
 		}
 	}
+	olderThan := func(age time.Duration) bool {
+		return beingSetUp(info.Domain.Status) && c.Now().Sub(since) > age
+	}
 	found, err := c.look(ctx, info)
-	if err != nil {
+	if err != nil && (!errors.Is(err, errDoH) || !olderThan(maxUnreadableAge)) {
 		return "", err
 	}
 	to := next(info.Domain.Status, found)
-	if to != routing.DomainActive && beingSetUp(info.Domain.Status) && c.Now().Sub(since) > MaxCheckingAge {
+	if to != routing.DomainActive && olderThan(MaxCheckingAge) {
 		to = routing.DomainFailed
 	}
 	return to, c.move(ctx, info, found, to)
@@ -160,15 +172,22 @@ func (c Checker) check(ctx context.Context, info store.DomainInfo) (routing.Doma
 
 // CheckNow looks at one domain at once, for an admin who asks, and moves it
 // along as a round does, except that it never fails a domain: the next round
-// does, and tells people. Nothing is done while the last check is fresh. A
-// check that cannot be made is logged here, without the domain.
+// does, and tells people. Nothing is done while the last check is fresh, nor
+// within the cooldown of another CheckNow, failed or not: SES and the
+// resolver are shared by every domain. A check that cannot be made is logged
+// here, without the domain.
 func (c Checker) CheckNow(ctx context.Context, info store.DomainInfo) error {
 	if c.Now().Sub(info.DNSCheck.At) < CheckCooldown {
 		return nil
 	}
-	found, err := c.look(ctx, info)
-	if err == nil {
-		err = c.move(ctx, info, found, next(info.Domain.Status, found))
+	ctx, cancel := context.WithTimeout(ctx, checkNowTimeout)
+	defer cancel()
+	claimed, err := c.Domains.ClaimDNSCheck(ctx, info.Domain.Name, c.Now(), CheckCooldown)
+	if err == nil && claimed {
+		var found findings
+		if found, err = c.look(ctx, info); err == nil {
+			err = c.move(ctx, info, found, next(info.Domain.Status, found))
+		}
 	}
 	if err != nil && !errors.Is(err, store.ErrDomainChanged) && !errors.Is(err, store.ErrNoSuchDomain) {
 		c.Log.WarnContext(ctx, "domain check failed", "cause", cause(err))

@@ -124,7 +124,7 @@ func TestDomain_TheZoneFileHasTheMXRecordOnlyOnceTheDomainTakesMail(t *testing.T
 	const inbound = "inbound-smtp.ap-southeast-1.amazonaws.com"
 	for status, want := range map[routing.DomainStatus]bool{
 		routing.DomainPendingDNS: false, routing.DomainVerifying: false, routing.DomainFailed: false,
-		routing.DomainActive: true, routing.DomainSuspended: true,
+		routing.DomainSuspended: false, routing.DomainActive: true,
 	} {
 		f := newFixture()
 		withDNS(f, "example.com")

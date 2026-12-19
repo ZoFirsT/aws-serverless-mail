@@ -68,6 +68,8 @@ func TestRun_RecordStates(t *testing.T) {
 		{"an SPF record without SES", "example.net TXT", []string{"v=spf1 include:_spf.example ~all"}, spfKey, dnsrecords.StateDifferent},
 		{"two SPF records", "example.net TXT", []string{include, "v=spf1 include:_spf.example ~all"}, spfKey, dnsrecords.StateDuplicate},
 		{"an SPF record for both", "example.net TXT", []string{"V=SPF1 INCLUDE:AMAZONSES.COM include:_spf.example -all"}, spfKey, dnsrecords.StateFound},
+		{"an SPF record that spells the qualifier out", "example.net TXT", []string{"v=spf1 +include:amazonses.com ~all"}, spfKey, dnsrecords.StateFound},
+		{"no SPF for the bounce domain, which SES does not look at", "bounce.example.net TXT", nil, bounceSPF, dnsrecords.StateMissing},
 		{"no DMARC", "_dmarc.example.net TXT", []string{"something else"}, dmarcKey, dnsrecords.StateMissing},
 		{"two DMARC records", "_dmarc.example.net TXT", []string{"v=DMARC1; p=none", "v=DMARC1; p=reject"}, dmarcKey, dnsrecords.StateDuplicate},
 		{"the domain's own DMARC policy", "_dmarc.example.net TXT", []string{"v=DMARC1; p=reject"}, dmarcKey, dnsrecords.StateFound},
@@ -91,6 +93,7 @@ func TestRun_SaysWhatSESWaitsFor(t *testing.T) {
 	f.dns.records[tokens[0]+"._domainkey.example.net CNAME"] = []string{tokens[0] + ".dkim.amazonses.com."}
 	f.dns.records[tokens[1]+"._domainkey.example.net CNAME"] = []string{"typo.dkim.amazonses.com."}
 	f.dns.records["bounce.example.net MX"] = []string{"10 feedback-smtp.ap-southeast-1.amazonses.com."}
+	f.dns.records["bounce.example.net TXT"] = []string{"v=spf1 include:amazonses.com ~all"}
 
 	states := checked(t, f)
 
@@ -99,7 +102,7 @@ func TestRun_SaysWhatSESWaitsFor(t *testing.T) {
 		dkimKey(tokens[1]): dnsrecords.StateDifferent,
 		dkimKey(tokens[2]): dnsrecords.StateMissing,
 		bounceMXKey:        dnsrecords.StateWaiting,
-		bounceSPF:          dnsrecords.StateMissing,
+		bounceSPF:          dnsrecords.StateFound,
 	}
 	for key, state := range want {
 		if states[key] != state {
@@ -159,6 +162,32 @@ func TestRun_StoresNothingWhenALookupFails(t *testing.T) {
 
 	if states := checked(t, f); states != nil {
 		t.Errorf("stored %v, want the last good check kept", states)
+	}
+}
+
+// A domain whose DNS is broken must not be looked at for ever.
+func TestRun_ADomainWhoseDNSCannotBeReadFailsAfterAWeek(t *testing.T) {
+	f := newFixture(pendingDomain("example.net", routing.DomainVerifying, now.Add(-8*24*time.Hour)))
+	f.dns.err = errDoH
+
+	summary, err := f.checker().Run(context.Background())
+
+	if want := (move{"example.net", routing.DomainVerifying, routing.DomainFailed}); err != nil || len(f.domains.moves) != 1 || f.domains.moves[0] != want {
+		t.Errorf("Run = %+v, %v, moves %v; want %v", summary, err, f.domains.moves, want)
+	}
+	if len(f.domains.checks) != 0 {
+		t.Errorf("stored %v, want the last good check kept", f.domains.checks)
+	}
+}
+
+func TestRun_AnActiveDomainWhoseDNSCannotBeReadIsAnError(t *testing.T) {
+	f := newFixture(pendingDomain("example.net", routing.DomainActive, now.Add(-30*24*time.Hour)))
+	f.dns.err = errDoH
+
+	summary, err := f.checker().Run(context.Background())
+
+	if err != nil || summary.Errors != 1 || len(f.domains.moves) != 0 {
+		t.Errorf("Run = %+v, %v, moves %v; want it counted as an error, and the domain left alone", summary, err, f.domains.moves)
 	}
 }
 
@@ -222,6 +251,29 @@ func TestCheckNow(t *testing.T) {
 			t.Errorf("CheckNow after the cooldown = %v, stored %v; want a new check", err, f.domains.checks)
 		}
 	})
+	t.Run("does not look again within 30 seconds of a check that failed", func(t *testing.T) {
+		info := pendingDomain("example.net", routing.DomainVerifying, now.Add(-time.Hour))
+		f := newFixture(info)
+		f.dns.err = errDoH
+		if err := f.checker().CheckNow(context.Background(), info); !errors.Is(err, errDoH) {
+			t.Fatalf("CheckNow = %v, want the lookup's error", err)
+		}
+		f.dns.err = nil
+
+		if err := f.checker().CheckNow(context.Background(), info); err != nil || len(f.domains.checks) != 0 {
+			t.Errorf("CheckNow = %v, stored %v; want no second look yet", err, f.domains.checks)
+		}
+	})
+	t.Run("gives up before the caller's time is up", func(t *testing.T) {
+		info := pendingDomain("example.net", routing.DomainVerifying, now.Add(-time.Hour))
+		c := newFixture(info).checker()
+		ses := &deadlineSES{}
+		c.Identities = ses
+
+		if err := c.CheckNow(context.Background(), info); err != nil || !ses.bounded {
+			t.Errorf("CheckNow = %v, bounded %t; want a deadline on the check", err, ses.bounded)
+		}
+	})
 	t.Run("says when the check failed, and logs no domain", func(t *testing.T) {
 		info := pendingDomain("example.net", routing.DomainVerifying, now.Add(-time.Hour))
 		f := newFixture(info)
@@ -242,4 +294,12 @@ func TestCheckNow(t *testing.T) {
 			t.Errorf("CheckNow = %v, stored %v, moves %v; want nothing", err, f.domains.checks, f.domains.moves)
 		}
 	})
+}
+
+// deadlineSES notes whether it was asked with a deadline.
+type deadlineSES struct{ bounded bool }
+
+func (d *deadlineSES) Status(ctx context.Context, _ string) (sesidentity.Status, error) {
+	_, d.bounded = ctx.Deadline()
+	return sesidentity.Status{}, nil
 }

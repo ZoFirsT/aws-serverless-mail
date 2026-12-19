@@ -16,12 +16,13 @@ interface Answer {
   readonly mx?: DnsState
   readonly spf?: DnsState
   readonly checkedAt?: string
+  readonly aliasOf?: string
 }
 
-function answer({ status, mx, spf, checkedAt = '2026-12-19T09:30:00Z' }: Answer) {
+function answer({ status, mx, spf, checkedAt = '2026-12-19T09:30:00Z', aliasOf }: Answer) {
   return {
     data: {
-      domain: { name: 'new.example', status, type: 'PRIMARY' },
+      domain: { name: 'new.example', status, type: aliasOf ? 'ALIAS' : 'PRIMARY', aliasOf },
       dns: {
         records: [
           { type: 'MX', name: 'new.example', value: 'inbound-smtp.example', priority: 10, purpose: 'inbound', state: mx },
@@ -65,6 +66,7 @@ describe('DNS records of a domain being set up', () => {
     expect(move).toHaveLength(2)
     expect(move[1]).toHaveTextContent('Points elsewhere')
     expect(screen.getByText(/returned to its sender/)).toBeInTheDocument()
+    expect(screen.getByText(/needs a mailbox or an alias on new\.example/)).toBeInTheDocument()
     expect(screen.getByText(/file leaves out the MX record/)).toBeInTheDocument()
     expect(screen.getByText(/Leave the MX records the domain has/)).toBeInTheDocument()
   })
@@ -94,14 +96,48 @@ describe('DNS records of a domain being set up', () => {
     expect(api.get.mock.calls).toHaveLength(before)
   })
 
-  it('keeps the page when looking again fails', async () => {
+  it('keeps the page when looking again fails, and says that it may be out of date', async () => {
     const api = renderPage({ [PATH]: answer({ status: 'VERIFYING', mx: 'missing', spf: 'missing' }) })
     await screen.findByText('1 of 2 records found')
-    api.get.mockRejectedValue(new ApiError(503, 'unavailable', 'down'))
+    api.get.mockRejectedValue(new ApiError(404, 'not_found', 'raw text'))
 
     await act(() => vi.advanceTimersByTimeAsync(31_000))
 
+    expect(await screen.findByText(/may be out of date/)).toBeInTheDocument()
     expect(screen.getByRole('table', { name: STEP_1 })).toBeInTheDocument()
+    api.get.mockImplementation(async () => answer({ status: 'ACTIVE', mx: 'found', spf: 'found' }))
+    await user().click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('All DNS records are in place')).toBeInTheDocument()
+    expect(screen.queryByText(/may be out of date/)).not.toBeInTheDocument()
+  })
+
+  it('names the domain whose mailboxes take the mail of an alias domain', async () => {
+    renderPage({ [PATH]: answer({ status: 'ACTIVE', mx: 'different', spf: 'found', aliasOf: 'main.example' }) })
+
+    expect(await screen.findByText(/needs a mailbox or an alias on main\.example/)).toBeInTheDocument()
+  })
+
+  it('does not tell anybody to move the mail of a suspended domain', async () => {
+    renderPage({ [PATH]: answer({ status: 'SUSPENDED', mx: 'different', spf: 'found' }) })
+
+    expect(await screen.findByText(/The domain is suspended/)).toBeInTheDocument()
+    expect(screen.queryByText(/Put this record in place/)).not.toBeInTheDocument()
+    expect(screen.getByText(/file leaves out the MX record/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Check now' })).not.toBeInTheDocument()
+  })
+
+  it('asks for no more once the mail comes here', async () => {
+    renderPage({ [PATH]: answer({ status: 'ACTIVE', mx: 'found', spf: 'found' }) })
+
+    expect(await screen.findByText(/Keep the old mail service/)).toBeInTheDocument()
+    expect(screen.queryByText(/Put this record in place/)).not.toBeInTheDocument()
+  })
+
+  it('names the records an active domain has lost', async () => {
+    renderPage({ [PATH]: answer({ status: 'ACTIVE', mx: 'found', spf: 'missing' }) })
+
+    expect(await screen.findByText('1 of 2 records found')).toBeInTheDocument()
+    expect(screen.getByText(/some of its records are missing or wrong/)).toBeInTheDocument()
   })
 })
 
@@ -115,16 +151,23 @@ describe('Check now', () => {
       'DOMAIN_ADMIN',
     )
 
-    await user().click(await screen.findByRole('button', { name: 'Check now' }))
+    const status = (await screen.findByText(/becomes active by itself/)).closest('[role="status"]')
+    await user().click(screen.getByRole('button', { name: 'Check now' }))
 
     expect(api.send).toHaveBeenCalledWith('POST', `${PATH}/check`, {})
     expect(await screen.findByText(/can take its mail/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Check now' })).toBeDisabled()
+    // The same live region says the new step, and the focus stays where it was.
+    expect(status).toBeInTheDocument()
+    expect(status).toHaveTextContent('One step left')
+    const button = screen.getByRole('button', { name: 'Checked just now' })
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(button).toHaveFocus()
     await act(() => vi.advanceTimersByTimeAsync(30_000))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Check now' })).toBeEnabled())
+    await waitFor(() => expect(button).toHaveAccessibleName('Check now'))
+    expect(button).not.toHaveAttribute('aria-disabled', 'true')
   })
 
-  it('says when the records could not be looked up, and can be used again', async () => {
+  it('says when the records could not be looked up, and can be used again after 30 seconds', async () => {
     renderPage({
       [PATH]: answer({ status: 'VERIFYING', mx: 'missing', spf: 'missing' }),
       [`POST ${PATH}/check`]: new ApiError(502, 'check_failed', 'raw text'),
@@ -132,8 +175,9 @@ describe('Check now', () => {
 
     await user().click(await screen.findByRole('button', { name: 'Check now' }))
 
-    expect(await screen.findByText(/could not be looked up/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Check now' })).toBeEnabled()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not be looked up/)
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Check now' })).not.toHaveAttribute('aria-disabled', 'true'))
   })
 })
 

@@ -78,6 +78,29 @@ func (item *dnsCheckItem) check() DNSCheck {
 	return DNSCheck{At: parseTime(item.At), States: item.States}
 }
 
+// ClaimDNSCheck lets one check asked for by a person through per cooldown,
+// whatever comes of it: true for the first call, false for those that follow
+// too soon and for a domain that is not hosted.
+func (s *Store) ClaimDNSCheck(ctx context.Context, name string, now time.Time, cooldown time.Duration) (bool, error) {
+	_, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName: aws.String(s.table), Key: itemKey("DOM#"+name, domainMetaSK),
+		UpdateExpression:    aws.String("SET dnsCheckAsked = :now"),
+		ConditionExpression: aws.String("attribute_exists(PK) AND (attribute_not_exists(dnsCheckAsked) OR dnsCheckAsked <= :before)"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":now":    str(now.UTC().Format(time.RFC3339)),
+			":before": str(now.Add(-cooldown).UTC().Format(time.RFC3339)),
+		},
+	})
+	var failed *types.ConditionalCheckFailedException
+	switch {
+	case errors.As(err, &failed):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("store: claim a DNS check: %w", err)
+	}
+	return true, nil
+}
+
 // RecordDNSCheck stores what a check found, in place of the last check. It
 // changes nothing else, and is not audited: it says what DNS has, not what
 // someone did.
