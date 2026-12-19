@@ -273,7 +273,10 @@ describe('the app under the guard', () => {
         const name = role.Properties.RoleName as string | undefined;
         // CloudFormation names an unnamed role <stack name>-<logical id>-<suffix>.
         const effective = name ?? `${stack.stackName}-x`;
-        const matches = PROJECT_ROLE_PATTERNS.some((p) => effective.startsWith(p.replace('*', '')));
+        // Each pattern is a prefix with one trailing wildcard, as IAM reads it.
+        const matches = PROJECT_ROLE_PATTERNS.some((p) =>
+          p.endsWith('*') ? effective.startsWith(p.slice(0, -1)) : effective === p,
+        );
         expect(matches, effective).toBe(true);
       }
     }
