@@ -64,8 +64,16 @@ export const RAW_MAIL_PREFIX = 'inbound/';
 export const OUTBOUND_PREFIX = 'outbound/';
 /** Each queued message's envelope (Bcc included), apart so readers of outbound/* never see it. */
 export const ENVELOPE_PREFIX = 'envelopes/';
+/**
+ * Starts the IDs of jobs nobody keeps a copy of: forwarded copies and
+ * confirmation codes (backend/internal/outbound/submit.go, ShortLivedPrefix).
+ * The bucket deletes everything stored under them after a month.
+ */
+export const SHORT_LIVED_ID_PREFIX = 'TMP';
 /** Delivery reports (DSNs) the platform writes for the sender's Inbox (#20). */
 export const DSN_PREFIX = 'dsn/';
+/** A message's parsed form, which the readers of every copy use. */
+export const PARSED_PREFIX = 'parsed/';
 /** Drafts the mailbox function keeps in the Drafts folder (#18); their parsed form is parsed/draft-*. */
 export const DRAFTS_PREFIX = 'drafts/';
 export const PARSED_DRAFTS_PREFIX = 'parsed/draft-';
