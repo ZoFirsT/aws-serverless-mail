@@ -728,7 +728,7 @@ func TestDeleteDomain_RemovesTheIdentityAndTheDomain(t *testing.T) {
 		"its identity":                    nil,
 		"an identity already gone":        sesidentity.ErrNoIdentity,
 		"an identity that is not ours":    sesidentity.ErrNotManaged,
-		"an identity IAM hides, wrapping": fmt.Errorf("%w: %w", sesidentity.ErrNotManaged, errors.New("denied")),
+		"an identity IAM hides, wrapping": fmt.Errorf("%w: %w", sesidentity.ErrNotManaged, &smithy.GenericAPIError{Code: "AccessDeniedException", Message: "example.org"}),
 	}
 	for name, sesErr := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -745,6 +745,9 @@ func TestDeleteDomain_RemovesTheIdentityAndTheDomain(t *testing.T) {
 			}
 			if strings.Contains(f.logs.String(), "example.org") {
 				t.Errorf("logs name the domain: %s", f.logs)
+			}
+			if logged := strings.Contains(f.logs.String(), "no SES identity of ours"); logged != (sesErr != nil) {
+				t.Errorf("logged a missing identity: %v, with SES answering %v", logged, sesErr)
 			}
 		})
 	}

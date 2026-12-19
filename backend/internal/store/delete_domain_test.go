@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 )
@@ -85,8 +88,43 @@ func TestDeleteDomain_AFailedCleanupKeepsTheDomain(t *testing.T) {
 	if !errors.Is(err, sesDown) {
 		t.Errorf("DeleteDomain = %v, want the cleanup's error", err)
 	}
+	if left, err := s.ListDomains(ctx); err != nil || len(left) != 3 {
+		t.Errorf("ListDomains = %+v, %v; want all three", left, err)
+	}
 	if _, err := s.CreateUser(ctx, testActor, NewUser{Email: "new@company-b.com"}); err != nil {
 		t.Errorf("CreateUser after the failure = %v, want the domain as before", err)
+	}
+}
+
+// TestDeleteDomain_ASecondTryFinishesOneThatLostItsHold: the cleanup is done,
+// but the hold ran out under it and the domain stays. Trying again finishes.
+func TestDeleteDomain_ASecondTryFinishesOneThatLostItsHold(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newTestStore(t)
+	hostAll(t, s)
+	cleanups := 0
+
+	err := s.DeleteDomain(ctx, testActor, "company-b.com", func(ctx context.Context) error {
+		cleanups++
+		_, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+			TableName: aws.String(s.table), Key: itemKey("DOM#company-b.com", domainMetaSK),
+			UpdateExpression: aws.String("REMOVE emptyingSince"),
+		})
+		return err
+	})
+
+	if !errors.Is(err, ErrDomainChanged) {
+		t.Fatalf("DeleteDomain without its hold = %v, want ErrDomainChanged", err)
+	}
+	if left, err := s.ListDomains(ctx); err != nil || len(left) != 3 {
+		t.Errorf("ListDomains = %+v, %v; want all three", left, err)
+	}
+	err = s.DeleteDomain(ctx, testActor, "company-b.com", func(context.Context) error { cleanups++; return nil })
+	if err != nil || cleanups != 2 {
+		t.Errorf("the second try = %v after %d cleanups, want it done", err, cleanups)
+	}
+	if d, err := s.GetDomain(ctx, "company-b.com"); d != nil || err != nil {
+		t.Errorf("GetDomain = %+v, %v; want it gone", d, err)
 	}
 }
 

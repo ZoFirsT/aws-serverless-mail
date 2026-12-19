@@ -42,7 +42,15 @@ export function DeleteDomainDialog({ name, onClose }: DeleteDomainDialogProps) {
     >
       <Body1>{words.body}</Body1>
       <Field label={words.confirm(name)} validationMessage={mismatch ? words.mismatch : undefined}>
-        <Input value={typed} onChange={(_, data) => setTyped(data.value)} autoComplete="off" spellCheck={false} />
+        <Input
+          value={typed}
+          onChange={(_, data) => {
+            setTyped(data.value)
+            setMismatch(false)
+          }}
+          autoComplete="off"
+          spellCheck={false}
+        />
       </Field>
     </FormDialog>
   )
