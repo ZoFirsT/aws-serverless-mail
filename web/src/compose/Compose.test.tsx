@@ -354,6 +354,29 @@ describe('Compose', () => {
     expect(keys[0]).not.toBe(keys[1])
   })
 
+  it('starts a new message in To, not on the drawer’s Close button', async () => {
+    const user = userEvent.setup()
+    renderAt('/mail/inbox')
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await composeDrawer('New message')
+
+    await waitFor(() => expect(within(drawer).getByRole('textbox', { name: 'To' })).toHaveFocus())
+  })
+
+  it('starts a reply in the message, above the quote', async () => {
+    const user = userEvent.setup()
+    renderAt('/mail/inbox/2')
+    const reply = await screen.findByRole('button', { name: 'Reply' })
+    await waitFor(() => expect(reply).toBeEnabled())
+
+    await user.click(reply)
+    const drawer = await composeDrawer('Reply')
+
+    const message = await within(drawer).findByRole('textbox', { name: 'Message' })
+    await waitFor(() => expect(message).toHaveFocus())
+  })
+
   it('starts a new message on c', async () => {
     const user = userEvent.setup()
     renderAt('/mail/inbox')

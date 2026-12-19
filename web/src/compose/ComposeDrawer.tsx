@@ -16,7 +16,7 @@ import {
 } from '@fluentui/react-components'
 import { Attach20Regular, Dismiss24Regular, Send20Regular } from '@fluentui/react-icons'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useApi } from '../api/ApiContext'
 import { errorMessage } from '../api/client'
 import { useIdentities } from '../api/queries'
@@ -129,6 +129,16 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   const files = useAttachments(initial.attachments, initial.forwardOf)
   const fileInput = useRef<HTMLInputElement>(null)
   const attachButton = useRef<HTMLButtonElement>(null)
+  const toField = useRef<HTMLInputElement>(null)
+  const startsInTo = initial.kind !== 'reply'
+  // Fluent's drawer puts focus on its first focusable element (Close) and does
+  // not honour autoFocus. This effect runs after the drawer's, being its parent.
+  // A reply starts in the message instead; the editor focuses itself there.
+  useEffect(() => {
+    if (startsInTo) {
+      toField.current?.focus()
+    }
+  }, [startsInTo])
   const [notSaved, setNotSaved] = useState('')
   const [closing, setClosing] = useState(false)
   // Escape and a click can both close; only the first one saves.
@@ -261,8 +271,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
           </Select>
         </Field>
         <Field label={words.to}>
-          {/* A reply is ready to address; the user starts above the quote. */}
-          <Input value={draft.to} onChange={set('to')} autoComplete="off" spellCheck={false} autoFocus={initial.kind !== 'reply'} />
+          <Input ref={toField} value={draft.to} onChange={set('to')} autoComplete="off" spellCheck={false} />
         </Field>
         <Field label={words.cc}>
           <Input value={draft.cc} onChange={set('cc')} autoComplete="off" spellCheck={false} />

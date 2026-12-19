@@ -23,6 +23,8 @@ test('a message with an attachment goes to a local mailbox and to the outside', 
   await signInToMail(page, user)
   await page.getByRole('button', { name: 'New message' }).click()
   const compose = page.getByRole('dialog', { name: 'New message' })
+  // A new message starts in To, not on the drawer's Close button.
+  await expect(compose.getByRole('textbox', { name: 'To', exact: true })).toBeFocused()
   await compose.getByRole('textbox', { name: 'To', exact: true }).fill(`${superAdmin}, partner@example.info`)
   await compose.getByRole('textbox', { name: 'Subject', exact: true }).fill(subject)
   await compose.getByRole('textbox', { name: 'Message' }).fill('The report is attached.')
