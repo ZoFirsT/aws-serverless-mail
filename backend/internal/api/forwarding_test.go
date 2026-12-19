@@ -5,12 +5,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/onetimecode"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
@@ -93,8 +93,6 @@ func forwardingHandlers() (*fakeForwardings, *fakeCodeOutbox, http.Handler, http
 	return fwd, outbox, webmail, mailbox
 }
 
-var eightDigits = regexp.MustCompile(`^\d{8}$`)
-
 func TestForwarding_SendsACodeThenForwardsOnlyOnceItIsEntered(t *testing.T) {
 	fwd, outbox, webmail, mailbox := forwardingHandlers()
 
@@ -107,22 +105,22 @@ func TestForwarding_SendsACodeThenForwardsOnlyOnceItIsEntered(t *testing.T) {
 		t.Fatalf("codes sent: %d", len(outbox.jobs))
 	}
 	job := outbox.jobs[0]
-	if job.From != "alice@example.com" || len(job.Recipients) != 1 || job.Recipients[0] != "me@elsewhere.org" || !job.Confirm || job.Auto || job.UserID != "u-alice" {
+	if job.ID != outbound.ShortLivedPrefix+"01CODE" || job.From != "alice@example.com" || len(job.Recipients) != 1 || job.Recipients[0] != "me@elsewhere.org" || !job.Confirm || job.Auto || job.UserID != "u-alice" {
 		t.Errorf("job = %+v", job)
 	}
 	msg, err := mailparse.Parse(strings.NewReader(string(outbox.raw[0])))
 	code := fwd.codes["u-alice"]
-	if err != nil || msg.Automated != "auto-submitted" || !strings.Contains(msg.Text, code) || !eightDigits.MatchString(code) {
+	if err != nil || msg.Automated != "auto-submitted" || len(code) != onetimecode.Length || !strings.Contains(msg.Text, onetimecode.Format(code)) {
 		t.Errorf("code mail = %+v, %v; code %q", msg, err, code)
 	}
 	if data, _ := decode(t, getPart(t, webmail, "/api/settings/forwarding", "sub-alice"))["data"].(map[string]any); data["pending"] != true || data["verified"] != false {
 		t.Errorf("pending view = %v", data)
 	}
 
-	if rec := change(t, mailbox, http.MethodPost, "/api/settings/forwarding/verify", `{"code": "00000000"}`); rec.Code != http.StatusBadRequest {
+	if rec := change(t, mailbox, http.MethodPost, "/api/settings/forwarding/verify", `{"code": "0000-0000-0000"}`); rec.Code != http.StatusBadRequest {
 		t.Errorf("a wrong code: %d", rec.Code)
 	}
-	if rec := change(t, mailbox, http.MethodPost, "/api/settings/forwarding/verify", `{"code": "`+code+`"}`); rec.Code != http.StatusOK {
+	if rec := change(t, mailbox, http.MethodPost, "/api/settings/forwarding/verify", `{"code": " `+strings.ToLower(onetimecode.Format(code))+`"}`); rec.Code != http.StatusOK {
 		t.Fatalf("the right code: %d %s", rec.Code, rec.Body)
 	}
 	data, _ := decode(t, getPart(t, webmail, "/api/settings/forwarding", "sub-alice"))["data"].(map[string]any)
@@ -149,13 +147,38 @@ func TestForwarding_RefusesAddressesItMustNotForwardTo(t *testing.T) {
 			t.Errorf("%s: %d, want 400", body, rec.Code)
 		}
 	}
-	for _, code := range []string{`""`, `"123456"`, `"123456789"`, `"abcdefgh"`} {
+	for _, code := range []string{`""`, `"12345678"`, `"ABCD-EFGH-JKMNP"`, `"ABCD-EFGH-JKM!"`} {
 		if rec := change(t, mailbox, http.MethodPost, "/api/settings/forwarding/verify", `{"code": `+code+`}`); rec.Code != http.StatusBadRequest {
 			t.Errorf("code %s: %d, want 400", code, rec.Code)
 		}
 	}
 	if len(outbox.jobs) != 0 || fwd.starts != 0 {
 		t.Errorf("sent %d codes, counted %d starts", len(outbox.jobs), fwd.starts)
+	}
+}
+
+func TestForwarding_TakesAnAddressOnAThaiDomain(t *testing.T) {
+	fwd, outbox, _, mailbox := forwardingHandlers()
+
+	rec := change(t, mailbox, http.MethodPut, "/api/settings/forwarding", `{"address": "me@ไทย.com"}`)
+
+	if rec.Code != http.StatusOK || len(outbox.jobs) != 1 || outbox.jobs[0].Recipients[0] != "me@xn--o3cw4h.com" {
+		t.Errorf("status %d, jobs %+v; want the code sent to the domain in ASCII", rec.Code, outbox.jobs)
+	}
+	fwd.hosted["xn--o3cw4h.com"] = true
+	if rec := change(t, mailbox, http.MethodPut, "/api/settings/forwarding", `{"address": "me@ไทย.com"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("the same domain hosted here: %d, want it refused", rec.Code)
+	}
+}
+
+func TestForwarding_SaysWhyThePlatformStoppedIt(t *testing.T) {
+	fwd, _, webmail, _ := forwardingHandlers()
+	fwd.byUser["u-alice"] = store.Forwarding{Address: "me@elsewhere.org", Stopped: store.ForwardingRefused}
+
+	data, _ := decode(t, getPart(t, webmail, "/api/settings/forwarding", "sub-alice"))["data"].(map[string]any)
+
+	if data["address"] != "me@elsewhere.org" || data["verified"] != false || data["stopped"] != "refused" {
+		t.Errorf("view = %v, want the address and why it was stopped", data)
 	}
 }
 

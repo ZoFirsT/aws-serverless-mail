@@ -30,6 +30,10 @@ type fakeStore struct {
 	updateErr  error
 	delivered  []store.Delivery
 	deliverErr error
+	// forwardTo is where the user forwards; stops are the calls that asked to end it.
+	forwardTo string
+	stops     []store.ForwardingStop
+	stopErr   error
 }
 
 func newFakeStore() *fakeStore {
@@ -103,6 +107,15 @@ func (s *fakeStore) Deliver(_ context.Context, d store.Delivery) (store.Delivere
 	}
 	s.delivered = append(s.delivered, d)
 	return store.Delivered{UID: 1}, nil
+}
+
+// StopForwardingTo answers as the store does: the same stop every time.
+func (s *fakeStore) StopForwardingTo(_ context.Context, userID, address string, at time.Time, why store.ForwardingStop) (store.Forwarding, bool, error) {
+	if s.stopErr != nil || userID != "u-hello" || address != s.forwardTo || !at.Equal(sentAt) {
+		return store.Forwarding{}, false, s.stopErr
+	}
+	s.stops = append(s.stops, why)
+	return store.Forwarding{Address: address, Stopped: s.stops[0], UpdatedAt: sentAt.Add(time.Hour)}, true, nil
 }
 
 type fakeObjects struct{ keys []string }

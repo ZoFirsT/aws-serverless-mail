@@ -42,9 +42,12 @@ const (
 	// suppressedBounce is SES not sending to an address on the account's
 	// suppression list; it does not count toward the bounce rate.
 	suppressedBounce = "OnAccountSuppressionList"
-	rejectStatus     = "5.7.1"
-	reportKeyHexLen  = 16
-	eventKeyHexLen   = 32
+	// globallySuppressed is the same for SES's own list of dead addresses.
+	globallySuppressed = "Suppressed"
+	noSuchAddress      = "NoEmail"
+	rejectStatus       = "5.7.1"
+	reportKeyHexLen    = 16
+	eventKeyHexLen     = 32
 )
 
 var (
@@ -56,6 +59,9 @@ var (
 	ErrNotYet = errors.New("sesevents: the sender has not caught up yet")
 
 	outboundIDPattern = regexp.MustCompile(`^[0-9A-Za-z]{1,64}$`)
+	// deadStatus is an RFC 3463 status that is about the address, not the
+	// message: it does not exist or moved (5.1.x), or is turned off (5.2.1).
+	deadStatus = regexp.MustCompile(`^5\.(1\.[0-9]{1,3}|2\.1)$`)
 )
 
 // platformActor is the author of an automatic pause in the audit log.
@@ -73,6 +79,7 @@ type Store interface {
 	CountEvent(ctx context.Context, eventID, domain string, day time.Time, c store.DomainEvents) (bool, error)
 	DomainEventTotals(ctx context.Context, domain string, days int) (store.DomainEvents, error)
 	GetDomain(ctx context.Context, name string) (*routing.Domain, error)
+	StopForwardingTo(ctx context.Context, userID, address string, sentAt time.Time, why store.ForwardingStop) (store.Forwarding, bool, error)
 	UpdateDomain(ctx context.Context, by store.Actor, name string, c store.DomainChange) error
 }
 
@@ -103,6 +110,8 @@ type effect struct {
 	counted  []string
 	states   map[string]store.RecipientState
 	failures []outbound.Failure
+	// unwanted are the recipients who take no more mail at all, and why.
+	unwanted map[string]store.ForwardingStop
 }
 
 // sent is a message as the sender recorded it.
@@ -115,7 +124,9 @@ type sent struct {
 // Process handles one event: it counts it for the sender's domain (and
 // pauses its sending if its rates are too high), records the recipients'
 // states on the Sent copy, and puts a report in the sender's Inbox when the
-// message did not reach someone.
+// message did not reach someone. Mail the user did not write has no Sent copy
+// and gets no report; a forwarding address that takes no more mail is turned
+// off instead.
 func (p *Processor) Process(ctx context.Context, e Envelope) error {
 	msg, err := p.sentMessage(ctx, e)
 	if err != nil {
@@ -125,6 +136,9 @@ func (p *Processor) Process(ctx context.Context, e Envelope) error {
 	fx := effectOf(e.Detail, msg, p.now())
 	if err := p.count(ctx, msg, fx, log); err != nil {
 		return err
+	}
+	if msg.Kind != "" {
+		return p.stopForwarding(ctx, msg, e.Detail.Mail, fx, log)
 	}
 	if err := p.mark(ctx, msg, fx, log); err != nil {
 		return err
@@ -209,7 +223,7 @@ func effectOf(d Detail, msg sent, now time.Time) effect {
 	case d.EventType == eventComplaint && d.Complaint != nil:
 		at := orNow(d.Complaint.Timestamp, now)
 		states := msg.states(d.Complaint.ComplainedRecipients, store.DeliveryComplained, at)
-		return effect{at: at, states: states, kind: eventComplaint, counted: sortedKeys(states)}
+		return effect{at: at, states: states, kind: eventComplaint, counted: sortedKeys(states), unwanted: complainers(states)}
 	case d.EventType == eventReject && d.Reject != nil:
 		return rejectEffect(d.Reject, msg)
 	}
@@ -218,7 +232,7 @@ func effectOf(d Detail, msg sent, now time.Time) effect {
 
 func bounceEffect(b *Bounce, msg sent, now time.Time) effect {
 	at := orNow(b.Timestamp, now)
-	fx := effect{at: at, states: map[string]store.RecipientState{}}
+	fx := effect{at: at, states: map[string]store.RecipientState{}, unwanted: map[string]store.ForwardingStop{}}
 	for _, r := range b.BouncedRecipients {
 		addr, ok := msg.recipient(r.EmailAddress)
 		if !ok || fx.states[addr].Status != "" {
@@ -226,11 +240,35 @@ func bounceEffect(b *Bounce, msg sent, now time.Time) effect {
 		}
 		fx.states[addr] = store.RecipientState{Status: store.DeliveryBounced, At: at, Detail: joinNonEmpty(r.Status, r.DiagnosticCode)}
 		fx.failures = append(fx.failures, outbound.Failure{Recipient: addr, Status: r.Status, Diagnostic: r.DiagnosticCode})
+		if isDead(b, r.Status) {
+			fx.unwanted[addr] = store.ForwardingRefused
+		}
 	}
 	if b.BounceType == permanentBounce && b.BounceSubType != suppressedBounce {
 		fx.kind, fx.counted = eventBounce, sortedKeys(fx.states)
 	}
 	return fx
+}
+
+// isDead reports whether a bounce says that the address takes no mail, and not
+// that its server refused this one message.
+func isDead(b *Bounce, status string) bool {
+	if b.BounceType != permanentBounce {
+		return false
+	}
+	switch b.BounceSubType {
+	case noSuchAddress, suppressedBounce, globallySuppressed:
+		return true
+	}
+	return deadStatus.MatchString(status)
+}
+
+func complainers(states map[string]store.RecipientState) map[string]store.ForwardingStop {
+	out := make(map[string]store.ForwardingStop, len(states))
+	for addr := range states {
+		out[addr] = store.ForwardingComplained
+	}
+	return out
 }
 
 // rejectEffect covers every recipient: SES sent the message to none.
@@ -420,11 +458,15 @@ func (p *Processor) report(ctx context.Context, msg sent, m Mail, fx effect, log
 		recipients[i] = f.Recipient
 	}
 	slices.Sort(recipients)
-	r := outbound.Report{
+	return p.deliverReport(ctx, msg, outbound.Report{
 		ID:     "dsn-" + msg.ID + "-" + hashOf(reportKeyHexLen, recipients...),
 		Domain: msg.Domain, To: senderAddress(m.Source),
 		Subject: m.CommonHeaders.Subject, InReplyTo: m.CommonHeaders.MessageID, Date: fx.at, Failures: fx.failures,
-	}
+	}, log)
+}
+
+// deliverReport puts a report in the user's Inbox, once per report ID.
+func (p *Processor) deliverReport(ctx context.Context, msg sent, r outbound.Report, log *slog.Logger) error {
 	err := outbound.DeliverReport(ctx, p.Objects, p.Store, msg.UserID, r)
 	switch {
 	case errors.Is(err, store.ErrQuotaExceeded), errors.Is(err, store.ErrNoSuchUser), errors.Is(err, outbound.ErrInvalidMessage):
@@ -433,6 +475,41 @@ func (p *Processor) report(ctx context.Context, msg sent, m Mail, fx effect, log
 		return err
 	default:
 		log.Info("delivery report delivered", "reportId", r.ID, "failed", len(r.Failures))
+	}
+	return nil
+}
+
+// stopForwarding turns the user's forwarding off when a forwarded copy found
+// the address dead or unwelcoming, and puts a notice in their Inbox. Going on
+// would only bounce every copy, against the domain's bounce rate.
+func (p *Processor) stopForwarding(ctx context.Context, msg sent, m Mail, fx effect, log *slog.Logger) error {
+	if msg.Kind != store.SentForward {
+		return nil
+	}
+	for addr, why := range fx.unwanted {
+		stopped, ok, err := p.Store.StopForwardingTo(ctx, msg.UserID, addr, msg.at, why)
+		if err != nil {
+			return fmt.Errorf("sesevents: stop forwarding of user %s: %w", msg.UserID, err)
+		}
+		if !ok {
+			continue
+		}
+		log.Warn("forwarding turned off", "reason", string(why))
+		failure := outbound.Failure{Recipient: addr, Diagnostic: "a forwarded message was reported as spam"}
+		for _, f := range fx.failures {
+			if f.Recipient == addr {
+				failure = f
+			}
+		}
+		err = p.deliverReport(ctx, msg, outbound.Report{
+			// Named by the stop, not the message: one notice, however many copies bounce.
+			ID:     "dsn-forwarding-" + hashOf(eventKeyHexLen, msg.UserID, addr, stopped.UpdatedAt.UTC().Format(time.RFC3339Nano)),
+			Domain: msg.Domain, To: senderAddress(m.Source), Date: stopped.UpdatedAt,
+			Failures: []outbound.Failure{failure}, ForwardingStopped: true,
+		}, log)
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }

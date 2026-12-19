@@ -25,10 +25,12 @@ import (
 const DSNPrefix = "dsn/"
 
 const (
-	defaultDSNStatus   = "5.0.0"
-	dsnSubjectPrefix   = "Undeliverable: "
-	maxDiagnosticBytes = 300
-	mailerDaemonName   = "Mail Delivery System"
+	defaultDSNStatus = "5.0.0"
+	dsnSubjectPrefix = "Undeliverable: "
+
+	forwardingStoppedSubject = "Forwarding has stopped"
+	maxDiagnosticBytes       = 300
+	mailerDaemonName         = "Mail Delivery System"
 )
 
 var (
@@ -57,6 +59,17 @@ type Report struct {
 	InReplyTo string
 	Date      time.Time
 	Failures  []Failure
+	// ForwardingStopped makes this a notice that the platform no longer
+	// forwards the user's mail to the one address that failed, instead of a
+	// report about a message they sent.
+	ForwardingStopped bool
+}
+
+func (r Report) subject() string {
+	if r.ForwardingStopped {
+		return forwardingStoppedSubject
+	}
+	return cutRunes(dsnSubjectPrefix+oneLine(r.Subject), MaxSubjectRunes)
 }
 
 func (r Report) validate() error {
@@ -90,7 +103,7 @@ func BuildDSN(r Report) ([]byte, error) {
 	h.SetMessageID(r.ID + "@" + r.Domain)
 	setAddresses(&h, "From", []mail.Address{{Name: mailerDaemonName, Address: "mailer-daemon@" + r.Domain}})
 	setAddresses(&h, "To", []mail.Address{{Address: r.To}})
-	h.Set("Subject", encodeText(cutRunes(dsnSubjectPrefix+oneLine(r.Subject), MaxSubjectRunes)))
+	h.Set("Subject", encodeText(r.subject()))
 	// RFC 3834: no one should auto-reply to a report.
 	h.Set("Auto-Submitted", "auto-replied")
 	if messageIDPattern.MatchString(r.InReplyTo) {
@@ -133,7 +146,11 @@ func writeReport(w io.Writer, h gomail.Header, r Report) error {
 func humanReport(r Report) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "This is the mail system at %s.\r\n\r\n", r.Domain)
-	b.WriteString("Your message could not be delivered to the recipients below.\r\n")
+	if r.ForwardingStopped {
+		b.WriteString("Your new mail is no longer forwarded to the address below, because it does not take the copies.\r\n")
+	} else {
+		b.WriteString("Your message could not be delivered to the recipients below.\r\n")
+	}
 	if subject := cutRunes(oneLine(r.Subject), MaxSubjectRunes); subject != "" {
 		fmt.Fprintf(&b, "\r\nSubject: %s\r\n", subject)
 	}
@@ -144,7 +161,11 @@ func humanReport(r Report) string {
 		}
 		b.WriteString("\r\n")
 	}
-	b.WriteString("\r\nCheck the reason above before you send the message again.\r\n")
+	if r.ForwardingStopped {
+		b.WriteString("\r\nAll your mail is still in this mailbox. To forward it again, open Forwarding in the account menu and confirm an address.\r\n")
+	} else {
+		b.WriteString("\r\nCheck the reason above before you send the message again.\r\n")
+	}
 	return b.String()
 }
 

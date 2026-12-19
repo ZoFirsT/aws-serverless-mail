@@ -183,3 +183,88 @@ func TestClaimForward_OncePerMessageAndBackAfterARelease(t *testing.T) {
 		t.Error("a released claim could not be taken again")
 	}
 }
+
+func confirmForwarding(t *testing.T, s *Store, userID, address string) Forwarding {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := s.StartForwarding(ctx, userID, address, "123456"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.VerifyForwarding(ctx, userID, "123456"); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	f, err := s.GetForwarding(ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestStopForwardingTo_TurnsOffAnAddressThatRefusesMailAndSaysWhy(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	on := confirmForwarding(t, s, "u1", "me@example.org")
+	sentAt := on.UpdatedAt.Add(time.Minute)
+	s.now = func() time.Time { return sentAt.Add(time.Minute) }
+
+	stopped, ok, err := s.StopForwardingTo(ctx, "u1", "Me@Example.org", sentAt, ForwardingRefused)
+
+	if err != nil || !ok {
+		t.Fatalf("StopForwardingTo = %v, %v; want it turned off", ok, err)
+	}
+	got, err := s.GetForwarding(ctx, "u1")
+	if err != nil || got != stopped || got.Verified || got.Pending || got.Address != "me@example.org" || got.Stopped != ForwardingRefused {
+		t.Errorf("after the stop = %+v, %v; want the address kept, off, with the reason", got, err)
+	}
+
+	// A second bounce, or the same event again, finds the same stop.
+	s.now = func() time.Time { return sentAt.Add(time.Hour) }
+	again, ok, err := s.StopForwardingTo(ctx, "u1", "me@example.org", sentAt, ForwardingComplained)
+	if err != nil || !ok || again != stopped {
+		t.Errorf("a second stop = %+v, %v, %v; want the first one's", again, ok, err)
+	}
+
+	if _, err := s.StartForwarding(ctx, "u1", "me@example.org", "222222"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetForwarding(ctx, "u1"); got.Stopped != "" || !got.Pending {
+		t.Errorf("after a new code = %+v; want the stop forgotten", got)
+	}
+}
+
+func TestStopForwardingTo_LeavesWhatTheBounceIsNotAbout(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	on := confirmForwarding(t, s, "u1", "me@example.org")
+	after := on.UpdatedAt.Add(time.Minute)
+
+	for name, stop := range map[string]func() (Forwarding, bool, error){
+		"another address": func() (Forwarding, bool, error) {
+			return s.StopForwardingTo(ctx, "u1", "old@example.org", after, ForwardingRefused)
+		},
+		"a copy from before the address was confirmed again": func() (Forwarding, bool, error) {
+			return s.StopForwardingTo(ctx, "u1", "me@example.org", on.UpdatedAt.Add(-time.Minute), ForwardingRefused)
+		},
+		"a user who never forwarded": func() (Forwarding, bool, error) {
+			return s.StopForwardingTo(ctx, "u2", "me@example.org", after, ForwardingRefused)
+		},
+	} {
+		if _, ok, err := stop(); err != nil || ok {
+			t.Errorf("%s: stopped %v, %v; want nothing changed", name, ok, err)
+		}
+	}
+	if got, _ := s.GetForwarding(ctx, "u1"); !got.Verified {
+		t.Errorf("forwarding = %+v; want it still on", got)
+	}
+	if got, _ := s.GetForwarding(ctx, "u2"); got != (Forwarding{}) {
+		t.Errorf("a user without forwarding got %+v", got)
+	}
+	for _, bad := range []struct {
+		user string
+		why  ForwardingStop
+	}{{"bad#id", ForwardingRefused}, {"u1", ""}} {
+		if _, _, err := s.StopForwardingTo(ctx, bad.user, "me@example.org", after, bad.why); !errors.Is(err, ErrInvalidKey) {
+			t.Errorf("StopForwardingTo(%+v) = %v, want ErrInvalidKey", bad, err)
+		}
+	}
+}

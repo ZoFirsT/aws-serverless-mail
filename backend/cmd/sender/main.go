@@ -58,7 +58,6 @@ func newHandler(ctx context.Context, log *slog.Logger) (outbound.Handler, error)
 	s3Client := s3.NewFromConfig(cfg)
 	objects := ingest.S3Objects{Client: s3Client, Bucket: bucket}
 	outbox := outbound.QueueOutbox{S3: s3Client, Bucket: bucket, SQS: sqs.NewFromConfig(cfg), QueueURL: queueURL}
-	newID := func() string { return ulid.Make().String() }
 	sender := &outbound.Sender{
 		Mailboxes:   db,
 		Forwardings: db,
@@ -67,8 +66,8 @@ func newHandler(ctx context.Context, log *slog.Logger) (outbound.Handler, error)
 		// Mail between users of the platform is answered and forwarded as
 		// mail from outside is (#23, #114); both go back through the outbox.
 		Arrivals: newmail.Offers{
-			Replies:  autoreply.Responder{Settings: db, Directory: db, Outbox: outbox, Now: time.Now, NewID: newID},
-			Forwards: forwarding.Forwarder{Settings: db, Objects: objects, Outbox: outbox, Now: time.Now, NewID: newID},
+			Replies:  autoreply.Responder{Settings: db, Directory: db, Outbox: outbox, Now: time.Now, NewID: func() string { return ulid.Make().String() }},
+			Forwards: forwarding.Forwarder{Settings: db, Objects: objects, Outbox: outbox, Now: time.Now},
 			Service:  "Sender",
 		},
 		Log: log,

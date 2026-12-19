@@ -68,7 +68,6 @@ func newHandler(ctx context.Context, log *slog.Logger) (ingest.Handler, error) {
 			Objects:  ingest.S3Objects{Client: s3Client, Bucket: bucket},
 			Outbox:   outbound.QueueOutbox{S3: s3Client, Bucket: bucket, SQS: sqsClient, QueueURL: queueURL},
 			Now:      time.Now,
-			NewID:    func() string { return ulid.Make().String() },
 		},
 		Log:    log,
 		Bucket: bucket,

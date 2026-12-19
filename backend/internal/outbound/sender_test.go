@@ -611,10 +611,14 @@ func TestSend_AConfirmationCodeGoesOnlyToTheAddressWaitingForIt(t *testing.T) {
 
 // fakeArrivals records what the sender offered for automatic replies and
 // forwarding (#23).
-type fakeArrivals struct{ offered []routing.Arrival }
+type fakeArrivals struct {
+	offered []routing.Arrival
+	err     error
+}
 
-func (f *fakeArrivals) Offer(_ context.Context, a routing.Arrival, _ *slog.Logger) {
+func (f *fakeArrivals) Offer(_ context.Context, a routing.Arrival, _ *slog.Logger) error {
 	f.offered = append(f.offered, a)
+	return f.err
 }
 
 func TestSend_OffersEachNewLocalInboxDeliveryLikeMailFromOutside(t *testing.T) {
@@ -659,18 +663,65 @@ func TestSend_OffersEachMailboxAnAliasReaches(t *testing.T) {
 	}
 }
 
-func TestSend_DoesNotOfferAgainOnARetry(t *testing.T) {
-	f := newSender(t, "carol@company-a.com")
-	f.mailboxes.stored = map[string]bool{"u-carol": true}
-	arrivals := &fakeArrivals{}
+// TestSend_AFailedOfferIsTriedAgainAfterTheRestIsDone: forwarding a local
+// copy failed. Everything else still happens, and the retry offers the copy
+// again: forwarding itself sends a message once.
+func TestSend_AFailedOfferIsTriedAgainAfterTheRestIsDone(t *testing.T) {
+	f := newSender(t, "carol@company-a.com", "alice@example.org")
+	down := errors.New("queue down")
+	arrivals := &fakeArrivals{err: down}
 	f.sender.Arrivals = arrivals
 
-	if err := f.send(); err != nil {
-		t.Fatalf("Send: %v", err)
+	err := f.send()
+
+	if !errors.Is(err, down) {
+		t.Fatalf("Send = %v, want the failed offer, so that the queue tries again", err)
+	}
+	if got := folders(f.mailboxes.delivered); !reflect.DeepEqual(got, []string{"u-carol/inbox", "u-hello/sent"}) || len(f.mailer.calls) != 1 {
+		t.Errorf("deliveries %v, SES calls %d; want carol's copy, the Sent copy and one send", got, len(f.mailer.calls))
 	}
 
-	if len(arrivals.offered) != 0 {
-		t.Errorf("offered a copy carol already had: %+v", arrivals.offered)
+	arrivals.err = nil
+	f.mailboxes.stored = map[string]bool{"u-carol": true, "u-hello": true}
+	if err := f.send(); err != nil || len(arrivals.offered) != 2 || len(f.mailer.calls) != 1 {
+		t.Errorf("the retry = %v, offers %d, SES calls %d; want the copy offered again and nothing sent twice", err, len(arrivals.offered), len(f.mailer.calls))
+	}
+}
+
+func TestSend_RecordsWhatKindOfMailSESTook(t *testing.T) {
+	forward := forwardSender(t, "me@elsewhere.org", store.Forwarding{Address: "me@elsewhere.org", Verified: true})
+	code := confirmSender(t, "me@elsewhere.org", store.Forwarding{Address: "me@elsewhere.org", Pending: true}, true)
+	written := newSender(t, "alice@example.org")
+	for name, c := range map[string]struct {
+		f    senderFixture
+		want store.SentKind
+	}{"a forward": {forward, store.SentForward}, "a code": {code, store.SentCode}, "a user's mail": {written, ""}} {
+		if err := c.f.send(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := c.f.mailboxes.records; len(got) != 1 || got[0].Kind != c.want {
+			t.Errorf("%s was recorded as %+v, want kind %q", name, got, c.want)
+		}
+	}
+}
+
+// TestSend_RefusesAShortLivedIDForMailSomeoneKeeps: the bucket deletes the
+// objects of a short-lived ID after a month, so a copy in a mailbox must
+// never point at them.
+func TestSend_RefusesAShortLivedIDForMailSomeoneKeeps(t *testing.T) {
+	const id = ShortLivedPrefix + "01OUT"
+	f := newSender(t, "carol@company-a.com")
+	f.job.ID = id
+	f.objects.blobs[OutboxPrefix+id] = f.objects.blobs[OutboxPrefix+"01OUT"]
+	if err := f.send(); !errors.Is(err, ErrInvalidJob) || len(f.mailboxes.delivered) != 0 {
+		t.Errorf("a user's mail under a short-lived ID: err %v, deliveries %d", err, len(f.mailboxes.delivered))
+	}
+
+	fwd := forwardSender(t, "me@elsewhere.org", store.Forwarding{Address: "me@elsewhere.org", Verified: true})
+	fwd.job.ID = id
+	fwd.objects.blobs[OutboxPrefix+id] = fwd.objects.blobs[OutboxPrefix+"01OUT"]
+	if err := fwd.send(); err != nil || len(fwd.mailer.calls) != 1 {
+		t.Errorf("a forward under a short-lived ID: err %v, SES calls %d", err, len(fwd.mailer.calls))
 	}
 }
 

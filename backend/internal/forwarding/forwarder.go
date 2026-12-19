@@ -70,13 +70,20 @@ type Forwarder struct {
 	Objects  Objects
 	Outbox   outbound.Outbox
 	Now      func() time.Time
-	NewID    func() string
 }
 
 // Marker is the user's loop marker: stable, and naming no address.
 func Marker(userID string) string {
 	sum := sha256.Sum256([]byte("forward:" + userID))
 	return hex.EncodeToString(sum[:8])
+}
+
+// copyID is the outbound ID of a user's copy of a message: always the same,
+// so when a try that seemed to fail did queue the copy, the sender finds the
+// next one sent already. Nobody keeps the copy, so the ID is short-lived.
+func copyID(userID, messageID string) string {
+	sum := sha256.Sum256([]byte("copy\x00" + userID + "\x00" + messageID))
+	return outbound.ShortLivedPrefix + hex.EncodeToString(sum[:16])
 }
 
 // skip says why a message is not forwarded, or "". The copy goes out under
@@ -158,7 +165,7 @@ func (f Forwarder) queue(ctx context.Context, userID, to string, in Incoming) (O
 	if !ok {
 		return Limit, nil
 	}
-	job := outbound.Job{ID: f.NewID(), UserID: userID, From: in.Mailbox, Recipients: []string{to}, SubmittedAt: f.Now().UTC(), Forward: true}
+	job := outbound.Job{ID: copyID(userID, in.SESMessageID), UserID: userID, From: in.Mailbox, Recipients: []string{to}, SubmittedAt: f.Now().UTC(), Forward: true}
 	if err := f.Outbox.Put(ctx, job, raw); err != nil {
 		return "", fmt.Errorf("forwarding: queue: %w", err)
 	}

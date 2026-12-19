@@ -104,6 +104,32 @@ func TestBuildDSN_RejectsBadReports(t *testing.T) {
 	}
 }
 
+func TestBuildDSN_SaysThatForwardingStopped(t *testing.T) {
+	r := sampleReport()
+	r.Subject, r.InReplyTo, r.Failures, r.ForwardingStopped = "", "", r.Failures[:1], true
+
+	raw, err := BuildDSN(r)
+	if err != nil {
+		t.Fatalf("BuildDSN: %v", err)
+	}
+
+	msg, err := mailparse.Parse(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if msg.Subject != "Forwarding has stopped" {
+		t.Errorf("Subject = %q", msg.Subject)
+	}
+	for _, want := range []string{"no longer forwarded", "carol@example.org", "user unknown", "still in this mailbox", "confirm an address"} {
+		if !strings.Contains(msg.Text, want) {
+			t.Errorf("text has no %q:\n%s", want, msg.Text)
+		}
+	}
+	if strings.Contains(msg.Text, "send the message again") || strings.Contains(msg.Text, "Your message could not") {
+		t.Errorf("text speaks of a message the user never sent:\n%s", msg.Text)
+	}
+}
+
 func TestBuildDSN_CutsALongOriginalSubject(t *testing.T) {
 	r := sampleReport()
 	r.Subject = strings.Repeat("ก", 10000)

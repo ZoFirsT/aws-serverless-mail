@@ -66,7 +66,7 @@ func TestOffer_GivesAnInboxArrivalToRepliesAndForwards(t *testing.T) {
 	var logs bytes.Buffer
 	a := arrival(routing.FolderInbox)
 
-	Offers{Replies: replies, Forwards: forwards, Service: "Sender"}.Offer(context.Background(), a, logTo(&logs))
+	_ = Offers{Replies: replies, Forwards: forwards, Service: "Sender"}.Offer(context.Background(), a, logTo(&logs))
 
 	if len(replies.calls) != 1 || replies.users[0] != "01USER" {
 		t.Fatalf("replies = %+v for %v, want one call for 01USER", replies.calls, replies.users)
@@ -94,20 +94,27 @@ func TestOffer_GivesAnInboxArrivalToRepliesAndForwards(t *testing.T) {
 func TestOffer_IgnoresOtherFolders(t *testing.T) {
 	replies, forwards := &fakeReplies{}, &fakeForwards{}
 
-	Offers{Replies: replies, Forwards: forwards, Service: "Ingest"}.Offer(context.Background(), arrival(routing.FolderJunk), logTo(&bytes.Buffer{}))
+	_ = Offers{Replies: replies, Forwards: forwards, Service: "Ingest"}.Offer(context.Background(), arrival(routing.FolderJunk), logTo(&bytes.Buffer{}))
 
 	if len(replies.calls) != 0 || len(forwards.calls) != 0 {
 		t.Errorf("calls for a Junk delivery: replies %d, forwards %d; want none", len(replies.calls), len(forwards.calls))
 	}
 }
 
-func TestOffer_OnlyLogsFailures(t *testing.T) {
+func TestOffer_OnlyLogsAFailedReplyButReturnsAFailedForward(t *testing.T) {
 	replies := &fakeReplies{err: errors.New("table busy")}
-	forwards := &fakeForwards{err: errors.New("queue down")}
+	down := errors.New("queue down")
+	forwards := &fakeForwards{err: down}
 	var logs bytes.Buffer
 
-	Offers{Replies: replies, Forwards: forwards, Service: "Ingest"}.Offer(context.Background(), arrival(routing.FolderInbox), logTo(&logs))
+	err := Offers{Replies: replies, Forwards: forwards, Service: "Ingest"}.Offer(context.Background(), arrival(routing.FolderInbox), logTo(&logs))
 
+	if !errors.Is(err, down) {
+		t.Errorf("Offer = %v, want the failed forward, so that the delivery is tried again", err)
+	}
+	if err := (Offers{Replies: replies, Service: "Ingest"}).Offer(context.Background(), arrival(routing.FolderInbox), logTo(&logs)); err != nil {
+		t.Errorf("Offer with a failed reply = %v, want it only logged", err)
+	}
 	for _, want := range []string{"automatic reply failed", "forwarding failed", `"ForwardFailures":1`} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("logs lack %q:\n%s", want, logs.String())
@@ -120,7 +127,7 @@ func TestOffer_LogsWhyNothingWasSent(t *testing.T) {
 	forwards := &fakeForwards{outcome: forwarding.Outcome("spam")}
 	var logs bytes.Buffer
 
-	Offers{Replies: replies, Forwards: forwards, Service: "Ingest"}.Offer(context.Background(), arrival(routing.FolderInbox), logTo(&logs))
+	_ = Offers{Replies: replies, Forwards: forwards, Service: "Ingest"}.Offer(context.Background(), arrival(routing.FolderInbox), logTo(&logs))
 
 	for _, want := range []string{"no automatic reply", "already answered", "not forwarded", "spam"} {
 		if !strings.Contains(logs.String(), want) {
@@ -137,7 +144,7 @@ func TestOffer_StaysQuietWhenBothAreOff(t *testing.T) {
 	forwards := &fakeForwards{outcome: forwarding.Off}
 	var logs bytes.Buffer
 
-	Offers{Replies: replies, Forwards: forwards, Service: "Ingest"}.Offer(context.Background(), arrival(routing.FolderInbox), logTo(&logs))
+	_ = Offers{Replies: replies, Forwards: forwards, Service: "Ingest"}.Offer(context.Background(), arrival(routing.FolderInbox), logTo(&logs))
 
 	if logs.Len() != 0 {
 		t.Errorf("logged for a user with neither feature on:\n%s", logs.String())
@@ -148,7 +155,7 @@ func TestOffer_WorksWithoutEitherFeature(t *testing.T) {
 	var logs bytes.Buffer
 
 	// Neither set: nothing to offer, and no panic.
-	Offers{Service: "Ingest"}.Offer(context.Background(), arrival(routing.FolderInbox), logTo(&logs))
+	_ = Offers{Service: "Ingest"}.Offer(context.Background(), arrival(routing.FolderInbox), logTo(&logs))
 
 	if logs.Len() != 0 {
 		t.Errorf("logged with neither feature set:\n%s", logs.String())
@@ -160,7 +167,7 @@ func TestOffer_SendsNothingForASuspendedUser(t *testing.T) {
 	a := arrival(routing.FolderInbox)
 	a.Target.Suspended = true
 
-	Offers{Replies: replies, Forwards: forwards, Service: "Ingest"}.Offer(context.Background(), a, logTo(&bytes.Buffer{}))
+	_ = Offers{Replies: replies, Forwards: forwards, Service: "Ingest"}.Offer(context.Background(), a, logTo(&bytes.Buffer{}))
 
 	if len(replies.calls) != 0 || len(forwards.calls) != 0 {
 		t.Errorf("calls for a suspended user: replies %d, forwards %d; want none", len(replies.calls), len(forwards.calls))

@@ -34,20 +34,49 @@ type Forwarding struct {
 	Address  string
 	Verified bool
 	// Pending is true while a code waits to be entered.
-	Pending   bool
+	Pending bool
+	// Stopped says why the platform turned forwarding to Address off; empty
+	// when it did not.
+	Stopped   ForwardingStop
 	UpdatedAt time.Time
 }
 
+// ForwardingStop is why the platform turned a user's forwarding off.
+type ForwardingStop string
+
+// The reasons, told by SES's events of the copies (internal/sesevents).
+const (
+	// ForwardingRefused: the address does not exist or takes no mail.
+	ForwardingRefused ForwardingStop = "refused"
+	// ForwardingComplained: a copy was reported there as spam.
+	ForwardingComplained ForwardingStop = "complained"
+)
+
 type forwardingItem struct {
-	Address     string `dynamodbav:"address"`
-	Verified    bool   `dynamodbav:"verified"`
-	CodeHash    string `dynamodbav:"codeHash,omitempty"`
-	CodeExpires int64  `dynamodbav:"codeExpires,omitempty"`
-	Attempts    int    `dynamodbav:"attempts"`
-	UpdatedAt   string `dynamodbav:"updatedAt"`
+	Address     string         `dynamodbav:"address"`
+	Verified    bool           `dynamodbav:"verified"`
+	CodeHash    string         `dynamodbav:"codeHash,omitempty"`
+	CodeExpires int64          `dynamodbav:"codeExpires,omitempty"`
+	Attempts    int            `dynamodbav:"attempts"`
+	Stopped     ForwardingStop `dynamodbav:"stopped,omitempty"`
+	UpdatedAt   string         `dynamodbav:"updatedAt"`
 }
 
-// codeHash keeps a confirmation code only as a hash, tied to its user.
+func (i forwardingItem) forwarding() (Forwarding, error) {
+	f := Forwarding{Address: i.Address, Verified: i.Verified, Pending: i.CodeHash != "" && !i.Verified, Stopped: i.Stopped}
+	if i.UpdatedAt == "" {
+		return f, nil
+	}
+	var err error
+	if f.UpdatedAt, err = time.Parse(time.RFC3339Nano, i.UpdatedAt); err != nil {
+		return Forwarding{}, fmt.Errorf("read forwarding time: %w", err)
+	}
+	return f, nil
+}
+
+// codeHash keeps a confirmation code only as a hash, tied to its user. The
+// code is random enough (internal/onetimecode) that nobody who reads the
+// table can find it from the hash while it is good.
 func codeHash(userID, code string) string {
 	sum := sha256.Sum256([]byte(userID + ":" + code))
 	return hex.EncodeToString(sum[:])
@@ -68,13 +97,7 @@ func (s *Store) GetForwarding(ctx context.Context, userID string) (Forwarding, e
 	if err != nil || !found {
 		return Forwarding{}, err
 	}
-	f := Forwarding{Address: item.Address, Verified: item.Verified, Pending: item.CodeHash != "" && !item.Verified}
-	if item.UpdatedAt != "" {
-		if f.UpdatedAt, err = time.Parse(time.RFC3339Nano, item.UpdatedAt); err != nil {
-			return Forwarding{}, fmt.Errorf("read forwarding time: %w", err)
-		}
-	}
-	return f, nil
+	return item.forwarding()
 }
 
 func (s *Store) putForwarding(ctx context.Context, userID string, item forwardingItem) error {
@@ -162,6 +185,51 @@ func (s *Store) StopForwarding(ctx context.Context, userID string) error {
 		return ErrInvalidKey
 	}
 	return s.putForwarding(ctx, userID, forwardingItem{UpdatedAt: s.now().UTC().Format(time.RFC3339Nano)})
+}
+
+// StopForwardingTo turns the user's forwarding off because address no longer
+// takes the copies, and keeps the address with the reason, for the settings
+// to show. sentAt is when the copy that failed was sent: an address confirmed
+// after that stays on, and so does any other address. It returns the stop, the
+// same one for every later copy that fails, and whether there is one.
+func (s *Store) StopForwardingTo(ctx context.Context, userID, address string, sentAt time.Time, why ForwardingStop) (Forwarding, bool, error) {
+	if !validKeyPart(userID) || why == "" {
+		return Forwarding{}, false, ErrInvalidKey
+	}
+	item, found, err := s.forwardingItem(ctx, userID)
+	if err != nil || !found {
+		return Forwarding{}, false, err
+	}
+	current, err := item.forwarding()
+	switch {
+	case err != nil:
+		return Forwarding{}, false, err
+	case !strings.EqualFold(item.Address, address):
+		return Forwarding{}, false, nil
+	case item.Stopped != "":
+		return current, true, nil
+	case !item.Verified || current.UpdatedAt.After(sentAt):
+		return Forwarding{}, false, nil
+	}
+	stopped := forwardingItem{Address: item.Address, Stopped: why, UpdatedAt: s.now().UTC().Format(time.RFC3339Nano)}
+	_, err = s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName: aws.String(s.table), Key: itemKey("USR#"+userID, forwardingSK),
+		UpdateExpression: aws.String("SET verified = :no, stopped = :why, updatedAt = :now"),
+		// Only what was read: the user may just have changed the address.
+		ConditionExpression: aws.String("verified = :yes AND updatedAt = :read"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":no": &types.AttributeValueMemberBOOL{Value: false}, ":yes": &types.AttributeValueMemberBOOL{Value: true},
+			":why": str(string(why)), ":now": str(stopped.UpdatedAt), ":read": str(item.UpdatedAt),
+		},
+	})
+	switch {
+	case isConditionFailed(err):
+		return Forwarding{}, false, nil
+	case err != nil:
+		return Forwarding{}, false, fmt.Errorf("stop forwarding: %w", err)
+	}
+	current, err = stopped.forwarding()
+	return current, err == nil, err
 }
 
 // CountForwardingStart counts one confirmation code sent for the user
