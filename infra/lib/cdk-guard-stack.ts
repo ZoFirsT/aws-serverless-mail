@@ -1,6 +1,7 @@
 import { CliCredentialsStackSynthesizer, Stack, type StackProps } from 'aws-cdk-lib';
 import { Effect, ManagedPolicy, PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import type { Construct } from 'constructs';
+import { CDK_QUALIFIER, type CdkBootstrapRole, cdkBootstrapRoleArn } from './cdk-bootstrap';
 import { PROJECT_NAME } from './config';
 import { CDK_BOUNDARY_POLICY_NAME, CDK_EXECUTION_POLICY_NAME } from './names';
 
@@ -10,59 +11,59 @@ import { CDK_BOUNDARY_POLICY_NAME, CDK_EXECUTION_POLICY_NAME } from './names';
  */
 export const PROJECT_ROLE_PATTERNS = ['Mail*', `${PROJECT_NAME}-*`] as const;
 
-/** Services the app's CloudFormation resources use (test/cdk-guard-stack.test.ts keeps this complete). */
-const APP_SERVICES = [
-  'apigateway',
-  'budgets',
-  'cloudfront',
-  'cloudwatch',
-  'cognito-idp',
-  'dynamodb',
-  'events',
-  'lambda',
-  'logs',
-  's3',
-  'ses',
-  'sns',
-  'sqs',
-  'ssm',
-] as const;
+/** Project resources: every one is named with the prefix (test/app.test.ts). */
+const PREFIX = `${PROJECT_NAME}-*`;
 
-const ROLE_ACTIONS = [
+/**
+ * Services allowed on any resource, because their resources have generated
+ * IDs (API, distribution, user pool) or are account settings the app owns
+ * (budgets, alarms, SES rule sets). Accepted in ADR-016.
+ */
+export const UNSCOPED_SERVICES = ['apigateway', 'budgets', 'cloudfront', 'cloudwatch', 'cognito-idp', 'ses'] as const;
+
+/** Role changes that carry iam:PermissionsBoundary: allowed only on roles under the boundary. */
+const BOUNDED_ROLE_ACTIONS = [
   'iam:CreateRole',
-  'iam:DeleteRole',
+  'iam:PutRolePermissionsBoundary',
+  'iam:PutRolePolicy',
+  'iam:DeleteRolePolicy',
+  'iam:AttachRolePolicy',
+  'iam:DetachRolePolicy',
+];
+
+const OTHER_ROLE_ACTIONS = [
   'iam:GetRole',
+  'iam:DeleteRole',
   'iam:UpdateRole',
   'iam:UpdateRoleDescription',
   'iam:UpdateAssumeRolePolicy',
   'iam:TagRole',
   'iam:UntagRole',
   'iam:ListRoleTags',
-  'iam:PutRolePolicy',
   'iam:GetRolePolicy',
-  'iam:DeleteRolePolicy',
   'iam:ListRolePolicies',
-  'iam:AttachRolePolicy',
-  'iam:DetachRolePolicy',
   'iam:ListAttachedRolePolicies',
-  'iam:PutRolePermissionsBoundary',
-  'iam:PassRole',
+  'iam:ListInstanceProfilesForRole',
 ];
 
 const GITHUB_OIDC_HOST = 'token.actions.githubusercontent.com';
 
+/** Bootstrap roles the GitHub deploy role assumes; never the execution role. */
+const ASSUMABLE_BOOTSTRAP_ROLES: CdkBootstrapRole[] = ['deploy', 'file-publishing', 'image-publishing', 'lookup'];
+
 /**
- * Limits what `cdk deploy` can do in this account (#35). Before it, the CDK
- * CloudFormation execution role had AdministratorAccess in the Organizations
- * management account, so any stack could make itself an admin.
+ * Limits what `cdk deploy` can do in this account (#35, ADR-016). Before it,
+ * the CDK CloudFormation execution role had AdministratorAccess in the
+ * Organizations management account, so any stack could make itself an admin.
  *
- * - The execution policy is the role's only policy: the services the app
- *   uses, and IAM changes to the project's roles and GitHub OIDC provider.
+ * - The execution policy is the role's only policy: the app's services, on
+ *   the project's resources where they have names, and IAM changes only to
+ *   the project's roles that carry the boundary.
  * - The boundary caps the execution role and, through PermissionsBoundary
- *   in lib/app.ts, every role it creates. No role it makes can do more than
- *   the boundary allows, drop the boundary, act on Organizations, Identity
- *   Center or IAM users, or change any IAM role or policy outside the project,
- *   these two policies included.
+ *   in lib/app.ts, every role it creates. It allows the same, plus what the
+ *   app's roles do at run time, and nothing else: no other role to assume,
+ *   no Organizations, Identity Center or IAM users, no role without the
+ *   boundary, and no change to either policy.
  *
  * `cdk bootstrap` is then run with both (docs/deployment.md). Like MailAccess,
  * this stack is deployed only with direct admin credentials, so the roles it
@@ -72,106 +73,168 @@ export class CdkGuardStack extends Stack {
   constructor(scope: Construct, id: string, props: StackProps) {
     super(scope, id, { ...props, synthesizer: new CliCredentialsStackSynthesizer(), terminationProtection: true });
 
-    const projectRoles = PROJECT_ROLE_PATTERNS.map((pattern) =>
-      this.formatArn({ service: 'iam', region: '', resource: 'role', resourceName: pattern }),
-    );
-    const githubOidcProvider = this.formatArn({
-      service: 'iam',
-      region: '',
-      resource: 'oidc-provider',
-      resourceName: GITHUB_OIDC_HOST,
-    });
-    const boundaryArn = this.formatArn({ service: 'iam', region: '', resource: 'policy', resourceName: CDK_BOUNDARY_POLICY_NAME });
-
+    const deploy = this.deployStatements();
     new ManagedPolicy(this, 'Boundary', {
       managedPolicyName: CDK_BOUNDARY_POLICY_NAME,
       description: 'aws-serverless-mail: boundary on the CDK execution role and every role it creates (#35)',
-      statements: [
-        new PolicyStatement({ sid: 'AllowWithinTheBoundary', actions: ['*'], resources: ['*'] }),
-        new PolicyStatement({
-          sid: 'DenyAccountAndIdentityAdmin',
-          effect: Effect.DENY,
-          actions: [
-            'organizations:*',
-            'sso:*',
-            'sso-directory:*',
-            'identitystore:*',
-            'account:*',
-            'iam:CreateUser',
-            'iam:CreateAccessKey',
-            'iam:CreateLoginProfile',
-            'iam:UpdateLoginProfile',
-            'iam:AttachUserPolicy',
-            'iam:PutUserPolicy',
-            'iam:AddUserToGroup',
-            'iam:CreateAccountAlias',
-            'iam:DeleteAccountAlias',
-            'iam:UpdateAccountPasswordPolicy',
-            'iam:DeleteAccountPasswordPolicy',
-          ],
-          resources: ['*'],
-        }),
-        new PolicyStatement({
-          sid: 'DenyRolesWithoutThisBoundary',
-          effect: Effect.DENY,
-          actions: ['iam:CreateRole', 'iam:PutRolePermissionsBoundary'],
-          resources: ['*'],
-          conditions: { StringNotEquals: { 'iam:PermissionsBoundary': boundaryArn } },
-        }),
-        new PolicyStatement({
-          sid: 'DenyRemovingBoundaries',
-          effect: Effect.DENY,
-          actions: ['iam:DeleteRolePermissionsBoundary', 'iam:DeleteUserPermissionsBoundary'],
-          resources: ['*'],
-        }),
-        new PolicyStatement({
-          sid: 'DenyIamWritesOutsideTheProject',
-          effect: Effect.DENY,
-          actions: [
-            ...ROLE_ACTIONS.filter((action) => !/^iam:(Get|List)/.test(action)),
-            'iam:CreatePolicy',
-            'iam:CreatePolicyVersion',
-            'iam:DeletePolicy',
-            'iam:DeletePolicyVersion',
-            'iam:SetDefaultPolicyVersion',
-            'iam:TagPolicy',
-            'iam:UntagPolicy',
-          ],
-          notResources: [...projectRoles, githubOidcProvider],
-        }),
-      ],
+      statements: [...deploy, ...this.runtimeStatements(), ...this.backstopStatements()],
     });
-
     new ManagedPolicy(this, 'Execution', {
       managedPolicyName: CDK_EXECUTION_POLICY_NAME,
       description: 'aws-serverless-mail: what CloudFormation may do for cdk deploy (#35)',
-      statements: [
-        new PolicyStatement({
-          sid: 'DeployAppServices',
-          actions: [...APP_SERVICES.map((service) => `${service}:*`), 'acm:DescribeCertificate', 'acm:ListCertificates'],
-          resources: ['*'],
-        }),
-        new PolicyStatement({ sid: 'ManageProjectRoles', actions: ROLE_ACTIONS, resources: projectRoles }),
-        new PolicyStatement({
-          sid: 'ManageGithubOidcProvider',
-          actions: [
-            'iam:CreateOpenIDConnectProvider',
-            'iam:DeleteOpenIDConnectProvider',
-            'iam:GetOpenIDConnectProvider',
-            'iam:UpdateOpenIDConnectProviderThumbprint',
-            'iam:AddClientIDToOpenIDConnectProvider',
-            'iam:RemoveClientIDFromOpenIDConnectProvider',
-            'iam:TagOpenIDConnectProvider',
-            'iam:UntagOpenIDConnectProvider',
-          ],
-          resources: [githubOidcProvider],
-        }),
-        new PolicyStatement({
-          sid: 'ReadManagedPolicies',
-          actions: ['iam:GetPolicy', 'iam:GetPolicyVersion', 'iam:ListPolicyVersions'],
-          resources: ['*'],
-        }),
-      ],
+      statements: deploy,
     });
+  }
+
+  private arn(service: string, resource: string, resourceName?: string, region = this.region): string {
+    return this.formatArn({ service, region, resource, resourceName });
+  }
+
+  private get boundaryArn(): string {
+    return this.arn('iam', 'policy', CDK_BOUNDARY_POLICY_NAME, '');
+  }
+
+  /** What CloudFormation needs to deploy the app: the execution policy, and part of the boundary. */
+  private deployStatements(): PolicyStatement[] {
+    const projectRoles = PROJECT_ROLE_PATTERNS.map((pattern) => this.arn('iam', 'role', pattern, ''));
+    const projectFunctions = [this.arn('lambda', 'function', PREFIX), this.arn('lambda', 'function', `${PREFIX}:*`)];
+    const logGroups = ['/aws/lambda/', '/aws/vendedlogs/'].map((path) => this.arn('logs', 'log-group', `${path}${PREFIX}`));
+    return [
+      new PolicyStatement({
+        sid: 'DeployUnscopedServices',
+        actions: [...UNSCOPED_SERVICES.map((service) => `${service}:*`), 'acm:DescribeCertificate', 'acm:ListCertificates'],
+        resources: ['*'],
+      }),
+      new PolicyStatement({
+        sid: 'ManageProjectResources',
+        actions: ['dynamodb:*', 'sqs:*', 'sns:*', 'events:*', 's3:*', 'ssm:*', 'logs:*', 'lambda:*'],
+        resources: [
+          this.arn('dynamodb', 'table', PREFIX),
+          `arn:${this.partition}:sqs:${this.region}:${this.account}:${PREFIX}`,
+          `arn:${this.partition}:sns:${this.region}:${this.account}:${PREFIX}`,
+          this.arn('events', 'rule', PREFIX),
+          `arn:${this.partition}:s3:::${PREFIX}`,
+          this.arn('ssm', 'parameter', 'mail/*'),
+          ...logGroups,
+          ...projectFunctions,
+          this.arn('lambda', 'layer', '*'),
+          this.arn('lambda', 'event-source-mapping', '*'),
+        ],
+      }),
+      new PolicyStatement({
+        sid: 'MapQueuesToProjectFunctions',
+        actions: ['lambda:CreateEventSourceMapping'],
+        resources: ['*'],
+        conditions: { ArnLike: { 'lambda:FunctionArn': projectFunctions } },
+      }),
+      new PolicyStatement({
+        sid: 'AccountLevelReads',
+        actions: [
+          'lambda:GetAccountSettings',
+          'lambda:ListEventSourceMappings',
+          'logs:DescribeLogGroups',
+          // HTTP API access logs (MailApi) are set up through log deliveries.
+          'logs:CreateLogDelivery',
+          'logs:GetLogDelivery',
+          'logs:UpdateLogDelivery',
+          'logs:DeleteLogDelivery',
+          'logs:ListLogDeliveries',
+          'logs:PutResourcePolicy',
+          'logs:DescribeResourcePolicies',
+          'iam:GetPolicy',
+          'iam:GetPolicyVersion',
+          'iam:ListPolicyVersions',
+        ],
+        resources: ['*'],
+      }),
+      new PolicyStatement({
+        sid: 'ReadCdkAssetsAndVersion',
+        actions: ['s3:GetObject', 's3:GetObjectVersion', 'ssm:GetParameter', 'ssm:GetParameters'],
+        resources: [
+          `arn:${this.partition}:s3:::cdk-${CDK_QUALIFIER}-assets-${this.account}-${this.region}/*`,
+          this.arn('ssm', 'parameter', `cdk-bootstrap/${CDK_QUALIFIER}/version`),
+        ],
+      }),
+      new PolicyStatement({
+        sid: 'ChangeBoundedProjectRoles',
+        actions: BOUNDED_ROLE_ACTIONS,
+        resources: projectRoles,
+        conditions: { StringEquals: { 'iam:PermissionsBoundary': this.boundaryArn } },
+      }),
+      new PolicyStatement({ sid: 'ManageProjectRoles', actions: OTHER_ROLE_ACTIONS, resources: projectRoles }),
+      new PolicyStatement({
+        sid: 'PassProjectRolesToLambda',
+        actions: ['iam:PassRole'],
+        resources: projectRoles,
+        conditions: { StringEquals: { 'iam:PassedToService': 'lambda.amazonaws.com' } },
+      }),
+      new PolicyStatement({
+        sid: 'ManageGithubOidcProvider',
+        actions: [
+          'iam:DeleteOpenIDConnectProvider',
+          'iam:GetOpenIDConnectProvider',
+          'iam:UpdateOpenIDConnectProviderThumbprint',
+          'iam:AddClientIDToOpenIDConnectProvider',
+          'iam:RemoveClientIDFromOpenIDConnectProvider',
+          'iam:TagOpenIDConnectProvider',
+          'iam:UntagOpenIDConnectProvider',
+        ],
+        resources: [this.arn('iam', 'oidc-provider', GITHUB_OIDC_HOST, '')],
+      }),
+    ];
+  }
+
+  /** What the app's own roles do at run time, beyond the deploy statements. */
+  private runtimeStatements(): PolicyStatement[] {
+    return [
+      new PolicyStatement({
+        sid: 'GithubDeployAssumesBootstrapRoles',
+        actions: ['sts:AssumeRole', 'sts:TagSession'],
+        resources: ASSUMABLE_BOOTSTRAP_ROLES.map((kind) => cdkBootstrapRoleArn(this, kind)),
+      }),
+      new PolicyStatement({
+        sid: 'GithubDiffReadsStacks',
+        actions: ['cloudformation:DescribeStacks', 'cloudformation:GetTemplate'],
+        resources: [this.arn('cloudformation', 'stack', '*')],
+      }),
+    ];
+  }
+
+  /** Denials that hold even if an allow above is widened by mistake. */
+  private backstopStatements(): PolicyStatement[] {
+    return [
+      new PolicyStatement({
+        sid: 'DenyAccountAndIdentityAdmin',
+        effect: Effect.DENY,
+        actions: [
+          'organizations:*',
+          'sso:*',
+          'sso-directory:*',
+          'identitystore:*',
+          'account:*',
+          'ram:*',
+          'sts:AssumeRoot',
+          'iam:CreateUser',
+          'iam:CreateAccessKey',
+          'iam:CreateLoginProfile',
+          'iam:CreateOpenIDConnectProvider',
+          'iam:CreateSAMLProvider',
+        ],
+        resources: ['*'],
+      }),
+      new PolicyStatement({
+        sid: 'DenyRolesWithoutThisBoundary',
+        effect: Effect.DENY,
+        actions: ['iam:CreateRole', 'iam:PutRolePermissionsBoundary'],
+        resources: ['*'],
+        conditions: { StringNotEquals: { 'iam:PermissionsBoundary': this.boundaryArn } },
+      }),
+      new PolicyStatement({
+        sid: 'DenyRemovingBoundaries',
+        effect: Effect.DENY,
+        actions: ['iam:DeleteRolePermissionsBoundary', 'iam:DeleteUserPermissionsBoundary'],
+        resources: ['*'],
+      }),
+    ];
   }
 }

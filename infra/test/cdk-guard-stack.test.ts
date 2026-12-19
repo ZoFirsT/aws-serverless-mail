@@ -3,7 +3,7 @@ import { App, CliCredentialsStackSynthesizer, Stack } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
 import { buildApp, STACK_IDS } from '../lib/app';
-import { CdkGuardStack, PROJECT_ROLE_PATTERNS } from '../lib/cdk-guard-stack';
+import { CdkGuardStack, PROJECT_ROLE_PATTERNS, UNSCOPED_SERVICES } from '../lib/cdk-guard-stack';
 import { parseConfig } from '../lib/config';
 import { CDK_BOUNDARY_POLICY_NAME, CDK_EXECUTION_POLICY_NAME } from '../lib/names';
 
@@ -14,7 +14,6 @@ type Statement = {
   Effect: string;
   Action: string | string[];
   Resource?: unknown;
-  NotResource?: unknown;
   Condition?: Record<string, Record<string, unknown>>;
 };
 
@@ -76,8 +75,32 @@ describe('CdkGuardStack (#35)', () => {
 
   describe('boundary', () => {
     const boundary = () => statementsOf(Template.fromStack(build()), CDK_BOUNDARY_POLICY_NAME);
+    const execution = () => statementsOf(Template.fromStack(build()), CDK_EXECUTION_POLICY_NAME);
 
-    it('denies Organizations, Identity Center, account settings and IAM users', () => {
+    it('is an allowlist: it never allows every action', () => {
+      for (const s of boundary().filter((s) => s.Effect === 'Allow')) {
+        expect(actionsOf(s)).not.toContain('*');
+      }
+    });
+
+    it('allows everything the execution policy allows, so the execution role keeps its policy', () => {
+      const boundaryJson = boundary().map((s) => JSON.stringify(s));
+      for (const s of execution()) {
+        expect(boundaryJson).toContain(JSON.stringify(s));
+      }
+    });
+
+    it('lets roles assume only the CDK bootstrap roles the deploy role uses, never the execution role', () => {
+      const assume = boundary().filter((s) => s.Effect === 'Allow' && actionsOf(s).some((a) => a.startsWith('sts:')));
+      expect(assume.map((s) => s.Sid)).toEqual(['GithubDeployAssumesBootstrapRoles']);
+      const resources = JSON.stringify(assume[0]?.Resource);
+      for (const kind of ['deploy', 'file-publishing', 'image-publishing', 'lookup']) {
+        expect(resources).toContain(`cdk-hnb659fds-${kind}-role-`);
+      }
+      expect(resources).not.toContain('cfn-exec-role');
+    });
+
+    it('denies Organizations, Identity Center, account settings, sharing, root sessions and IAM users', () => {
       const deny = bySid(boundary(), 'DenyAccountAndIdentityAdmin');
       expect(deny.Effect).toBe('Deny');
       expect(deny.Resource).toBe('*');
@@ -88,6 +111,8 @@ describe('CdkGuardStack (#35)', () => {
           'sso-directory:*',
           'identitystore:*',
           'account:*',
+          'ram:*',
+          'sts:AssumeRoot',
           'iam:CreateUser',
           'iam:CreateAccessKey',
           'iam:CreateLoginProfile',
@@ -109,18 +134,12 @@ describe('CdkGuardStack (#35)', () => {
       expect(actionsOf(deny)).toContain('iam:DeleteRolePermissionsBoundary');
     });
 
-    it('denies IAM writes and PassRole outside the project roles, so neither policy can be changed', () => {
-      const deny = bySid(boundary(), 'DenyIamWritesOutsideTheProject');
-      expect(deny.Effect).toBe('Deny');
-      expect(deny.Resource).toBeUndefined();
-      const notResource = listOf(deny.NotResource).map((r) => JSON.stringify(r));
-      for (const pattern of PROJECT_ROLE_PATTERNS) {
-        expect(notResource.some((r) => r.includes(`:role/${pattern}`))).toBe(true);
-      }
-      expect(notResource.some((r) => r.includes('policy/'))).toBe(false);
-      expect(actionsOf(deny)).toEqual(
-        expect.arrayContaining(['iam:PassRole', 'iam:CreatePolicyVersion', 'iam:SetDefaultPolicyVersion', 'iam:AttachRolePolicy', 'iam:UpdateAssumeRolePolicy']),
-      );
+    it('allows no change to any managed policy, these two included', () => {
+      const writes = boundary()
+        .filter((s) => s.Effect === 'Allow')
+        .flatMap(actionsOf)
+        .filter((a) => /^iam:(CreatePolicy|DeletePolicy|SetDefaultPolicyVersion|TagPolicy)/.test(a));
+      expect(writes).toEqual([]);
     });
   });
 
@@ -146,13 +165,28 @@ describe('CdkGuardStack (#35)', () => {
       expect([...needed].filter((s) => !allowed.has(s))).toEqual([]);
     });
 
-    it('limits IAM role changes to the project roles', () => {
-      const roles = bySid(execution(), 'ManageProjectRoles');
-      const resources = listOf(roles.Resource).map((r) => JSON.stringify(r));
-      expect(resources).toHaveLength(PROJECT_ROLE_PATTERNS.length);
-      expect(actionsOf(roles)).toContain('iam:PassRole');
-      for (const s of execution().filter((s) => s.Sid !== 'ManageProjectRoles')) {
-        expect(actionsOf(s).filter((a) => /^iam:(Create|Put|Attach|Pass|Update|Delete)/.test(a) && a.includes('Role'))).toEqual([]);
+    it('allows whole services on any resource only for the unscoped ones', () => {
+      const unscoped = new Set<string>(UNSCOPED_SERVICES);
+      for (const s of execution().filter((s) => s.Resource === '*')) {
+        const whole = actionsOf(s).filter((a) => a.endsWith(':*')).map((a) => a.split(':')[0] ?? '');
+        expect(whole.filter((service) => !unscoped.has(service)), s.Sid).toEqual([]);
+      }
+    });
+
+    it('changes only project roles that carry the boundary, and passes them only to Lambda', () => {
+      const bounded = bySid(execution(), 'ChangeBoundedProjectRoles');
+      expect(actionsOf(bounded)).toEqual(expect.arrayContaining(['iam:CreateRole', 'iam:PutRolePolicy', 'iam:AttachRolePolicy']));
+      expect(JSON.stringify(bounded.Condition?.StringEquals?.['iam:PermissionsBoundary'])).toContain(
+        `:policy/${CDK_BOUNDARY_POLICY_NAME}`,
+      );
+      const pass = bySid(execution(), 'PassProjectRolesToLambda');
+      expect(pass.Condition).toEqual({ StringEquals: { 'iam:PassedToService': 'lambda.amazonaws.com' } });
+      for (const sid of ['ChangeBoundedProjectRoles', 'ManageProjectRoles', 'PassProjectRolesToLambda']) {
+        expect(listOf(bySid(execution(), sid).Resource)).toHaveLength(PROJECT_ROLE_PATTERNS.length);
+      }
+      const roleSids = new Set(['ChangeBoundedProjectRoles', 'ManageProjectRoles', 'PassProjectRolesToLambda']);
+      for (const s of execution().filter((s) => !roleSids.has(s.Sid))) {
+        expect(actionsOf(s).filter((a) => /^iam:\w*Role/.test(a)), s.Sid).toEqual([]);
       }
     });
   });
@@ -170,6 +204,23 @@ describe('the app under the guard', () => {
       }
     }
     expect(roles).toBeGreaterThan(10);
+  });
+
+  it("lets every role keep the services its own policies use, so the boundary breaks nothing at run time", () => {
+    const boundary = statementsOf(Template.fromStack(build()), CDK_BOUNDARY_POLICY_NAME);
+    const allowed = new Set(
+      boundary.filter((s) => s.Effect === 'Allow').flatMap(actionsOf).map((a) => a.split(':')[0]),
+    );
+    const used = new Set<string>();
+    for (const { template } of appStacks()) {
+      for (const policy of Object.values(template.findResources('AWS::IAM::Policy'))) {
+        for (const statement of policy.Properties.PolicyDocument.Statement as Statement[]) {
+          for (const action of actionsOf(statement)) used.add(action.split(':')[0] ?? '');
+        }
+      }
+    }
+    expect(used.size).toBeGreaterThan(5);
+    expect([...used].filter((service) => !allowed.has(service))).toEqual([]);
   });
 
   it('names every role so the project patterns match it', () => {

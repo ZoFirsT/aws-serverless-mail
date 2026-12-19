@@ -18,12 +18,7 @@ ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 
 cd infra && npm ci
 npx cdk bootstrap "aws://${ACCOUNT_ID}/ap-southeast-1"
-
-# จำกัดสิทธิ์ของ CDK (#35, ADR-016): สร้าง policy 2 ตัว แล้ว bootstrap ใหม่ด้วย policy ทั้งสอง
-npx cdk deploy MailCdkGuard -c alertEmail=you@example.com -c cdkGuard=true
-npx cdk bootstrap "aws://${ACCOUNT_ID}/ap-southeast-1" \
-  --cloudformation-execution-policies "arn:aws:iam::${ACCOUNT_ID}:policy/aws-serverless-mail-cdk-execution" \
-  --custom-permissions-boundary aws-serverless-mail-cdk-boundary
+npx cdk deploy MailCdkGuard -c alertEmail=you@example.com -c cdkGuard=true   # policy ของ ADR-016 (ยังไม่มีใครใช้)
 
 # Phase 0 stacks: GitHub OIDC roles + budget alerts
 npx cdk deploy MailGithubOidc MailFoundation -c alertEmail=you@example.com
@@ -31,6 +26,20 @@ npx cdk deploy MailGithubOidc MailFoundation -c alertEmail=you@example.com
 
 - ถ้าบัญชีมี GitHub OIDC provider อยู่แล้ว (สร้างซ้ำไม่ได้) ให้เพิ่ม
   `-c githubOidcProviderArn=arn:aws:iam::${ACCOUNT_ID}:oidc-provider/token.actions.githubusercontent.com`
+- **จำกัดสิทธิ์ของ CDK (#35, ADR-016)** ทำหลังจาก stack ทั้งหมด deploy ครบแล้วอย่างน้อยหนึ่งรอบ เพราะทุก role ต้องมี boundary ก่อน execution role จะถูกจำกัด:
+
+  ```bash
+  # 1. ทุก role ของโปรเจกต์ต้องมี boundary แล้ว: คำสั่งนี้ต้องไม่พิมพ์อะไรออกมา
+  for r in $(aws iam list-roles --query "Roles[?starts_with(RoleName,'Mail') || starts_with(RoleName,'aws-serverless-mail-')].RoleName" --output text); do
+    aws iam get-role --role-name "$r" --query 'Role.PermissionsBoundary.PermissionsBoundaryArn' --output text | grep -q cdk-boundary || echo "no boundary: $r"
+  done
+  # 2. bootstrap ใหม่ด้วย policy ทั้งสอง
+  npx cdk bootstrap "aws://${ACCOUNT_ID}/ap-southeast-1" \
+    --cloudformation-execution-policies "arn:aws:iam::${ACCOUNT_ID}:policy/aws-serverless-mail-cdk-execution" \
+    --custom-permissions-boundary aws-serverless-mail-cdk-boundary
+  ```
+
+  ย้อนกลับ: รัน `cdk bootstrap` อีกครั้งแบบไม่ใส่สอง flag นี้ (`--cloudformation-execution-policies arn:aws:iam::aws:policy/AdministratorAccess`)
 - `MailCdkGuard` และการ bootstrap ใช้สิทธิ์ admin โดยตรงเท่านั้น CI deploy ให้ไม่ได้ ทุกครั้งที่รัน `cdk bootstrap` ต้องใส่ flag สองตัวนี้ ไม่อย่างนั้น execution role อาจกลับไปเป็น `AdministratorAccess`
 - ถ้า deploy ล้มเพราะ `AccessDenied` จาก execution role แปลว่า stack ใช้ service ที่ policy ยังไม่มี ให้เพิ่มใน `infra/lib/cdk-guard-stack.ts` (test ใน `infra/test/cdk-guard-stack.test.ts` เช็ก resource type ที่ app สร้างอยู่แล้ว) แล้ว deploy `MailCdkGuard` ใหม่ด้วยมือ
 - เปลี่ยนวงเงิน budget ได้ด้วย `-c monthlyBudgetUsd=25` (ค่าเริ่มต้น $10, แจ้งเตือนที่ 80% / forecast 100% / 250%)
