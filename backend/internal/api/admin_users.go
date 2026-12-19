@@ -151,7 +151,10 @@ func (s Server) finishInvite(w http.ResponseWriter, r *http.Request, userID, ema
 	if !login.Created {
 		// A retry: the password of the first try was never shown. Only after the
 		// link, which refuses a Cognito user that belongs to another mailbox.
-		if password, err = s.Logins.ResetPassword(ctx, email); err != nil {
+		if password, err = s.Logins.ResetPassword(ctx, email); err == nil {
+			err = s.Logins.SignOut(ctx, email)
+		}
+		if err != nil {
 			s.failReset(w, r, userID, err)
 			return
 		}

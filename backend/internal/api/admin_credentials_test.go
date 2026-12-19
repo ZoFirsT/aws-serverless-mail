@@ -24,6 +24,9 @@ func TestInviteUser_GivesAnExistingCognitoUserANewTemporaryPassword(t *testing.T
 	if !reflect.DeepEqual(f.logins.passwords, []string{"carol@example.com"}) || len(f.users.links) != 1 {
 		t.Errorf("passwords reset for %v, links %+v", f.logins.passwords, f.users.links)
 	}
+	if !reflect.DeepEqual(f.logins.signedOut, []string{"carol@example.com"}) {
+		t.Errorf("signed out %v, want carol: whoever had the old password may still be signed in", f.logins.signedOut)
+	}
 }
 
 func TestInviteUser_NeverResetsASignInItCouldNotLink(t *testing.T) {
@@ -41,13 +44,22 @@ func TestInviteUser_NeverResetsASignInItCouldNotLink(t *testing.T) {
 
 func TestInviteUser_SaysToResetWhenTheNewPasswordFails(t *testing.T) {
 	// The sign-in is linked by then, so Invite would answer 409: Reset password finishes it.
-	f := newFixture()
-	f.logins.exists, f.logins.resetErr = true, errors.New("cognito down")
+	cases := map[string]func(*fakeLogins){
+		"the reset fails":    func(l *fakeLogins) { l.resetErr = errors.New("cognito down") },
+		"the sign-out fails": func(l *fakeLogins) { l.signOutErr = errors.New("cognito down") },
+	}
+	for name, fail := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture()
+			f.logins.exists = true
+			fail(f.logins)
 
-	rec := f.sendUser(t, http.MethodPost, usersPath+"/carol/invite", `{}`, domainAdminSub)
+			rec := f.sendUser(t, http.MethodPost, usersPath+"/carol/invite", `{}`, domainAdminSub)
 
-	if rec.Code != http.StatusBadGateway || errorCode(t, rec) != "reset_failed" {
-		t.Errorf("invite = %d %s, want 502 reset_failed", rec.Code, rec.Body)
+			if rec.Code != http.StatusBadGateway || errorCode(t, rec) != "reset_failed" {
+				t.Errorf("invite = %d %s, want 502 reset_failed", rec.Code, rec.Body)
+			}
+		})
 	}
 }
 

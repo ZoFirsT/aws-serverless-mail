@@ -27,13 +27,20 @@ test('a super admin adds a domain, then a mailbox whose owner can sign in', asyn
   // The temporary password is shown once, to pass on by hand.
   const details = page.getByRole('alertdialog', { name: `Sign-in details for ${local}@${domain}` })
   await expect(details).toContainText('Temp-e2e-password-1')
+  // Focus moves into the dialog that replaced the form, and back to the tab after it.
+  await expect(details.locator(':focus')).toHaveCount(1)
+  await page.keyboard.press('Escape')
   await details.getByRole('button', { name: 'Done' }).click()
+  await expect(page.getByRole('button', { name: 'Add mailbox' })).toBeFocused()
   await expect(page.getByRole('table', { name: 'Mailboxes' }).getByText(`${local}@${domain}`)).toBeVisible()
 
-  await page.getByRole('button', { name: `Reset sign-in of ${local}@${domain}` }).click()
+  const reset = page.getByRole('button', { name: `Reset sign-in of ${local}@${domain}` })
+  await reset.click()
   await page.getByRole('dialog').getByRole('button', { name: 'Reset', exact: true }).click()
   await expect(details).toContainText('Temp-e2e-password-2')
+  await expect(details.locator(':focus')).toHaveCount(1)
   await details.getByRole('button', { name: 'Done' }).click()
+  await expect(reset).toBeFocused()
 
   const carol = await signedInAs(`${local}@${domain}`)
   await expect(carol.getByText('No messages in this folder.')).toBeVisible()

@@ -43,8 +43,8 @@ interface CredentialDialogProps {
 }
 
 /**
- * A new temporary password, shown this once. An alert dialog, so a click beside
- * it does not throw the password away.
+ * A new temporary password, shown this once. Only Done closes it: a click beside
+ * it or Escape would throw the password away.
  */
 export function CredentialDialog({ credential, returnFocusId, onClose }: CredentialDialogProps) {
   const { t } = useI18n()
@@ -55,7 +55,7 @@ export function CredentialDialog({ credential, returnFocusId, onClose }: Credent
   const message = words.message(site, credential.email, credential.password)
 
   return (
-    <Dialog modalType="alert" open onOpenChange={(_, data) => !data.open && onClose()}>
+    <Dialog modalType="alert" open>
       <DialogSurface>
         <ReturnFocus fallbackId={returnFocusId} />
         <DialogBody>
