@@ -20,7 +20,7 @@ import { handleInAppClick } from '../links'
 import { ErrorState } from '../mail/ErrorState'
 import { navigateTo } from '../navigation'
 import { AddDomainDialog } from './AddDomainDialog'
-import { statusLabel, typeLabel } from './labels'
+import { domainStatusLabel, typeLabel } from './labels'
 import { useDomains } from './queries'
 import { formatAdminRoute, isHostname } from './routes'
 import { useI18n } from '../i18n/useI18n'
@@ -76,7 +76,7 @@ export function DomainList({ isSuperAdmin }: DomainListProps) {
             </TableHeader>
             <TableBody>
               {domains.data.map((domain) => {
-                const status = statusLabel(domain.status, t.admin)
+                const status = domainStatusLabel(domain, t.admin)
                 const href = formatAdminRoute({ domain: domain.name, tab: 'overview' })
                 return (
                   <TableRow key={domain.name}>

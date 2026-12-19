@@ -148,7 +148,7 @@ export class DeliveryEvents extends Construct {
 
   private createFunction(queue: sqs.Queue, { table, bucket, alarmTopic }: DeliveryEventsProps): void {
     const fn = goFunction(this, 'Function', EVENTS_FUNCTION_NAME, 'events', {
-      description: 'Records SES delivery events, reports failures and suspends abusive domains',
+      description: 'Records SES delivery events, reports failures and pauses abusive domains',
       timeout: FUNCTION_TIMEOUT,
       environment: {
         TABLE_NAME: table.tableName,
@@ -158,16 +158,17 @@ export class DeliveryEvents extends Construct {
     });
     grantTableReads(fn, table);
     grantScopedWrites(fn, table, EVENTS_WRITES);
-    // A suspension changes a domain's status and nothing else: not its
-    // catch-all, DKIM or onboarding state (store.UpdateDomain names only PK
-    // and status). A request without an attribute list is refused.
+    // A rate breach pauses a domain's sending and changes nothing else: not its
+    // catch-all, DKIM or onboarding state (store.UpdateDomain names only PK,
+    // sendingPaused, and status, which it compares). A request without an
+    // attribute list is refused.
     fn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['dynamodb:UpdateItem'],
         resources: [table.tableArn],
         conditions: {
           'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['DOM#*'] },
-          'ForAllValues:StringEquals': { 'dynamodb:Attributes': ['PK', 'SK', 'status'] },
+          'ForAllValues:StringEquals': { 'dynamodb:Attributes': ['PK', 'SK', 'sendingPaused', 'status'] },
           Null: { 'dynamodb:LeadingKeys': 'false', 'dynamodb:Attributes': 'false' },
         },
       }),
@@ -179,7 +180,7 @@ export class DeliveryEvents extends Construct {
       }),
     );
     alarmTopic.grantPublish(fn);
-    alarmOnErrors(this, fn, EVENTS_FUNCTION_NAME, alarmTopic, 'delivery reports and suspensions wait');
+    alarmOnErrors(this, fn, EVENTS_FUNCTION_NAME, alarmTopic, 'delivery reports and sending pauses wait');
     fn.addEventSource(
       new SqsEventSource(queue, {
         batchSize: BATCH_SIZE,

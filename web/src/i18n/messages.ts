@@ -308,6 +308,12 @@ export const en = {
     loadMore: 'Load more',
     tabs: { overview: 'Overview', dns: 'DNS records', users: 'Mailboxes', aliases: 'Aliases', audit: 'Audit log' },
     statuses: { PENDING_DNS: 'Waiting for DNS', VERIFYING: 'Verifying', ACTIVE: 'Active', FAILED: 'Failed', SUSPENDED: 'Suspended' },
+    sendingPaused: {
+      label: 'Sending paused',
+      explain:
+        'Sending is paused for this domain: in the last 7 days too much of its mail bounced or was reported as spam. Mail still arrives. Find the cause first (an old or bought list, a mailbox taken over); then a super admin can resume sending.',
+      resume: 'Resume sending',
+    },
     primary: 'Primary',
     aliasOf: (domain: string) => `Alias of ${domain}`,
     aliasDomainDirectory: (domain: string, target: string) =>
@@ -440,7 +446,7 @@ export const en = {
       suspendTitle: (email: string) => `Suspend ${email}?`,
       makeUserTitle: (email: string) => `Make ${email} a user?`,
       changeRole: 'Change role',
-      suspendBody: 'They are signed out everywhere and cannot sign in until you make them active again.',
+      suspendBody: 'They are signed out everywhere and cannot sign in until you make them active again. Their mail still arrives, but automatic replies and forwarding stop.',
       makeUserBody: 'They can no longer manage the domain.',
       usage: (used: string, quota: string) => `${used} of ${quota}`,
       usageUnlimited: (used: string) => `${used} of unlimited`,
@@ -797,6 +803,12 @@ export const th: Messages = {
     loadMore: 'โหลดเพิ่ม',
     tabs: { overview: 'ภาพรวม', dns: 'รายการ DNS', users: 'กล่องจดหมาย', aliases: 'ชื่อแฝง', audit: 'บันทึกการเปลี่ยนแปลง' },
     statuses: { PENDING_DNS: 'รอตั้งค่า DNS', VERIFYING: 'กำลังตรวจสอบ', ACTIVE: 'ใช้งานอยู่', FAILED: 'ไม่สำเร็จ', SUSPENDED: 'ระงับอยู่' },
+    sendingPaused: {
+      label: 'หยุดส่งชั่วคราว',
+      explain:
+        'โดเมนนี้ถูกหยุดส่งเมลชั่วคราว เพราะใน 7 วันที่ผ่านมามีเมลตีกลับหรือถูกแจ้งเป็นสแปมมากเกินไป แต่ยังรับเมลได้ตามปกติ หาสาเหตุก่อน (รายชื่อเก่าหรือซื้อมา หรือมีกล่องถูกยึด) แล้วผู้ดูแลระบบจึงเปิดให้ส่งต่อได้',
+      resume: 'เปิดให้ส่งต่อ',
+    },
     primary: 'โดเมนหลัก',
     aliasOf: (domain: string) => `ชื่อแฝงของ ${domain}`,
     aliasDomainDirectory: (domain: string, target: string) =>
@@ -927,7 +939,7 @@ export const th: Messages = {
       suspendTitle: (email: string) => `ระงับ ${email} ใช่ไหม`,
       makeUserTitle: (email: string) => `เปลี่ยน ${email} เป็นผู้ใช้ทั่วไปใช่ไหม`,
       changeRole: 'เปลี่ยนบทบาท',
-      suspendBody: 'ผู้ใช้จะออกจากระบบทุกเครื่อง และเข้าสู่ระบบไม่ได้จนกว่าคุณจะเปิดใช้งานอีกครั้ง',
+      suspendBody: 'ผู้ใช้จะออกจากระบบทุกเครื่อง และเข้าสู่ระบบไม่ได้จนกว่าคุณจะเปิดใช้งานอีกครั้ง เมลยังเข้ากล่องตามปกติ แต่การตอบกลับอัตโนมัติและการส่งต่อจะหยุด',
       makeUserBody: 'ผู้ใช้จะจัดการโดเมนนี้ไม่ได้อีก',
       usage: (used: string, quota: string) => `${used} จาก ${quota}`,
       usageUnlimited: (used: string) => `${used} (ไม่จำกัด)`,

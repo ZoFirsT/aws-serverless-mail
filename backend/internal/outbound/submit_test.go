@@ -431,3 +431,25 @@ func TestSubmit_CountsWhatItQueuedAsMetrics(t *testing.T) {
 		}
 	}
 }
+
+// The sender checks this again for every queued job: mail a user wrote, an
+// automatic reply or a forwarded copy.
+func TestMaySendAs_RefusesASuspendedUserAndAPausedDomain(t *testing.T) {
+	ctx := context.Background()
+	dir := newDirectory()
+	dir.addresses["hello@company-a.com"].Suspended = true
+	for _, from := range []string{"hello@company-a.com", "sales@company-a.com"} {
+		if err := MaySendAs(ctx, dir, "u-hello", from); !errors.Is(err, ErrFromNotAllowed) {
+			t.Errorf("a suspended user as %s: %v, want ErrFromNotAllowed", from, err)
+		}
+	}
+	if err := MaySendAs(ctx, dir, "u-carol", "sales@company-a.com"); err != nil {
+		t.Errorf("another member of the alias: %v", err)
+	}
+
+	dir.domains["company-a.com"].SendingPaused = true
+	err := MaySendAs(ctx, dir, "u-carol", "carol@company-a.com")
+	if !errors.Is(err, ErrSendingPaused) || !errors.Is(err, ErrDomainNotActive) {
+		t.Errorf("a paused domain: %v, want ErrSendingPaused, also an inactive domain to older callers", err)
+	}
+}

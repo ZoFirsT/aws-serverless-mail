@@ -112,6 +112,8 @@ type domainItem struct {
 	CatchAll   string   `dynamodbav:"catchAll,omitempty"`
 	DKIMTokens []string `dynamodbav:"dkimTokens,omitempty"`
 	MailFrom   string   `dynamodbav:"mailFrom,omitempty"`
+	// SendingPaused is set by a rate breach (internal/sesevents) or a super admin.
+	SendingPaused bool `dynamodbav:"sendingPaused,omitempty"`
 	// CheckingSince is RFC 3339, set by the domain checker.
 	CheckingSince string `dynamodbav:"checkingSince,omitempty"`
 }
@@ -151,7 +153,7 @@ func (item domainItem) info(name string) DomainInfo {
 	return DomainInfo{
 		Domain: routing.Domain{
 			Name: name, Status: routing.DomainStatus(item.Status), Type: routing.DomainType(item.Type),
-			AliasOf: item.AliasOf, CatchAll: item.CatchAll,
+			AliasOf: item.AliasOf, CatchAll: item.CatchAll, SendingPaused: item.SendingPaused,
 		},
 		DNS:           DomainDNS{DKIMTokens: item.DKIMTokens, MailFromLabel: item.MailFrom},
 		CheckingSince: parseTime(item.CheckingSince),

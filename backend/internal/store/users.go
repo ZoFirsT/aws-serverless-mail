@@ -85,7 +85,8 @@ func (s *Store) GetUser(ctx context.Context, email string) (UserSummary, error) 
 
 // UpdateUser changes a mailbox's role, status or quota, with an audit entry,
 // in one transaction. The role and status live on the principal (SUB#), so
-// changing them needs a sign-in (ErrNoSignIn).
+// changing them needs a sign-in (ErrNoSignIn). A suspension is also copied to
+// the address (ADDR#).
 func (s *Store) UpdateUser(ctx context.Context, by Actor, email string, c UserChange) error {
 	if err := by.validate(); err != nil {
 		return err
@@ -107,6 +108,9 @@ func (s *Store) UpdateUser(ctx context.Context, by Actor, email string, c UserCh
 	var items []types.TransactWriteItem
 	if c.touchesPrincipal() {
 		items = append(items, types.TransactWriteItem{Update: s.principalChange(entry, domain, c)})
+	}
+	if c.Status != "" {
+		items = append(items, types.TransactWriteItem{Update: s.addressSuspension(entry, c.Status)})
 	}
 	if c.QuotaBytes != nil {
 		items = append(items, types.TransactWriteItem{Update: &types.Update{
@@ -152,6 +156,22 @@ func (s *Store) principalChange(entry userEntry, domain string, c UserChange) *t
 		ExpressionAttributeNames:  names,
 		ExpressionAttributeValues: values,
 	}
+}
+
+// addressSuspension copies the status to the user's address, which everything
+// that sends for a user reads (outbound.MaySendAs, newmail.Offers).
+func (s *Store) addressSuspension(entry userEntry, status auth.Status) *types.Update {
+	u := &types.Update{
+		TableName: aws.String(s.table), Key: itemKey("ADDR#"+entry.Email, "#"),
+		UpdateExpression:          aws.String("REMOVE suspended"),
+		ConditionExpression:       aws.String("userId = :uid"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{":uid": str(entry.UserID)},
+	}
+	if status == auth.StatusSuspended {
+		u.UpdateExpression = aws.String("SET suspended = :suspended")
+		u.ExpressionAttributeValues[":suspended"] = &types.AttributeValueMemberBOOL{Value: true}
+	}
+	return u
 }
 
 // mailboxEntry reads a mailbox's directory entry (ErrNoSuchUser if none).

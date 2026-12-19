@@ -34,6 +34,7 @@ type Identities interface {
 var (
 	errSetDomainStatus = errForbiddenChange{"only a super admin changes a domain's status"}
 	errSetAliasOf      = errForbiddenChange{"only a super admin makes a domain an alias of another"}
+	errPauseSending    = errForbiddenChange{"only a super admin pauses or resumes a domain's sending"}
 	errCheckAgain      = errForbiddenChange{"only a super admin checks a failed domain again"}
 	errNotFailed       = errors.New("api: only a failed domain is checked again")
 	errAliasCatchAll   = fmt.Errorf("%w: an alias domain has no catch-all", store.ErrInvalidChange)
@@ -58,6 +59,8 @@ type domainChangeRequest struct {
 	CatchAll *string `json:"catchAll"`
 	// AliasOf makes the domain an alias of another hosted domain; "" makes it primary.
 	AliasOf *string `json:"aliasOf"`
+	// SendingPaused stops or resumes the domain's sending; its mail still arrives.
+	SendingPaused *bool `json:"sendingPaused"`
 }
 
 // registerDomains serves the domain write routes, the only ones the
@@ -176,7 +179,7 @@ func (s Server) setUpIdentity(w http.ResponseWriter, r *http.Request, name, retr
 	return store.DomainDNS{}, false
 }
 
-// updateDomain changes a domain's status (super admins) or catch-all.
+// updateDomain changes a domain's status, sending (super admins) or catch-all.
 func (s Server) updateDomain(w http.ResponseWriter, r *http.Request, info store.DomainInfo) {
 	var req domainChangeRequest
 	if !readBody(w, r, &req) {
@@ -194,7 +197,7 @@ func (s Server) updateDomain(w http.ResponseWriter, r *http.Request, info store.
 		s.failDomain(w, r, err)
 		return
 	}
-	if change.Status == nil && change.CatchAll == nil && change.AliasOf == nil {
+	if change.Empty() {
 		s.writeDomain(w, r, info.Domain.Name, http.StatusOK) // already as asked
 		return
 	}
@@ -221,7 +224,7 @@ func (s Server) checkAgain(w http.ResponseWriter, r *http.Request, info store.Do
 	viewer := principalFrom(r.Context())
 	var err error
 	switch {
-	case req.CatchAll != nil || req.AliasOf != nil:
+	case req.CatchAll != nil || req.AliasOf != nil || req.SendingPaused != nil:
 		err = store.ErrInvalidChange
 	case viewer.Role != auth.RoleSuperAdmin:
 		err = errCheckAgain
@@ -240,7 +243,7 @@ func (s Server) checkAgain(w http.ResponseWriter, r *http.Request, info store.Do
 // change reads the request: a status an admin sets (ACTIVE or SUSPENDED),
 // and a catch-all on the domain, "" to remove it. The store checks again.
 func (req domainChangeRequest) change(domain string) (store.DomainChange, error) {
-	var c store.DomainChange
+	c := store.DomainChange{SendingPaused: req.SendingPaused}
 	switch status := routing.DomainStatus(req.Status); status {
 	case "":
 	case routing.DomainActive, routing.DomainSuspended:
@@ -263,7 +266,7 @@ func (req domainChangeRequest) change(domain string) (store.DomainChange, error)
 		}
 		c.AliasOf = &target
 	}
-	if c.Status == nil && c.CatchAll == nil && c.AliasOf == nil {
+	if c.Empty() {
 		return c, store.ErrInvalidChange
 	}
 	return c, nil
@@ -319,6 +322,14 @@ func (s Server) checkDomainChange(ctx context.Context, viewer auth.Principal, in
 		}
 		if *c.AliasOf == info.Domain.AliasOf {
 			c.AliasOf = nil // already so
+		}
+	}
+	if c.SendingPaused != nil {
+		if !isSuper {
+			return c, errPauseSending
+		}
+		if *c.SendingPaused == info.Domain.SendingPaused {
+			c.SendingPaused = nil // already so
 		}
 	}
 	switch {

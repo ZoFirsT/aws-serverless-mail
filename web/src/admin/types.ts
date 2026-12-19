@@ -9,6 +9,8 @@ export interface DomainSummary {
   readonly type: string
   readonly aliasOf?: string
   readonly catchAll?: string
+  /** The domain receives mail but may not send: too much of its mail bounced or was reported as spam. */
+  readonly sendingPaused?: boolean
 }
 
 export type DnsPurpose = 'inbound' | 'spf' | 'dkim' | 'mail-from' | 'dmarc'
@@ -42,6 +44,8 @@ export interface DomainChange {
   readonly status?: 'ACTIVE' | 'SUSPENDED' | 'VERIFYING'
   readonly catchAll?: string
   readonly aliasOf?: string
+  /** Super admins only. */
+  readonly sendingPaused?: boolean
 }
 
 export type AdminRole = Exclude<Role, 'USER'>

@@ -196,7 +196,7 @@ describe('ApiStack user-management function', () => {
 
   it('writes mailboxes, principals and the audit log, each limited by partition, and deletes nothing', () => {
     expectScopedWrites('AdminUsersFunction', [
-      { actions: ['dynamodb:PutItem'], keys: ['ADDR#*'] },
+      { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], keys: ['ADDR#*'] },
       { actions: ['dynamodb:PutItem'], keys: ['AUD#*'] },
       { actions: ['dynamodb:ConditionCheckItem'], keys: ['DOM#*'] },
       { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], keys: ['MBX#*', 'USR#*'] },

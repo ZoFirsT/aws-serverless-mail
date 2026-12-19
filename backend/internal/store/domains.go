@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -41,11 +42,20 @@ type DomainChange struct {
 	// AliasOf makes the domain an alias of a hosted primary domain, so mail
 	// to local@domain goes to local@AliasOf; "" makes it primary again. Only
 	// a super admin sets it.
-	AliasOf      *string
-	ExpectStatus routing.DomainStatus
+	AliasOf *string
+	// SendingPaused stops the domain's sending, or resumes it; only a super
+	// admin or the platform sets it. Pausing a paused domain is refused
+	// (ErrDomainChanged), so one breach is announced once.
+	SendingPaused *bool
+	ExpectStatus  routing.DomainStatus
 	// ExpectAliasOf, when set, is the target the change was decided on (""
 	// for a primary domain): a domain changed since is refused (ErrDomainChanged).
 	ExpectAliasOf *string
+}
+
+// Empty reports a change of nothing.
+func (c DomainChange) Empty() bool {
+	return c.Status == nil && c.CatchAll == nil && c.AliasOf == nil && c.SendingPaused == nil
 }
 
 // CreateDomain hosts a new domain. It never replaces one (ErrDomainExists),
@@ -113,8 +123,8 @@ func (s *Store) SetDomainDNS(ctx context.Context, by Actor, name string, dns Dom
 	return nil
 }
 
-// UpdateDomain changes a domain's status or catch-all. A status change needs
-// a super admin; the domain's admin may change its catch-all, which must be
+// UpdateDomain changes a domain's status, sending or catch-all. A status or
+// sending change needs a super admin; the domain's admin may change its catch-all, which must be
 // an existing mailbox or alias on the domain.
 func (s *Store) UpdateDomain(ctx context.Context, by Actor, name string, c DomainChange) error {
 	if err := by.validate(); err != nil {
@@ -147,7 +157,7 @@ func (s *Store) UpdateDomain(ctx context.Context, by Actor, name string, c Domai
 	}
 	items = append(items, types.TransactWriteItem{Put: s.auditPut(name, by, AuditDomainUpdate, name, c.detail())})
 	var err error
-	if c.Status != nil || c.AliasOf != nil {
+	if c.Status != nil || c.AliasOf != nil || c.SendingPaused != nil {
 		err = s.transactSuper(ctx, by, items)
 	} else {
 		err = s.transact(ctx, by, name, items)
@@ -199,11 +209,22 @@ func (s *Store) domainUpdate(name string, c DomainChange) *types.Update {
 			}
 		}
 	}
+	if c.SendingPaused != nil {
+		if *c.SendingPaused {
+			set = append(set, "sendingPaused = :paused")
+			values[":paused"] = &types.AttributeValueMemberBOOL{Value: true}
+		} else {
+			removed = append(removed, "sendingPaused")
+		}
+	}
 	if len(removed) > 0 {
 		remove = " REMOVE " + strings.Join(removed, ", ")
 	}
 	expr := strings.TrimSpace(setClause(set) + remove)
 	condition := "attribute_exists(PK) AND #status = :expect"
+	if c.SendingPaused != nil && *c.SendingPaused {
+		condition += " AND attribute_not_exists(sendingPaused)"
+	}
 	// Decided on a primary domain, or setting a catch-all: an alias domain's
 	// mail goes to its target, so it has no catch-all of its own.
 	stillPrimary := c.ExpectAliasOf != nil && *c.ExpectAliasOf == ""
@@ -237,7 +258,7 @@ func setClause(set []string) string {
 // The others belong to the onboarding checks (#16).
 func (c DomainChange) validate(domain string) error {
 	switch {
-	case c.Status == nil && c.CatchAll == nil && c.AliasOf == nil:
+	case c.Empty():
 		return fmt.Errorf("%w: nothing to change", ErrInvalidChange)
 	case c.AliasOf != nil && *c.AliasOf != "" && (*c.AliasOf == domain || !dnsrecords.IsHostname(*c.AliasOf)):
 		return fmt.Errorf("%w: an alias of another hosted domain", ErrInvalidChange)
@@ -268,6 +289,9 @@ func (c DomainChange) detail() []string {
 	}
 	if c.AliasOf != nil {
 		detail = append(detail, "aliasOf="+*c.AliasOf)
+	}
+	if c.SendingPaused != nil {
+		detail = append(detail, "sendingPaused="+strconv.FormatBool(*c.SendingPaused))
 	}
 	return detail
 }

@@ -26,6 +26,8 @@ type domainView struct {
 	Type     string `json:"type"`
 	AliasOf  string `json:"aliasOf,omitempty"`
 	CatchAll string `json:"catchAll,omitempty"`
+	// SendingPaused is true while the domain receives mail but may not send.
+	SendingPaused bool `json:"sendingPaused,omitempty"`
 }
 
 type recordView struct {
@@ -228,7 +230,7 @@ func (s Server) aliases(w http.ResponseWriter, r *http.Request, info store.Domai
 func toDomainView(d store.DomainInfo) domainView {
 	return domainView{
 		Name: d.Domain.Name, Status: string(d.Domain.Status), Type: string(d.Domain.Type),
-		AliasOf: d.Domain.AliasOf, CatchAll: d.Domain.CatchAll,
+		AliasOf: d.Domain.AliasOf, CatchAll: d.Domain.CatchAll, SendingPaused: d.Domain.SendingPaused,
 	}
 }
 

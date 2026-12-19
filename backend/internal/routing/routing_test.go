@@ -247,3 +247,15 @@ func TestResolve_ErrorsDoNotCarryAddresses(t *testing.T) {
 		t.Errorf("Resolve() error = %v; addresses must not reach logs", err)
 	}
 }
+
+// A suspended user's mail is kept for them; the target says not to act on it.
+func TestResolve_MarksASuspendedUsersDelivery(t *testing.T) {
+	dir := directory()
+	dir.addresses["alice@company-a.com"].Suspended = true
+
+	got, err := Resolve(context.Background(), dir, []string{"alice@company-a.com"}, Verdicts{SPF: VerdictPass})
+
+	if err != nil || len(got.Deliver) != 1 || !got.Deliver[0].Suspended || len(got.Bounce) != 0 {
+		t.Errorf("Resolve = %+v, %v; want one delivery marked suspended", got, err)
+	}
+}

@@ -11,6 +11,7 @@ vi.mock('../browser', () => ({ saveTextFile }))
 
 const ACTIVE: DomainSummary = { name: 'example.net', status: 'ACTIVE', type: 'PRIMARY', catchAll: 'hello@example.net' }
 const PENDING: DomainSummary = { name: 'new.example', status: 'PENDING_DNS', type: 'PRIMARY' }
+const PAUSED: DomainSummary = { name: 'example.net', status: 'ACTIVE', type: 'PRIMARY', sendingPaused: true }
 const SUSPENDED: DomainSummary = { name: 'example.net', status: 'SUSPENDED', type: 'PRIMARY' }
 
 const DNS = {
@@ -148,6 +149,33 @@ describe('AdminPage: domain status', () => {
 
     expect(api.send).toHaveBeenCalledWith('PATCH', '/api/admin/domains/example.net', { status: 'SUSPENDED' })
     expect(await screen.findByRole('button', { name: 'Lift suspension' })).toBeInTheDocument()
+  })
+
+  it('shows when sending is paused, and lets a super admin resume it', async () => {
+    const api = renderAt(
+      '/admin/domains/example.net',
+      'SUPER_ADMIN',
+      fakeApi(routes({ '/api/admin/domains/example.net': detail(PAUSED), 'PATCH /api/admin/domains/example.net': detail(ACTIVE) })),
+    )
+
+    expect(await screen.findByText(/Sending is paused for this domain/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Resume sending' }))
+
+    expect(api.send).toHaveBeenCalledWith('PATCH', '/api/admin/domains/example.net', { sendingPaused: false })
+    await waitFor(() => expect(screen.queryByText(/Sending is paused for this domain/)).not.toBeInTheDocument())
+  })
+
+  it('tells a domain admin that sending is paused, without a button they may not use', async () => {
+    renderAt('/admin/domains/example.net', 'DOMAIN_ADMIN', fakeApi(routes({ '/api/admin/domains/example.net': detail(PAUSED) })))
+
+    expect(await screen.findByText(/Sending is paused for this domain/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Resume sending' })).not.toBeInTheDocument()
+  })
+
+  it('marks a paused domain in the list', async () => {
+    renderAt('/admin', 'SUPER_ADMIN', fakeApi(routes({ '/api/admin/domains': { data: [PAUSED], meta: {} } })))
+
+    expect(await screen.findByText('Sending paused')).toBeInTheDocument()
   })
 
   it('activates a pending domain, and says why when SES has not verified it', async () => {

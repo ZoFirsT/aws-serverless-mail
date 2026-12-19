@@ -25,6 +25,13 @@ export function statusLabel(status: string, words: AdminWords = en.admin): Statu
     : { text: status, color: 'subtle' }
 }
 
+/** A domain's status; an active one whose sending is paused says so. */
+export function domainStatusLabel(domain: DomainSummary, words: AdminWords = en.admin): StatusLabel {
+  return domain.status === 'ACTIVE' && domain.sendingPaused
+    ? { text: words.sendingPaused.label, color: 'severe' }
+    : statusLabel(domain.status, words)
+}
+
 export function purposeLabel(purpose: string, words: AdminWords = en.admin): string {
   return Object.hasOwn(words.purposes, purpose) ? words.purposes[purpose as DnsPurpose] : purpose
 }
