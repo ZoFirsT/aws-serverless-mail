@@ -64,8 +64,85 @@ describe('SignInPage', () => {
 
       expect(await screen.findByText(/Ask the person who manages your mail domain/)).toBeInTheDocument()
       expect(screen.getByLabelText('Email')).toHaveFocus()
+      await userEvent.type(screen.getByLabelText('Email'), 'alice@example.net')
       await userEvent.click(screen.getByRole('button', { name: 'Back to sign in' }))
       expect(await screen.findByLabelText('Password')).toBeInTheDocument()
+      expect(screen.getByLabelText('Email')).toHaveValue('alice@example.net')
+      expect(screen.getByLabelText('Email')).toHaveFocus()
+    })
+
+    it('only says whom to ask where the platform has no recovery', async () => {
+      render(<SignInPage auth={fakeAuth()} onSignedIn={vi.fn()} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Forgot your password?' }))
+
+      expect(await screen.findByText(/Ask the person who manages your mail domain/)).toBeInTheDocument()
+      expect(screen.queryByText(/recovery address/)).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Send a code' })).not.toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Back to sign in' }))
+      expect(await screen.findByLabelText('Password')).toBeInTheDocument()
+    })
+
+    async function useCode() {
+      await userEvent.type(await screen.findByLabelText('Code from the email'), '01ab-cd23-wxyz')
+      await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    }
+
+    it('signs in again with the same temporary password when only the sign-in failed', async () => {
+      const signIn = vi
+        .fn()
+        .mockRejectedValueOnce(Object.assign(new Error('offline'), { name: 'NetworkError' }))
+        .mockResolvedValue({ kind: 'newPassword' })
+      const recovery = fakeRecovery()
+      await askForCode(recovery, fakeAuth({ signIn }))
+      await useCode()
+
+      expect(await screen.findByRole('alert')).not.toBeEmptyDOMElement()
+      await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+
+      expect(await screen.findByLabelText('New password')).toHaveFocus()
+      // The code works only once.
+      expect(recovery.redeem).toHaveBeenCalledOnce()
+      expect(signIn).toHaveBeenLastCalledWith('alice@example.net', 'Temp-1')
+    })
+
+    it('asks for a new code when the temporary password is refused', async () => {
+      const refused = Object.assign(new Error('Incorrect username or password.'), { name: 'NotAuthorizedException' })
+      const recovery = fakeRecovery()
+      await askForCode(recovery, fakeAuth({ signIn: vi.fn().mockRejectedValue(refused) }))
+      await useCode()
+
+      expect(await screen.findByText('The password could not be reset. Send a new code and try again.')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+      expect(recovery.redeem).toHaveBeenCalledTimes(2)
+    })
+
+    it('starts over with a new code when the user took too long to choose a password', async () => {
+      const expired = Object.assign(new Error('session is expired'), { name: 'NotAuthorizedException' })
+      const auth = fakeAuth({
+        signIn: vi.fn().mockResolvedValue({ kind: 'newPassword' }),
+        confirmNewPassword: vi.fn().mockRejectedValue(expired),
+      })
+      await askForCode(fakeRecovery(), auth)
+      await useCode()
+      await userEvent.type(await screen.findByLabelText('New password'), 'A-much-better-pw-1')
+      await userEvent.type(screen.getByLabelText('Confirm new password'), 'A-much-better-pw-1')
+      await userEvent.click(screen.getByRole('button', { name: 'Set password' }))
+
+      // Nobody knows the temporary password, so signing in again is no way out.
+      expect(await screen.findByText('That took too long. Ask for a new code.')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Send a code' })).toBeInTheDocument()
+      expect(screen.getByLabelText('Email')).toHaveValue('alice@example.net')
+    })
+
+    it('cannot go back while a request is on its way', async () => {
+      let answer = () => {}
+      const recovery = fakeRecovery({ requestCode: vi.fn().mockReturnValue(new Promise<void>((resolve) => (answer = resolve))) })
+      await askForCode(recovery)
+
+      expect(screen.getByRole('button', { name: 'Back to sign in' })).toBeDisabled()
+      answer()
+      expect(await screen.findByLabelText('Code from the email')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Back to sign in' })).toBeEnabled()
     })
 
     it('says a wrong code in plain words, keeps the form, and can send a new one', async () => {
@@ -88,10 +165,10 @@ describe('SignInPage', () => {
       expect(screen.getByLabelText('Code from the email')).toHaveValue('')
     })
 
-    it('stays where it is when the mail service cannot be reached', async () => {
-      await askForCode(fakeRecovery({ requestCode: vi.fn().mockRejectedValue(new ApiError(429, 'unavailable', 'slow down')) }))
+    it('stays where it is when too many people ask', async () => {
+      await askForCode(fakeRecovery({ requestCode: vi.fn().mockRejectedValue(new ApiError(429, 'throttled', 'slow down')) }))
 
-      expect(await screen.findByText('The mail service is not available. Try again later.')).toBeInTheDocument()
+      expect(await screen.findByText('Too many requests right now. Wait a minute, then try again.')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Send a code' })).toBeEnabled()
     })
   })

@@ -3,7 +3,7 @@ import type { Messages } from '../i18n/messages'
 /**
  * A failed request. The code comes from the API's error envelope, or is the
  * client's own: `unavailable` for an answer that is not the envelope,
- * `unreachable` and `unreachable_write` for none. The message is English and
+ * `throttled` for API Gateway's own "too many requests", `unreachable` and `unreachable_write` for none. The message is English and
  * for developers; people read errorMessage's words.
  */
 export class ApiError extends Error {
@@ -52,6 +52,7 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 const UNAVAILABLE = 'The mail service is not available. Try again later.'
+const THROTTLED = 'Too many requests right now. Try again in a minute.'
 const UNAUTHORIZED = 401
 const FORBIDDEN = 403
 const NOT_FOUND = 404
@@ -65,7 +66,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 function toApiError(status: number, body: unknown): ApiError {
   const error = isObject(body) ? (body as ErrorEnvelope).error : undefined
   if (typeof error?.code !== 'string' || typeof error.message !== 'string') {
-    return new ApiError(status, 'unavailable', UNAVAILABLE)
+    return status === TOO_MANY_REQUESTS ? new ApiError(status, 'throttled', THROTTLED) : new ApiError(status, 'unavailable', UNAVAILABLE)
   }
   // Client errors explain what to fix; server error text is for the logs, not the reader.
   return new ApiError(status, error.code, status >= SERVER_ERROR ? UNAVAILABLE : error.message)
@@ -151,10 +152,12 @@ export function errorMessage(error: unknown, words: Messages['errors']): string 
 
 /** Words for a code this version of the app does not have, such as one an API of another version gives. */
 function unknownCode({ status, message }: ApiError, words: Messages['errors']): string {
-  if (status >= SERVER_ERROR || status === TOO_MANY_REQUESTS) {
+  if (status >= SERVER_ERROR) {
     return words.codes.unavailable
   }
   switch (status) {
+    case TOO_MANY_REQUESTS:
+      return words.codes.throttled
     case UNAUTHORIZED:
       return words.codes.unauthorized
     case FORBIDDEN:

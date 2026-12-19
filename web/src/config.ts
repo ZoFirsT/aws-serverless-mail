@@ -1,8 +1,14 @@
-/** Public Cognito settings that MailWeb publishes as /config.json at deploy time. */
-export interface AppConfig {
+/** Where users sign in. */
+export interface CognitoConfig {
   readonly region: string
   readonly userPoolId: string
   readonly userPoolClientId: string
+}
+
+/** Public settings that MailWeb publishes as /config.json at deploy time. */
+export interface AppConfig extends CognitoConfig {
+  /** Whether the API has the password recovery routes (infra/lib/recovery.ts). */
+  readonly passwordRecovery: boolean
 }
 
 const CONFIG_PATH = '/config.json'
@@ -17,7 +23,7 @@ function parseConfig(value: unknown): AppConfig {
     string,
     unknown
   >
-  const { region, userPoolId, userPoolClientId } = candidate
+  const { region, userPoolId, userPoolClientId, passwordRecovery } = candidate
   if (
     !isNonEmptyString(region) ||
     !REGION_PATTERN.test(region) ||
@@ -27,7 +33,7 @@ function parseConfig(value: unknown): AppConfig {
   ) {
     throw new Error(`${CONFIG_PATH} is missing region, userPoolId or userPoolClientId`)
   }
-  return Object.freeze({ region, userPoolId, userPoolClientId })
+  return Object.freeze({ region, userPoolId, userPoolClientId, passwordRecovery: passwordRecovery === true })
 }
 
 /** Reads the deployment's settings; the file is never cached, so a redeploy takes effect at once. */

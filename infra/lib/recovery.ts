@@ -16,7 +16,7 @@ import { RECOVERY_FUNCTION_NAME } from './names';
 import { grantScopedWrites, type ScopedWrite } from './table-grants';
 
 const RECOVERY_MEMORY_MB = 256;
-/** A public answer takes at least 1.5 s on purpose (backend/cmd/recovery). */
+/** A public answer takes at least 3 s on purpose (backend/cmd/recovery). */
 const RECOVERY_TIMEOUT = Duration.seconds(10);
 /**
  * Anyone on the internet can call the public routes, and few people forget a

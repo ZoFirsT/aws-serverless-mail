@@ -74,6 +74,14 @@ describe('createApiClient', () => {
     expect(error).toMatchObject({ status: 502, code: 'unavailable' })
   })
 
+  it('says when API Gateway turns requests away for now', async () => {
+    reply(429, { message: 'Too Many Requests' })
+
+    const error = await createApiClient(async () => 't').get('/api/me').catch((e: unknown) => e)
+
+    expect(error).toMatchObject({ status: 429, code: 'throttled' })
+  })
+
   it('tells no answer from an answer that failed', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
 

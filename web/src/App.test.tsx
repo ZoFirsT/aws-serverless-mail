@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { ApiError } from './api/client'
-import { fakeApi, fakeAuth } from './test/fakes'
+import { fakeApi, fakeAuth, fakeRecovery } from './test/fakes'
 
 describe('App', () => {
   afterEach(() => localStorage.clear())
@@ -123,19 +123,27 @@ describe('App', () => {
     expect(await screen.findByRole('dialog', { name: 'Forwarding' })).toBeInTheDocument()
   })
 
-  it('opens the password recovery settings from the account menu', async () => {
+  it('opens the password recovery settings from the account menu, where the platform has them', async () => {
     const api = fakeApi({
       '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
       '/api/folders': { data: [], meta: {} },
       '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
       '/api/settings/recovery': { data: { verified: false, pending: false }, meta: {} },
     })
-    render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
+    const { unmount } = render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api, recovery: fakeRecovery() })} />)
 
     await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Password recovery' }))
 
     expect(await screen.findByRole('dialog', { name: 'Password recovery' })).toBeInTheDocument()
+
+    unmount()
+    api.get.mockClear()
+    render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
+    await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
+    expect(await screen.findByRole('menuitem', { name: 'Forwarding' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Password recovery' })).not.toBeInTheDocument()
+    expect(api.get.mock.calls.map(([path]) => path)).not.toContain('/api/settings/recovery')
   })
 
   it('switches to dark mode from the account menu, and remembers it', async () => {

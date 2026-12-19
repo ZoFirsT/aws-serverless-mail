@@ -9,9 +9,10 @@ export const enErrors = {
   /** A refusal this version of the app does not know, with what the API said. */
   other: (detail: string) => `This could not be done: ${detail}.`,
   codes: {
-    // The client's own: no answer came back.
+    // The client's own: no answer came back, or one from in front of the API.
     unreachable: 'Could not reach the mail service. Check your connection.',
     unreachable_write: 'Could not reach the mail service, so the change may or may not have been made. Reload before trying again.',
+    throttled: 'Too many requests right now. Wait a minute, then try again.',
 
     unavailable: 'The mail service is not available. Try again later.',
     internal: 'Something went wrong in the mail service. Try again later.',
@@ -82,6 +83,7 @@ export const thErrors: typeof enErrors = {
   codes: {
     unreachable: 'ติดต่อระบบเมลไม่ได้ ตรวจสอบการเชื่อมต่ออินเทอร์เน็ต',
     unreachable_write: 'ติดต่อระบบเมลไม่ได้ จึงไม่แน่ใจว่าบันทึกไปแล้วหรือยัง โหลดหน้าใหม่ก่อนลองอีกครั้ง',
+    throttled: 'ตอนนี้มีคำขอมากเกินไป รอสักครู่แล้วลองอีกครั้ง',
 
     unavailable: 'ระบบเมลไม่พร้อมใช้งานชั่วคราว ลองอีกครั้งภายหลัง',
     internal: 'ระบบเมลขัดข้อง ลองอีกครั้งภายหลัง',

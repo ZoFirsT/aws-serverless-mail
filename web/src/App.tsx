@@ -8,7 +8,6 @@ import { ApiProvider } from './api/ApiContext'
 import { ApiError } from './api/client'
 import { useMe } from './api/queries'
 import { SignInPage } from './auth/SignInPage'
-import type { AuthService } from './auth/types'
 import type { Services } from './boot'
 import { ErrorState } from './mail/ErrorState'
 import { MailPage } from './mail/MailPage'
@@ -153,12 +152,12 @@ export default function App({ boot }: { boot: () => Promise<Services> }) {
           </div>
         )
       case 'signedOut':
-        return <SignInPage auth={state.services.auth} onSignedIn={() => signedIn(state.services)} />
+        return <SignInPage auth={state.services.auth} recovery={state.services.recovery} onSignedIn={() => signedIn(state.services)} />
       case 'signedIn':
         return (
           <QueryClientProvider client={state.queryClient}>
             <ApiProvider api={state.services.api}>
-              <SignedInApp auth={state.services.auth} onSignOut={() => void endSession(state.services)} />
+              <SignedInApp services={state.services} onSignOut={() => void endSession(state.services)} />
             </ApiProvider>
           </QueryClientProvider>
         )
@@ -166,7 +165,7 @@ export default function App({ boot }: { boot: () => Promise<Services> }) {
   }
 }
 
-function SignedInApp({ auth, onSignOut }: { auth: AuthService; onSignOut: () => void }) {
+function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: () => void }) {
   const styles = useStyles()
   const me = useMe()
   const [navOpen, setNavOpen] = useState(true)
@@ -175,6 +174,7 @@ function SignedInApp({ auth, onSignOut }: { auth: AuthService; onSignOut: () => 
   const [vacationOpen, setVacationOpen] = useState(false)
   const [forwardingOpen, setForwardingOpen] = useState(false)
   const [recoveryOpen, setRecoveryOpen] = useState(false)
+  const canRecover = services.recovery !== undefined
   const role = me.data?.role
   const canAdmin = isAdmin(role)
   const wantsAdmin = isAdminPath(usePathname())
@@ -215,17 +215,17 @@ function SignedInApp({ auth, onSignOut }: { auth: AuthService; onSignOut: () => 
         onOpenSignature={() => setSignatureOpen(true)}
         onOpenVacation={() => setVacationOpen(true)}
         onOpenForwarding={() => setForwardingOpen(true)}
-        onOpenRecovery={() => setRecoveryOpen(true)}
+        onOpenRecovery={canRecover ? () => setRecoveryOpen(true) : undefined}
         onSignOut={onSignOut}
       />
       {section()}
       {me.data && (
-        <SecurityPanel auth={auth} email={me.data.email} open={securityOpen} onClose={() => setSecurityOpen(false)} />
+        <SecurityPanel auth={services.auth} email={me.data.email} open={securityOpen} onClose={() => setSecurityOpen(false)} />
       )}
       {me.data && <SignaturePanel open={signatureOpen} onClose={() => setSignatureOpen(false)} />}
       {me.data && <VacationPanel open={vacationOpen} onClose={() => setVacationOpen(false)} />}
       {me.data && <ForwardingPanel open={forwardingOpen} onClose={() => setForwardingOpen(false)} />}
-      {me.data && <RecoveryPanel open={recoveryOpen} onClose={() => setRecoveryOpen(false)} />}
+      {me.data && canRecover && <RecoveryPanel open={recoveryOpen} onClose={() => setRecoveryOpen(false)} />}
     </div>
   )
 }

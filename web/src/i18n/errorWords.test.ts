@@ -18,7 +18,7 @@ describe('error words', () => {
   it('has words for every code the API answers with, and no others', () => {
     const answered = new Set(Object.values(sources).flatMap(codesOf))
     const worded = new Set([...Object.keys(enErrors.codes), ...Object.keys(enErrors.detailed)])
-    const clientOnly = ['unreachable', 'unreachable_write']
+    const clientOnly = ['unreachable', 'unreachable_write', 'throttled']
 
     expect(answered.size).toBeGreaterThan(30)
     expect([...answered].filter((code) => !worded.has(code))).toEqual([])
@@ -58,7 +58,7 @@ describe('error words', () => {
     expect(said(401)).toBe(thErrors.codes.unauthorized)
     expect(said(403)).toBe(thErrors.detailed.forbidden('short and stout'))
     expect(said(404)).toBe(thErrors.codes.not_found)
-    expect(said(429)).toBe(thErrors.codes.unavailable)
+    expect(said(429)).toBe(thErrors.codes.throttled)
     expect(said(502)).toBe(thErrors.codes.unavailable)
     expect(errorMessage(new TypeError('x is undefined'), thErrors)).toBe(thErrors.unknown)
   })
