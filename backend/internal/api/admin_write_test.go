@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -149,6 +150,7 @@ func TestPutAlias_MapsStoreErrors(t *testing.T) {
 		{store.ErrInvalidEmail, http.StatusBadRequest, "bad_request"},
 		{store.ErrNoSuchDomain, http.StatusNotFound, "not_found"},
 		{store.ErrNoSuchAlias, http.StatusNotFound, "not_found"},
+		{fmt.Errorf("%w: conflict", store.ErrBusy), http.StatusConflict, "busy"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.err.Error(), func(t *testing.T) {

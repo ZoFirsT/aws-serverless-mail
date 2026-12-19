@@ -75,7 +75,26 @@ func (s *Store) transactChecked(ctx context.Context, by Actor, check *types.Cond
 	if by.Sub != "" && cancellationCode(err, len(items)-1) == conditionFailed {
 		return ErrActorNotAllowed
 	}
+	if conflicted(err) {
+		// Wrapped, not replaced: callers still read each item's reason.
+		return fmt.Errorf("%w: %w", ErrBusy, err)
+	}
 	return err
+}
+
+// conflicted reports whether a transaction was cancelled because another
+// transaction was changing one of its items.
+func conflicted(err error) bool {
+	var cancelled *types.TransactionCanceledException
+	if !errors.As(err, &cancelled) {
+		return false
+	}
+	for _, reason := range cancelled.CancellationReasons {
+		if aws.ToString(reason.Code) == transactionConflict {
+			return true
+		}
+	}
+	return false
 }
 
 // actorCheck requires the actor's principal to be active and a super admin,
