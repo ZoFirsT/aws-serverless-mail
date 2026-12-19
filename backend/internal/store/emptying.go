@@ -35,7 +35,8 @@ func (s *Store) emptyingOver() types.AttributeValue {
 // whileEmpty runs change if the domain is empty, and holds the domain while
 // it does: until change is done, CreateUser and PutAlias refuse the domain,
 // and no other domain becomes an alias of it. Its transaction must require
-// emptyingSince = held, and end the hold. A super admin's change only.
+// emptyingSince = held, and end the hold or delete the domain. A super
+// admin's change only.
 //
 // The domain is held first and looked at second. The other order would let a
 // mailbox appear in between, on a domain whose mail then goes elsewhere.

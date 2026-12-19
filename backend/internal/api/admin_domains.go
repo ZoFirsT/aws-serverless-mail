@@ -23,12 +23,14 @@ type AdminDomains interface {
 	UpdateDomain(ctx context.Context, by store.Actor, name string, c store.DomainChange) error
 	// SetOnboardingStatus moves a FAILED domain back to VERIFYING (check again, #16).
 	SetOnboardingStatus(ctx context.Context, by store.Actor, name string, from, to routing.DomainStatus) error
+	DeleteDomain(ctx context.Context, by store.Actor, name string, cleanup func(context.Context) error) error
 }
 
-// Identities sets up and checks the SES identities of hosted domains.
+// Identities sets up, checks and removes the SES identities of hosted domains.
 type Identities interface {
 	Provision(ctx context.Context, domain string) (store.DomainDNS, error)
 	Verified(ctx context.Context, domain string) (bool, error)
+	Delete(ctx context.Context, domain string) error
 }
 
 // DomainChecks checks a domain's DNS records at once and stores what it
@@ -45,7 +47,7 @@ var (
 	errNotFailed        = errors.New("api: only a failed domain is checked again")
 	errAliasCatchAll    = fmt.Errorf("%w: an alias domain has no catch-all", store.ErrInvalidChange)
 	errDomainSuspended  = errForbiddenChange{"the domain is suspended; only a super admin changes it"}
-	errSuperAdminsOnly  = errForbiddenChange{"only a super admin adds domains or sets up their SES identities"}
+	errSuperAdminsOnly  = errForbiddenChange{"only a super admin adds or deletes domains, or sets up their SES identities"}
 	errSuspendNotActive = errors.New("api: only an active domain can be suspended")
 	errNotVerified      = errors.New("api: SES has not verified the domain")
 	errReservedName     = errors.New("api: the name is the MAIL FROM domain of a hosted domain")
@@ -74,6 +76,7 @@ func (s Server) registerDomains(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/domains/{domain}/identity", s.superOnly(s.forDomain(s.provisionDomain)))
 	mux.HandleFunc("POST /api/admin/domains/{domain}/check", s.adminOnly(s.forDomain(s.checkDomain)))
 	mux.HandleFunc("PATCH /api/admin/domains/{domain}", s.adminOnly(s.forDomain(s.updateDomain)))
+	mux.HandleFunc("DELETE /api/admin/domains/{domain}", s.superOnly(s.forDomain(s.deleteDomain)))
 }
 
 // superOnly lets only super admins through.
@@ -159,6 +162,29 @@ func (s Server) provisionDomain(w http.ResponseWriter, r *http.Request, info sto
 		return
 	}
 	s.writeDomain(w, r, info.Domain.Name, http.StatusOK)
+}
+
+// deleteDomain takes an empty domain off the platform, with the SES identity
+// the project made for it. An identity that is gone (an earlier try got that
+// far) or not the project's is no reason to keep the domain.
+func (s Server) deleteDomain(w http.ResponseWriter, r *http.Request, info store.DomainInfo) {
+	name := info.Domain.Name
+	err := s.Domains.DeleteDomain(r.Context(), actorOf(principalFrom(r.Context())), name, func(ctx context.Context) error {
+		err := s.Identities.Delete(ctx, name)
+		if errors.Is(err, sesidentity.ErrNoIdentity) || errors.Is(err, sesidentity.ErrNotManaged) {
+			s.Log.WarnContext(ctx, "domain deleted without an SES identity of ours", "requestId", RequestIDFrom(ctx))
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("%w: %w", errSESUnavailable, err)
+		}
+		return nil
+	})
+	if err != nil {
+		s.failDomain(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // checkDomain looks at the domain's DNS records now instead of at the next
@@ -407,14 +433,14 @@ func (s Server) failDomain(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, errNotFailed):
 		writeError(w, http.StatusConflict, "not_failed", "only a failed domain is checked again")
 	case errors.Is(err, store.ErrDomainInUse):
-		writeError(w, http.StatusConflict, "domain_in_use", "only a domain with no mailboxes or aliases, that no other domain is an alias of, can become an alias")
+		writeError(w, http.StatusConflict, "domain_in_use", "only a domain with no mailboxes or aliases, that no other domain is an alias of, can be deleted or become an alias")
 	case errors.Is(err, store.ErrBadAliasTarget):
 		writeError(w, http.StatusBadRequest, "bad_alias_target", "the alias target must be a hosted domain that is not itself an alias")
 	case errors.Is(err, store.ErrNoSuchDomain):
 		writeError(w, http.StatusNotFound, "not_found", "no such domain")
 	case errors.Is(err, errSESUnavailable):
 		s.logSES(r, err)
-		writeError(w, http.StatusBadGateway, "ses_unavailable", "SES cannot be reached to check the domain; try again later")
+		writeError(w, http.StatusBadGateway, "ses_unavailable", "SES cannot be reached; try again later")
 	case errors.Is(err, store.ErrInvalidChange):
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid status or catch-all")
 	case errors.Is(err, store.ErrNoSuchAddress):

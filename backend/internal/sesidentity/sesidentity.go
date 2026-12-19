@@ -47,6 +47,7 @@ var (
 type API interface {
 	CreateEmailIdentity(ctx context.Context, in *sesv2.CreateEmailIdentityInput, opts ...func(*sesv2.Options)) (*sesv2.CreateEmailIdentityOutput, error)
 	GetEmailIdentity(ctx context.Context, in *sesv2.GetEmailIdentityInput, opts ...func(*sesv2.Options)) (*sesv2.GetEmailIdentityOutput, error)
+	DeleteEmailIdentity(ctx context.Context, in *sesv2.DeleteEmailIdentityInput, opts ...func(*sesv2.Options)) (*sesv2.DeleteEmailIdentityOutput, error)
 	PutEmailIdentityMailFromAttributes(ctx context.Context, in *sesv2.PutEmailIdentityMailFromAttributesInput, opts ...func(*sesv2.Options)) (*sesv2.PutEmailIdentityMailFromAttributesOutput, error)
 	PutEmailIdentityFeedbackAttributes(ctx context.Context, in *sesv2.PutEmailIdentityFeedbackAttributesInput, opts ...func(*sesv2.Options)) (*sesv2.PutEmailIdentityFeedbackAttributesOutput, error)
 }
@@ -118,6 +119,21 @@ func (i Identities) Verified(ctx context.Context, domain string) (bool, error) {
 		return false, err
 	}
 	return out.DkimAttributes != nil && out.DkimAttributes.Status == types.DkimStatusSuccess, nil
+}
+
+// Delete removes the domain's identity if this project created it. Any other
+// is left alone (ErrNotManaged); one that is gone is ErrNoIdentity, or
+// ErrNotManaged where IAM hides it.
+func (i Identities) Delete(ctx context.Context, domain string) error {
+	if _, err := i.managed(ctx, domain); err != nil {
+		return err
+	}
+	_, err := i.Client.DeleteEmailIdentity(ctx, &sesv2.DeleteEmailIdentityInput{EmailIdentity: aws.String(domain)})
+	var gone *types.NotFoundException
+	if err != nil && !errors.As(err, &gone) {
+		return fmt.Errorf("sesidentity: delete the identity: %w", err)
+	}
+	return nil
 }
 
 // Status is what SES has found of a domain's own records (#16): its Easy

@@ -27,6 +27,18 @@ type fakeSES struct {
 	mailFrom    []*sesv2.PutEmailIdentityMailFromAttributesInput
 	feedback    []*sesv2.PutEmailIdentityFeedbackAttributesInput
 	feedbackErr error
+	deleted     []string
+	deleteErr   error
+}
+
+func (f *fakeSES) DeleteEmailIdentity(_ context.Context, in *sesv2.DeleteEmailIdentityInput, _ ...func(*sesv2.Options)) (*sesv2.DeleteEmailIdentityOutput, error) {
+	if f.deleteErr != nil {
+		return nil, f.deleteErr
+	}
+	name := aws.ToString(in.EmailIdentity)
+	f.deleted = append(f.deleted, name)
+	delete(f.identities, name)
+	return &sesv2.DeleteEmailIdentityOutput{}, nil
 }
 
 func (f *fakeSES) CreateEmailIdentity(_ context.Context, in *sesv2.CreateEmailIdentityInput, _ ...func(*sesv2.Options)) (*sesv2.CreateEmailIdentityOutput, error) {
@@ -286,5 +298,41 @@ func TestProvision_ReportsAFeedbackFailure(t *testing.T) {
 
 	if err == nil || !strings.Contains(err.Error(), "feedback") {
 		t.Errorf("Provision = %v, want an error about feedback forwarding", err)
+	}
+}
+
+func TestDelete_RemovesOnlyOurIdentity(t *testing.T) {
+	denied := &smithy.GenericAPIError{Code: "AccessDeniedException"}
+	throttled := &smithy.GenericAPIError{Code: "TooManyRequestsException"}
+	cases := []struct {
+		name        string
+		ses         func(*fakeSES)
+		wantErr     error
+		wantDeleted int
+	}{
+		{"ours", func(f *fakeSES) { f.identities["example.com"] = &sesv2.GetEmailIdentityOutput{Tags: ours()} }, nil, 1},
+		{"already gone", func(*fakeSES) {}, ErrNoIdentity, 0},
+		{"not ours", func(f *fakeSES) { f.identities["example.com"] = &sesv2.GetEmailIdentityOutput{} }, ErrNotManaged, 0},
+		{"IAM refuses the read", func(f *fakeSES) { f.getErr = denied }, ErrNotManaged, 0},
+		{"SES fails", func(f *fakeSES) {
+			f.identities["example.com"] = &sesv2.GetEmailIdentityOutput{Tags: ours()}
+			f.deleteErr = throttled
+		}, throttled, 0},
+		{"gone between the two calls", func(f *fakeSES) {
+			f.identities["example.com"] = &sesv2.GetEmailIdentityOutput{Tags: ours()}
+			f.deleteErr = &types.NotFoundException{}
+		}, nil, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ses := newFake()
+			tc.ses(ses)
+
+			err := Identities{Client: ses}.Delete(context.Background(), "example.com")
+
+			if !errors.Is(err, tc.wantErr) || len(ses.deleted) != tc.wantDeleted {
+				t.Errorf("Delete = %v, deleted %v; want %v and %d deleted", err, ses.deleted, tc.wantErr, tc.wantDeleted)
+			}
+		})
 	}
 }
