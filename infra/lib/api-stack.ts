@@ -345,7 +345,7 @@ export class ApiStack extends Stack {
     // Only the project's identities are read or changed, never another workload's.
     fn.addToRolePolicy(
       new iam.PolicyStatement({
-        actions: ['ses:GetEmailIdentity', 'ses:PutEmailIdentityMailFromAttributes'],
+        actions: ['ses:GetEmailIdentity', 'ses:PutEmailIdentityMailFromAttributes', 'ses:PutEmailIdentityFeedbackAttributes'],
         resources: [identities],
         conditions: { StringEquals: { [`aws:ResourceTag/${SES_IDENTITY_TAG.key}`]: SES_IDENTITY_TAG.value } },
       }),

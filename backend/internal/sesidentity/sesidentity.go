@@ -48,6 +48,7 @@ type API interface {
 	CreateEmailIdentity(ctx context.Context, in *sesv2.CreateEmailIdentityInput, opts ...func(*sesv2.Options)) (*sesv2.CreateEmailIdentityOutput, error)
 	GetEmailIdentity(ctx context.Context, in *sesv2.GetEmailIdentityInput, opts ...func(*sesv2.Options)) (*sesv2.GetEmailIdentityOutput, error)
 	PutEmailIdentityMailFromAttributes(ctx context.Context, in *sesv2.PutEmailIdentityMailFromAttributesInput, opts ...func(*sesv2.Options)) (*sesv2.PutEmailIdentityMailFromAttributesOutput, error)
+	PutEmailIdentityFeedbackAttributes(ctx context.Context, in *sesv2.PutEmailIdentityFeedbackAttributesInput, opts ...func(*sesv2.Options)) (*sesv2.PutEmailIdentityFeedbackAttributesOutput, error)
 }
 
 // Identities manages the project's SES domain identities.
@@ -56,7 +57,8 @@ type Identities struct {
 }
 
 // Provision creates the domain's identity, or resumes one this project
-// created before (a retry after a failure), and sets its MAIL FROM domain.
+// created before (a retry after a failure), sets its MAIL FROM domain and
+// turns off SES's bounce and complaint emails.
 // It returns what the DNS table needs. The domain must be a lowercase
 // hostname; the caller checks it.
 func (i Identities) Provision(ctx context.Context, domain string) (store.DomainDNS, error) {
@@ -91,6 +93,17 @@ func (i Identities) Provision(ctx context.Context, domain string) (store.DomainD
 		})
 		if err != nil {
 			return store.DomainDNS{}, fmt.Errorf("sesidentity: set the MAIL FROM domain: %w", err)
+		}
+	}
+	// The platform writes its own delivery reports from SES events (#20), so
+	// SES's own bounce emails would reach the sender a second time.
+	if out.FeedbackForwardingStatus {
+		_, err := i.Client.PutEmailIdentityFeedbackAttributes(ctx, &sesv2.PutEmailIdentityFeedbackAttributesInput{
+			EmailIdentity:          aws.String(domain),
+			EmailForwardingEnabled: false,
+		})
+		if err != nil {
+			return store.DomainDNS{}, fmt.Errorf("sesidentity: turn off feedback forwarding: %w", err)
 		}
 	}
 	return store.DomainDNS{DKIMTokens: tokens, MailFromLabel: MailFromLabel}, nil
