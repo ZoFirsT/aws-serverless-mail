@@ -176,6 +176,30 @@ describe('MailPage', () => {
     expect(openDownload).toHaveBeenCalledWith('https://s3.example/part')
   })
 
+  it('shows the images inside a message, lists those it does not refer to, and skips one that fails', async () => {
+    const inline = (part: string, contentId: string) => ({ part, contentId, filename: `${contentId}.png`, contentType: 'image/png', inline: true, size: 2048 })
+    const body = {
+      ...BODY,
+      html: '<p>Our logo <img src="cid:logo"> and <img src="cid:broken"></p>',
+      attachments: [inline('2', 'logo'), inline('3', 'broken'), inline('4', 'photo')],
+    }
+    renderAt(
+      '/mail/inbox/2',
+      fakeApi(
+        routes({
+          '/api/messages/inbox/2': { data: { message: message(2, 'Lunch'), body }, meta: {} },
+          '/api/messages/inbox/2/parts/2': { data: { url: 'https://s3.example/logo', expiresIn: 300 }, meta: {} },
+          '/api/messages/inbox/2/parts/3': new ApiError(404, 'not_found', 'no such attachment'),
+        }),
+      ),
+    )
+
+    await waitFor(() => expect(screen.getByTitle('Message content').getAttribute('srcdoc')).toContain('src="https://s3.example/logo"'))
+    expect(screen.getByTitle('Message content').getAttribute('srcdoc')).toContain('src="cid:broken"')
+    expect(screen.getByRole('button', { name: 'Download photo.png, 2 KB' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Download logo/ })).not.toBeInTheDocument()
+  })
+
   it('says so when an attachment cannot be downloaded', async () => {
     const withFile = { ...BODY, attachments: [{ part: '2', filename: 'report.pdf', contentType: 'application/pdf', size: 2048 }] }
     renderAt(

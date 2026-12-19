@@ -271,6 +271,18 @@ describe('savedDraft', () => {
     }
   }
 
+  it('forwards an inline image that the message does not show, like any other file (#114)', () => {
+    const d = detail()
+    const image = (part: string, contentId: string) => ({ part, contentId, filename: `${contentId}.png`, contentType: 'image/png', size: 9, inline: true })
+
+    const draft = forwardDraft({
+      ...d,
+      body: { ...d.body!, html: '<img src="cid:logo">', attachments: [image('2', 'logo'), image('3', 'photo')] },
+    })
+
+    expect(draft.attachments?.map((a) => a.filename)).toEqual(['photo.png'])
+  })
+
   it('opens a saved draft with its files, as parts of it (#86)', () => {
     const d = saved()
     const withFiles = {

@@ -25,6 +25,20 @@ describe('buildSrcdoc', () => {
     expect(csp(doc)).toContain('img-src data: cid: https:')
   })
 
+  it('puts the links of inline images in place, and allows only their origin besides', () => {
+    const html = '<img src="cid:logo@example.org"><img src="cid:gone@example.org"><img src="https://tracker.example/p.gif">'
+    const link = 'https://mail-store.example/tmp/a?X-Amz-Signature=1&X-Amz-Expires=300'
+
+    const doc = parse(buildSrcdoc({ html }, false, new Map([['logo@example.org', link]])))
+
+    expect([...doc.querySelectorAll('img')].map((i) => i.getAttribute('src'))).toEqual([
+      link,
+      'cid:gone@example.org',
+      'https://tracker.example/p.gif',
+    ])
+    expect(csp(doc)).toContain("img-src data: cid: https://mail-store.example;")
+  })
+
   it('drops elements in the message that could change the policy, the base URL or navigation', () => {
     const srcdoc = buildSrcdoc(
       {

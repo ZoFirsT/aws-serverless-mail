@@ -18,6 +18,18 @@ test('a user reads a message and downloads its attachment', async ({ page }) => 
   expect(Buffer.concat(chunks).toString()).toContain('1. Read mail')
 })
 
+// #114: the picture loads in the sandboxed frame, under the message's own
+// policy, and is not offered as a file. jsdom loads no images.
+test('a message shows the images inside it', async ({ page }) => {
+  await signInToMail(page, user)
+  await page.getByText(welcomeTitle).click()
+
+  const reading = page.getByRole('region', { name: 'Reading pane' })
+  const logo = reading.frameLocator('iframe').getByRole('img', { name: 'Logo' })
+  await expect(logo).toHaveJSProperty('naturalWidth', 1)
+  await expect(reading.getByRole('button', { name: /^Download logo/ })).toHaveCount(0)
+})
+
 test('a message with an attachment goes to a local mailbox and to the outside', async ({ page, request, signedInAs }) => {
   const subject = unique('Quarterly report')
   await signInToMail(page, user)

@@ -1,9 +1,11 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useApi } from './ApiContext'
-import type { Folder, Identity, Me, MessageBody, MessageDetail, MessageSummary, Signature, Vacation, Forwarding } from './types'
+import type { Attachment, Folder, Identity, Me, MessageBody, MessageDetail, MessageSummary, Signature, Vacation, Forwarding } from './types'
 
 const PAGE_SIZE = '50'
 const SEARCH_STALE_MS = 5 * 60 * 1000
+/** The API runs few requests at a time; a message full of images must not take them all. */
+const IMAGES_AT_ONCE = 3
 
 export interface MessagePage {
   readonly messages: readonly MessageSummary[]
@@ -144,6 +146,36 @@ export function useAttachmentLink() {
   const api = useApi()
   return async (folder: string, uid: number, part: string): Promise<string> =>
     (await api.get<{ url: string }>(`/api/messages/${folderPath(folder)}/${uid}/parts/${encodeURIComponent(part)}`)).data.url
+}
+
+/**
+ * Short-lived links to the images inside a message, by Content-ID. An image
+ * whose link fails is left out: the rest of the message is still worth reading.
+ * `visit` asks for new links, as old ones expire in minutes.
+ */
+export function useInlineImages(folder: string, uid: number, images: readonly Attachment[], visit: string) {
+  const attachmentLink = useAttachmentLink()
+  return useQuery({
+    queryKey: ['inline-images', folder, uid, visit],
+    enabled: images.length > 0,
+    // New links would reload the message under the reader; a message opened again needs new ones.
+    staleTime: Infinity,
+    gcTime: 0,
+    queryFn: async (): Promise<ReadonlyMap<string, string>> => {
+      const links = new Map<string, string>()
+      for (let i = 0; i < images.length; i += IMAGES_AT_ONCE) {
+        const batch = images.slice(i, i + IMAGES_AT_ONCE)
+        const answers = await Promise.allSettled(batch.map((image) => attachmentLink(folder, uid, image.part)))
+        answers.forEach((answer, n) => {
+          const id = batch[n]?.contentId
+          if (id && answer.status === 'fulfilled') {
+            links.set(id, answer.value)
+          }
+        })
+      }
+      return links
+    },
+  })
 }
 
 export function useRawLink() {

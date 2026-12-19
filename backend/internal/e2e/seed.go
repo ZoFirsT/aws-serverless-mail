@@ -25,6 +25,9 @@ const (
 	WelcomeFile  = "agenda.txt"
 )
 
+// logoPNG is a picture of one pixel, inside the welcome message.
+const logoPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
 var operator = store.Actor{UserID: "e2e-seed"}
 
 // SubFor is the sub the fake Cognito puts in the tokens of email, and the
@@ -58,7 +61,10 @@ func welcome() []byte {
 	return []byte("From: News <news@example.info>\r\nTo: " + User + "\r\nSubject: " + WelcomeTitle +
 		"\r\nDate: Fri, 18 Dec 2026 09:00:00 +0700\r\nMessage-ID: <welcome@example.info>\r\nMIME-Version: 1.0\r\n" +
 		"Content-Type: multipart/mixed; boundary=b\r\n\r\n" +
-		"--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello from the end-to-end tests.\r\n" +
+		"--b\r\nContent-Type: multipart/related; boundary=r\r\n\r\n" +
+		"--r\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hello from the end-to-end tests. <img alt=\"Logo\" src=\"cid:logo@example.info\"></p>\r\n" +
+		"--r\r\nContent-Type: image/png\r\nContent-Disposition: inline; filename=\"logo.png\"\r\nContent-ID: <logo@example.info>\r\n" +
+		"Content-Transfer-Encoding: base64\r\n\r\n" + logoPNG + "\r\n--r--\r\n" +
 		"--b\r\nContent-Type: text/plain; name=\"" + WelcomeFile + "\"\r\nContent-Disposition: attachment; filename=\"" + WelcomeFile + "\"\r\n\r\n" +
 		"1. Read mail\r\n2. Send mail\r\n--b--\r\n")
 }

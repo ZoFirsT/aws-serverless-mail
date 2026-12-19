@@ -1,5 +1,6 @@
 import type { Attachment, MessageDetail, MessageSummary } from '../api/types'
 import { type Address, formatFullDate } from '../mail/format'
+import { splitAttachments } from '../mail/inlineImages'
 import { en, type Messages } from '../i18n/messages'
 import type { AttachedFile, AttachmentFields, ForwardOf } from './attachments'
 
@@ -250,7 +251,8 @@ export function forwardDraft(detail: MessageDetail, words: ComposeWords = en.com
     `${words.headerSubject}: ${cleanSubject(message.subject)}`,
     `${words.headerTo}: ${message.to.map(formatAddress).join(', ')}`,
   ].join('\n')
-  const files = (body?.attachments ?? []).filter((a) => !a.inline)
+  // An image the original shows in its text belongs to its layout, which a forward does not keep.
+  const { files } = splitAttachments(body ?? {})
   return {
     kind: 'forward',
     to: '',

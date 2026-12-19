@@ -545,10 +545,11 @@ Every endpoint is under `/api` (CloudFront → HTTP API → λ api)
 - Editor (second part): TipTap (rich text) + plain text, signatures, identities (send as an alias), attachments, drafts
 - **HTML email rendering security** (the top risk for any webmail):
   - Server-side sanitization at ingest (bluemonday) and a second client-side pass (DOMPurify)
-  - The srcdoc always puts its own meta CSP before the message content (`default-src 'none'; img-src data: cid:`, plus `https:` when the user shows images). DOMPurify strips `meta`, `base`, `link` and forms. Every link opens in a new tab with `noopener noreferrer`
+  - The srcdoc always puts its own meta CSP before the message content (`default-src 'none'; img-src data: cid:`, plus `https:` when the user shows images, or only the mail bucket's origin when the message has images of its own). DOMPurify strips `meta`, `base`, `link` and forms. Every link opens in a new tab with `noopener noreferrer`
   - The iframe uses `sandbox="allow-popups allow-popups-to-escape-sandbox"` (no `allow-scripts` and no `allow-same-origin`)
   - Rendered in an `<iframe sandbox srcdoc>` without `allow-scripts` + a strict CSP
   - External images are blocked by default (to stop tracking pixels), with a "Show images" button
+  - Images inside the message (`cid:`) always show, because loading them tells the sender nothing. The webmail asks for a presigned link to each one, 3 at a time and at most 20, and puts the links in the srcdoc. SVG and other types a browser may not show, an inline image the HTML does not refer to, and images past the limit are listed as files instead, and forwarded like files
   - Attachments download with `Content-Disposition: attachment` from a presigned URL
 - The admin panel lives in the same SPA, with menus shown by role
 
