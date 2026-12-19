@@ -29,6 +29,8 @@ export const TRASH_PURGER_FUNCTION_NAME = `${PROJECT_NAME}-trash-purger`;
 export const TRASH_PURGER_RULE_NAME = `${PROJECT_NAME}-trash-purger`;
 export const JANITOR_FUNCTION_NAME = `${PROJECT_NAME}-janitor`;
 export const JANITOR_RULE_NAME = `${PROJECT_NAME}-janitor`;
+/** Password recovery (#114): the only API function with routes for people who are not signed in. */
+export const RECOVERY_FUNCTION_NAME = `${PROJECT_NAME}-recovery`;
 export const SUBMIT_FUNCTION_NAME = `${PROJECT_NAME}-submit`;
 export const MAILBOX_FUNCTION_NAME = `${PROJECT_NAME}-mailbox`;
 export const SENDER_FUNCTION_NAME = `${PROJECT_NAME}-sender`;

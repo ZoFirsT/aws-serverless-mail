@@ -37,7 +37,8 @@ type FunctionId =
   | 'AdminDomainsFunction'
   | 'SubmitFunction'
   | 'MailboxFunction'
-  | 'DomainCheckerFunction';
+  | 'DomainCheckerFunction'
+  | 'RecoveryFunction';
 
 function statementsOf(template: Template, fn: FunctionId): Statement[] {
   return Object.values(template.findResources('AWS::IAM::Policy'))
@@ -202,13 +203,15 @@ describe('ApiStack user-management function', () => {
     expect(idp[0]?.Resource).toEqual({ 'Fn::ImportValue': expect.stringMatching(/^Support:ExportsOutputFnGetAttPool[0-9A-F]+Arn/) });
   });
 
-  it('writes mailboxes, principals and the audit log, each limited by partition, and deletes nothing', () => {
+  it('writes mailboxes, principals and the audit log, each limited by partition, and deletes only recovery addresses', () => {
     expectScopedWrites('AdminUsersFunction', [
       { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], keys: ['ADDR#*'] },
       { actions: ['dynamodb:PutItem'], keys: ['AUD#*'] },
       { actions: ['dynamodb:ConditionCheckItem'], keys: ['DOM#*'] },
       { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], keys: ['MBX#*', 'USR#*'] },
       { actions: ['dynamodb:ConditionCheckItem', 'dynamodb:UpdateItem'], keys: ['SUB#*'] },
+      // A reset by an admin forgets the recovery address (#114).
+      { actions: ['dynamodb:DeleteItem'], keys: ['RCV#*'] },
     ]);
   });
 
@@ -522,14 +525,20 @@ describe('ApiStack HTTP API', () => {
     }
   });
 
-  it('has no route without the authorizer', () => {
-    const template = synth();
+  it('has no route without the authorizer but the two for a forgotten password', () => {
+    const authorizationOf = (template: Template) =>
+      Object.values(template.findResources('AWS::ApiGatewayV2::Route')).map(
+        (r) => [r.Properties.RouteKey as string, r.Properties.AuthorizationType as string] as const,
+      );
 
-    const routes = Object.values(template.findResources('AWS::ApiGatewayV2::Route'));
+    const routes = authorizationOf(synth());
     expect(routes.length).toBeGreaterThan(0);
-    for (const route of routes) {
-      expect(route.Properties.AuthorizationType).toBe('JWT');
-    }
+    expect(routes.filter(([, type]) => type !== 'JWT').sort()).toEqual([
+      ['POST /api/recovery/code', 'NONE'],
+      ['POST /api/recovery/password', 'NONE'],
+    ]);
+    // Without the platform sender there is no recovery, so no public route either.
+    expect(authorizationOf(synth(null)).filter(([, type]) => type !== 'JWT')).toEqual([]);
   });
 
   it('has one stage, $default, throttled to fit the Lambda quota', () => {
@@ -704,5 +713,86 @@ describe('janitor (#114)', () => {
 
   it('raises an alarm on the first failed run, because the next is a week away', () => {
     synth().hasResourceProperties('AWS::CloudWatch::Alarm', { AlarmName: 'aws-serverless-mail-janitor-errors', Threshold: 1 });
+  });
+});
+
+describe('password recovery (#114)', () => {
+  it('is its own function, which knows the platform sender and no mail bucket', () => {
+    const fn = Object.values(synth().findResources('AWS::Lambda::Function')).find(
+      (f) => f.Properties.FunctionName === 'aws-serverless-mail-recovery',
+    );
+    expect(fn?.Properties.Architectures).toEqual(['arm64']);
+    expect(Object.keys(fn?.Properties.Environment.Variables ?? {}).sort()).toEqual(['CLIENT_ID', 'NOTICE_FROM', 'TABLE_NAME', 'USER_POOL_ID']);
+    expect(fn?.Properties.Environment.Variables.NOTICE_FROM).toBe('noreply@example.net');
+  });
+
+  it('does not exist without a platform sender', () => {
+    expect(JSON.stringify(synth(null).toJSON())).not.toMatch(/recovery"|RecoveryFunction/);
+  });
+
+  it('reads no mail and no audit log, and writes only recovery items and the audit log', () => {
+    expectScopedWrites('RecoveryFunction', [
+      { actions: ['dynamodb:GetItem'], keys: ['MBX#*', 'SUB#*', 'DOM#*', 'RCV#*'] },
+      { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'], keys: ['RCV#*'] },
+      { actions: ['dynamodb:UpdateItem'], keys: ['RCVA#*', 'RCVP#*'] },
+      { actions: ['dynamodb:PutItem'], keys: ['AUD#*'] },
+      { actions: ['dynamodb:ConditionCheckItem'], keys: ['SUB#*'] },
+    ]);
+  });
+
+  it('sets passwords and ends sessions in the project pool, and cannot touch the authenticator app', () => {
+    const statements = statementsOf(synth(), 'RecoveryFunction');
+    expect(unscopedActions('RecoveryFunction')).toEqual(['cognito-idp:AdminSetUserPassword', 'cognito-idp:AdminUserGlobalSignOut']);
+    const idp = statements.filter((s) => actionsOf(s).some((a) => a.startsWith('cognito-idp:')));
+    expect(idp).toHaveLength(1);
+    expect(idp[0]?.Resource).toEqual({ 'Fn::ImportValue': expect.stringMatching(/^Support:ExportsOutputFnGetAttPool[0-9A-F]+Arn/) });
+    const ses = statements.filter((s) => actionsOf(s).some((a) => a.startsWith('ses:')));
+    expect(ses.map(actionsOf)).toEqual([['ses:SendEmail']]);
+    expect(ses[0]?.Condition).toEqual({ StringEquals: { 'ses:FromAddress': 'noreply@example.net' } });
+  });
+
+  it('serves its settings routes with a sign-in and the two public ones without', () => {
+    const template = synth();
+    const routes = Object.values(template.findResources('AWS::ApiGatewayV2::Route'))
+      .filter((r) => JSON.stringify(r.Properties.Target).includes('Recovery'))
+      .map((r) => r.Properties.RouteKey as string)
+      .sort();
+    expect(routes).toEqual([
+      'DELETE /api/settings/recovery',
+      'GET /api/settings/recovery',
+      'POST /api/recovery/code',
+      'POST /api/recovery/password',
+      'POST /api/settings/recovery/verify',
+      'PUT /api/settings/recovery',
+    ]);
+    const permissions = Object.values(template.findResources('AWS::Lambda::Permission')).filter((p) =>
+      JSON.stringify(p.Properties.FunctionName).includes('RecoveryFunction'),
+    );
+    expect(permissions).toHaveLength(6);
+  });
+
+  it('throttles the public routes on their own, once they exist', () => {
+    const template = synth();
+    const stage = Object.values(template.findResources('AWS::ApiGatewayV2::Stage'))[0];
+    const limit = { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 5 };
+    expect(stage?.Properties.RouteSettings).toEqual({ 'POST /api/recovery/code': limit, 'POST /api/recovery/password': limit });
+    // CloudFormation refuses settings for a route that is not there yet.
+    const routes = Object.entries(template.findResources('AWS::ApiGatewayV2::Route'))
+      .filter(([, r]) => r.Properties.AuthorizationType === 'NONE')
+      .map(([id]) => id);
+    expect(stage?.DependsOn).toEqual(expect.arrayContaining(routes));
+    expect(Object.values(synth(null).findResources('AWS::ApiGatewayV2::Stage'))[0]?.Properties.RouteSettings).toBeUndefined();
+  });
+
+  it('alarms when it crashes, and on the first failure nobody is told about', () => {
+    const template = synth();
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', { AlarmName: 'aws-serverless-mail-recovery-errors', Threshold: 3 });
+    template.hasResourceProperties('AWS::Logs::MetricFilter', { FilterPattern: '{ $.level = "ERROR" }' });
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'aws-serverless-mail-recovery-failures',
+      MetricName: 'RecoveryFailures',
+      Threshold: 1,
+      AlarmActions: Match.anyValue(),
+    });
   });
 });
