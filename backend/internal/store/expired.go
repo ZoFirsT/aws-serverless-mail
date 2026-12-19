@@ -11,13 +11,14 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 )
 
-// movedAtAttr is when a message was last moved to another folder (MoveMessage).
-const movedAtAttr = "movedAt"
+// enteredAtAttr is when a message entered its folder, by delivery or by a move.
+const enteredAtAttr = "enteredAt"
 
 // ListExpired returns the UIDs of up to limit messages that entered the folder
-// before the given time, oldest first: the time of the move, or of arrival for
-// a message that never moved. UIDs follow the order in which messages entered,
-// so it stops at the first newer one and never reads the rest of the folder.
+// before the given time, oldest first. UIDs follow the order in which messages
+// entered, so it stops at the first newer one and never reads the rest of the
+// folder. A message without a time (stored before enteredAt was recorded) is
+// listed only once a later message is, because it entered before that one.
 func (s *Store) ListExpired(ctx context.Context, userID, folder string, before time.Time, limit int32) ([]int64, error) {
 	if err := validateMessageKey(userID, folder); err != nil {
 		return nil, err
@@ -25,7 +26,7 @@ func (s *Store) ListExpired(ctx context.Context, userID, folder string, before t
 	if limit <= 0 {
 		return nil, fmt.Errorf("%w: limit %d", ErrInvalidKey, limit)
 	}
-	names, projection := projectionOf([]string{"uid", "internalDate", movedAtAttr})
+	names, projection := projectionOf([]string{"uid", enteredAtAttr})
 	out, err := s.db.Query(ctx, &dynamodb.QueryInput{
 		TableName:                 aws.String(s.table),
 		KeyConditionExpression:    aws.String("PK = :pk AND begins_with(SK, :prefix)"),
@@ -38,24 +39,25 @@ func (s *Store) ListExpired(ctx context.Context, userID, folder string, before t
 		return nil, fmt.Errorf("store: list old messages of %s: %w", userID, err)
 	}
 	var items []struct {
-		UID          int64     `dynamodbav:"uid"`
-		InternalDate time.Time `dynamodbav:"internalDate"`
-		MovedAt      time.Time `dynamodbav:"movedAt"`
+		UID       int64     `dynamodbav:"uid"`
+		EnteredAt time.Time `dynamodbav:"enteredAt"`
 	}
 	if err := attributevalue.UnmarshalListOfMaps(out.Items, &items); err != nil {
 		return nil, fmt.Errorf("store: decode old messages of %s: %w", userID, err)
 	}
-	uids := make([]int64, 0, len(items))
-	for _, item := range items {
-		entered := item.MovedAt
-		if entered.IsZero() {
-			entered = item.InternalDate
+	expired := 0
+	for i, item := range items {
+		if item.EnteredAt.IsZero() {
+			continue
 		}
-		// A message without any date is never old: deleting cannot be undone.
-		if entered.IsZero() || !entered.Before(before) {
+		if !item.EnteredAt.Before(before) {
 			break
 		}
-		uids = append(uids, item.UID)
+		expired = i + 1
+	}
+	uids := make([]int64, expired)
+	for i := range uids {
+		uids[i] = items[i].UID
 	}
 	return uids, nil
 }
