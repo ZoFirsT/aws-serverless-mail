@@ -4,6 +4,11 @@ import type { DnsRecord, DnsState, DomainDetail } from './types'
 
 type DnsWords = Messages['admin']['dns']
 
+/** How often a domain being set up is read again, to show what the checker found since. */
+const SETTLING_INTERVAL_MS = 30_000
+/** How often the platform checks the optional records of every other domain. */
+const HOSTS_CHECK_INTERVAL_MS = 5 * 60_000
+
 /**
  * Where a domain is on its way here: `publish` its records; `move` its mail,
  * once it is active; `done`. `repair` is an active domain with records
@@ -56,7 +61,15 @@ export function setupTitle({ phase, found, total, checkedAt }: DnsSetup, { setup
   return setup.titles[phase]
 }
 
-/** Whether the platform still checks the domain by itself, so what it shows may change. */
+/** How often to read a domain again, since what the platform finds of it may change by itself. */
+export function refreshEvery(detail: DomainDetail | undefined): number | false {
+  if (isSettling(detail)) {
+    return SETTLING_INTERVAL_MS
+  }
+  return detail?.hosts ? HOSTS_CHECK_INTERVAL_MS : false
+}
+
+/** Whether the domain is on its way to a state it stays in. */
 export function isSettling(detail: DomainDetail | undefined): boolean {
   const phase = detail && dnsSetup(detail)?.phase
   return (phase !== undefined && phase !== 'done' && phase !== 'failed') || detail?.hosts?.status === 'issuing'

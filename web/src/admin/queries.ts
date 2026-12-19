@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useApi } from '../api/ApiContext'
 import type { ApiResult } from '../api/client'
-import { isSettling } from './dnsSetup'
+import { refreshEvery } from './dnsSetup'
 import type { DomainChange, DomainDetail, DomainDns, DomainHosts, DomainSummary } from './types'
 
 interface DomainWire {
@@ -37,9 +37,6 @@ async function remember(client: QueryClient, detail: DomainDetail): Promise<void
   void client.invalidateQueries({ queryKey: DOMAINS_KEY })
 }
 
-/** How often a domain being set up is read again, to show what the checker found since. */
-const SETTLING_INTERVAL_MS = 30_000
-
 export function useDomains() {
   const api = useApi()
   return useQuery({
@@ -53,7 +50,7 @@ export function useDomain(name: string) {
   return useQuery({
     queryKey: domainKey(name),
     queryFn: async ({ signal }) => toDetail(await api.get<DomainWire>(domainPath(name), signal)),
-    refetchInterval: (query) => (isSettling(query.state.data) ? SETTLING_INTERVAL_MS : false),
+    refetchInterval: (query) => refreshEvery(query.state.data),
   })
 }
 

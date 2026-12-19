@@ -235,15 +235,16 @@ describe("a domain's optional records", () => {
   const ADDRESSES = 'Addresses'
   const POLICIES = 'Delivery over TLS only'
 
-  function withHosts(changes: Record<string, unknown>, mx: DnsState = 'found') {
-    const { data, meta } = answer({ status: 'ACTIVE', mx, spf: 'found' })
+  function withHosts(changes: Record<string, unknown>, policy: DnsState = 'missing') {
+    const { data, meta } = answer({ status: 'ACTIVE', mx: 'found', spf: 'found' })
     const hosts = {
       status: 'ready',
+      mailHere: true,
       checkedAt: '2026-12-20T09:00:00Z',
       records: [
         { type: 'CNAME', name: 'mail.new.example', value: 'd1.cloudfront.net', purpose: 'webmail', state: 'found' },
         { type: 'CNAME', name: 'mta-sts.new.example', value: 'd1.cloudfront.net', purpose: 'mta-sts', state: 'found' },
-        { type: 'TXT', name: '_mta-sts.new.example', value: 'v=STSv1; id=1', purpose: 'mta-sts', state: 'missing' },
+        { type: 'TXT', name: '_mta-sts.new.example', value: 'v=STSv1; id=1', purpose: 'mta-sts', state: policy },
         { type: 'TXT', name: '_smtp._tls.new.example', value: 'v=TLSRPTv1; rua=mailto:dmarc@new.example', purpose: 'tls-reports', state: 'missing' },
       ],
       ...changes,
@@ -285,9 +286,23 @@ describe("a domain's optional records", () => {
   })
 
   it('holds the policies back while some mail goes elsewhere', async () => {
-    renderPage({ [PATH]: withHosts({}, 'duplicate') })
+    renderPage({ [PATH]: withHosts({ mailHere: false }) })
 
-    expect(await screen.findByText(/comes here and nowhere else/)).toBeInTheDocument()
+    expect(await screen.findByText(/Publish them once the mail of the domain comes here and nowhere else/)).toBeInTheDocument()
+  })
+
+  it('asks to remove the policy once the mail goes elsewhere', async () => {
+    renderPage({ [PATH]: withHosts({ mailHere: false }, 'found') })
+
+    expect(await screen.findByText(/Remove the _mta-sts record, or some servers will not deliver/)).toBeInTheDocument()
+    expect(screen.queryByText(/Publish them once/)).not.toBeInTheDocument()
+  })
+
+  it('says what the first address still needs, and who gets the reports', async () => {
+    renderPage({ [PATH]: withHosts({ status: 'waiting', mailHere: false }) })
+
+    expect(await screen.findByText(/Publish the address records below/)).toBeInTheDocument()
+    expect(screen.getByText(/needs a mailbox or an alias/)).toBeInTheDocument()
   })
 
   it('says when a refused certificate is asked for again', async () => {

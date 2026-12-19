@@ -31,7 +31,12 @@ export function DomainHostsSection({ detail, copied, copy }: DomainHostsSectionP
     return null
   }
   const words = t.admin.hosts
-  const when: Readonly<Record<PublishPolicies, string>> = { now: '', later: words.policiesLater, needMx: words.policiesNeedMx }
+  const when: Readonly<Record<PublishPolicies, string>> = {
+    now: '',
+    later: words.policiesLater,
+    needMx: words.policiesNeedMx,
+    remove: words.policiesRemove,
+  }
   const status = hostsStatusLabel(hosts.status, words)
   const { webmail } = setup
   return (
