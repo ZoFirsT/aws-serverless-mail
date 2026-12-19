@@ -301,6 +301,26 @@ func TestSend_TellsTheSenderWhenTheDomainMayNoLongerSend(t *testing.T) {
 	}
 }
 
+// An earlier try reached SES, then failed on the Sent copy; the domain was
+// paused before this one.
+func TestSend_DoesNotReportARefusalOfAMessageSESAlreadyHas(t *testing.T) {
+	f := newSender(t, "alice@example.org")
+	f.mailboxes.deliverErr = errors.New("table down")
+	if err := f.send(); err == nil || len(f.mailer.calls) != 1 {
+		t.Fatalf("first try = %v with %d SES calls, want it sent and then failed", err, len(f.mailer.calls))
+	}
+	f.mailboxes.deliverErr = nil
+	f.mailboxes.domains["company-a.com"].SendingPaused = true
+
+	if err := f.send(); !errors.Is(err, ErrInvalidJob) {
+		t.Fatalf("second try = %v, want ErrInvalidJob", err)
+	}
+
+	if got := folders(f.mailboxes.delivered); !reflect.DeepEqual(got, []string{"u-hello/sent"}) || len(f.mailer.calls) != 1 {
+		t.Errorf("deliveries = %v, SES calls %d; want only the Sent copy", got, len(f.mailer.calls))
+	}
+}
+
 func TestSend_ReportsNothingForARefusedAutomaticMessage(t *testing.T) {
 	f := newSender(t, "alice@example.org")
 	reply := Message{From: sample().From, To: []mail.Address{{Address: "alice@example.org"}}, Subject: "Automatic reply", Text: "Away.", AutoReply: true}
