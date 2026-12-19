@@ -68,7 +68,7 @@ Each phase ends with something that actually deploys and that the README can lis
 - [ ] Cloudflare auto-DNS (API token)
 - [ ] Webhook notifications: Telegram / Slack / Discord / LINE Messaging API
 - [ ] DMARC aggregate report viewer (parse `rua` → charts of who sends on behalf of the domain)
-- [ ] MTA-STS + TLS-RPT
-- [ ] Per-domain branded webmail (`mail.company-a.com`) with CloudFront alternate domains or a multi-tenant distribution (check pricing first)
+- [x] MTA-STS + TLS-RPT (done in Phase 1, #114, [ADR-018](decisions.md#adr-018))
+- [ ] Per-domain branded webmail. `mail.company-a.com` already leads to the shared webmail (#114, [ADR-018](decisions.md#adr-018)); what is left is a name and logo of its own
 - [ ] Load test (e.g. k6 + an SES sending script) + a report of actual costs from Cost Explorer compared with [cost-estimate](cost-estimate.md)
 - [ ] English README + demo GIF + an article explaining the design (ADR)

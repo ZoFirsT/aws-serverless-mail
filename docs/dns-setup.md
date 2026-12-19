@@ -7,7 +7,7 @@ The system has 2 types of domain.
 | **Platform domain** (set up once) | `example.net` | Address of the webmail/admin (`<web-host>.example.net`) and the gateway (`<gateway-host>.example.net`) |
 | **Mail domain** (each company/domain added) | `company-a.com` | User email addresses, e.g. `alice@company-a.com` |
 
-Users on every domain open webmail at `https://<web-host>.example.net` and log in with their full email address (the same model as Mailu, which has one hostname but supports many domains).
+Users on every domain open webmail at `https://<web-host>.example.net` and log in with their full email address (the same model as Mailu, which has one hostname but supports many domains). A domain can also have [its own address](#optional-its-own-address-and-tls-only-delivery), `https://mail.company-a.com`, which leads there.
 
 > `<web-host>`, `<gateway-host>` and the MAIL FROM label (default `bounce`) are set to words that do not reveal a mail system, to reduce scanning. See [ADR-013](decisions.md#adr-013)
 
@@ -48,15 +48,32 @@ The system shows the real values (DKIM tokens) on the admin page after you add t
 
 A BIND import adds records and replaces none, so for such a domain add the SPF and DMARC records by hand.
 
-### Optional (Phase 2–3)
+### Optional: its own address, and TLS-only delivery
+
+An active domain can have four more records. The admin page shows them with their values and state, below the required ones. They are checked every 5 minutes; nothing depends on them.
+
+| Step | Type | Name | Content | Purpose |
+|---|---|---|---|---|
+| A | CNAME | `mail` | `dxxxxxxxxxxxx.cloudfront.net` | `https://mail.company-a.com` leads to the webmail |
+| A | CNAME | `mta-sts` | `dxxxxxxxxxxxx.cloudfront.net` | Serves the MTA-STS policy of the domain |
+| B | TXT | `_mta-sts` | `v=STSv1; id=…` | Tells other mail servers to read that policy ([RFC 8461](https://www.rfc-editor.org/rfc/rfc8461)) |
+| B | TXT | `_smtp._tls` | `v=TLSRPTv1; rua=mailto:dmarc@company-a.com` | Asks them to report failures ([RFC 8460](https://www.rfc-editor.org/rfc/rfc8460)) |
+
+1. Publish the records of step A, as **DNS only**. The platform sees them within 5 minutes and has CloudFront issue a certificate for them, usually within minutes. If the domain has a CAA record, it must allow `amazon.com`.
+2. Wait until the page says **Working**, then publish the records of step B. `mta-sts` is served only while the platform's MX record is the domain's only one, because the policy turns every other server away.
+3. Give `dmarc@company-a.com` a mailbox or an alias, since the reports go there.
+
+Either name works without the other. The `mail` record is left out for the domain the webmail itself is at.
+
+**Before the mail of the domain moves to another service**, remove `_mta-sts` and wait a day. Servers that have read the policy keep it that long, and refuse to deliver anywhere else until then. Only then change the MX record. To stop using the names, remove their records; the certificate goes by itself.
+
+### Optional: mail apps (Phase 2)
 
 | Type | Name | Content | Purpose |
 |---|---|---|---|
 | SRV | `_imaps._tcp` | `0 1 993 <gateway-host>.example.net` | Lets mail apps discover the IMAP server automatically (RFC 6186) |
 | SRV | `_submissions._tcp` | `0 1 465 <gateway-host>.example.net` | SMTP submission (implicit TLS) |
 | SRV | `_submission._tcp` | `0 1 587 <gateway-host>.example.net` | SMTP submission (STARTTLS) |
-| TXT | `_mta-sts` | `v=STSv1; id=2026120101` | MTA-STS (requires a policy file at `https://mta-sts.company-a.com`) |
-| TXT | `_smtp._tls` | `v=TLSRPTv1; rua=mailto:tlsrpt@company-a.com` | TLS problem reporting |
 
 SRV records make mail app setup easier, but they reveal the gateway name. If you want to hide the name ([ADR-013](decisions.md#adr-013)), skip them.
 
@@ -92,6 +109,14 @@ dig +short TXT company-a.com
 dig +short TXT _dmarc.company-a.com
 dig +short MX bounce.company-a.com
 dig +short CNAME {token1}._domainkey.company-a.com
+```
+
+With the optional records:
+
+```bash
+curl -sI https://mail.company-a.com | grep -i '^location'
+curl -s https://mta-sts.company-a.com/.well-known/mta-sts.txt
+dig +short TXT _mta-sts.company-a.com
 ```
 
 Then send a test email to mail-tester.com (target 10/10) and open "Show original" in Gmail. You must see `SPF: PASS`, `DKIM: PASS`, `DMARC: PASS`.

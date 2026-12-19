@@ -190,6 +190,14 @@ gh secret set WEB_CERTIFICATE_ARN --body "$ARN"
 - If you delete `MailWeb`, or the first creation fails, and the `aws-serverless-mail-web-*` bucket cannot be deleted because it still contains files, empty the bucket first (`aws s3 rm s3://<bucket> --recursive`) and retry
 - The Lambda that copies the files is named `aws-serverless-mail-web-deploy` (a fixed name). If a newer CDK version must recreate this function (for example, after a runtime change) and the deploy fails on the duplicate name, change `WEB_DEPLOY_FUNCTION_NAME` in `infra/lib/names.ts` first
 
+## The domains' own names (`MailHosts`)
+
+`MailHosts` is deployed together with the webmail hostname (`webDomain`), and uses its certificate for the minimum TLS version. Each hosted domain's `mail` and `mta-sts` names point to its `HostsEndpoint` output ([dns-setup](dns-setup.md#optional-its-own-address-and-tls-only-delivery), [ADR-018](decisions.md#adr-018)).
+
+- `λ domain-hosts` needs `acm:RequestCertificate` in us-east-1, which the permissions boundary must allow: in an account with an older `MailCdkGuard`, deploy that stack by hand first
+- The connection group is kept when the stack changes or is deleted, because the domains' DNS records point to its endpoint. To remove it for good, remove those records, then disable and delete it in the CloudFront console
+- Distribution tenants are not part of the stack. Before deleting it, disable the schedule `aws-serverless-mail-domain-hosts`, then disable and delete the tenants, or CloudFormation cannot delete the distribution
+
 ## Redrive the inbound mail DLQ
 
 After the `aws-serverless-mail-inbound-dlq` alarm fires and the cause is fixed, move the messages back to the main queue with the `mail` (operator) profile:

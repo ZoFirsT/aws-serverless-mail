@@ -21,6 +21,7 @@ Short format: **Context → Decision → Consequences → Revisit when**
 | [015](#adr-015) | Check domains under setup with a scheduled Lambda, not Step Functions | Accepted |
 | [016](#adr-016) | Restrict the CDK CloudFormation execution role with a project policy and a permissions boundary | Accepted |
 | [017](#adr-017) | Recover passwords with our own code to a confirmed outside address, not Cognito's reset | Accepted |
+| [018](#adr-018) | Each domain's own web names as CloudFront distribution tenants | Accepted |
 
 ---
 
@@ -298,3 +299,34 @@ Short format: **Context → Decision → Consequences → Revisit when**
 - Anyone who knows an address can have up to 5 codes a day sent to its recovery address, and so use up that day's codes.
 - The codes leave from the platform address. Without one (`authMailFrom`), the function and its routes do not exist.
 - Revisit when: passkeys or recovery codes for the authenticator app are added, or Cognito gets a separate recovery address.
+
+---
+
+<a id="adr-018"></a>
+## ADR-018: Each domain's own web names as CloudFront distribution tenants
+
+**Context**: Users of every domain open the webmail at one shared address, which means nothing to someone who only knows their own domain (#114). MTA-STS also needs a name in each domain, `mta-sts.<domain>`, with a certificate that other mail servers accept. Both come down to the same thing: HTTPS on names in DNS zones that other people run, added and removed while the platform is running.
+
+| Option | Why not |
+|---|---|
+| Alternate names on the webmail's distribution | One certificate lists every domain, so each new domain needs a new certificate, a validation record from every domain's owner, and a deploy. Customers also see each other's names in it |
+| A distribution for each domain | Needs a validation record per certificate, and minutes to deploy |
+| API Gateway custom domains | Also needs a validation record in the domain's zone, and has no redirect without a function |
+| A server with Let's Encrypt | There is no server in Phase 1 |
+
+**Decision**
+- A multi-tenant CloudFront distribution (`MailHosts`). Each domain has a distribution tenant with its names and a certificate that CloudFront validates over HTTP and renews, so a CNAME record is all the domain's owner publishes.
+- The names point to a connection group's endpoint, not to the distribution.
+- `mail.<domain>` **redirects** to the shared webmail instead of serving it. Sign-in, cookies, CORS and the content security policy keep one origin.
+- `mta-sts.<domain>` serves one policy for all: `mode: enforce`, only the SES inbound endpoint, `max_age` one day. It is served only while SES is the domain's only MX.
+- Tenants follow DNS. A function compares them every 5 minutes, instead of an admin's button, so that names removed from DNS also lose their tenant.
+- The platform stops at 10 tenants, which are free. The 11th would cost 20 USD a month, several times the rest of the platform at this scale ([cost estimate](cost-estimate.md)).
+
+**Consequences**
+- The records are optional, and the page says to publish the policy's TXT record only after the names work. Until then senders find a record without a policy, which they ignore but may report.
+- A domain that leaves must remove `_mta-sts` a day before its MX record changes. With the usual `max_age` of weeks, a forgotten record would stop its mail for weeks.
+- `mail.<domain>` and its certificate are public and lead to the webmail's address, which [ADR-013](#adr-013) keeps discreet. That is the choice of each domain's admin.
+- The redirect shows the shared address in the browser. A webmail that stays at the domain's own name is left for later.
+- The limit counts every tenant in the account, so another workload's tenants take up room here.
+- CDK has no construct for tenants yet, so the distribution is a `CfnDistribution`.
+- Revisit when: more than 10 domains want their names, or the webmail is branded for each domain.

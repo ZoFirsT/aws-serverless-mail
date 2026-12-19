@@ -14,6 +14,7 @@
 | S3 Standard (Singapore) | ≈ $0.025 / GB-month |
 | Cognito Lite | Free for 10,000 MAU (does not expire) |
 | CloudFront | Free 1 TB + 10M requests / month (always free) |
+| CloudFront distribution tenants (one per domain with its own web names) | First 10 free, then $20 / month for up to 200. The platform stops at 10 ([ADR-018](decisions.md#adr-018)) |
 | Lambda, SQS, SNS, Step Functions, EventBridge Scheduler | Within the always-free tier at these volumes |
 
 ---
