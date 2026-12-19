@@ -48,7 +48,7 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		return api.Server{}, fmt.Errorf("load AWS config: %w", err)
 	}
 	db := store.New(dynamodb.NewFromConfig(cfg), table)
-	return api.Server{
+	server := api.Server{
 		Principals: api.NewPrincipalCache(db, principalTTL),
 		Admin:      db,
 		Users:      db,
@@ -57,5 +57,6 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		ClientID:   clientID,
 		Issuer:     fmt.Sprintf("https://cognito-idp.%s.amazonaws.com/%s", cfg.Region, poolID),
 		Log:        log,
-	}, nil
+	}
+	return server, server.Check(api.AdminUsersFunction)
 }
