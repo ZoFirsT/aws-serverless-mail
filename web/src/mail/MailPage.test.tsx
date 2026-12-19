@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { FluentProvider, webLightTheme } from '@fluentui/react-components'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiProvider } from '../api/ApiContext'
@@ -469,6 +469,8 @@ describe('MailPage', () => {
       renderAt('/mail/inbox')
       const list = await screen.findByRole('list', { name: 'Messages in Inbox' })
       const [first, second] = await within(list).findAllByRole('link')
+      const status = screen.getByRole('status')
+      expect(status).toBeEmptyDOMElement()
       const box = screen.getByRole('checkbox', { name: 'Select Lunch, from Alice' })
 
       first!.focus()
@@ -479,8 +481,13 @@ describe('MailPage', () => {
 
       await user.keyboard(' ')
       expect(box).toBeChecked()
+      expect(first).toHaveAccessibleName(/Selected\.$/)
+      // Said by a region that was there before, so a screen reader hears it.
+      expect(status).toHaveTextContent('1 selected')
       await user.keyboard('x')
       expect(box).not.toBeChecked()
+      expect(first).toHaveAccessibleName(/Has attachments\.$/)
+      expect(status).toHaveTextContent('0 selected')
       expect(first).toHaveFocus()
       expect(window.location.pathname).toBe('/mail/inbox')
     })
@@ -497,6 +504,18 @@ describe('MailPage', () => {
       expect(box).not.toBeChecked()
       await user.keyboard(' ')
       expect(box).toBeChecked()
+    })
+
+    it('takes the same keys on a Thai keyboard', async () => {
+      renderAt('/mail/inbox')
+      const list = await screen.findByRole('list', { name: 'Messages in Inbox' })
+      const box = screen.getByRole('checkbox', { name: 'Select Lunch, from Alice' })
+      const link = (await within(list).findAllByRole('link'))[0]!
+
+      fireEvent.keyDown(link, { key: 'ป', code: 'KeyX' })
+      expect(box).toBeChecked()
+      fireEvent.keyDown(link, { key: 'ฝ', code: 'Slash' })
+      expect(screen.getByRole('searchbox', { name: 'Search Inbox' })).toHaveFocus()
     })
 
     it('takes the other shortcuts again after a click on a box', async () => {

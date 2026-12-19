@@ -61,6 +61,7 @@ export const en = {
     rowFrom: (from: string) => `From ${from}.`,
     rowAttachments: 'Has attachments.',
     rowFlagged: 'Flagged.',
+    rowSelected: 'Selected.',
     /** Between the parts a screen reader reads for a row. */
     rowSeparator: ' ',
     unknownSender: '(unknown sender)',
@@ -609,6 +610,7 @@ export const th: Messages = {
     rowFrom: (from: string) => `จาก ${from}`,
     rowAttachments: 'มีไฟล์แนบ',
     rowFlagged: 'ติดธงไว้',
+    rowSelected: 'เลือกไว้',
     rowSeparator: ', ',
     unknownSender: '(ไม่ทราบผู้ส่ง)',
   },

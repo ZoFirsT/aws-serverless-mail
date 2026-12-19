@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { shortcutKey } from './shortcutKey'
 
 export interface ShortcutActions {
   readonly search: () => void
@@ -51,7 +52,7 @@ export function useShortcuts(actions: ShortcutActions, enabled = true): void {
     let awaitingFolder = 0
     const onKeyDown = (event: KeyboardEvent) => {
       // Caps Lock still works; Shift does not, but for ?, which needs it.
-      const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
+      const key = shortcutKey(event)
       if (
         !on.current ||
         event.defaultPrevented ||

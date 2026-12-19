@@ -42,7 +42,7 @@ interface BulkBarProps {
   readonly onClear: () => void
 }
 
-/** The actions on the checked messages of a folder (#75); the folder runs them. */
+/** The actions on the checked messages of a folder (#75); the folder runs them, and tells a screen reader the count. */
 export function BulkBar({ folder, count, busy, onRun, onSelectAll, onClear }: BulkBarProps) {
   const styles = useStyles()
   const { t } = useI18n()
@@ -60,16 +60,14 @@ export function BulkBar({ folder, count, busy, onRun, onSelectAll, onClear }: Bu
   return (
     <>
       <Toolbar aria-label={t.bulk.toolbar} className={styles.bar} size="small">
-        <Body1Strong className={styles.count} aria-live="polite">
-          {t.bulk.selected(count)}
-        </Body1Strong>
+        <Body1Strong className={styles.count}>{t.bulk.selected(count)}</Body1Strong>
         {action(t.bulk.selectAll, <SelectAllOn20Regular />, onSelectAll)}
         {action(t.message.markRead, <MailRead20Regular />, () => onRun({ action: 'flags', seen: true }))}
         {action(t.message.markUnread, <MailUnread20Regular />, () => onRun({ action: 'flags', seen: false }))}
         <Menu>
           <MenuTrigger disableButtonEnhancement>
             <Tooltip content={t.message.moveTo} relationship="label">
-              <Button appearance="subtle" icon={<FolderArrowRight20Regular />} disabled={!folders.data} disabledFocusable={busy} />
+              <Button appearance="subtle" icon={<FolderArrowRight20Regular />} disabledFocusable={busy || !folders.data} />
             </Tooltip>
           </MenuTrigger>
           <MenuPopover>

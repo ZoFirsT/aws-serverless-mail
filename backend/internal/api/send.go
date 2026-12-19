@@ -119,8 +119,13 @@ func addresses(list []addressJSON) []mail.Address {
 // failInvalidMessage says which part of a message is wrong. These errors name
 // the field, never an address, so they are safe to show.
 func failInvalidMessage(w http.ResponseWriter, err error) {
-	detail := strings.TrimPrefix(err.Error(), outbound.ErrInvalidMessage.Error()+": ")
-	writeError(w, http.StatusBadRequest, "invalid_message", detail)
+	writeError(w, http.StatusBadRequest, "invalid_message", invalidDetail(err))
+}
+
+// invalidDetail is an outbound.ErrInvalidMessage without its prefix: which
+// part is wrong, and how.
+func invalidDetail(err error) string {
+	return strings.TrimPrefix(err.Error(), outbound.ErrInvalidMessage.Error()+": ")
 }
 
 // failSend maps a refusal to what the user can do about it. Validation

@@ -7,6 +7,7 @@ import { handleInAppClick } from '../links'
 import { MESSAGE_LIST_ID } from './listFocus'
 import { formatRoute } from '../routes'
 import { formatAddresses, formatListDate, isFlagged, isUnread } from './format'
+import { shortcutKey } from './shortcutKey'
 import { useShortcutsEnabled } from '../shell/useShortcutsEnabled'
 import { useI18n } from '../i18n/useI18n'
 import type { Messages } from '../i18n/messages'
@@ -54,13 +55,14 @@ const useStyles = makeStyles({
   footer: { display: 'flex', flexDirection: 'column', alignItems: 'center', padding: tokens.spacingVerticalS },
 })
 
-function describe(message: MessageSummary, t: Messages): string {
+function describe(message: MessageSummary, isChecked: boolean, t: Messages): string {
   const parts = [
     isUnread(message.flags) ? t.mail.rowUnread : '',
     t.mail.rowFrom(formatAddresses(message.from, t.mail.unknownSender)),
     `${message.subject || t.common.noSubject}.`,
     message.hasAttachments ? t.mail.rowAttachments : '',
     isFlagged(message.flags) ? t.mail.rowFlagged : '',
+    isChecked ? t.mail.rowSelected : '',
   ]
   return parts.filter(Boolean).join(t.mail.rowSeparator)
 }
@@ -73,7 +75,7 @@ function togglesBox(event: KeyboardEvent, shortcutsOn: boolean): boolean {
   if (event.key === ' ') {
     return !(event.target instanceof HTMLInputElement) // the box itself takes Space
   }
-  return shortcutsOn && event.key.toLowerCase() === 'x'
+  return shortcutsOn && shortcutKey(event) === 'x'
 }
 
 interface MessageListProps {
@@ -123,6 +125,7 @@ export function MessageList(props: MessageListProps) {
           }
           const unread = isUnread(message.flags)
           const selected = message.uid === selectedUid
+          const isChecked = checked?.has(message.uid) ?? false
           const Sender = unread ? Body1Strong : Body1
           return (
             <li
@@ -134,7 +137,7 @@ export function MessageList(props: MessageListProps) {
               onKeyDown={(event) => {
                 if (onCheck && togglesBox(event, shortcutsOn)) {
                   event.preventDefault()
-                  onCheck(message.uid, !checked?.has(message.uid))
+                  onCheck(message.uid, !isChecked)
                 }
               }}
             >
@@ -144,13 +147,13 @@ export function MessageList(props: MessageListProps) {
                   // The link is the row's one tab stop; Space or x there turns the box on and off.
                   tabIndex={-1}
                   aria-label={t.bulk.select(message.subject || t.common.noSubject, formatAddresses(message.from, t.mail.unknownSender))}
-                  checked={checked?.has(message.uid) ?? false}
+                  checked={isChecked}
                   onChange={(_, data) => onCheck(message.uid, data.checked === true)}
                 />
               )}
               <a
                 href={formatRoute({ folder, uid: message.uid, query })}
-                aria-label={describe(message, t)}
+                aria-label={describe(message, isChecked, t)}
                 aria-current={selected ? 'true' : undefined}
                 aria-keyshortcuts={onCheck ? (shortcutsOn ? 'Space x' : 'Space') : undefined}
                 className={styles.row}

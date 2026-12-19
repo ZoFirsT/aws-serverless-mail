@@ -630,12 +630,12 @@ describe('Compose attachments', () => {
 
   it('says when a file could not be uploaded, and sends only once it is taken off', async () => {
     const { user, drawer } = await newMessage(
-      renderAt('/mail/inbox', fakeApi(routes({ 'POST /api/uploads': new ApiError(400, 'invalid_message', 'attachment name: has a control character') }))),
+      renderAt('/mail/inbox', fakeApi(routes({ 'POST /api/uploads': new ApiError(400, 'invalid_file', 'attachment name: has a control character') }))),
     )
     await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
 
     attach(drawer, new File(['x'], 'odd.txt', { type: 'text/plain' }))
-    expect(await within(drawer).findByRole('alert')).toHaveTextContent('odd.txt: The message cannot be used as it is: attachment name: has a control character.')
+    expect(await within(drawer).findByRole('alert')).toHaveTextContent('odd.txt: This file cannot be attached: attachment name: has a control character.')
     await user.click(within(drawer).getByRole('button', { name: 'Send' }))
     expect(await within(drawer).findByText(/Remove the files that could not be uploaded/)).toBeInTheDocument()
 

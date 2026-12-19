@@ -1,5 +1,5 @@
 import { Body1, Caption1, makeStyles, MessageBar, MessageBarBody, Spinner, tokens } from '@fluentui/react-components'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { errorMessage } from '../api/client'
 import { useMessages } from '../api/queries'
 import { useI18n } from '../i18n/useI18n'
@@ -42,14 +42,18 @@ export function FolderMessages({ folder, label, selectedUid, onOpen, onOpenLeft 
   const bulk = useBulkActions(folder)
   const [checked, setChecked] = useState<ReadonlySet<number>>(() => new Set())
   const [outcome, setOutcome] = useState<BulkOutcome>()
+  // Whether the reader changed the selection last, so its count is the news.
+  const [selecting, setSelecting] = useState(false)
 
   // A new selection starts afresh: the last result no longer applies.
   const select = (next: (previous: ReadonlySet<number>) => ReadonlySet<number>) => {
     setOutcome(undefined)
+    setSelecting(true)
     setChecked(next)
   }
   const run = (uids: readonly number[], change: BulkChange) => {
     setOutcome(undefined)
+    setSelecting(false)
     bulk.mutate(
       { uids, change },
       {
@@ -67,10 +71,17 @@ export function FolderMessages({ folder, label, selectedUid, onOpen, onOpenLeft 
     )
   }
 
+  const all = messages.data?.pages.flatMap((page) => page.messages) ?? []
+  // Only rows still in the list count as checked.
+  const checkedUids = all.filter((m) => checked.has(m.uid)).map((m) => m.uid)
+  const news = selecting ? t.bulk.selected(checkedUids.length) : outcome && outcome.done.length > 0 ? t.bulk.done(outcome.done.length) : ''
+
+  // The region stays in place (by its key) whatever the list shows: a screen
+  // reader says what changes in a region, not one that comes with its text.
   const status = (
-    <>
+    <Fragment key="status">
       <div role="status" className={styles.hidden}>
-        {outcome && outcome.done.length > 0 ? t.bulk.done(outcome.done.length) : ''}
+        {news}
       </div>
       {outcome && outcome.failed.length > 0 && (
         <MessageBar intent={outcome.error ? 'error' : 'warning'}>
@@ -80,7 +91,7 @@ export function FolderMessages({ folder, label, selectedUid, onOpen, onOpenLeft 
           </MessageBarBody>
         </MessageBar>
       )}
-    </>
+    </Fragment>
   )
 
   if (messages.isPending) {
@@ -89,7 +100,6 @@ export function FolderMessages({ folder, label, selectedUid, onOpen, onOpenLeft 
   if (!messages.data) {
     return <ErrorState error={messages.error} onRetry={() => void messages.refetch()} />
   }
-  const all = messages.data.pages.flatMap((page) => page.messages)
   if (all.length === 0) {
     return (
       <>
@@ -101,8 +111,6 @@ export function FolderMessages({ folder, label, selectedUid, onOpen, onOpenLeft 
       </>
     )
   }
-  // Only rows still in the list count as checked.
-  const checkedUids = all.filter((m) => checked.has(m.uid)).map((m) => m.uid)
   const onCheck = (uid: number, on: boolean) =>
     select((previous) => {
       const next = new Set(previous)

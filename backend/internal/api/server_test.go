@@ -292,16 +292,16 @@ func TestAuthentication(t *testing.T) {
 		{name: "ID token", claims: with("token_use", "id"), wantCode: http.StatusUnauthorized, wantErr: "unauthorized"},
 		{name: "token of another app client", claims: with("client_id", "other-client"), wantCode: http.StatusUnauthorized, wantErr: "unauthorized"},
 		{name: "token of another pool", claims: with("iss", "https://cognito-idp.ap-southeast-1.amazonaws.com/other"), wantCode: http.StatusUnauthorized, wantErr: "unauthorized"},
-		{name: "unknown sub", claims: access("sub-mallory"), wantCode: http.StatusForbidden, wantErr: "forbidden"},
+		{name: "unknown sub", claims: access("sub-mallory"), wantCode: http.StatusForbidden, wantErr: "account_inactive"},
 		{
 			name: "suspended user", claims: access("sub-alice"),
 			setup:    func(f *fixture) { f.dir.principals["sub-alice"].Status = auth.StatusSuspended },
-			wantCode: http.StatusForbidden, wantErr: "forbidden",
+			wantCode: http.StatusForbidden, wantErr: "account_inactive",
 		},
 		{
 			name: "suspended domain", claims: access("sub-alice"),
 			setup:    func(f *fixture) { f.dir.domains["example.com"] = routing.DomainSuspended },
-			wantCode: http.StatusForbidden, wantErr: "forbidden",
+			wantCode: http.StatusForbidden, wantErr: "account_inactive",
 		},
 		{
 			name: "table unavailable", claims: access("sub-alice"),

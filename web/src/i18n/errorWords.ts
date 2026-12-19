@@ -6,6 +6,8 @@
  */
 export const enErrors = {
   unknown: 'Something went wrong. Try again.',
+  /** A refusal this version of the app does not know, with what the API said. */
+  other: (detail: string) => `This could not be done: ${detail}.`,
   codes: {
     // The client's own: no answer came back.
     unreachable: 'Could not reach the mail service. Check your connection.',
@@ -14,6 +16,7 @@ export const enErrors = {
     unavailable: 'The mail service is not available. Try again later.',
     internal: 'Something went wrong in the mail service. Try again later.',
     unauthorized: 'Sign in again.',
+    account_inactive: 'This account is suspended or not set up yet. Ask your administrator.',
     not_found: 'It is no longer there. It may have been moved, changed or deleted.',
     busy: 'Something else was changing this at the same time. Try again.',
     changed: 'Someone else changed this since you opened it. Reload and try again.',
@@ -66,12 +69,14 @@ export const enErrors = {
   detailed: {
     bad_request: (detail: string) => `This could not be done: ${detail}.`,
     invalid_message: (detail: string) => `The message cannot be used as it is: ${detail}.`,
+    invalid_file: (detail: string) => `This file cannot be attached: ${detail}.`,
     forbidden: (detail: string) => `You may not do this: ${detail}.`,
   },
 }
 
 export const thErrors: typeof enErrors = {
   unknown: 'เกิดข้อผิดพลาด ลองอีกครั้ง',
+  other: (detail: string) => `ทำรายการไม่สำเร็จ (${detail})`,
   codes: {
     unreachable: 'ติดต่อระบบเมลไม่ได้ ตรวจสอบการเชื่อมต่ออินเทอร์เน็ต',
     unreachable_write: 'ติดต่อระบบเมลไม่ได้ จึงไม่แน่ใจว่าบันทึกไปแล้วหรือยัง โหลดหน้าใหม่ก่อนลองอีกครั้ง',
@@ -79,6 +84,7 @@ export const thErrors: typeof enErrors = {
     unavailable: 'ระบบเมลไม่พร้อมใช้งานชั่วคราว ลองอีกครั้งภายหลัง',
     internal: 'ระบบเมลขัดข้อง ลองอีกครั้งภายหลัง',
     unauthorized: 'เข้าสู่ระบบอีกครั้ง',
+    account_inactive: 'บัญชีนี้ถูกระงับหรือยังตั้งค่าไม่เสร็จ ติดต่อผู้ดูแล',
     not_found: 'ไม่พบรายการนี้แล้ว อาจถูกย้าย แก้ไข หรือลบไป',
     busy: 'มีการแก้ไขรายการนี้พร้อมกันอยู่ ลองอีกครั้ง',
     changed: 'มีคนแก้ไขรายการนี้หลังจากที่คุณเปิดไว้ โหลดหน้าใหม่แล้วลองอีกครั้ง',
@@ -98,12 +104,12 @@ export const thErrors: typeof enErrors = {
 
     wrong_code: 'รหัสไม่ถูกต้อง ใช้ไปแล้ว หรือหมดอายุ ส่งรหัสใหม่',
     too_many: 'ส่งรหัสเกินจำนวนของวันนี้แล้ว ลองอีกครั้งพรุ่งนี้',
-    not_an_address: 'ใส่ที่อยู่อีเมลหนึ่งที่',
+    not_an_address: 'ใส่ที่อยู่อีเมลเพียงที่อยู่เดียว',
     address_hosted: 'ที่อยู่นี้อยู่ในระบบเมลนี้แล้ว ขอให้ผู้ดูแลสร้างชื่อแฝงแทน',
 
     rights_changed: 'สิทธิ์ผู้ดูแลของคุณเปลี่ยนไปแล้ว เข้าสู่ระบบอีกครั้ง',
     address_taken: 'ที่อยู่นี้มีคนใช้แล้ว',
-    no_such_address: 'ที่อยู่รับเมลที่ไม่มีเจ้าของ ต้องเป็นกล่องจดหมายหรือชื่อแฝงที่มีอยู่ในโดเมนนี้',
+    no_such_address: 'ที่อยู่รับทั้งหมดต้องเป็นกล่องจดหมายหรือชื่อแฝงที่มีอยู่ในโดเมนนี้',
     no_sign_in: 'กล่องจดหมายนี้ยังไม่มีบัญชีเข้าสู่ระบบ เชิญผู้ใช้ก่อน',
     has_sign_in: 'กล่องจดหมายนี้มีบัญชีเข้าสู่ระบบแล้ว',
     sign_in_taken: 'บัญชีเข้าสู่ระบบนี้เป็นของกล่องจดหมายอื่น ต้องให้ผู้ดูแลเซิร์ฟเวอร์แก้ไข',
@@ -128,6 +134,7 @@ export const thErrors: typeof enErrors = {
   detailed: {
     bad_request: (detail: string) => `ทำรายการไม่ได้ เพราะข้อมูลไม่ถูกต้อง (${detail})`,
     invalid_message: (detail: string) => `ใช้เมลฉบับนี้ไม่ได้ ตรวจผู้รับ หัวเรื่อง เนื้อหา และไฟล์แนบ (${detail})`,
+    invalid_file: (detail: string) => `แนบไฟล์นี้ไม่ได้ ตรวจชื่อ ชนิด และขนาดของไฟล์ (${detail})`,
     forbidden: (detail: string) => `คุณไม่มีสิทธิ์ทำรายการนี้ (${detail})`,
   },
 }

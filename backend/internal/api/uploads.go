@@ -89,7 +89,7 @@ func (s Server) startUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	upload, err := s.Uploads.Start(r.Context(), principalFrom(r.Context()).UserID, req)
 	if errors.Is(err, outbound.ErrInvalidMessage) {
-		failInvalidMessage(w, err)
+		writeError(w, http.StatusBadRequest, "invalid_file", invalidDetail(err))
 		return
 	}
 	if err != nil {
