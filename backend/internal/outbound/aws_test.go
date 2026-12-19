@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -166,6 +167,29 @@ func TestHandler_RetriesFailuresAndDropsInvalidJobs(t *testing.T) {
 	}
 	if strings.Count(logs.String(), "dropping invalid job") != 2 {
 		t.Errorf("logs = %s, want two dropped jobs", logs)
+	}
+}
+
+func TestHandler_GivesUpOnlyOnTheLastReceive(t *testing.T) {
+	for _, tc := range []struct {
+		received    string
+		maxReceives int
+		retried     bool
+	}{{"4", 5, true}, {"5", 5, false}, {"6", 5, false}, {"9", 0, true}, {"", 5, true}} {
+		f := newSender(t, "alice@example.org")
+		f.mailer.err = fmt.Errorf("%w: Throttling", errNotAccepted)
+		envelope, _ := json.Marshal(f.job)
+		f.objects.blobs[envelopeKey("01OUT")] = envelope
+		body, _ := json.Marshal(queued{ID: "01OUT"})
+		h := Handler{Sender: f.sender, Log: slog.New(slog.NewJSONHandler(io.Discard, nil)), MaxReceives: tc.maxReceives}
+
+		res, err := h.Handle(context.Background(), events.SQSEvent{Records: []events.SQSMessage{
+			{MessageId: "m1", Body: string(body), Attributes: map[string]string{"ApproximateReceiveCount": tc.received}},
+		}})
+
+		if err != nil || (len(res.BatchItemFailures) == 1) != tc.retried {
+			t.Errorf("receive %q of %d: %+v, %v; want retried %v", tc.received, tc.maxReceives, res, err, tc.retried)
+		}
 	}
 }
 

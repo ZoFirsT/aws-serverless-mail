@@ -100,6 +100,7 @@ export class ObservabilityStack extends Stack {
     this.createDashboard(ssm.StringParameter.valueForStringParameter(this, HTTP_API_ID_PARAMETER));
     this.createThrottleAlarm(props.alarmTopic);
     this.createForwardFailureAlarm(props.alarmTopic);
+    this.createGaveUpAlarm(props.alarmTopic);
   }
 
   private createDashboard(httpApiId: string): void {
@@ -134,6 +135,7 @@ export class ObservabilityStack extends Stack {
               mailMetric('Sender', 'MessagesSent'),
               mailMetric('Sender', 'Undeliverable'),
               mailMetric('Sender', 'SESRejected'),
+              mailMetric('Sender', 'GaveUp'),
             ],
           }),
           new cloudwatch.GraphWidget({
@@ -190,6 +192,20 @@ export class ObservabilityStack extends Stack {
         ],
       ],
     });
+  }
+
+  /** The user gets a report and can send again, but the next message fails the same way until someone looks. */
+  private createGaveUpAlarm(topic: sns.ITopic): void {
+    const alarm = mailMetric('Sender', 'GaveUp').createAlarm(this, 'GaveUpAlarm', {
+      alarmName: `${PROJECT_NAME}-send-gave-up`,
+      alarmDescription:
+        'SES did not take a message after 5 tries, and its sender got a report. Search the Sender logs for "gave up sending through SES"; check the SES daily quota and sending status.',
+      threshold: 1,
+      evaluationPeriods: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    alarm.addAlarmAction(new cloudwatchActions.SnsAction(topic));
   }
 
   /**

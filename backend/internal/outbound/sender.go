@@ -40,6 +40,9 @@ const (
 
 // Errors that end a job without a retry.
 var (
+	// errNotAccepted means SES answered that it did not take the message, for
+	// now. A request without an answer is another error: SES may have it.
+	errNotAccepted = errors.New("ses send email")
 	// ErrInvalidJob means a queued job cannot be trusted or no longer may be
 	// sent; it is logged and dropped.
 	ErrInvalidJob = errors.New("outbound: invalid job")
@@ -114,6 +117,7 @@ var clean = routing.Verdicts{
 type outcome struct {
 	local, undeliverable, full int
 	rejected                   string
+	gaveUp                     bool
 	// failures are the recipients the sender knows the message did not
 	// reach: local ones, and remote ones when SES refused it outright.
 	failures []Failure
@@ -124,6 +128,8 @@ const (
 	statusNoMailbox   = "5.1.1"
 	statusMailboxFull = "5.2.2"
 	statusRefused     = "5.7.1"
+	// statusGaveUp: tried until the last receive (RFC 3463, delivery time expired).
+	statusGaveUp = "4.4.7"
 	// senderReportSuffix names the one report of the failures the sender found.
 	senderReportSuffix = "-sender"
 )
@@ -140,8 +146,10 @@ func (o *outcome) fail(recipient, status, why string) {
 // Send delivers one queued message: local recipients straight to their
 // mailboxes, everyone else through SES, then the sender's Sent copy. It
 // checks the job again, since a domain may have been suspended since it was
-// queued. Errors that may be transient are returned so the queue retries.
-func (s *Sender) Send(ctx context.Context, id string) error {
+// queued. Errors that may be transient are returned so the queue retries. On
+// the last try, after which the queue would set the job aside, a message SES
+// still does not take is reported to its sender instead.
+func (s *Sender) Send(ctx context.Context, id string, lastTry bool) error {
 	if !jobIDPattern.MatchString(id) {
 		return fmt.Errorf("%w: bad id", ErrInvalidJob)
 	}
@@ -156,9 +164,14 @@ func (s *Sender) Send(ctx context.Context, id string) error {
 		return err
 	}
 	if err := s.trust(ctx, job, msg); err != nil {
+		if errors.Is(err, ErrDomainNotActive) && !job.generated() {
+			if reportErr := s.reportRefusal(ctx, job, raw, msg, err, log); reportErr != nil {
+				return reportErr
+			}
+		}
 		return err
 	}
-	res, err := s.deliver(ctx, job, raw, msg, log)
+	res, err := s.deliver(ctx, job, raw, msg, lastTry, log)
 	if err != nil {
 		return err
 	}
@@ -166,12 +179,15 @@ func (s *Sender) Send(ctx context.Context, id string) error {
 		log.Warn("SES refused the message", "sesError", res.rejected)
 	}
 	log.Info("message sent", "localCopies", res.local, "undeliverable", res.undeliverable, "full", res.full)
-	rejected := 0
+	rejected, gaveUp := 0, 0
 	if res.rejected != "" {
 		rejected = 1
 	}
+	if res.gaveUp {
+		gaveUp = 1
+	}
 	metrics.Emit(ctx, log, "Sender", metrics.Count("MessagesSent", 1), metrics.Count("LocalCopies", res.local),
-		metrics.Count("Undeliverable", res.undeliverable+res.full), metrics.Count("SESRejected", rejected))
+		metrics.Count("Undeliverable", res.undeliverable+res.full), metrics.Count("SESRejected", rejected), metrics.Count("GaveUp", gaveUp))
 	return nil
 }
 
@@ -182,15 +198,31 @@ func (s *Sender) logger() *slog.Logger {
 	return s.Log
 }
 
-func (s *Sender) deliver(ctx context.Context, job Job, raw []byte, msg *mailparse.Message, log *slog.Logger) (outcome, error) {
+// reportRefusal tells the user that a message they queued will not go out,
+// because their domain was suspended or its sending paused meanwhile. The
+// Sent copy keeps what they wrote. A From the user may not use gets neither:
+// the job may not be theirs.
+func (s *Sender) reportRefusal(ctx context.Context, job Job, raw []byte, msg *mailparse.Message, cause error, log *slog.Logger) error {
+	why := "your domain is not active, so it may not send mail; ask its administrator"
+	if errors.Is(cause, ErrSendingPaused) {
+		why = "sending is paused for your domain; ask its administrator"
+	}
+	var res outcome
+	for _, rcpt := range job.Recipients {
+		res.fail(rcpt, statusRefused, why)
+	}
+	if err := s.keepSentCopy(ctx, job, job.delivery(raw, msg), log); err != nil {
+		return err
+	}
+	return s.reportFailures(ctx, job, msg, res.failures, log)
+}
+
+func (s *Sender) deliver(ctx context.Context, job Job, raw []byte, msg *mailparse.Message, lastTry bool, log *slog.Logger) (outcome, error) {
 	local, external, err := s.split(ctx, job.Recipients)
 	if err != nil {
 		return outcome{}, err
 	}
-	delivery := store.Delivery{
-		SESMessageID: job.ID, BlobKey: OutboxPrefix + job.ID, Size: int64(len(raw)),
-		InternalDate: job.SubmittedAt, Message: msg,
-	}
+	delivery := job.delivery(raw, msg)
 	res, err := s.deliverLocal(ctx, job, local, delivery, log)
 	if err != nil {
 		return outcome{}, err
@@ -205,10 +237,16 @@ func (s *Sender) deliver(ctx context.Context, job Job, raw []byte, msg *mailpars
 		for _, rcpt := range external {
 			res.fail(rcpt, statusRefused, "refused by the platform's mail service ("+res.rejected+")")
 		}
+	case lastTry && errors.Is(err, errNotAccepted):
+		log.Error("gave up sending through SES", "error", err)
+		res.gaveUp = true
+		for _, rcpt := range external {
+			res.fail(rcpt, statusGaveUp, "the platform's mail service did not take the message after several tries")
+		}
 	case err != nil:
 		return outcome{}, err
 	}
-	if job.Auto || job.Forward || job.Confirm {
+	if job.generated() {
 		// Nobody wrote an automatic reply or a forwarded copy: no Sent copy,
 		// and no report a reply to it would only add to (#23).
 		return res, nil
@@ -243,6 +281,18 @@ func (s *Sender) reportFailures(ctx context.Context, job Job, msg *mailparse.Mes
 		}
 	}
 	return err
+}
+
+// generated reports mail that no person wrote: an automatic reply, a
+// forwarded copy or a confirmation code.
+func (j Job) generated() bool { return j.Auto || j.Forward || j.Confirm }
+
+// delivery is a copy of the job's message for a mailbox of the platform.
+func (j Job) delivery(raw []byte, msg *mailparse.Message) store.Delivery {
+	return store.Delivery{
+		SESMessageID: j.ID, BlobKey: OutboxPrefix + j.ID, Size: int64(len(raw)),
+		InternalDate: j.SubmittedAt, Message: msg,
+	}
 }
 
 // envelope reads the job the submitter stored next to the message.
@@ -432,7 +482,7 @@ func (s *Sender) deliverLocal(ctx context.Context, job Job, recipients []string,
 // ingest, an offer that fails is logged and not retried: a retry finds the
 // copy stored (Duplicate) and offers nothing.
 func (s *Sender) offer(ctx context.Context, job Job, t routing.Target, d store.Delivery, log *slog.Logger) {
-	if s.Arrivals == nil || job.Auto || job.Forward || job.Confirm {
+	if s.Arrivals == nil || job.generated() {
 		return
 	}
 	s.Arrivals.Offer(ctx, routing.Arrival{

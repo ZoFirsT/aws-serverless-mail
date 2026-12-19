@@ -130,6 +130,8 @@ export class OutboundStack extends Stack {
         BUCKET_NAME: props.bucket.bucketName,
         CONFIGURATION_SET: SES_CONFIGURATION_SET_NAME,
         OUTBOUND_QUEUE_URL: queue.queueUrl,
+        // On the last receive the sender tells the user that the message did not go out.
+        MAX_RECEIVES: String(MAX_RECEIVES),
       },
     });
     grantTableReads(fn, props.table);

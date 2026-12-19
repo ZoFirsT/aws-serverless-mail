@@ -112,6 +112,8 @@ describe('OutboundStack', () => {
           TABLE_NAME: Match.anyValue(),
           BUCKET_NAME: Match.anyValue(),
           OUTBOUND_QUEUE_URL: { Ref: Match.stringLikeRegexp('^OutboundQueue') },
+          // The sender gives up on the same receive as the queue.
+          MAX_RECEIVES: '5',
         }),
       },
     });

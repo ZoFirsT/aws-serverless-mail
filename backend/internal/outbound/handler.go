@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -21,6 +22,9 @@ const deadlineMargin = 15 * time.Second
 type Handler struct {
 	Sender *Sender
 	Log    *slog.Logger
+	// MaxReceives is the queue's max receives: the sender gives up on that
+	// one. At 0 it never gives up.
+	MaxReceives int
 }
 
 // Handle sends one SQS batch.
@@ -61,5 +65,12 @@ func (h Handler) handleRecord(ctx context.Context, record events.SQSMessage) (er
 	if err := json.Unmarshal([]byte(record.Body), &q); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidJob, err)
 	}
-	return h.Sender.Send(ctx, q.ID)
+	return h.Sender.Send(ctx, q.ID, h.lastTry(record))
+}
+
+// lastTry tells whether the queue sets the job aside if this try fails. An
+// unreadable count is not the last.
+func (h Handler) lastTry(record events.SQSMessage) bool {
+	received, err := strconv.Atoi(record.Attributes["ApproximateReceiveCount"])
+	return err == nil && h.MaxReceives > 0 && received >= h.MaxReceives
 }

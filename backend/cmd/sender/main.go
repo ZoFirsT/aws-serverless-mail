@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/aws/aws-lambda-go/lambda"
@@ -45,6 +46,10 @@ func newHandler(ctx context.Context, log *slog.Logger) (outbound.Handler, error)
 	if table == "" || bucket == "" || configSet == "" || queueURL == "" {
 		return outbound.Handler{}, errors.New("TABLE_NAME, BUCKET_NAME, CONFIGURATION_SET and OUTBOUND_QUEUE_URL must be set")
 	}
+	maxReceives, err := strconv.Atoi(os.Getenv("MAX_RECEIVES"))
+	if err != nil || maxReceives < 1 {
+		return outbound.Handler{}, errors.New("MAX_RECEIVES must be the queue's max receives")
+	}
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
 		return outbound.Handler{}, fmt.Errorf("load AWS config: %w", err)
@@ -68,5 +73,5 @@ func newHandler(ctx context.Context, log *slog.Logger) (outbound.Handler, error)
 		},
 		Log: log,
 	}
-	return outbound.Handler{Sender: sender, Log: log}, nil
+	return outbound.Handler{Sender: sender, Log: log, MaxReceives: maxReceives}, nil
 }
