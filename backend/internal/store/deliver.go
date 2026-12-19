@@ -109,6 +109,7 @@ type messageItem struct {
 	MessageID      string              `dynamodbav:"messageId,omitempty"`
 	ThreadID       string              `dynamodbav:"threadId"`
 	InternalDate   string              `dynamodbav:"internalDate"`
+	EnteredAt      string              `dynamodbav:"enteredAt"`
 	Size           int64               `dynamodbav:"size"`
 	Subject        string              `dynamodbav:"subject"`
 	From           []mailparse.Address `dynamodbav:"from,omitempty"`
@@ -265,7 +266,8 @@ func (s *Store) messageAttributes(d Delivery, msg *mailparse.Message, next Deliv
 		PK: "USR#" + d.UserID, SK: messageSK(string(d.Folder), next.UID),
 		UID: next.UID, FolderID: string(d.Folder), SESMessageID: d.SESMessageID, BlobKey: d.BlobKey,
 		MessageID: msg.MessageID, ThreadID: next.ThreadID, InternalDate: internalDate, Size: d.Size,
-		Subject: msg.Subject, From: limitAddresses(msg.From), To: limitAddresses(msg.To), Snippet: msg.Snippet,
+		EnteredAt: s.now().UTC().Format(time.RFC3339Nano),
+		Subject:   msg.Subject, From: limitAddresses(msg.From), To: limitAddresses(msg.To), Snippet: msg.Snippet,
 		HasAttachments: msg.HasAttachments(), SearchText: msg.SearchText(), ModSeq: next.ModSeq,
 		GSI1PK: "THR#" + d.UserID + "#" + next.ThreadID, GSI1SK: internalDate,
 		GSI2PK: "USR#" + d.UserID, GSI2SK: fmt.Sprintf("MOD#%015d", next.ModSeq),

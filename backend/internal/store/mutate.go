@@ -111,7 +111,7 @@ func (s *Store) MoveMessage(ctx context.Context, userID, from string, uid int64,
 		moved := maps.Clone(snap.item)
 		moved["SK"], moved["uid"], moved["folderId"] = str(messageSK(to, newUID)), num(newUID), str(to)
 		moved["modseq"], moved["GSI2SK"] = num(next), str("MOD#"+pad(next))
-		moved[movedAtAttr] = str(s.now().UTC().Format(time.RFC3339Nano))
+		moved[enteredAtAttr] = str(s.now().UTC().Format(time.RFC3339Nano))
 		u, size := unseen(snap.msg.Flags), snap.msg.Size
 		destUpdate := s.update(itemKey("USR#"+userID, "FLD#"+to), "SET lastUid = :uid ADD #total :one, unseen :u, sizeBytes :size",
 			map[string]string{"#total": "total"},

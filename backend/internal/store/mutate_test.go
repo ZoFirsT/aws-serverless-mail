@@ -9,8 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 )
 
 func boolP(v bool) *bool { return &v }
@@ -340,19 +343,48 @@ func TestListExpired_CountsFromTheMoveAndStopsAtTheFirstNewerMessage(t *testing.
 	}
 }
 
-func TestListExpired_UsesTheArrivalOfAMessageThatNeverMoved(t *testing.T) {
-	s, client, uid := mailbox(t)
+// Late mail, such as a redriven queue's, gets its 30 days too: its own date
+// does not count.
+func TestListExpired_CountsFromTheDeliveryNotFromTheMailsDate(t *testing.T) {
+	s, _ := newTestStore(t)
 	ctx := context.Background()
-	arrived, err := time.Parse(time.RFC3339Nano, attrString(getItem(t, client, s.table, "USR#"+uid, "MSG#inbox#0000000001"), "internalDate"))
-	if err != nil {
-		t.Fatalf("internalDate: %v", err)
+	host(t, s, "company-a.com")
+	user := mustCreateUser(t, s, "bob@company-a.com", 0)
+	delivered := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return delivered }
+	d := delivery(user.ID, "ses-late", "late@example.com")
+	d.Folder, d.InternalDate = routing.FolderJunk, delivered.AddDate(-1, 0, 0)
+	if _, err := s.Deliver(ctx, d); err != nil {
+		t.Fatalf("Deliver: %v", err)
 	}
 
-	if got, err := s.ListExpired(ctx, uid, "inbox", arrived, 10); err != nil || len(got) != 0 {
-		t.Errorf("at its arrival: %v, %v; want none", got, err)
+	for before, want := range map[time.Time][]int64{delivered: {}, delivered.Add(time.Second): {1}} {
+		if got, err := s.ListExpired(ctx, user.ID, "junk", before, 10); err != nil || !slices.Equal(got, want) {
+			t.Errorf("ListExpired before %v = %v, %v; want %v", before, got, err, want)
+		}
 	}
-	if got, err := s.ListExpired(ctx, uid, "inbox", arrived.Add(time.Second), 10); err != nil || len(got) == 0 || got[0] != 1 {
-		t.Errorf("after its arrival: %v, %v; want it first", got, err)
+}
+
+// Messages from before enteredAt was recorded are never guessed to be old:
+// they go once a message that entered after them is old.
+func TestListExpired_KeepsAMessageWithoutATimeUntilALaterOneIsOld(t *testing.T) {
+	s, client, uid := mailbox(t)
+	ctx := context.Background()
+	entered := s.now() // the test store's clock stands still
+	if _, err := client.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName: &s.table, Key: itemKey("USR#"+uid, "MSG#inbox#0000000001"), UpdateExpression: aws.String("REMOVE enteredAt"),
+	}); err != nil {
+		t.Fatalf("UpdateItem: %v", err)
+	}
+
+	if got, err := s.ListExpired(ctx, uid, "inbox", entered.Add(time.Hour), 1); err != nil || len(got) != 0 {
+		t.Errorf("alone: %v, %v; want it kept", got, err)
+	}
+	if got, err := s.ListExpired(ctx, uid, "inbox", entered.Add(-time.Hour), 10); err != nil || len(got) != 0 {
+		t.Errorf("before a newer message: %v, %v; want both kept", got, err)
+	}
+	if got, err := s.ListExpired(ctx, uid, "inbox", entered.Add(time.Hour), 10); err != nil || !slices.Equal(got, []int64{1, 2}) {
+		t.Errorf("before an old message: %v, %v; want both", got, err)
 	}
 }
 
