@@ -96,7 +96,9 @@ describe('SecurityPanel', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Set up' }))
     expect(await screen.findByText('ABCD EFGH IJKL MNOP')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Close' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Open security' }))
+    // The page behind the panel stays aria-hidden until Fluent's focus manager
+    // catches up with the close, so wait for the button rather than assume it.
+    await userEvent.click(await screen.findByRole('button', { name: 'Open security' }))
 
     expect(await screen.findByRole('button', { name: 'Set up' })).toBeInTheDocument()
     expect(screen.queryByText('ABCD EFGH IJKL MNOP')).toBeNull()
