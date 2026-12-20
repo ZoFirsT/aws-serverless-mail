@@ -355,7 +355,7 @@ Short format: **Context → Decision → Consequences → Revisit when**
 **Decision**
 - λ ingest and λ sender put `{userId, folder, uid}` on an SQS queue, and λ notifier sends Web Push (VAPID, RFC 8291) with `webpush-go`. The payload is encrypted without padding: a message padded to 4 KB is refused on some Android phones.
 - A delivery never fails or repeats because of a notification. One may be lost, which costs nothing but the notification.
-- All of a user's devices are one item outside `USR#`. The notifier's role can then change only that, the limit and the new device are one step, and a password reset removes all of them in its transaction.
+- All of a user's devices are one item outside `USR#`. The notifier's role can then change only that, the limit and the new device are one step, and a password reset removes all of them in its transaction. It also notes the time there: a session from before the reset cannot add a device with a token that has not expired yet.
 - A custom resource makes the VAPID key and keeps it in Parameter Store as a SecureString under the account's default SSM key. CloudFormation cannot create a SecureString, and a key in the configuration would have to pass through CI.
 - Only known push services are accepted as endpoints.
 - The notification shows the sender and the subject by default, as mail apps do, and the user can hide them.
@@ -363,6 +363,7 @@ Short format: **Context → Decision → Consequences → Revisit when**
 **Consequences**
 - The key cannot be rotated without every user turning notifications on again. Deleting the stack keeps the parameter for that reason.
 - Whoever signs in with a stolen password can add a device and see senders and subjects until the password is reset, which removes it. The list of devices shows it.
+- The deployment role can read the key, as it can all of `/mail/*` in Parameter Store (ADR-016).
 - Push services learn when a user gets mail, though not from whom or what.
 - A browser with a push service that is not on the list cannot be used until the list is extended.
 - On an iPhone the user must add the app to the Home Screen first, which is Apple's rule.

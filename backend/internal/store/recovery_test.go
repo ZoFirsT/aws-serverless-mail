@@ -102,7 +102,7 @@ func TestResetCode_WorksOnceAndIsAudited(t *testing.T) {
 			t.Fatalf("PutResetCode: %v", err)
 		}
 	}
-	if _, err := s.AddPushDevice(ctx, alice.UserID, device(1)); err != nil {
+	if _, err := s.AddPushDevice(ctx, alice.UserID, s.now(), device(1)); err != nil {
 		t.Fatal(err)
 	}
 

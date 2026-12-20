@@ -7,12 +7,16 @@ package newmail
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/autoreply"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/forwarding"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/metrics"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 )
+
+// noticeTimeout is how long mail waits for the queue of notifications.
+const noticeTimeout = 2 * time.Second
 
 // Replies answers a delivered message for a user who is away.
 type Replies interface {
@@ -65,6 +69,8 @@ func (o Offers) notify(ctx context.Context, a routing.Arrival, log *slog.Logger)
 	if o.Notices == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, noticeTimeout)
+	defer cancel()
 	if err := o.Notices.Notify(ctx, a.Target.UserID, a.Target.Folder, a.UID); err != nil {
 		log.Warn("notification not queued", "userId", a.Target.UserID, "error", err.Error())
 	}

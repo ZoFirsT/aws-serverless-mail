@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -18,13 +19,16 @@ type fakeNotifications struct {
 	settings map[string]store.NotificationSettings
 	devices  map[string][]store.PushDevice
 	err      error
+	// signedInAt is the session of the last device added.
+	signedInAt time.Time
 }
 
 func (f *fakeNotifications) PushDevices(_ context.Context, userID string) ([]store.PushDevice, error) {
 	return f.devices[userID], f.err
 }
 
-func (f *fakeNotifications) AddPushDevice(_ context.Context, userID string, d store.PushDevice) (store.PushDevice, error) {
+func (f *fakeNotifications) AddPushDevice(_ context.Context, userID string, signedInAt time.Time, d store.PushDevice) (store.PushDevice, error) {
+	f.signedInAt = signedInAt
 	if f.err != nil {
 		return store.PushDevice{}, f.err
 	}
@@ -169,12 +173,31 @@ func TestNotifications_StoreFailures(t *testing.T) {
 		{http.MethodPut, "", `{}`, errors.New("down"), http.StatusServiceUnavailable},
 		{http.MethodPost, "/devices", deviceBody("https://web.push.apple.com/x", "a"), errors.New("down"), http.StatusServiceUnavailable},
 		{http.MethodPost, "/devices", deviceBody("https://web.push.apple.com/x", "a"), store.ErrTooManyDevices, http.StatusConflict},
+		{http.MethodPost, "/devices", deviceBody("https://web.push.apple.com/x", "a"), store.ErrSessionReset, http.StatusUnauthorized},
 		{http.MethodDelete, "/devices/d1", "", errors.New("down"), http.StatusServiceUnavailable},
 	} {
 		kept, h := notificationsHandler()
 		kept.err = tc.err
 		if rec := change(t, h, tc.method, notificationsPath+tc.path, tc.body); rec.Code != tc.want {
 			t.Errorf("%s %s with %v = %d, want %d", tc.method, tc.path, tc.err, rec.Code, tc.want)
+		}
+	}
+}
+
+// The store compares it with the user's last reset.
+func TestNotifications_ADeviceIsAddedByASessionOfKnownAge(t *testing.T) {
+	for claim, want := range map[string]int64{"1766200000": 1766200000, "1.7662E9": 1766200000, "": 0, "soon": 0} {
+		kept, h := notificationsHandler()
+		claims := accessClaims(userSub)
+		claims["auth_time"] = claim
+		req := httptest.NewRequest(http.MethodPost, notificationsPath+"/devices", strings.NewReader(deviceBody("https://web.push.apple.com/x", "a")))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+
+		h.ServeHTTP(rec, req.WithContext(WithClaims(req.Context(), claims)))
+
+		if rec.Code != http.StatusCreated || kept.signedInAt.Unix() != want {
+			t.Errorf("auth_time %q: %d, signed in at %d, want %d", claim, rec.Code, kept.signedInAt.Unix(), want)
 		}
 	}
 }

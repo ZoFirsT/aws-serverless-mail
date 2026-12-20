@@ -130,16 +130,19 @@ func TestHandle_SaysOnlyWhatTheUserAllows(t *testing.T) {
 	nameless.message.From[0].Name = ""
 	senderless := newMail()
 	senderless.message.From = nil
+	tricky := newMail()
+	tricky.message.From[0].Name, tricky.message.Subject = "Bank\u202e\r\n", " a\tb\x00 \u2066c "
 	long := newMail()
 	long.message.Subject = strings.Repeat("ก", 5000)
 	for name, tc := range map[string]struct {
 		store *fakeStore
 		check func(payload) bool
 	}{
-		"hidden":         {hidden, func(p payload) bool { return p == payload{UID: 7} }},
-		"no name":        {nameless, func(p payload) bool { return p.From == "bob@example.com" }},
-		"no sender":      {senderless, func(p payload) bool { return p.From == "" && p.Subject != "" }},
-		"a long subject": {long, func(p payload) bool { return p.Subject == strings.Repeat("ก", maxSubjectChars) }},
+		"hidden":          {hidden, func(p payload) bool { return p == payload{UID: 7} }},
+		"no name":         {nameless, func(p payload) bool { return p.From == "bob@example.com" }},
+		"no sender":       {senderless, func(p payload) bool { return p.From == "" && p.Subject != "" }},
+		"hidden controls": {tricky, func(p payload) bool { return p.From == "Bank" && p.Subject == "a b c" }},
+		"a long subject":  {long, func(p payload) bool { return p.Subject == strings.Repeat("ก", maxSubjectChars) }},
 	} {
 		p := &fakePush{}
 		handle(t, tc.store, p, event)

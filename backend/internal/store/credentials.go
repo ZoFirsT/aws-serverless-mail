@@ -51,7 +51,7 @@ func (s *Store) RecordReset(ctx context.Context, by Actor, email, action string,
 		}},
 		{Put: s.auditPut(domain, by, action, email, nil)},
 		{Delete: &types.Delete{TableName: aws.String(s.table), Key: recoveryKey(entry.UserID)}},
-		{Delete: &types.Delete{TableName: aws.String(s.table), Key: pushKey(entry.UserID)}},
+		s.forgetDevices(entry.UserID),
 	})
 	if cancellationCode(err, 0) == conditionFailed {
 		return ErrUserChanged

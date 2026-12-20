@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/autoreply"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/forwarding"
@@ -212,4 +214,24 @@ func TestOffer_NotifiesOncePerInboxCopy(t *testing.T) {
 	if len(notices.uids) != 1 || notices.uids[0] != 7 {
 		t.Errorf("notified of %v, want only the new Inbox copy", notices.uids)
 	}
+}
+
+// slowNotices is a queue that takes the request and never answers.
+type slowNotices struct{}
+
+func (slowNotices) Notify(ctx context.Context, _ string, _ routing.Folder, _ int64) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestOffer_DoesNotWaitLongForASlowQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		if err := (Offers{Notices: slowNotices{}}).Offer(t.Context(), arrival(routing.FolderInbox), slog.New(slog.DiscardHandler)); err != nil {
+			t.Errorf("Offer: %v", err)
+		}
+		if waited := time.Since(start); waited != noticeTimeout {
+			t.Errorf("mail waited %s for a notification, want %s", waited, noticeTimeout)
+		}
+	})
 }

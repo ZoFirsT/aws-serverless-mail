@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,7 +29,7 @@ var senderPattern = regexp.MustCompile(`^[^\s@<>",;]*@[^\s@<>",;.]+(?:\.[^\s@<>"
 // The mailbox function has it, reads too: they need the public key.
 type Notifications interface {
 	PushDevices(ctx context.Context, userID string) ([]store.PushDevice, error)
-	AddPushDevice(ctx context.Context, userID string, d store.PushDevice) (store.PushDevice, error)
+	AddPushDevice(ctx context.Context, userID string, signedInAt time.Time, d store.PushDevice) (store.PushDevice, error)
 	RemovePushDevice(ctx context.Context, userID, id string) error
 	GetNotificationSettings(ctx context.Context, userID string) (store.NotificationSettings, error)
 	PutNotificationSettings(ctx context.Context, userID string, settings store.NotificationSettings) error
@@ -171,8 +172,12 @@ func (s Server) addDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "push_not_supported", "this browser's push service is not one the platform can use")
 		return
 	}
-	added, err := s.Notifications.AddPushDevice(r.Context(), principalFrom(r.Context()).UserID,
+	added, err := s.Notifications.AddPushDevice(r.Context(), principalFrom(r.Context()).UserID, signedInAt(r.Context()),
 		store.PushDevice{Endpoint: req.Endpoint, P256dh: req.P256dh, Auth: req.Auth, Name: name})
+	if errors.Is(err, store.ErrSessionReset) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "the sign-in was reset; sign in again")
+		return
+	}
 	if errors.Is(err, store.ErrTooManyDevices) {
 		writeError(w, http.StatusConflict, "too_many_devices", "at most 10 devices can show your new mail; remove one first")
 		return
@@ -182,6 +187,17 @@ func (s Server) addDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, envelope{Data: viewDevice(added)})
+}
+
+// signedInAt is when the session began, which a refreshed token keeps; long
+// ago if the token does not say.
+func signedInAt(ctx context.Context) time.Time {
+	// A float, because JSON numbers may be written as one.
+	seconds, err := strconv.ParseFloat(ClaimsFrom(ctx)["auth_time"], 64)
+	if err != nil {
+		return time.Unix(0, 0)
+	}
+	return time.Unix(int64(seconds), 0)
 }
 
 func (s Server) removeDevice(w http.ResponseWriter, r *http.Request) {

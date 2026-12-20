@@ -112,7 +112,7 @@ export class NotificationsStack extends Stack {
     });
     grantTableReads(fn, table);
     // It forgets devices that are gone, and can change nothing else: no mail, no settings.
-    grantScopedWrites(fn, table, [{ keys: ['PUSH#*'], actions: ['dynamodb:UpdateItem'] }]);
+    grantScopedWrites(fn, table, [{ keys: ['PUSH#*'], actions: ['dynamodb:UpdateItem'], attributes: ['PK', 'SK', 'devices'] }]);
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['ssm:GetParameter'], resources: [this.keyArn] }));
     fn.node.addDependency(key);
     alarmOnErrors(this, fn, NOTIFIER_FUNCTION_NAME, alarmTopic, 'nobody is told of new mail, which still arrives');

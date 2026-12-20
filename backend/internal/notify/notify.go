@@ -12,8 +12,10 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -123,7 +125,7 @@ func (n Notifier) notify(ctx context.Context, m arrived) error {
 	}
 	p := payload{UID: m.UID}
 	if !settings.HideSubject {
-		p.From, p.Subject = firstChars(cmp.Or(name, address), maxSenderChars), firstChars(msg.Subject, maxSubjectChars)
+		p.From, p.Subject = oneLine(cmp.Or(name, address), maxSenderChars), oneLine(msg.Subject, maxSubjectChars)
 	}
 	text, err := p.encode()
 	if err != nil {
@@ -186,9 +188,18 @@ func (p payload) encode() ([]byte, error) {
 	return bytes.TrimSpace(out.Bytes()), nil
 }
 
-func firstChars(s string, most int) string {
-	if r := []rune(s); len(r) > most {
-		return string(r[:most])
-	}
-	return s
+// oneLine is the start of a text that a stranger wrote, without characters
+// that could make the rest of the notification read as something else.
+func oneLine(s string, most int) string {
+	visible := strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case unicode.In(r, unicode.Cc, unicode.Bidi_Control):
+			return -1
+		}
+		return r
+	}, s)
+	r := []rune(strings.Join(strings.Fields(visible), " "))
+	return string(r[:min(len(r), most)])
 }
