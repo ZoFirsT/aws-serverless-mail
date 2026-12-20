@@ -11,6 +11,7 @@ import {
   MenuTrigger,
   Text,
   makeStyles,
+  mergeClasses,
   tokens,
 } from '@fluentui/react-components'
 import {
@@ -27,6 +28,8 @@ import {
 } from '@fluentui/react-icons'
 import { useMe } from '../api/queries'
 import { ACCOUNT_BUTTON_ID } from './accountMenu'
+import { FOLDERS_BUTTON_ID } from './foldersButton'
+import { NARROW_MEDIA } from './useNarrow'
 import { handleInAppClick } from '../links'
 import { navigateTo } from '../navigation'
 import { DEFAULT_FOLDER, formatRoute } from '../routes'
@@ -46,10 +49,21 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackground1,
     flexShrink: 0,
   },
-  product: { fontWeight: tokens.fontWeightSemibold, padding: `0 ${tokens.spacingHorizontalS}` },
-  sections: { display: 'flex', gap: tokens.spacingHorizontalXS, flexGrow: 1 },
+  // The first to give way when the bar runs out of room.
+  product: {
+    minWidth: 0,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    fontWeight: tokens.fontWeightSemibold,
+    padding: `0 ${tokens.spacingHorizontalS}`,
+  },
+  sections: { display: 'flex', flexShrink: 0, gap: tokens.spacingHorizontalXS, flexGrow: 1 },
+  section: { [NARROW_MEDIA]: { minWidth: 'auto' } },
   current: { fontWeight: tokens.fontWeightSemibold, boxShadow: `inset 0 -2px 0 ${tokens.colorBrandStroke1}` },
-  account: { color: tokens.colorNeutralForeground1 },
+  account: { flexShrink: 0, color: tokens.colorNeutralForeground1, [NARROW_MEDIA]: { minWidth: 'auto' } },
+  // On a phone the picture stands for it; the button's name still says it.
+  email: { [NARROW_MEDIA]: { display: 'none' } },
 })
 
 export type Section = 'mail' | 'admin'
@@ -98,6 +112,7 @@ export function TopBar({
         {section === 'mail' && (
           <Button
             appearance="subtle"
+            id={FOLDERS_BUTTON_ID}
             icon={<Navigation20Regular />}
             aria-label={t.shell.folders}
             aria-expanded={navOpen}
@@ -114,7 +129,7 @@ export function TopBar({
                 appearance="subtle"
                 href={item.href}
                 aria-current={item.section === section ? 'page' : undefined}
-                className={item.section === section ? styles.current : undefined}
+                className={mergeClasses(styles.section, item.section === section && styles.current)}
                 onClick={(event) => handleInAppClick(event, () => navigateTo(item.href))}
               >
                 {t.shell[item.label]}
@@ -133,7 +148,7 @@ export function TopBar({
               aria-label={t.shell.account(email ?? '')}
               icon={<Avatar size={24} name={email || undefined} color="colorful" />}
             >
-              {email}
+              <span className={styles.email}>{email}</span>
             </Button>
           </MenuTrigger>
           <MenuPopover>

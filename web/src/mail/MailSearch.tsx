@@ -2,6 +2,7 @@ import { Body1, Button, Caption1, SearchBox, Spinner, makeStyles, tokens } from 
 import { useState } from 'react'
 import { useSearch } from '../api/queries'
 import { ErrorState } from './ErrorState'
+import { newestFirst } from './listOrder'
 import { MessageList } from './MessageList'
 import { useI18n } from '../i18n/useI18n'
 
@@ -81,7 +82,7 @@ export function SearchResults({ folder, folderName, query, selectedUid, onOpen }
   if (!search.data) {
     return <ErrorState error={search.error} onRetry={() => void search.refetch()} />
   }
-  const found = search.data.pages.flatMap((page) => page.messages)
+  const found = newestFirst(search.data.pages.flatMap((page) => page.messages))
   const scanned = search.data.pages.reduce((sum, page) => sum + page.scanned, 0)
   if (found.length === 0) {
     return (

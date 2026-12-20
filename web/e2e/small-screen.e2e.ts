@@ -1,0 +1,120 @@
+import { expect, type Locator, type Page } from '@playwright/test'
+import { domain, signInToMail, superAdmin, test, user, welcomeTitle } from './session'
+
+// #114: on a phone, half of a message's buttons were past the edge of the
+// screen, with no way to reach them. jsdom has no layout to check this.
+
+const SIZES = [
+  { width: 320, height: 640 },
+  { width: 375, height: 812 },
+  { width: 768, height: 1024 },
+  { width: 1024, height: 768 },
+  { width: 1280, height: 800 },
+  { width: 1440, height: 900 },
+] as const
+
+/** Runs check at each size, on the page as it is. */
+async function atEachSize(page: Page, check: () => Promise<void>) {
+  for (const size of SIZES) {
+    await test.step(`${size.width} px`, async () => {
+      await page.setViewportSize(size)
+      await check()
+      // Nothing sticks out sideways, so the page cannot slide left or right.
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+    })
+  }
+}
+
+/** In view from edge to edge; toBeInViewport also counts what another element clips. */
+async function expectWhole(...items: readonly Locator[]) {
+  for (const item of items) {
+    await expect(item).toBeInViewport({ ratio: 0.99 })
+  }
+}
+
+test('every button of a message can be reached at any size', async ({ page }) => {
+  await signInToMail(page, user)
+  await page.getByText(welcomeTitle).click()
+  const buttons = page.getByRole('toolbar', { name: 'Message actions' }).getByRole('button')
+  await expect(buttons).toHaveCount(9)
+
+  await atEachSize(page, async () => expectWhole(...(await buttons.all())))
+})
+
+test('the top of the page fits at any size, with the longest bar there is', async ({ page }) => {
+  await signInToMail(page, superAdmin)
+
+  await atEachSize(page, () =>
+    expectWhole(
+      page.getByRole('link', { name: 'Admin' }),
+      page.getByRole('button', { name: /^Account:/ }),
+      page.getByRole('button', { name: 'New message' }),
+    ),
+  )
+})
+
+test('a message can be written and sent at any size', async ({ page }) => {
+  await signInToMail(page, user)
+  await page.getByRole('button', { name: 'New message' }).click()
+  const drawer = page.getByRole('dialog', { name: 'New message' })
+
+  await atEachSize(page, () => expectWhole(drawer.getByRole('button', { name: 'Send' }), drawer.getByLabel('Subject')))
+})
+
+test('the admin pages fit at any size, each table in its own box', async ({ page }) => {
+  await signInToMail(page, superAdmin)
+  await page.getByRole('link', { name: 'Admin' }).click()
+  const name = page.getByRole('link', { name: domain, exact: true })
+  const status = page.getByRole('row').filter({ has: name }).getByText('Active')
+
+  await atEachSize(page, async () => {
+    await expectWhole(name)
+    const end = (box: { x: number; width: number } | null) => box!.x + box!.width
+    expect(end(await name.boundingBox())).toBeLessThanOrEqual((await status.boundingBox())!.x)
+  })
+
+  await name.click()
+  for (const tab of ['Overview', 'DNS records', 'Mailboxes', 'Aliases', 'Audit log']) {
+    await page.getByRole('tab', { name: tab }).click()
+    await atEachSize(page, async () => {
+      const blade = page.getByRole('region', { name: domain })
+      // Polled: a message bar breaks its lines anew just after the size changes.
+      await expect.poll(() => blade.evaluate((box) => box.scrollWidth - box.clientWidth), tab).toBeLessThanOrEqual(0)
+    })
+  }
+})
+
+test('on a phone the folders open over the mail and close once one is chosen', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await signInToMail(page, user)
+  const folders = page.getByRole('navigation', { name: 'Folders' })
+  await expect(folders).toBeHidden()
+
+  await page.getByRole('button', { name: 'Folders' }).click()
+  await folders.getByRole('link', { name: /^Archive/ }).click()
+
+  await expect(folders).toBeHidden()
+  await expect(page.getByRole('heading', { name: 'Archive' })).toBeVisible()
+})
+
+test('the rows stay where they are when the first one is ticked', async ({ page }) => {
+  await signInToMail(page, user)
+  const row = page.getByRole('listitem').filter({ hasText: welcomeTitle })
+  const before = (await row.boundingBox())!.y
+
+  await row.getByRole('checkbox').check()
+
+  await expect(page.getByText('1 selected', { exact: true }).first()).toBeVisible()
+  expect((await row.boundingBox())!.y).toBe(before)
+})
+
+test('the folder list keeps its width when a message opens', async ({ page }) => {
+  await signInToMail(page, user)
+  const folders = page.getByRole('navigation', { name: 'Folders' })
+  const before = (await folders.boundingBox())!.width
+
+  await page.getByText(welcomeTitle).click()
+  await expect(page.getByRole('toolbar', { name: 'Message actions' })).toBeVisible()
+
+  expect((await folders.boundingBox())!.width).toBeCloseTo(before, 1)
+})

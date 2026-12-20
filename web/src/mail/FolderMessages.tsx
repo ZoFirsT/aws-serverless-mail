@@ -1,11 +1,12 @@
 import { Body1, Caption1, makeStyles, MessageBar, MessageBarBody, Spinner, tokens } from '@fluentui/react-components'
-import { Fragment, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { errorMessage } from '../api/client'
 import { useMessages } from '../api/queries'
 import { useI18n } from '../i18n/useI18n'
 import { BulkBar } from './BulkBar'
 import { ErrorState } from './ErrorState'
 import { focusMessageList, MESSAGE_LIST_ID } from './listFocus'
+import { newestFirst } from './listOrder'
 import { MessageList } from './MessageList'
 import { type BulkChange, type BulkOutcome, useBulkActions } from './useBulkActions'
 
@@ -71,9 +72,11 @@ export function FolderMessages({ folder, label, selectedUid, onOpen, onOpenLeft 
     )
   }
 
-  const all = messages.data?.pages.flatMap((page) => page.messages) ?? []
+  const pages = messages.data?.pages
+  const all = useMemo(() => newestFirst(pages?.flatMap((page) => page.messages) ?? []), [pages])
   // Only rows still in the list count as checked.
-  const checkedUids = all.filter((m) => checked.has(m.uid)).map((m) => m.uid)
+  const checkedRows = all.filter((m) => checked.has(m.uid))
+  const checkedUids = checkedRows.map((m) => m.uid)
   const news = selecting ? t.bulk.selected(checkedUids.length) : outcome && outcome.done.length > 0 ? t.bulk.done(outcome.done.length) : ''
 
   // The region stays in place (by its key) whatever the list shows: a screen
@@ -123,16 +126,14 @@ export function FolderMessages({ folder, label, selectedUid, onOpen, onOpenLeft 
     })
   return (
     <>
-      {checkedUids.length > 0 && (
-        <BulkBar
-          folder={folder}
-          count={checkedUids.length}
-          busy={bulk.isPending}
-          onRun={(change) => run(checkedUids, change)}
-          onSelectAll={() => select(() => new Set(all.map((m) => m.uid)))}
-          onClear={() => select(() => new Set())}
-        />
-      )}
+      <BulkBar
+        folder={folder}
+        selected={checkedRows}
+        busy={bulk.isPending}
+        onRun={(change) => run(checkedUids, change)}
+        onSelectAll={() => select(() => new Set(all.map((m) => m.uid)))}
+        onClear={() => select(() => new Set())}
+      />
       {status}
       {PURGED_FOLDERS.includes(folder) && <Caption1 className={styles.note}>{t.mail.purgeNote}</Caption1>}
       <MessageList
