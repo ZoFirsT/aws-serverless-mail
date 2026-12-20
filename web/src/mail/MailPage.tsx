@@ -53,14 +53,16 @@ const useStyles = makeStyles({
 
 interface MailProps {
   readonly navOpen: boolean
+  /** Whether the folders open over the mail, on a narrow screen, not beside it. */
+  readonly navOverlay: boolean
   readonly onCloseNav: () => void
 }
 
 /** The mailbox, with a message being written over it when the user writes one. */
-export function MailPage({ navOpen = true, onCloseNav = () => {} }: Partial<MailProps>) {
+export function MailPage({ navOpen = true, navOverlay = false, onCloseNav = () => {} }: Partial<MailProps>) {
   return (
     <ComposeProvider>
-      <Mail navOpen={navOpen} onCloseNav={onCloseNav} />
+      <Mail navOpen={navOpen} navOverlay={navOverlay} onCloseNav={onCloseNav} />
     </ComposeProvider>
   )
 }
@@ -85,7 +87,7 @@ function NewMessageButton() {
 }
 
 /** Portal-style layout: folder navigation, then the list and the reading pane as side-by-side blades. */
-function Mail({ navOpen, onCloseNav }: MailProps) {
+function Mail({ navOpen, navOverlay, onCloseNav }: MailProps) {
   const styles = useStyles()
   const [route, navigate] = useRoute()
   const folders = useFolders()
@@ -106,7 +108,13 @@ function Mail({ navOpen, onCloseNav }: MailProps) {
 
   return (
     <div className={styles.page}>
-      <FolderNav open={navOpen} selected={route.folder} onSelect={(folder) => navigate({ folder })} onClose={onCloseNav} />
+      <FolderNav
+        open={navOpen}
+        overlay={navOverlay}
+        selected={route.folder}
+        onSelect={(folder) => navigate({ folder })}
+        onClose={onCloseNav}
+      />
       <main className={styles.content}>
         <div className={styles.topRow}>
           <Breadcrumb className={styles.breadcrumb} aria-label={t.mail.location}>
