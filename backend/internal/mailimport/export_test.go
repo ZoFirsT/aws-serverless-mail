@@ -2,6 +2,7 @@ package mailimport
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -161,29 +162,37 @@ func TestPlan_OldestFirstWithTheirState(t *testing.T) {
 	}
 }
 
-func TestPlan_AnIDIsTheMessageInItsFolderOfOneMailbox(t *testing.T) {
+// The ID is what keeps a second import from storing a message again.
+func TestPlan_AnIDIsACopyOfAMessageInAMailbox(t *testing.T) {
 	same := message("same", anyDay)
+	ids := func(userID string, files map[string]string) []string {
+		p, err := open(t, exported(t, files)).Plan(userID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.IDs()
+	}
 	first := planned(t, open(t, exported(t, map[string]string{"Inbox": mbox(same, same), "Work": mbox(same)})), nil)
-	later := open(t, exported(t, map[string]string{"INBOX/7.eml": "X-Mozilla-Status: 0001\r\n" + same, "Other": mbox(message("x", anyDay))}))
-
-	again, err := later.Plan("user-1", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := later.Plan("user-2", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	if len(first.Messages) != 2 || first.Repeated != 1 || first.Messages[0].ID == first.Messages[1].ID {
 		t.Fatalf("messages = %+v, repeated %d; want one in each folder and the repeated one counted", first.Messages, first.Repeated)
 	}
-	ids := func(p Plan) []string { return p.IDs() }
-	inbox := first.Messages[slices.IndexFunc(first.Messages, func(m Message) bool { return m.Folder == "inbox" })].ID
-	if !slices.Contains(ids(again), inbox) {
-		t.Error("another export of the same message has another ID")
+
+	for name, files := range map[string]map[string]string{
+		"read since, in another format": {"INBOX/7.eml": "X-Mozilla-Status: 0001\r\n" + same},
+		"moved at the old host":         {"Archive": mbox(same)},
+		"only a part of the folders":    {"Work": mbox(same)},
+		"both, in renamed folders":      {"Clients.sbd/2025": mbox(same), "Clients.sbd/2026": mbox(same)},
+	} {
+		for _, id := range ids("user-1", files) {
+			if !slices.Contains(first.IDs(), id) {
+				t.Errorf("%s: would be imported again", name)
+			}
+		}
 	}
-	if slices.Contains(ids(other), inbox) {
+	if later := ids("user-1", map[string]string{"Inbox": mbox(same), "Work": mbox(same), "Third": mbox(same)}); len(later) != 3 || slices.Contains(first.IDs(), later[2]) {
+		t.Errorf("a third copy has the IDs %v of %v", later, first.IDs())
+	}
+	if other := ids("user-2", map[string]string{"Inbox": mbox(same)}); slices.Contains(first.IDs(), other[0]) {
 		t.Error("two mailboxes share an ID")
 	}
 }
@@ -244,5 +253,36 @@ func TestPlan_AFolderNameIsSafeToShow(t *testing.T) {
 		if strings.ContainsAny(f.Name+f.From, "\x1b\u202e") || f.Name == "" || len([]rune(f.Name)) > maxFolderName {
 			t.Errorf("folder = %q from %q", f.Name, f.From)
 		}
+	}
+}
+
+func TestOpen_AnErrorNamesTheFileSafely(t *testing.T) {
+	root := exported(t, map[string]string{"in\x1b]0;x\abox": mbox(message("1", anyDay))})
+	if err := os.Chmod(filepath.Join(root, "in\x1b]0;x\abox"), 0); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := Open(context.Background(), root)
+
+	if err == nil || strings.ContainsAny(err.Error(), "\x1b\a") || !strings.Contains(err.Error(), "box") {
+		t.Errorf("error = %q, want the name without its control characters", err)
+	}
+}
+
+func TestOpen_HasLimits(t *testing.T) {
+	root := exported(t, map[string]string{"Inbox": mbox(message("1", anyDay), message("2", anyDay)), "Work": mbox(message("3", anyDay))})
+	for name, limit := range map[string]limits{"messages": {messages: 2, folders: 9}, "folders": {messages: 9, folders: 1}} {
+		if _, err := openWithin(context.Background(), root, limit); !errors.Is(err, errTooMuch) {
+			t.Errorf("%s: %v, want errTooMuch", name, err)
+		}
+	}
+}
+
+func TestOpen_ReportsWhatItLeavesOutAndDoubts(t *testing.T) {
+	big := "Subject: big\n\n" + strings.Repeat(strings.Repeat("x", 1<<20)+"\n", maxMessageBytes>>20)
+	e := open(t, exported(t, map[string]string{"Inbox": mbox(big, message("1", anyDay)+"\n\nFrom someone\nSubject: hidden")}))
+
+	if len(e.TooLarge) != 1 || e.TooLarge[0].Folder != "Inbox" || e.TooLarge[0].Size <= maxMessageBytes || e.Doubtful != 1 {
+		t.Errorf("too large %+v, doubtful %d", e.TooLarge, e.Doubtful)
 	}
 }

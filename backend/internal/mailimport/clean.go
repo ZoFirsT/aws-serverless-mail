@@ -3,6 +3,7 @@ package mailimport
 import (
 	"bytes"
 	"net/mail"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,8 +16,21 @@ const (
 	mozillaExpunged = 0x0008
 )
 
-// earliest is before any mail worth a date: older ones are broken clocks.
+// earliest is before any mail worth a date.
 var earliest = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// maxClockSkew is how far in the future a date may be.
+const maxClockSkew = 24 * time.Hour
+
+// plausible tells a date from that of a broken clock, which would put the
+// message at one end of the list for good.
+func plausible(at time.Time) bool {
+	return at.After(earliest) && at.Before(time.Now().Add(maxClockSkew))
+}
+
+// stateFields are where mail programs and IMAP servers keep their own state
+// in a file, beside X-Mozilla-Status, Status and X-Status.
+var stateFields = []string{"x-imap", "x-imapbase", "x-uid", "x-keywords"}
 
 // cleaned is a message as its sender's host delivered it, with what the mail
 // program that exported it knew about it.
@@ -62,7 +76,7 @@ func clean(raw []byte, fromMbox bool) cleaned {
 		case name == "x-status" && onlyOf(value, "AFDTR"):
 			c.flagged = strings.Contains(value, "F")
 			continue
-		case strings.HasPrefix(name, "x-mozilla-"):
+		case strings.HasPrefix(name, "x-mozilla-") || slices.Contains(stateFields, name):
 			continue
 		case name == "received" && received == "":
 			received = value
@@ -121,11 +135,11 @@ func writeLines(out *bytes.Buffer, text []byte, unquote bool) {
 // took the message wrote, or else the sender's own date.
 func messageDate(received, sent string) time.Time {
 	if i := strings.LastIndexByte(received, ';'); i >= 0 {
-		if at, err := mail.ParseDate(received[i+1:]); err == nil && at.After(earliest) {
+		if at, err := mail.ParseDate(received[i+1:]); err == nil && plausible(at) {
 			return at.UTC()
 		}
 	}
-	if at, err := mail.ParseDate(sent); err == nil && at.After(earliest) {
+	if at, err := mail.ParseDate(sent); err == nil && plausible(at) {
 		return at.UTC()
 	}
 	return time.Time{}

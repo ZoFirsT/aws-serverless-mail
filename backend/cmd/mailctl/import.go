@@ -21,8 +21,9 @@ import (
 const (
 	// progressEvery is how many messages lie between two lines of progress.
 	progressEvery = 100
-	// maxIgnoredShown bounds the list of files without mail.
-	maxIgnoredShown = 20
+	// maxShown bounds each list of what is left out.
+	maxShown    = 20
+	importUsage = `mailctl import [--yes] [--folder "Name in the export=inbox"]... alice@example.com <export>`
 )
 
 var errNoSpace = errors.New("the mailbox has too little space")
@@ -40,11 +41,11 @@ type folderNames map[string]string
 func (f folderNames) String() string { return "" }
 
 func (f folderNames) Set(value string) error {
-	from, to, ok := strings.Cut(value, "=")
-	if !ok || from == "" || to == "" {
+	at := strings.LastIndexByte(value, '=') // the name in the export may have one
+	if at <= 0 || at == len(value)-1 {
 		return errors.New(`want "Name in the export=inbox"`)
 	}
-	f[from] = to
+	f[value[:at]] = value[at+1:]
 	return nil
 }
 
@@ -57,7 +58,7 @@ func importMail(ctx context.Context, svc services, args []string, out io.Writer)
 	names := folderNames{}
 	fs.Var(names, "folder", `put a folder of the export in a system folder: "Name in the export=inbox" (repeatable)`)
 	if err := fs.Parse(args); err != nil || fs.NArg() != 2 {
-		return errUsage
+		return fmt.Errorf("usage, with the options first: %s", importUsage)
 	}
 	email := normalize(fs.Arg(0))
 	entry, err := svc.store.GetAddress(ctx, email)
@@ -153,15 +154,23 @@ func printPlan(out io.Writer, email string, e *mailimport.Export, p mailimport.P
 	}{
 		{p.Repeated, "in the same folder twice: imported once"},
 		{e.Expunged, "deleted in the mail program: left out"},
-		{e.TooLarge, "too large: LEFT OUT"},
 	} {
 		if note.n > 0 {
 			lines = append(lines, fmt.Sprintf("%s %s.", count(note.n, "message"), note.text))
 		}
 	}
+	if e.Doubtful > 0 {
+		lines = append(lines, fmt.Sprintf("WARNING: %s may begin a message, but without a date. What follows is imported as part of the message before it.", count(e.Doubtful, "line")))
+	}
+	if n := len(e.TooLarge); n > 0 {
+		lines = append(lines, fmt.Sprintf("WARNING: %s too large, left out:", count(n, "message")))
+		for _, m := range e.TooLarge[:min(n, maxShown)] {
+			lines = append(lines, fmt.Sprintf("  %s in %s", size(m.Size), m.Folder))
+		}
+	}
 	if n := len(e.Ignored); n > 0 {
 		lines = append(lines, fmt.Sprintf("%s without mail it can read:", count(n, "file")))
-		for _, name := range e.Ignored[:min(n, maxIgnoredShown)] {
+		for _, name := range e.Ignored[:min(n, maxShown)] {
 			lines = append(lines, fmt.Sprintf("  %q", name))
 		}
 	}

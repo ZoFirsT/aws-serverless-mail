@@ -60,9 +60,12 @@ Check the address, the folders and the files it could not read. Then run it agai
 
 - **Folders:** the usual names (Sent Items, Deleted Items, Junk Email and so on) go to the system folders; the others are created. For a name it does not know, as in another language, add `--folder "Posteingang=inbox"`, once per folder. The targets are `inbox`, `sent`, `drafts`, `junk`, `trash` and `archive`.
 - **Space:** it stops before writing anything when the mail does not fit in the mailbox's quota, and says how much it needs. A super admin sets a larger quota in the admin panel.
-- **Stopped halfway?** Run the same command again: it goes on where it stopped. A message that was imported once never comes back, also when the user has moved or deleted it since.
+- **Stopped halfway?** Run the same command again: it goes on where it stopped. A message that was imported once is not imported again, also when it was moved at the old host, or moved or deleted here, since. Export the same folders each time.
 - **Junk and Trash** are emptied 30 days after the import, as for all mail.
-- **Large messages:** one above 50 MB is left out, and counted in the summary.
+- **Left out:** messages above 50 MB, listed with their folder and size, and messages the mail program had deleted already. A message that is in one folder twice is imported once.
+- **A warning about lines that may begin a message** means that the program that made the export wrote some separators in a way the import does not know. Look at the export before you go on, or make it with another program.
+- **Limits:** 500,000 messages and 1,000 folders at a time. Import a part of a larger export by naming its folder.
+- Imported mail is not scanned for viruses and spam again.
 - Importing sends no automatic replies and forwards nothing.
 - The import is in the domain's audit log (`mail.import`).
 

@@ -54,6 +54,27 @@ func TestReadMbox_KnowsTheSeparatorsOfMailPrograms(t *testing.T) {
 	}
 }
 
+// A separator with an unusual date must not hide a message in the one before.
+func TestReadMbox_KnowsASeparatorByItsPlaceToo(t *testing.T) {
+	for _, separator := range []string{
+		"From a@example.com Mon Jan  1 00:00:00 GMT+1 2024", "From a@example.com Mon Jan 1 00:00:00 2024 extra",
+		"From a@example.com Fri Feb 30 00:00:00 2024", "From a@example.com 2024-01-01T00:00:00Z", "From a@example.com Mon, 1 Jan 2024 00:00 +0100",
+	} {
+		got := readAll(t, separatorLine+"Subject: x\n\nbody\n\n"+separator+"\nSubject: y\n\nbody\n")
+		if len(got) != 2 || !got[1].separated.IsZero() || got[0].doubtful != 0 {
+			t.Errorf("%q: %+v, want two messages", separator, got)
+		}
+	}
+}
+
+func TestReadMbox_CountsWhatMayBeAHiddenMessage(t *testing.T) {
+	got := readAll(t, separatorLine+"Subject: x\n\nbody\n\nFrom a@example.com\nSubject: y\n\nFrom here on\nno header\nFrom a list\nNote: x\n")
+
+	if len(got) != 1 || got[0].doubtful != 1 {
+		t.Errorf("%+v, want one message with one doubtful line", got)
+	}
+}
+
 func TestReadMbox_ASeparatorNeedsAHeaderAfterIt(t *testing.T) {
 	got := readAll(t, "From - Sat Jan 03 01:05:34 2026\nSubject: x\n\nThe log says:\nFrom - Sat Jan 03 01:05:34 2026\nand no more\n")
 

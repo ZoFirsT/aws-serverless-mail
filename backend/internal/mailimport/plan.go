@@ -84,7 +84,7 @@ func (e *Export) Plan(userID string, names map[string]string) (Plan, error) {
 	p := Plan{export: e}
 	shared := sharedFolders(e.found)
 	rows := map[string]int{}
-	ids := map[string]bool{}
+	copies := map[[sha256.Size]byte][]routing.Folder{}
 	for _, f := range e.found {
 		from := strings.Join(f.folder[shared:], "/")
 		row, known := rows[from]
@@ -94,14 +94,15 @@ func (e *Export) Plan(userID string, names map[string]string) (Plan, error) {
 			p.Folders = append(p.Folders, folderPlan(f.folder[shared:], given))
 		}
 		to := &p.Folders[row]
-		m := Message{
-			ID: messageID(userID, to.ID, f.sum), Folder: to.ID, Date: f.date, Size: f.cleanSize, Seen: f.seen, Flagged: f.flagged, at: f, row: row,
-		}
-		if ids[m.ID] {
+		in := copies[f.sum]
+		if slices.Contains(in, to.ID) {
 			p.Repeated++
 			continue
 		}
-		ids[m.ID] = true
+		copies[f.sum] = append(in, to.ID)
+		m := Message{
+			ID: messageID(userID, f.sum, len(in)), Folder: to.ID, Date: f.date, Size: f.cleanSize, Seen: f.seen, Flagged: f.flagged, at: f, row: row,
+		}
 		p.Messages = append(p.Messages, m)
 		to.Messages, to.Size = to.Messages+1, to.Size+m.Size
 		if !m.Seen {
@@ -232,12 +233,12 @@ func shown(name string) string {
 	return cmp.Or(strings.TrimSpace(name), "Unnamed")
 }
 
-// messageID is the same each time a message is imported into a folder of a
-// mailbox, and never the same for two mailboxes: they share no stored mail.
-func messageID(userID string, folder routing.Folder, sum [sha256.Size]byte) string {
-	h := sha256.New()
-	for _, part := range []string{userID, "\x00", string(folder), "\x00", string(sum[:])} {
-		_, _ = h.Write([]byte(part))
-	}
-	return idPrefix + hex.EncodeToString(h.Sum(nil)[:messageIDBytes])
+// messageID is the same each time a message is imported into a mailbox, and
+// never the same for two mailboxes: they share no stored mail. copied counts
+// the other folders that have the message too. It says nothing of the folder
+// itself, so a message that was moved between two exports, or whose folder got
+// another name, is not imported again.
+func messageID(userID string, sum [sha256.Size]byte, copied int) string {
+	id := sha256.Sum256(fmt.Appendf(nil, "%s\x00%x\x00%d", userID, sum, copied))
+	return idPrefix + hex.EncodeToString(id[:messageIDBytes])
 }
