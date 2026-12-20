@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { ApiError } from './api/client'
 import { fakeApi, fakeAuth, fakeRecovery, fakeScreen } from './test/fakes'
+import { fakePush, removePush } from './test/fakePush'
 
 describe('App', () => {
   afterEach(() => localStorage.clear())
@@ -44,6 +45,73 @@ describe('App', () => {
 
     expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
     expect(auth.signOut).toHaveBeenCalledOnce()
+  })
+
+  describe('notifications of new mail (#28)', () => {
+    const PUSH_USER = 'aws-serverless-mail.push-user'
+    const start = async () => {
+      const auth = fakeAuth()
+      const api = fakeApi({
+        '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
+        '/api/folders': { data: [], meta: {} },
+        '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
+      })
+      render(<App boot={vi.fn().mockResolvedValue({ auth, api })} />)
+      return { auth, account: await screen.findByRole('button', { name: /hello@example\.net/ }) }
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      removePush()
+      window.history.replaceState(null, '', '/')
+    })
+
+    it('stop on this browser when the user signs out', async () => {
+      localStorage.setItem(PUSH_USER, 'u1')
+      const push = fakePush({ subscribed: true })
+      const { account } = await start()
+      expect(push.isSubscribed()).toBe(true)
+
+      await userEvent.click(account)
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
+
+      expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+      await waitFor(() => expect(push.isSubscribed()).toBe(false))
+    })
+
+    it('do not keep anyone from signing out', async () => {
+      const push = fakePush({ subscribed: true })
+      push.pushManager.getSubscription.mockRejectedValue(new Error('no push service'))
+      const { auth, account } = await start()
+
+      await userEvent.click(account)
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
+
+      expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+      expect(auth.signOut).toHaveBeenCalledOnce()
+    })
+
+    it('stop when someone else signs in on this browser', async () => {
+      localStorage.setItem(PUSH_USER, 'someone-else')
+      const push = fakePush({ subscribed: true })
+      await start()
+      await waitFor(() => expect(push.isSubscribed()).toBe(false))
+    })
+
+    it('open their message in the open app', async () => {
+      const push = fakePush({ subscribed: true })
+      await start()
+      act(() => push.say({ open: '/mail/inbox/7' }))
+      expect(window.location.pathname).toBe('/mail/inbox/7')
+    })
+
+    it('are set up from the account menu', async () => {
+      fakePush()
+      const { account } = await start()
+      await userEvent.click(account)
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Notifications' }))
+      expect(await screen.findByRole('dialog', { name: 'Notifications' })).toBeInTheDocument()
+    })
   })
 
   describe('the folders on a narrow screen (#114)', () => {

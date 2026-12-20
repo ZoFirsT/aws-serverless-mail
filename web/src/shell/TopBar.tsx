@@ -15,6 +15,7 @@ import {
   tokens,
 } from '@fluentui/react-components'
 import {
+  Alert20Regular,
   CalendarArrowRight20Regular,
   DarkTheme20Regular,
   Keyboard20Regular,
@@ -85,6 +86,7 @@ interface TopBarProps {
   readonly onOpenSignature: () => void
   readonly onOpenVacation: () => void
   readonly onOpenForwarding: () => void
+  readonly onOpenNotifications: () => void
   /** Unset where the platform has no password recovery. */
   readonly onOpenRecovery: (() => void) | undefined
   readonly onSignOut: () => void
@@ -101,6 +103,7 @@ export function TopBar({
   onOpenSignature,
   onOpenVacation,
   onOpenForwarding,
+  onOpenNotifications,
   onOpenRecovery,
   onSignOut,
 }: TopBarProps) {
@@ -177,6 +180,11 @@ export function TopBar({
               {email && (
                 <MenuItem icon={<MailArrowForward20Regular />} onClick={onOpenForwarding}>
                   {t.forwarding.menu}
+                </MenuItem>
+              )}
+              {email && (
+                <MenuItem icon={<Alert20Regular />} onClick={onOpenNotifications}>
+                  {t.notifications.title}
                 </MenuItem>
               )}
               {email && (

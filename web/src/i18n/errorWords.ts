@@ -43,6 +43,10 @@ export const enErrors = {
     recovery_hosted: 'This address is on this mail service too. Use one you can open when you cannot sign in here.',
     recovery_failed: 'The password could not be reset. Send a new code and try again.',
 
+    push_failed: 'This browser could not turn notifications on. Check that its settings allow them, then try again.',
+    push_not_supported: "Notifications do not work with this browser's push service. Try Chrome, Edge, Firefox or Safari.",
+    too_many_devices: 'At most 10 devices can show your new mail. Remove one first.',
+
     rights_changed: 'Your admin rights changed. Sign in again.',
     address_taken: 'This address is already in use.',
     no_such_address: 'The catch-all must be a mailbox or alias that exists on the domain.',
@@ -112,6 +116,10 @@ export const thErrors: typeof enErrors = {
     address_hosted: 'ที่อยู่นี้อยู่ในระบบเมลนี้แล้ว ขอให้ผู้ดูแลสร้างชื่อแฝงแทน',
     recovery_hosted: 'ที่อยู่นี้อยู่ในระบบเมลนี้เหมือนกัน ใช้ที่อยู่อื่นที่ยังเปิดได้เมื่อเข้าสู่ระบบที่นี่ไม่ได้',
     recovery_failed: 'ตั้งรหัสผ่านใหม่ไม่สำเร็จ ส่งรหัสใหม่แล้วลองอีกครั้ง',
+
+    push_failed: 'เบราว์เซอร์นี้เปิดการแจ้งเตือนไม่สำเร็จ ตรวจสอบว่าตั้งค่าให้แจ้งเตือนได้ แล้วลองอีกครั้ง',
+    push_not_supported: 'ระบบแจ้งเตือนของเบราว์เซอร์นี้ใช้กับที่นี่ไม่ได้ ลองใช้ Chrome, Edge, Firefox หรือ Safari',
+    too_many_devices: 'เปิดการแจ้งเตือนได้ไม่เกิน 10 อุปกรณ์ เอาออก 1 เครื่องก่อน',
 
     rights_changed: 'สิทธิ์ผู้ดูแลของคุณเปลี่ยนไปแล้ว เข้าสู่ระบบอีกครั้ง',
     address_taken: 'ที่อยู่นี้มีคนใช้แล้ว',

@@ -18,7 +18,7 @@ describe('error words', () => {
   it('has words for every code the API answers with, and no others', () => {
     const answered = new Set(Object.values(sources).flatMap(codesOf))
     const worded = new Set([...Object.keys(enErrors.codes), ...Object.keys(enErrors.detailed)])
-    const clientOnly = ['unreachable', 'unreachable_write', 'throttled']
+    const clientOnly = ['unreachable', 'unreachable_write', 'throttled', 'push_failed']
 
     expect(answered.size).toBeGreaterThan(30)
     expect([...answered].filter((code) => !worded.has(code))).toEqual([])

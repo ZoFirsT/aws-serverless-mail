@@ -1,6 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useApi } from './ApiContext'
-import type { Attachment, ConfirmedAddress, Folder, Forwarding, Identity, Me, MessageBody, MessageDetail, MessageSummary, Signature, Vacation } from './types'
+import type { Attachment, ConfirmedAddress, Folder, Forwarding, Identity, Me, MessageBody, MessageDetail, MessageSummary, Notifications, Signature, Vacation } from './types'
 
 const PAGE_SIZE = '50'
 const SEARCH_STALE_MS = 5 * 60 * 1000
@@ -89,6 +89,19 @@ export function useVacation() {
     queryKey: VACATION_KEY,
     staleTime: 5 * 60 * 1000,
     queryFn: async ({ signal }) => (await api.get<Vacation>('/api/settings/vacation', signal)).data,
+  })
+}
+
+export const NOTIFICATIONS_KEY = ['notifications'] as const
+export const NOTIFICATIONS_PATH = '/api/settings/notifications'
+
+/** How I am told of new mail; the NotificationsPanel's actions update this query. */
+export function useNotifications(enabled: boolean) {
+  const api = useApi()
+  return useQuery({
+    queryKey: NOTIFICATIONS_KEY,
+    enabled,
+    queryFn: async ({ signal }) => (await api.get<Notifications>(NOTIFICATIONS_PATH, signal)).data,
   })
 }
 

@@ -112,6 +112,28 @@ export interface Forwarding extends ConfirmedAddress {
   readonly stopped?: 'refused' | 'complained'
 }
 
+/** Which new mail my devices show, and how (#28). */
+export interface NotificationRules {
+  readonly hideSubject: boolean
+  /** Addresses, or domains as "@example.com"; empty for everyone. */
+  readonly onlyFrom: readonly string[]
+  /** Times as "22:00"; null for none. */
+  readonly quiet: { readonly from: string; readonly to: string; readonly zone: string } | null
+}
+
+/** A browser that shows my new mail. */
+export interface NotificationDevice {
+  readonly id: string
+  readonly name: string
+  readonly addedAt: string
+}
+
+export interface Notifications extends NotificationRules {
+  /** The platform's key, which browsers subscribe with. */
+  readonly publicKey: string
+  readonly devices: readonly NotificationDevice[]
+}
+
 export interface Signature {
   readonly text: string
   /** Missing until the signature is first saved. */
