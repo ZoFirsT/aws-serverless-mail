@@ -19,13 +19,15 @@ import { VacationPanel } from './shell/VacationPanel'
 import { ForwardingPanel } from './shell/ForwardingPanel'
 import { RecoveryPanel } from './shell/RecoveryPanel'
 import { TopBar } from './shell/TopBar'
+import { useNarrow } from './shell/useNarrow'
 import { appDarkTheme, appTheme } from './theme'
 import { ColorSchemeContext, useColorScheme } from './shell/useColorScheme'
 import { I18nProvider } from './i18n/I18n'
 import { useI18n } from './i18n/useI18n'
 
 const useStyles = makeStyles({
-  app: { height: '100vh', display: 'flex', flexDirection: 'column' },
+  // dvh leaves out a phone browser's own bars; the first value is for browsers without it.
+  app: { height: ['100vh', '100dvh'], display: 'flex', flexDirection: 'column' },
   center: { height: '100vh', display: 'grid', placeItems: 'center', padding: '16px' },
 })
 
@@ -168,7 +170,10 @@ export default function App({ boot }: { boot: () => Promise<Services> }) {
 function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: () => void }) {
   const styles = useStyles()
   const me = useMe()
-  const [navOpen, setNavOpen] = useState(true)
+  const narrow = useNarrow()
+  // The folders start open where they fit beside the mail. A choice holds until the window changes between the two.
+  const [navChoice, setNavChoice] = useState<{ readonly narrow: boolean; readonly open: boolean }>()
+  const navOpen = navChoice?.narrow === narrow ? navChoice.open : !narrow
   const [securityOpen, setSecurityOpen] = useState(false)
   const [signatureOpen, setSignatureOpen] = useState(false)
   const [vacationOpen, setVacationOpen] = useState(false)
@@ -201,7 +206,7 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
     if (wantsAdmin && me.data && isAdmin(me.data.role)) {
       return <AdminPage role={me.data.role} userId={me.data.userId} />
     }
-    return <MailPage navOpen={navOpen} />
+    return <MailPage navOpen={navOpen} onCloseNav={() => setNavChoice({ narrow, open: false })} />
   }
 
   return (
@@ -210,7 +215,7 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
         section={wantsAdmin && canAdmin ? 'admin' : 'mail'}
         canAdmin={canAdmin}
         navOpen={navOpen}
-        onToggleNav={() => setNavOpen((open) => !open)}
+        onToggleNav={() => setNavChoice({ narrow, open: !navOpen })}
         onOpenSecurity={() => setSecurityOpen(true)}
         onOpenSignature={() => setSignatureOpen(true)}
         onOpenVacation={() => setVacationOpen(true)}

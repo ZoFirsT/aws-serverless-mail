@@ -49,16 +49,41 @@ const useStyles = makeStyles({
   selected: { backgroundColor: tokens.colorNeutralBackground1Selected },
   ellipsis: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   meta: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalXS, color: tokens.colorNeutralForeground3 },
-  snippet: { gridColumn: '1 / -1', color: tokens.colorNeutralForeground3 },
+  wholeRow: { gridColumn: '1 / -1' },
+  snippet: { color: tokens.colorNeutralForeground3 },
   more: { margin: tokens.spacingVerticalM, alignSelf: 'center' },
   flag: { color: tokens.colorPaletteRedForeground1 },
   footer: { display: 'flex', flexDirection: 'column', alignItems: 'center', padding: tokens.spacingVerticalS },
 })
 
-function describe(message: MessageSummary, isChecked: boolean, t: Messages): string {
+/** Folders of my own mail: every row is from me, so it names who it is to. */
+const OUTGOING_FOLDERS: readonly string[] = ['sent', 'drafts']
+
+/** Who a row is about: shown on it, read out for it, and named by its box. */
+interface Correspondents {
+  readonly shown: string
+  readonly row: string
+  readonly box: string
+}
+
+function correspondentsOf(message: MessageSummary, folder: string, t: Messages): Correspondents {
+  const subject = message.subject || t.common.noSubject
+  if (OUTGOING_FOLDERS.includes(folder)) {
+    const to = formatAddresses(message.to, t.mail.noRecipient)
+    return {
+      shown: message.to.length > 0 ? t.mail.toShort(to) : to,
+      row: t.mail.rowTo(to),
+      box: t.bulk.selectTo(subject, to),
+    }
+  }
+  const from = formatAddresses(message.from, t.mail.unknownSender)
+  return { shown: from, row: t.mail.rowFrom(from), box: t.bulk.select(subject, from) }
+}
+
+function describe(message: MessageSummary, who: string, isChecked: boolean, t: Messages): string {
   const parts = [
     isUnread(message.flags) ? t.mail.rowUnread : '',
-    t.mail.rowFrom(formatAddresses(message.from, t.mail.unknownSender)),
+    who,
     `${message.subject || t.common.noSubject}.`,
     message.hasAttachments ? t.mail.rowAttachments : '',
     isFlagged(message.flags) ? t.mail.rowFlagged : '',
@@ -126,7 +151,8 @@ export function MessageList(props: MessageListProps) {
           const unread = isUnread(message.flags)
           const selected = message.uid === selectedUid
           const isChecked = checked?.has(message.uid) ?? false
-          const Sender = unread ? Body1Strong : Body1
+          const who = correspondentsOf(message, folder, t)
+          const Line = unread ? Body1Strong : Body1
           return (
             <li
               key={message.uid}
@@ -146,28 +172,27 @@ export function MessageList(props: MessageListProps) {
                   className={styles.check}
                   // The link is the row's one tab stop; Space or x there turns the box on and off.
                   tabIndex={-1}
-                  aria-label={t.bulk.select(message.subject || t.common.noSubject, formatAddresses(message.from, t.mail.unknownSender))}
+                  aria-label={who.box}
                   checked={isChecked}
                   onChange={(_, data) => onCheck(message.uid, data.checked === true)}
                 />
               )}
               <a
                 href={formatRoute({ folder, uid: message.uid, query })}
-                aria-label={describe(message, isChecked, t)}
+                aria-label={describe(message, who.row, isChecked, t)}
                 aria-current={selected ? 'true' : undefined}
                 aria-keyshortcuts={onCheck ? (shortcutsOn ? 'Space x' : 'Space') : undefined}
                 className={styles.row}
                 onClick={(event) => handleInAppClick(event, () => onOpen(message.uid))}
               >
-                <Sender className={styles.ellipsis}>{formatAddresses(message.from, t.mail.unknownSender)}</Sender>
+                <Line className={styles.ellipsis}>{who.shown}</Line>
                 <Caption1 className={styles.meta}>
                   {isFlagged(message.flags) && <Flag16Filled aria-hidden className={styles.flag} />}
                   {message.hasAttachments && <Attach16Regular aria-hidden />}
                   {formatListDate(message.internalDate, new Date(), locale)}
                 </Caption1>
-                <Sender className={styles.ellipsis}>{message.subject || t.common.noSubject}</Sender>
-                <span />
-                <Caption1 className={mergeClasses(styles.snippet, styles.ellipsis)}>{message.snippet}</Caption1>
+                <Line className={mergeClasses(styles.wholeRow, styles.ellipsis)}>{message.subject || t.common.noSubject}</Line>
+                <Caption1 className={mergeClasses(styles.wholeRow, styles.snippet, styles.ellipsis)}>{message.snippet}</Caption1>
               </a>
             </li>
           )

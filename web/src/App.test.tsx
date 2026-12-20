@@ -1,9 +1,9 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { ApiError } from './api/client'
-import { fakeApi, fakeAuth, fakeRecovery } from './test/fakes'
+import { fakeApi, fakeAuth, fakeRecovery, fakeScreen } from './test/fakes'
 
 describe('App', () => {
   afterEach(() => localStorage.clear())
@@ -44,6 +44,58 @@ describe('App', () => {
 
     expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
     expect(auth.signOut).toHaveBeenCalledOnce()
+  })
+
+  describe('the folders on a narrow screen (#114)', () => {
+    const FOLDERS = [
+      { id: 'inbox', name: 'Inbox', role: 'inbox', total: 0, unseen: 0, sizeBytes: 0 },
+      { id: 'junk', name: 'Junk', role: 'junk', total: 0, unseen: 0, sizeBytes: 0 },
+    ]
+    const start = () =>
+      render(
+        <App
+          boot={vi.fn().mockResolvedValue({
+            auth: fakeAuth(),
+            api: fakeApi({
+              '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
+              '/api/folders': { data: FOLDERS, meta: {} },
+              '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
+              '/api/folders/junk/messages?limit=50': { data: [], meta: {} },
+            }),
+          })}
+        />,
+      )
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      window.history.replaceState(null, '', '/')
+    })
+
+    it('stay closed until asked for, and close once one is chosen', async () => {
+      fakeScreen({ narrow: true })
+      start()
+      const toggle = await screen.findByRole('button', { name: 'Folders' })
+      expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByRole('navigation', { name: 'Folders' })).not.toBeInTheDocument()
+
+      await userEvent.click(toggle)
+      const nav = await screen.findByRole('navigation', { name: 'Folders' })
+      await userEvent.click(await within(nav).findByRole('link', { name: /Junk/ }))
+
+      expect(window.location.pathname).toBe('/mail/junk')
+      await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Folders' })).not.toBeInTheDocument())
+      await waitFor(() => expect(toggle).toHaveFocus())
+    })
+
+    it('are open on a wide screen, and follow the window when it changes', async () => {
+      const resize = fakeScreen({ narrow: false })
+      start()
+      expect(await screen.findByRole('navigation', { name: 'Folders' })).toBeInTheDocument()
+
+      act(() => resize({ narrow: true }))
+
+      await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Folders' })).not.toBeInTheDocument())
+    })
   })
 
   it('opens the security settings from the account menu', async () => {

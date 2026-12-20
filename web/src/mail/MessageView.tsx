@@ -12,6 +12,7 @@ import {
   Spinner,
   Title3,
   Toolbar,
+  Tooltip,
   makeStyles,
   tokens,
 } from '@fluentui/react-components'
@@ -31,7 +32,7 @@ import {
 } from '@fluentui/react-icons'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { errorMessage } from '../api/client'
-import { useFolders, useIdentities, useInlineImages, useMe, useMessage, useRawLink } from '../api/queries'
+import { useFolders, useInlineImages, useMe, useMessage, useMyAddresses, useRawLink } from '../api/queries'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { useMessageActions } from './useMessageActions'
 import { useCompose } from '../compose/ComposeContext'
@@ -44,16 +45,23 @@ import { AttachmentDownloads } from './AttachmentDownloads'
 import { formatAddresses, formatFullDate, isFlagged, isUnread } from './format'
 import { splitAttachments } from './inlineImages'
 import { MessageBody } from './MessageBody'
+import { moveTargets } from './moveTargets'
+import { ToolbarAction } from './ToolbarAction'
 import { folderLabel, useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
   view: { display: 'flex', flexDirection: 'column', minHeight: 0, flexGrow: 1 },
+  // ToolbarAction drops its words by the width of this box.
+  tools: { containerType: 'inline-size', flexShrink: 0 },
+  toolbar: { flexWrap: 'wrap' },
   header: {
     display: 'flex',
     flexDirection: 'column',
     gap: tokens.spacingVerticalXS,
     padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalL}`,
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+    // A long address or subject has no space to break at.
+    overflowWrap: 'anywhere',
   },
   muted: { color: tokens.colorNeutralForeground3 },
   center: { padding: tokens.spacingVerticalXXL },
@@ -72,10 +80,8 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
   const download = useDownload(folder, uid)
   const compose = useCompose()
   const me = useMe()
-  const identities = useIdentities()
   const detail = message.data
-  // Every address I may send as; just the mailbox until (or unless) the list loads.
-  const mine = me.data ? [me.data.email, ...(identities.data?.map((i) => i.address) ?? [])] : []
+  const mine = useMyAddresses()
   const canWrite = detail !== undefined && me.data !== undefined
   const actions = useMessageActions(folder)
   const folders = useFolders()
@@ -122,99 +128,93 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
 
   return (
     <section className={styles.view} aria-label={t.message.readingPane}>
-      <Toolbar aria-label={t.message.actions}>
-        {isDraft ? (
-          <Button
-            appearance="subtle"
-            icon={<Edit20Regular />}
-            disabled={!canWrite}
-            onClick={() => {
-              compose(savedDraft(detail))
-              // Each save replaces the draft, so this copy is soon gone.
-              onClose()
-            }}
-          >
-            {t.message.editDraft}
-          </Button>
-        ) : (
-          <>
-            <Button
-              appearance="subtle"
-              icon={<ArrowReply20Regular />}
+      <div className={styles.tools}>
+        <Toolbar aria-label={t.message.actions} className={styles.toolbar}>
+          {isDraft ? (
+            <ToolbarAction
+              primary
+              label={t.message.editDraft}
+              icon={<Edit20Regular />}
               disabled={!canWrite}
-              onClick={() => detail && me.data && compose(replyDraft(detail, mine, false, t.compose, locale))}
-            >
-              {t.message.reply}
-            </Button>
-            <Button
-              appearance="subtle"
-              icon={<ArrowReplyAll20Regular />}
-              disabled={!canWrite}
-              onClick={() => detail && me.data && compose(replyDraft(detail, mine, true, t.compose, locale))}
-            >
-              {t.message.replyAll}
-            </Button>
-            <Button
-              appearance="subtle"
-              icon={<ArrowForward20Regular />}
-              disabled={!detail}
-              onClick={() => detail && compose(forwardDraft(detail, t.compose, locale))}
-            >
-              {t.message.forward}
-            </Button>
-          </>
-        )}
-        <Button
-          appearance="subtle"
-          icon={unread ? <MailRead20Regular /> : <MailUnread20Regular />}
-          disabled={!detail}
-          disabledFocusable={busy}
-          onClick={() => setFlagsTo({ seen: unread })}
-        >
-          {unread ? t.message.markRead : t.message.markUnread}
-        </Button>
-        <Button
-          appearance="subtle"
-          icon={flagged ? <FlagOff20Regular /> : <Flag20Regular />}
-          aria-pressed={flagged}
-          disabled={!detail}
-          disabledFocusable={busy}
-          onClick={() => setFlagsTo({ flagged: !flagged })}
-        >
-          {t.message.flag}
-        </Button>
-        <Menu>
-          <MenuTrigger disableButtonEnhancement>
-            <Button appearance="subtle" icon={<FolderArrowRight20Regular />} disabled={!detail || !folders.data} disabledFocusable={busy}>
-              {t.message.moveTo}
-            </Button>
-          </MenuTrigger>
-          <MenuPopover>
-            <MenuList>
-              {folders.data
-                ?.filter((f) => f.id !== folder)
-                .map((f) => (
-                  <MenuItem key={f.id} onClick={() => moveTo(f.id)}>
-                    {folderLabel(t, f)}
-                  </MenuItem>
-                ))}
-            </MenuList>
-          </MenuPopover>
-        </Menu>
-        <Button
-          appearance="subtle"
-          icon={<Delete20Regular />}
-          disabled={!detail}
-          disabledFocusable={busy}
-          onClick={() => (deletesForGood ? setConfirmingDelete(true) : remove())}
-        >
-          {deletesForGood ? t.message.deleteForever : t.message.delete}
-        </Button>
-        <Button appearance="subtle" icon={<ArrowDownload20Regular />} disabled={download.busy} onClick={download.start}>
-          {t.message.downloadOriginal}
-        </Button>
-        <Button appearance="subtle" icon={<Dismiss20Regular />} aria-label={t.message.closeMessage} onClick={onClose} />
-      </Toolbar>
+              onClick={() => {
+                compose(savedDraft(detail))
+                // Each save replaces the draft, so this copy is soon gone.
+                onClose()
+              }}
+            />
+          ) : (
+            <>
+              <ToolbarAction
+                primary
+                label={t.message.reply}
+                icon={<ArrowReply20Regular />}
+                disabled={!canWrite}
+                onClick={() => detail && me.data && compose(replyDraft(detail, mine, false, t.compose, locale))}
+              />
+              <ToolbarAction
+                primary
+                label={t.message.replyAll}
+                icon={<ArrowReplyAll20Regular />}
+                disabled={!canWrite}
+                onClick={() => detail && me.data && compose(replyDraft(detail, mine, true, t.compose, locale))}
+              />
+              <ToolbarAction
+                primary
+                label={t.message.forward}
+                icon={<ArrowForward20Regular />}
+                disabled={!detail}
+                onClick={() => detail && compose(forwardDraft(detail, t.compose, locale))}
+              />
+            </>
+          )}
+          <ToolbarAction
+            label={unread ? t.message.markRead : t.message.markUnread}
+            icon={unread ? <MailRead20Regular /> : <MailUnread20Regular />}
+            disabled={!detail}
+            disabledFocusable={busy}
+            onClick={() => setFlagsTo({ seen: unread })}
+          />
+          <ToolbarAction
+            label={t.message.flag}
+            icon={flagged ? <FlagOff20Regular /> : <Flag20Regular />}
+            aria-pressed={flagged}
+            disabled={!detail}
+            disabledFocusable={busy}
+            onClick={() => setFlagsTo({ flagged: !flagged })}
+          />
+          <Menu>
+            <MenuTrigger disableButtonEnhancement>
+              <ToolbarAction
+                label={t.message.moveTo}
+                icon={<FolderArrowRight20Regular />}
+                disabled={!detail || !folders.data}
+                disabledFocusable={busy}
+              />
+            </MenuTrigger>
+            <MenuPopover>
+              <MenuList>
+                {detail &&
+                  moveTargets(folders.data ?? [], folder, [detail.message], mine).map((f) => (
+                    <MenuItem key={f.id} onClick={() => moveTo(f.id)}>
+                      {folderLabel(t, f)}
+                    </MenuItem>
+                  ))}
+              </MenuList>
+            </MenuPopover>
+          </Menu>
+          <ToolbarAction
+            label={deletesForGood ? t.message.deleteForever : t.message.delete}
+            icon={<Delete20Regular />}
+            disabled={!detail}
+            disabledFocusable={busy}
+            onClick={() => (deletesForGood ? setConfirmingDelete(true) : remove())}
+          />
+          <ToolbarAction label={t.message.downloadOriginal} icon={<ArrowDownload20Regular />} disabled={download.busy} onClick={download.start} />
+          <Tooltip content={t.message.closeMessage} relationship="label">
+            <Button appearance="subtle" icon={<Dismiss20Regular />} onClick={onClose} />
+          </Tooltip>
+        </Toolbar>
+      </div>
       {failure && (
         <MessageBar intent="error">
           <MessageBarBody>{errorMessage(failure, t.errors)}</MessageBarBody>

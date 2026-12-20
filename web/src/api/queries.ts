@@ -32,6 +32,13 @@ export function useIdentities() {
   })
 }
 
+/** Every address I may send as; just the mailbox until (or unless) the list loads. */
+export function useMyAddresses(): readonly string[] {
+  const me = useMe()
+  const identities = useIdentities()
+  return me.data ? [me.data.email, ...(identities.data?.map((i) => i.address) ?? [])] : []
+}
+
 export const SIGNATURE_KEY = ['signature'] as const
 
 /** My signature; saving it updates this query (SignaturePanel). */

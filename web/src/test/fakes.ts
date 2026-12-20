@@ -51,3 +51,27 @@ export function fakeApi(routes: Record<string, FakeAnswer>): FakeApi {
   const send = vi.fn(async (method: string, path: string) => answer(routes, `${method} ${path}`))
   return { get, send } as unknown as FakeApi
 }
+
+/**
+ * Stubs matchMedia for a window that is narrow or not (useNarrow); returns a
+ * function that changes it. Undo it with vi.unstubAllGlobals.
+ */
+export function fakeScreen(initial: { readonly narrow: boolean }): (next: { readonly narrow: boolean }) => void {
+  let narrow = initial.narrow
+  const listeners = new Set<() => void>()
+  vi.stubGlobal('matchMedia', (query: string) => {
+    const aboutWidth = query.includes('max-width')
+    return {
+      media: query,
+      get matches() {
+        return aboutWidth && narrow
+      },
+      addEventListener: (_: string, listener: () => void) => aboutWidth && listeners.add(listener),
+      removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+    }
+  })
+  return (next) => {
+    narrow = next.narrow
+    listeners.forEach((listener) => listener())
+  }
+}

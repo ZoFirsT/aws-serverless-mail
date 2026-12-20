@@ -118,6 +118,30 @@ describe('MailPage', () => {
     expect(within(list).getAllByRole('listitem')[1]).toHaveAttribute('aria-posinset', '2')
   })
 
+  it('lists mail by its date, also when an older message was moved in last', async () => {
+    const movedIn = { ...message(9, 'From last week', ['\\Seen']), internalDate: '2026-12-06T08:00:00+07:00' }
+    renderAt('/mail/inbox', fakeApi(routes({ '/api/folders/inbox/messages?limit=50': { data: [movedIn, message(2, 'Lunch')], meta: {} } })))
+
+    const rows = await within(await screen.findByRole('list', { name: 'Messages in Inbox' })).findAllByRole('link')
+
+    expect(rows.map((r) => r.getAttribute('href'))).toEqual(['/mail/inbox/2', '/mail/inbox/9'])
+  })
+
+  it.each(['sent', 'drafts'])('shows in %s who each message is to, not that it is from me', async (folder) => {
+    const mine = { folder, from: [{ email: 'hello@example.net' }], flags: ['\\Seen'] }
+    const list = [
+      { ...message(3, 'Report'), ...mine, to: [{ name: 'Bob', email: 'bob@example.org' }, { email: 'carol@example.org' }] },
+      { ...message(1, 'Nobody yet'), ...mine, to: [] },
+    ]
+    renderAt(`/mail/${folder}`, fakeApi(routes({ [`/api/folders/${folder}/messages?limit=50`]: { data: list, meta: {} } })))
+
+    expect(await screen.findByText('To: Bob, carol@example.org')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^To Bob, carol@example\.org\. Report\./ })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Select Report, to Bob, carol@example.org' })).toBeInTheDocument()
+    expect(screen.getByText('(no recipient in To)')).toBeInTheDocument()
+    expect(screen.queryByText('hello@example.net')).not.toBeInTheDocument()
+  })
+
   it('opens a message in a sandboxed pane that blocks remote images until asked', async () => {
     renderAt('/mail/inbox')
 
@@ -464,6 +488,21 @@ describe('MailPage', () => {
       expect(within(list).queryByRole('link', { name: /^Unread/ })).not.toBeInTheDocument()
     })
 
+    // The bar came with the first tick and pushed the rows down, so a quick
+    // second tick hit the wrong row (#114).
+    it('keeps the bar in its place with nothing selected, offering only to select', async () => {
+      const user = userEvent.setup()
+      renderAt('/mail/inbox')
+
+      const bar = await screen.findByRole('toolbar', { name: 'Selected messages' })
+      expect(within(bar).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Select all shown'])
+      await user.click(within(bar).getByRole('button', { name: 'Select all shown' }))
+
+      expect(screen.getByRole('toolbar', { name: 'Selected messages' })).toBe(bar)
+      expect(within(bar).getByText('2 selected')).toBeInTheDocument()
+      expect(within(bar).getByRole('button', { name: 'Select all shown' })).toHaveFocus()
+    })
+
     it('selects from the keyboard with Space or x, with one tab stop in each row', async () => {
       const user = userEvent.setup()
       renderAt('/mail/inbox')
@@ -544,7 +583,7 @@ describe('MailPage', () => {
       expect(api.send).toHaveBeenCalledWith('POST', '/api/messages/inbox/bulk', { uids: [2], action: 'move', to: 'junk' })
       const list = screen.getByRole('list', { name: 'Messages in Inbox' })
       await waitFor(() => expect(within(list).queryByText('Lunch')).not.toBeInTheDocument())
-      expect(screen.queryByRole('toolbar', { name: 'Selected messages' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Move to' })).not.toBeInTheDocument()
       await waitFor(() => expect(list).toHaveFocus())
     })
 
