@@ -480,6 +480,11 @@ A single table, `aws-serverless-mail-data` (on-demand, PITR, TTL attribute `expi
   - A run that fails, or that runs out of time, raises an alarm; the next one goes on where it stopped.
   - Its role can scan only the keys, `blobKey` and `refs`, cannot read an object, and cannot delete old versions: what it deletes can be restored for 30 days (short-lived `TMP` copies for one day).
   - It reads the whole table. At 1 GB a run costs about 8 cents; a table of many gigabytes needs another design.
+- **Import from another host** (#163, `internal/mailimport`, `mailctl import`, [guide](import.md)): an operator's command, with no resources of its own. It reads mbox and `.eml` files, and stores each message as ingest does (`inbound/{id}`, `parsed/{id}.json`, `Deliver`), oldest first, but offers none to automatic replies, forwarding or notifications.
+  - The ID is `import-` + a hash of the mailbox, the folder and the message. Mail programs' own header fields (`X-Mozilla-Status` and others), line endings and mbox quoting are taken out first, so every export of a message gives the same ID. Two mailboxes never share an imported object.
+  - The `DLV#` marker of an imported message has no `expiresAt`, unlike that of received mail: the same export can be read again at any time, and what the user moved or deleted does not come back.
+  - A folder that is not a system folder gets the ID `import-` + a hash of its name, and no role.
+  - The export comes from someone else: it is read through `os.Root`, links are never followed, and the output has folder names and counts but no content.
 - **Listing**: UIDs increase in arrival order, so a descending Query on SK returns newest to oldest directly.
 
 ### S3 layout (single bucket `aws-serverless-mail-store-{account}-{region}`)
