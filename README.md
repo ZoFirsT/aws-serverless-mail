@@ -16,7 +16,7 @@ It runs entirely serverless on AWS: **no always-on servers, about $4.5/month to 
 - **Mailu-style admin**: aliases, catch-all, alias domains, quotas, forwarding, auto-reply, filters.
 - **Deliverability**: SPF, DKIM and DMARC alignment for every domain through Amazon SES.
 - **Security**: MFA, app passwords, HTML sanitization with sandboxed rendering, tracking-pixel blocking, tenant isolation, outbound abuse guardrails.
-- **New-mail notifications**: Web Push (PWA) that arrives even when the app is closed, on desktop, Android and iPhone, plus webhooks to Telegram, Slack and LINE.
+- **New-mail notifications**: Web Push (PWA) that arrives even when the app is closed, on desktop, Android and iPhone, with quiet hours and a list of senders to hear from.
 - **Moving in**: an operator command imports a mailbox exported from another host, with folders, dates and read state ([guide](docs/import.md)).
 - **Phase 2**: an IMAP and SMTP submission gateway (Go) for Thunderbird, iOS Mail and Outlook.
 
@@ -62,7 +62,7 @@ Full design: [docs/architecture.md](docs/architecture.md)
 | [DNS setup](docs/dns-setup.md) | DNS records to create in Cloudflare for each domain |
 | [Moving mail in](docs/import.md) | Export a mailbox from another host and import it |
 | [Cost estimate](docs/cost-estimate.md) | Costs for two scenarios, break-even points, what was cut to save money |
-| [Decisions](docs/decisions.md) | Every architecture decision record (ADR-001 … ADR-018) with its rationale |
+| [Decisions](docs/decisions.md) | Every architecture decision record (ADR-001 … ADR-019) with its rationale |
 | [Roadmap](docs/roadmap.md) | Phases 0–3 with checklists |
 | [Deployment](docs/deployment.md) | First-time AWS bootstrap, GitHub OIDC setup, CI/CD |
 
