@@ -62,6 +62,58 @@ func TestSignature_ClearingLeavesItEmpty(t *testing.T) {
 	}
 }
 
+func TestSenderName_IsEmptyUntilSetAndEachUsersOwn(t *testing.T) {
+	s, _ := newTestStore(t)
+	alice := createTestUser(t, s, "alice@company-a.com")
+	bob := createTestUser(t, s, "bob@company-a.com")
+	ctx := context.Background()
+
+	if name, err := s.GetSenderName(ctx, alice.ID); err != nil || name != "" {
+		t.Fatalf("GetSenderName before set = %q, %v; want empty", name, err)
+	}
+	if _, err := s.PutSignature(ctx, alice.ID, "my signature"); err != nil {
+		t.Fatalf("PutSignature: %v", err)
+	}
+	if err := s.PutSenderName(ctx, alice.ID, "อลิซ ใจดี"); err != nil {
+		t.Fatalf("PutSenderName: %v", err)
+	}
+
+	if name, err := s.GetSenderName(ctx, alice.ID); err != nil || name != "อลิซ ใจดี" {
+		t.Errorf("GetSenderName = %q, %v; want the saved name", name, err)
+	}
+	if sig, err := s.GetSignature(ctx, alice.ID); err != nil || sig.Text != "my signature" {
+		t.Errorf("signature = %+v, %v; the name must not replace it", sig, err)
+	}
+	if name, err := s.GetSenderName(ctx, bob.ID); err != nil || name != "" {
+		t.Errorf("bob's name = %q, %v; want none", name, err)
+	}
+
+	if err := s.PutSenderName(ctx, alice.ID, ""); err != nil {
+		t.Fatalf("PutSenderName empty: %v", err)
+	}
+	if name, err := s.GetSenderName(ctx, alice.ID); err != nil || name != "" {
+		t.Errorf("GetSenderName after clearing = %q, %v; want empty", name, err)
+	}
+}
+
+func TestSenderName_ErrorsAndBadUserIDsAreReturned(t *testing.T) {
+	s := New(failingSettingsDB{&conflictDB{}}, "t")
+	ctx := context.Background()
+
+	if _, err := s.GetSenderName(ctx, "u1"); !errors.Is(err, errSettingsDown) {
+		t.Errorf("GetSenderName error = %v, want the store's", err)
+	}
+	if err := s.PutSenderName(ctx, "u1", "x"); !errors.Is(err, errSettingsDown) {
+		t.Errorf("PutSenderName error = %v, want the store's", err)
+	}
+	if _, err := s.GetSenderName(ctx, "u1#MSG"); !errors.Is(err, ErrInvalidKey) {
+		t.Errorf("GetSenderName error = %v, want ErrInvalidKey", err)
+	}
+	if err := s.PutSenderName(ctx, "", "x"); !errors.Is(err, ErrInvalidKey) {
+		t.Errorf("PutSenderName error = %v, want ErrInvalidKey", err)
+	}
+}
+
 // failingSettingsDB fails every read and write; it needs no DynamoDB.
 type failingSettingsDB struct {
 	*conflictDB

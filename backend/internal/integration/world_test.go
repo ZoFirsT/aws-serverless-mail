@@ -148,7 +148,7 @@ func (w *world) wire() {
 	w.domains = handler(domains)
 
 	mailbox := base() // cmd/mailbox
-	mailbox.Changes, mailbox.SignatureEdits, mailbox.VacationEdits = w.db, w.db, w.db
+	mailbox.Changes, mailbox.SignatureEdits, mailbox.SenderNameEdits, mailbox.VacationEdits = w.db, w.db, w.db, w.db
 	mailbox.Forwardings, mailbox.ForwardingEdits = w.db, w.db
 	mailbox.Codes = api.CodeSender{Outbox: w.outbox, NewID: w.newID, Now: time.Now}
 	mailbox.Drafts = drafts.Service{

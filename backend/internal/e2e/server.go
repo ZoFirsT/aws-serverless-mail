@@ -70,7 +70,7 @@ func (e *Env) functions() []http.Handler {
 	reads.Parts = api.S3Parts{Client: e.S3, Presigner: e.downloads, Bucket: Bucket}
 
 	mailbox := e.base() // cmd/mailbox
-	mailbox.Changes, mailbox.SignatureEdits, mailbox.VacationEdits = db, db, db
+	mailbox.Changes, mailbox.SignatureEdits, mailbox.SenderNameEdits, mailbox.VacationEdits = db, db, db, db
 	mailbox.Forwardings, mailbox.ForwardingEdits = db, db
 	mailbox.Codes = api.CodeSender{Outbox: outbox, NewID: newID, Now: time.Now}
 	mailbox.Drafts = drafts.Service{

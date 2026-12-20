@@ -200,7 +200,7 @@ const USER_ROUTES: readonly Route[] = [
 
 /**
  * The routes the mailbox function serves: message changes, the user's
- * signature (#18), a setting kept with the user's own items (USR#{id}), and
+ * signature and sender name, settings kept with the user's own items (USR#{id}), and
  * the user's drafts (#18), saved to and discarded from the Drafts folder.
  */
 const MAILBOX_ROUTES: readonly Route[] = [
@@ -210,6 +210,7 @@ const MAILBOX_ROUTES: readonly Route[] = [
   // Up to 50 messages at once (#75).
   { path: '/api/messages/{folder}/bulk', method: apigw.HttpMethod.POST },
   { path: '/api/settings/signature', method: apigw.HttpMethod.PUT },
+  { path: '/api/settings/sender-name', method: apigw.HttpMethod.PUT },
   { path: '/api/settings/vacation', method: apigw.HttpMethod.PUT },
   // Forwarding to a verified outside address (#23).
   { path: '/api/settings/forwarding', method: apigw.HttpMethod.PUT },
@@ -409,7 +410,7 @@ export class ApiStack extends Stack {
 
   private createMailboxFunction({ table, bucket, userPool, userPoolClient, outboundQueue }: ApiStackProps): lambda.Function {
     const fn = goFunction(this, 'MailboxFunction', MAILBOX_FUNCTION_NAME, 'mailbox', {
-      description: 'Mailbox API: mark, move and delete messages; signature, drafts, automatic reply and forwarding',
+      description: 'Mailbox API: mark, move and delete messages; sender name, signature, drafts, automatic reply and forwarding',
       memorySize: MAILBOX_MEMORY_MB,
       timeout: MAILBOX_TIMEOUT,
       environment: {

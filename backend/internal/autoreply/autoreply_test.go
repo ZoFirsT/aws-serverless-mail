@@ -73,7 +73,7 @@ func TestSkip_AnswersOnlyMailItsFromDomainVouchesForAndAddressedToTheUser(t *tes
 }
 
 func TestReply_AnswersTheAuthenticatedFromWithoutEchoingTheSubject(t *testing.T) {
-	m := Reply(store.Vacation{Enabled: true, Text: "Away until the 3rd."}, incoming())
+	m := Reply(store.Vacation{Enabled: true, Text: "Away until the 3rd."}, "", incoming())
 
 	if m.From != (mail.Address{Address: "bob@example.net"}) || len(m.To) != 1 || m.To[0].Address != "alice@example.org" {
 		t.Errorf("from %v to %v", m.From, m.To)
@@ -87,7 +87,7 @@ func TestReply_AnswersTheAuthenticatedFromWithoutEchoingTheSubject(t *testing.T)
 	if err := m.Validate(); err != nil {
 		t.Errorf("Validate: %v", err)
 	}
-	if own := Reply(store.Vacation{Subject: "Out of office", Text: "x"}, incoming()); own.Subject != "Out of office" {
+	if own := Reply(store.Vacation{Subject: "Out of office", Text: "x"}, "", incoming()); own.Subject != "Out of office" {
 		t.Errorf("subject = %q", own.Subject)
 	}
 }
@@ -96,7 +96,7 @@ func TestReply_IsSafeWithoutAMessage(t *testing.T) {
 	in := incoming()
 	in.Message = nil
 
-	m := Reply(store.Vacation{Text: "x"}, in)
+	m := Reply(store.Vacation{Text: "x"}, "", in)
 
 	if len(m.To) != 0 || m.Validate() == nil {
 		t.Errorf("a reply to nothing = %+v; want no recipient, refused", m)

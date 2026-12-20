@@ -20,6 +20,7 @@ var covered = map[string]string{
 	"GET /api/settings/vacation":                                    "SettingsAreTheCallersOwn",
 	"GET /api/settings/forwarding":                                  "SettingsAreTheCallersOwn",
 	"PUT /api/settings/signature":                                   "SettingsAreTheCallersOwn",
+	"PUT /api/settings/sender-name":                                 "SettingsAreTheCallersOwn",
 	"PUT /api/settings/vacation":                                    "SettingsAreTheCallersOwn",
 	"PUT /api/settings/forwarding":                                  "SettingsAreTheCallersOwn",
 	"POST /api/settings/forwarding/verify":                          "SettingsAreTheCallersOwn",

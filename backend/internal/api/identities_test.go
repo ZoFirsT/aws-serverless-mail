@@ -2,8 +2,10 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
@@ -61,6 +63,34 @@ func TestIdentities_MatchTargetsAsTheSenderCheckDoes(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("identities = %v, want %v", got, want)
+	}
+}
+
+func TestIdentities_CarryTheUsersOwnSenderName(t *testing.T) {
+	f := newFixture()
+	f.admin.names = map[string]string{"u-bob": "Bob Example"}
+
+	bobs, alices := identitiesOf(t, f, "sub-bob"), identitiesOf(t, f, "sub-alice")
+
+	want := []any{
+		map[string]any{"address": "bob@example.com", "kind": "mailbox", "name": "Bob Example"},
+		map[string]any{"address": "team@example.com", "kind": "alias", "name": "Bob Example"},
+	}
+	if !reflect.DeepEqual(bobs, want) {
+		t.Errorf("bob's identities = %v, want %v", bobs, want)
+	}
+	if strings.Contains(fmt.Sprint(alices), "Bob") {
+		t.Errorf("alice's identities = %v, want no name of bob's", alices)
+	}
+}
+
+func TestIdentities_FailWhenTheNameCannotBeRead(t *testing.T) {
+	f := newFixture()
+	f.admin.nameErr = errors.New("throttled")
+
+	// Better no list than mail that goes out without the name.
+	if rec := f.get(t, "/api/identities", "sub-alice"); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503", rec.Code)
 	}
 }
 

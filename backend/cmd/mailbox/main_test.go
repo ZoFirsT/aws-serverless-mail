@@ -42,7 +42,7 @@ func TestNewServer_IsTheMailboxChangesAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newServer() error: %v", err)
 	}
-	if s.Changes == nil || s.Drafts == nil || s.SignatureEdits == nil || s.Mailbox != nil || s.Blobs != nil || s.Admin != nil || s.Sends != nil {
+	if s.Changes == nil || s.Drafts == nil || s.SignatureEdits == nil || s.SenderNameEdits == nil || s.Mailbox != nil || s.Blobs != nil || s.Admin != nil || s.Sends != nil {
 		t.Errorf("server = %+v, want only the mailbox changes", s)
 	}
 	rec := httptest.NewRecorder()

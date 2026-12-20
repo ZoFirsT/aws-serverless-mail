@@ -23,6 +23,7 @@ import {
   MailArrowForward20Regular,
   Navigation20Regular,
   Shield20Regular,
+  PersonEdit20Regular,
   Signature20Regular,
   SignOut20Regular,
 } from '@fluentui/react-icons'
@@ -80,6 +81,7 @@ interface TopBarProps {
   readonly navOpen: boolean
   readonly onToggleNav: () => void
   readonly onOpenSecurity: () => void
+  readonly onOpenSenderName: () => void
   readonly onOpenSignature: () => void
   readonly onOpenVacation: () => void
   readonly onOpenForwarding: () => void
@@ -95,6 +97,7 @@ export function TopBar({
   navOpen,
   onToggleNav,
   onOpenSecurity,
+  onOpenSenderName,
   onOpenSignature,
   onOpenVacation,
   onOpenForwarding,
@@ -156,6 +159,11 @@ export function TopBar({
               checkedValues={{ shortcuts: shortcutsOn ? ['on'] : [] }}
               onCheckedValueChange={(_, data) => data.name === 'shortcuts' && setShortcutsEnabled(data.checkedItems.includes('on'))}
             >
+              {email && (
+                <MenuItem icon={<PersonEdit20Regular />} onClick={onOpenSenderName}>
+                  {t.senderName.title}
+                </MenuItem>
+              )}
               {email && (
                 <MenuItem icon={<Signature20Regular />} onClick={onOpenSignature}>
                   {t.shell.signature}

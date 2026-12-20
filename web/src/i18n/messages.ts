@@ -149,6 +149,12 @@ export const en = {
     help: 'Show these shortcuts',
     turnOff: 'You can turn the shortcuts off in your account menu.',
   },
+  senderName: {
+    title: 'Sender name',
+    label: 'Your name',
+    hint: 'Shown with your address on mail you send and on automatic replies. Leave it empty to show only the address.',
+    preview: 'Recipients see',
+  },
   signature: {
     title: 'Signature',
     hint: 'Added under each new message, reply and forward. Plain text, up to 20 lines.',
@@ -238,7 +244,8 @@ export const en = {
   compose: {
     titles: { new: 'New message', reply: 'Reply', forward: 'Forward', draft: 'Draft' },
     from: 'From',
-    aliasesFailed: 'Your aliases could not be loaded, so only your own address is offered.',
+    aliasesFailed: 'Your name and aliases could not be loaded, so the message goes out from your own address, without a name.',
+    noSenderName: 'Recipients see only this address. Add your name under Sender name in the account menu.',
     to: 'To',
     cc: 'Cc',
     bcc: 'Bcc',
@@ -785,6 +792,12 @@ export const th: Messages = {
     help: 'แสดงรายการคีย์ลัดนี้',
     turnOff: 'ปิดคีย์ลัดได้ที่เมนูบัญชีของคุณ',
   },
+  senderName: {
+    title: 'ชื่อผู้ส่ง',
+    label: 'ชื่อของคุณ',
+    hint: 'แสดงคู่กับที่อยู่อีเมลของคุณในเมลที่คุณส่งและในการตอบกลับอัตโนมัติ เว้นว่างไว้ถ้าต้องการให้เห็นแค่ที่อยู่',
+    preview: 'ผู้รับจะเห็น',
+  },
   signature: {
     title: 'ลายเซ็น',
     hint: 'ใส่ไว้ท้ายเมลใหม่ การตอบกลับ และการส่งต่อทุกฉบับ เป็นข้อความล้วน ไม่เกิน 20 บรรทัด',
@@ -874,7 +887,8 @@ export const th: Messages = {
   compose: {
     titles: { new: 'เขียนเมล', reply: 'ตอบกลับ', forward: 'ส่งต่อ', draft: 'ฉบับร่าง' },
     from: 'จาก',
-    aliasesFailed: 'โหลดชื่อแฝงของคุณไม่ได้ จึงเลือกได้เฉพาะที่อยู่ของคุณเอง',
+    aliasesFailed: 'โหลดชื่อผู้ส่งและชื่อแฝงของคุณไม่ได้ เมลนี้จะส่งจากที่อยู่ของคุณเองโดยไม่มีชื่อ',
+    noSenderName: 'ผู้รับจะเห็นแค่ที่อยู่นี้ เพิ่มชื่อของคุณได้ที่ "ชื่อผู้ส่ง" ในเมนูบัญชี',
     to: 'ถึง',
     cc: 'สำเนาถึง',
     bcc: 'สำเนาลับถึง',

@@ -65,6 +65,33 @@ test('a message with an attachment goes to a local mailbox and to the outside', 
   expect(outside?.raw).toContain('report.txt')
 })
 
+test('recipients see the sender name set in the account menu', async ({ page, request, signedInAs }) => {
+  const subject = unique('Under my name')
+  await signInToMail(page, user)
+  await page.getByRole('button', { name: /^Account:/ }).click()
+  await page.getByRole('menuitem', { name: 'Sender name' }).click()
+  const panel = page.getByRole('dialog', { name: 'Sender name' })
+  await panel.getByRole('textbox', { name: 'Your name' }).fill('อลิซ Example')
+  await panel.getByRole('button', { name: 'Save' }).click()
+  await expect(panel).toBeHidden()
+
+  await page.getByRole('button', { name: 'New message' }).click()
+  const compose = page.getByRole('dialog', { name: 'New message' })
+  await expect(compose.getByRole('combobox', { name: 'From' })).toContainText(`อลิซ Example <${user}>`)
+  await compose.getByRole('textbox', { name: 'To', exact: true }).fill(`${superAdmin}, partner@example.info`)
+  await compose.getByRole('textbox', { name: 'Subject', exact: true }).fill(subject)
+  await compose.getByRole('button', { name: 'Send' }).click()
+  await expect(page.locator('.fui-ToastTitle', { hasText: 'Message sent' })).toBeVisible()
+
+  // A mailbox on the platform shows the name, and so does the header that goes outside.
+  const admin = await signedInAs(superAdmin)
+  await admin.getByText(subject).click()
+  await expect(admin.getByRole('region', { name: 'Reading pane' })).toContainText('อลิซ Example')
+  const sent = (await (await request.get(`${apiOrigin}/__e2e/sent`)).json()) as { to: string[]; raw: string }[]
+  const header = sent.find((m) => m.raw.includes(subject))?.raw.match(/^From: =\?utf-8\?.*$/im)?.[0]
+  expect(header).toContain(`<${user}>`)
+})
+
 // #114: a settings panel opens from state, so Fluent did not give focus back
 // when it closed; it was left on the page body. jsdom cannot check this.
 test('a settings panel gives focus back to the account menu when it closes', async ({ page }) => {

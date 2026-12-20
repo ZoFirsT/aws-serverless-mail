@@ -12,7 +12,7 @@ It runs entirely serverless on AWS: **no always-on servers, about $4.5/month to 
 
 - **Multiple domains in one deployment**: add a domain in the admin panel, then create the DNS records it lists in Cloudflare (or let the platform create them through the API). The platform verifies the domain and activates it automatically.
 - **Per-domain accounts**: users sign in with their full email address. Roles: Super admin, Domain admin and User.
-- **Webmail**: three-pane layout, folders, compose/reply/forward, attachments, search (including Thai text), drafts, signatures, dark mode, Thai and English UI.
+- **Webmail**: three-pane layout, folders, compose/reply/forward, attachments, search (including Thai text), drafts, sender name, signatures, dark mode, Thai and English UI.
 - **Mailu-style admin**: aliases, catch-all, alias domains, quotas, forwarding, auto-reply, filters.
 - **Deliverability**: SPF, DKIM and DMARC alignment for every domain through Amazon SES.
 - **Security**: MFA, app passwords, HTML sanitization with sandboxed rendering, tracking-pixel blocking, tenant isolation, outbound abuse guardrails.

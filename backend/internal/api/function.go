@@ -41,7 +41,8 @@ func (s Server) Check(f Function) error {
 			{"Vacations", s.Vacations != nil}, {"Forwardings", s.Forwardings != nil},
 		},
 		MailboxFunction: {
-			{"Changes", s.Changes != nil}, {"SignatureEdits", s.SignatureEdits != nil}, {"VacationEdits", s.VacationEdits != nil},
+			{"Changes", s.Changes != nil}, {"SignatureEdits", s.SignatureEdits != nil},
+			{"SenderNameEdits", s.SenderNameEdits != nil}, {"VacationEdits", s.VacationEdits != nil},
 			{"Forwardings", s.Forwardings != nil}, {"ForwardingEdits", s.ForwardingEdits != nil},
 			{"Codes", s.Codes.Outbox != nil && s.Codes.NewID != nil && s.Codes.Now != nil}, {"Drafts", s.Drafts != nil},
 		},

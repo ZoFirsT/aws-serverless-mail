@@ -10,7 +10,7 @@ import (
 func TestCheck_NamesWhatAFunctionLacks(t *testing.T) {
 	for f, want := range map[Function]string{
 		WebmailFunction:      "Vacations, Forwardings",
-		MailboxFunction:      "ForwardingEdits, Codes, Drafts",
+		MailboxFunction:      "SignatureEdits, SenderNameEdits, VacationEdits, Forwardings, ForwardingEdits, Codes, Drafts",
 		SubmitFunction:       "Sends, Uploads",
 		AdminUsersFunction:   "Users, Logins",
 		AdminDomainsFunction: "Identities, Checks, Region",

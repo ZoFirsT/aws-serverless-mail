@@ -432,13 +432,14 @@ describe('ApiStack mailbox function', () => {
       'DELETE /api/settings/forwarding',
       'POST /api/settings/forwarding/verify',
       'PUT /api/settings/forwarding',
+      'PUT /api/settings/sender-name',
       'PUT /api/settings/signature',
       'PUT /api/settings/vacation',
     ].sort());
     const permissions = Object.values(template.findResources('AWS::Lambda::Permission')).filter((p) =>
       JSON.stringify(p.Properties.FunctionName).includes('MailboxFunction'),
     );
-    expect(permissions).toHaveLength(11);
+    expect(permissions).toHaveLength(12);
   });
 });
 

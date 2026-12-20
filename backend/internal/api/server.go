@@ -69,7 +69,7 @@ type Server struct {
 	Sends Sends
 	// Uploads, served with Sends, lets users upload files to send (#18).
 	Uploads Uploads
-	// SendAs lists the aliases a webmail user may send as (#18).
+	// SendAs lists the aliases a webmail user may send as (#18), and reads their sender name.
 	SendAs SendAsDirectory
 	// Signatures reads the user's signature (#18), for the webmail function.
 	Signatures SignatureReader
@@ -77,6 +77,8 @@ type Server struct {
 	Changes Changes
 	// SignatureEdits saves the user's signature; the mailbox function has it.
 	SignatureEdits SignatureWriter
+	// SenderNameEdits saves the user's sender name; the mailbox function has it.
+	SenderNameEdits SenderNameWriter
 	// Vacations reads the user's automatic reply (#23), for the webmail function.
 	Vacations VacationReader
 	// VacationEdits saves it; the mailbox function has it.

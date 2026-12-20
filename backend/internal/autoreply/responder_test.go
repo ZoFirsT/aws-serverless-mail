@@ -21,6 +21,12 @@ type fakeSettings struct {
 	released []string
 	err      error
 	claimErr error
+	name     string
+	nameErr  error
+}
+
+func (f *fakeSettings) GetSenderName(_ context.Context, _ string) (string, error) {
+	return f.name, f.nameErr
 }
 
 func (f *fakeSettings) GetVacation(_ context.Context, _ string) (store.Vacation, error) {
@@ -119,6 +125,34 @@ func TestRespond_QueuesOneMarkedReplyPerSender(t *testing.T) {
 	}
 	if strings.Contains(raw, "Chosen by the sender") {
 		t.Errorf("the incoming subject is echoed")
+	}
+}
+
+func TestRespond_RepliesUnderTheUsersSenderName(t *testing.T) {
+	r, settings, outbox := responder(away)
+	settings.name = "Bob Example"
+
+	got, err := r.Respond(context.Background(), "u1", incoming())
+
+	if err != nil || got != Sent {
+		t.Fatalf("Respond = %q, %v", got, err)
+	}
+	if raw := string(outbox.raw[0]); !strings.Contains(raw, `From: "Bob Example" <bob@example.net>`) {
+		t.Errorf("From lacks the name:\n%s", raw)
+	}
+	if job := outbox.jobs[0]; job.From != "bob@example.net" {
+		t.Errorf("job.From = %q, want the bare address", job.From)
+	}
+}
+
+func TestRespond_AnUnreadableSenderNameClaimsNothing(t *testing.T) {
+	r, settings, outbox := responder(away)
+	settings.nameErr = errors.New("throttled")
+
+	_, err := r.Respond(context.Background(), "u1", incoming())
+
+	if !errors.Is(err, settings.nameErr) || len(settings.claimed) != 0 || len(outbox.jobs) != 0 {
+		t.Errorf("err = %v, claimed %v, queued %d; want the store's error and nothing done", err, settings.claimed, len(outbox.jobs))
 	}
 }
 

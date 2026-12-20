@@ -158,6 +158,21 @@ describe('App', () => {
     expect(await screen.findByRole('dialog', { name: 'Signature' })).toBeInTheDocument()
   })
 
+  it('opens the sender name settings from the account menu', async () => {
+    const api = fakeApi({
+      '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
+      '/api/folders': { data: [], meta: {} },
+      '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
+      '/api/identities': { data: [{ address: 'hello@example.net', kind: 'mailbox' }], meta: {} },
+    })
+    render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
+
+    await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Sender name' }))
+
+    expect(await screen.findByRole('dialog', { name: 'Sender name' })).toBeInTheDocument()
+  })
+
   it('opens the automatic reply settings from the account menu', async () => {
     const api = fakeApi({
       '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },

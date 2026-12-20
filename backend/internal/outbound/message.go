@@ -145,10 +145,15 @@ func checkAddress(a mail.Address) error {
 	if err := checkEmail(a.Address); err != nil {
 		return err
 	}
-	if strings.Contains(a.Name, "=?") {
+	return CheckName(a.Name)
+}
+
+// CheckName says why name cannot go with an address in a header, if it cannot.
+func CheckName(name string) error {
+	if strings.Contains(name, "=?") {
 		return errors.New("name looks encoded")
 	}
-	return checkHeaderText(a.Name, maxNameRunes*utf8.UTFMax, maxNameRunes)
+	return checkHeaderText(name, maxNameRunes*utf8.UTFMax, maxNameRunes)
 }
 
 // ASCIIEmail is email with its domain in ASCII, as DNS and SES take it: a
