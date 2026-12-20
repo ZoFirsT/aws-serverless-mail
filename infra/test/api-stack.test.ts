@@ -24,7 +24,7 @@ function synth(noticeFrom: string | null = 'noreply@example.net'): Template {
   const alarmTopic = new sns.Topic(support, 'Alarms');
   const outboundQueue = new sqs.Queue(support, 'Outbound', { queueName: 'aws-serverless-mail-outbound' });
   return Template.fromStack(
-    new ApiStack(app, 'TestApi', { env: ENV, table, bucket, userPool, userPoolClient, alarmTopic, outboundQueue, noticeFrom: noticeFrom ?? undefined }),
+    new ApiStack(app, 'TestApi', { env: ENV, table, bucket, userPool, userPoolClient, alarmTopic, outboundQueue, pushPublicKey: 'public-key', noticeFrom: noticeFrom ?? undefined }),
   );
 }
 
@@ -203,15 +203,15 @@ describe('ApiStack user-management function', () => {
     expect(idp[0]?.Resource).toEqual({ 'Fn::ImportValue': expect.stringMatching(/^Support:ExportsOutputFnGetAttPool[0-9A-F]+Arn/) });
   });
 
-  it('writes mailboxes, principals and the audit log, each limited by partition, and deletes only recovery addresses', () => {
+  it('writes mailboxes, principals and the audit log, each limited by partition, and deletes only recovery addresses and devices', () => {
     expectScopedWrites('AdminUsersFunction', [
       { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], keys: ['ADDR#*'] },
       { actions: ['dynamodb:PutItem'], keys: ['AUD#*'] },
       { actions: ['dynamodb:ConditionCheckItem'], keys: ['DOM#*'] },
       { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], keys: ['MBX#*', 'USR#*'] },
       { actions: ['dynamodb:ConditionCheckItem', 'dynamodb:UpdateItem'], keys: ['SUB#*'] },
-      // A reset by an admin forgets the recovery address (#114).
-      { actions: ['dynamodb:DeleteItem'], keys: ['RCV#*'] },
+      // A reset by an admin forgets the recovery address (#114) and the devices (#28).
+      { actions: ['dynamodb:DeleteItem'], keys: ['RCV#*', 'PUSH#*'] },
     ]);
   });
 
@@ -412,10 +412,12 @@ describe('ApiStack mailbox function', () => {
       { actions: ['dynamodb:UpdateItem'], keys: ['BLOB#*'] },
       // The daily count of forwarding confirmation codes (#23).
       { actions: ['dynamodb:UpdateItem'], keys: ['FWS#*'] },
+      // The devices that show new mail (#28).
+      { actions: ['dynamodb:UpdateItem'], keys: ['PUSH#*'] },
     ]);
   });
 
-  it('serves only the message changes, the signature and drafts', () => {
+  it('serves only the message changes, the settings it keeps and drafts', () => {
     const template = synth();
 
     const routes = Object.values(template.findResources('AWS::ApiGatewayV2::Route'))
@@ -432,6 +434,10 @@ describe('ApiStack mailbox function', () => {
       'DELETE /api/settings/forwarding',
       'POST /api/settings/forwarding/verify',
       'PUT /api/settings/forwarding',
+      'GET /api/settings/notifications',
+      'PUT /api/settings/notifications',
+      'POST /api/settings/notifications/devices',
+      'DELETE /api/settings/notifications/devices/{device}',
       'PUT /api/settings/sender-name',
       'PUT /api/settings/signature',
       'PUT /api/settings/vacation',
@@ -439,7 +445,7 @@ describe('ApiStack mailbox function', () => {
     const permissions = Object.values(template.findResources('AWS::Lambda::Permission')).filter((p) =>
       JSON.stringify(p.Properties.FunctionName).includes('MailboxFunction'),
     );
-    expect(permissions).toHaveLength(12);
+    expect(permissions).toHaveLength(16);
   });
 });
 
@@ -738,6 +744,7 @@ describe('password recovery (#114)', () => {
     expectScopedWrites('RecoveryFunction', [
       { actions: ['dynamodb:GetItem'], keys: ['MBX#*', 'SUB#*', 'DOM#*', 'RCV#*'] },
       { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'], keys: ['RCV#*'] },
+      { actions: ['dynamodb:DeleteItem'], keys: ['PUSH#*'] },
       { actions: ['dynamodb:UpdateItem'], keys: ['RCVA#*', 'RCVP#*'] },
       { actions: ['dynamodb:PutItem'], keys: ['AUD#*'] },
       { actions: ['dynamodb:ConditionCheckItem'], keys: ['SUB#*'] },

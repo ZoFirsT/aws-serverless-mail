@@ -67,7 +67,7 @@ function contentSecurityPolicy(account: string, region: string): string {
 export const SPA_REWRITE = String.raw`function handler(event) {
   var request = event.request;
   var uri = request.uri;
-  if (uri.indexOf('/assets/') !== 0 && !/^\/[^/]+\.(html|ico|png|svg|txt|webmanifest|json|xml)$/.test(uri)) {
+  if (uri.indexOf('/assets/') !== 0 && !/^\/[^/]+\.(html|ico|js|png|svg|txt|webmanifest|json|xml)$/.test(uri)) {
     request.uri = '/index.html';
   }
   return request;

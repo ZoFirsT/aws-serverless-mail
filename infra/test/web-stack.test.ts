@@ -245,7 +245,7 @@ describe('SPA rewrite function', () => {
     },
   );
 
-  it.each(['/index.html', '/favicon.svg', '/robots.txt', '/assets/index-abc.js', '/assets/missing.css'])(
+  it.each(['/index.html', '/favicon.svg', '/robots.txt', '/sw.js', '/manifest.webmanifest', '/assets/index-abc.js', '/assets/missing.css'])(
     'serves the file %s as is, so a missing asset is an error and not a page',
     (uri) => {
       expect(rewrite(uri)).toBe(uri);

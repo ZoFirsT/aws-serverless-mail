@@ -85,6 +85,8 @@ export interface ApiStackProps extends StackProps {
   readonly alarmTopic: sns.ITopic;
   /** The send function queues message IDs here (#19). */
   readonly outboundQueue: sqs.IQueue;
+  /** The key browsers subscribe to notifications with (#28). */
+  readonly pushPublicKey: string;
   /**
    * The platform address (Cognito's invitation sender) the domain checker
    * tells admins from (#16), and password recovery sends codes from (#114).
@@ -135,8 +137,8 @@ const USER_ADMIN_WRITES: readonly ScopedWrite[] = [
   { keys: ['MBX#*', 'USR#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'] },
   // Role, status and the link of a new sign-in; the acting admin's check.
   { keys: ['SUB#*'], actions: ['dynamodb:UpdateItem', 'dynamodb:ConditionCheckItem'] },
-  // A reset forgets the user's recovery address (#114).
-  { keys: ['RCV#*'], actions: ['dynamodb:DeleteItem'] },
+  // A reset forgets the user's recovery address (#114) and the devices that show new mail (#28).
+  { keys: ['RCV#*', 'PUSH#*'], actions: ['dynamodb:DeleteItem'] },
 ];
 
 /**
@@ -166,6 +168,8 @@ const MAILBOX_WRITES: readonly ScopedWrite[] = [
   { keys: ['BLOB#*'], actions: ['dynamodb:UpdateItem'] },
   // The daily count of forwarding confirmation codes (#23).
   { keys: ['FWS#*'], actions: ['dynamodb:UpdateItem'] },
+  // The devices that show the user's new mail (#28).
+  { keys: ['PUSH#*'], actions: ['dynamodb:UpdateItem'] },
 ];
 
 /** The send function counts recipients against the daily limits, and keeps idempotency keys. */
@@ -216,6 +220,11 @@ const MAILBOX_ROUTES: readonly Route[] = [
   { path: '/api/settings/forwarding', method: apigw.HttpMethod.PUT },
   { path: '/api/settings/forwarding/verify', method: apigw.HttpMethod.POST },
   { path: '/api/settings/forwarding', method: apigw.HttpMethod.DELETE },
+  // Notifications of new mail (#28); reading them too, as this function knows the key.
+  { path: '/api/settings/notifications', method: apigw.HttpMethod.GET },
+  { path: '/api/settings/notifications', method: apigw.HttpMethod.PUT },
+  { path: '/api/settings/notifications/devices', method: apigw.HttpMethod.POST },
+  { path: '/api/settings/notifications/devices/{device}', method: apigw.HttpMethod.DELETE },
   { path: '/api/drafts', method: apigw.HttpMethod.POST },
   { path: '/api/drafts/{uid}', method: apigw.HttpMethod.DELETE },
 ];
@@ -408,9 +417,9 @@ export class ApiStack extends Stack {
     return fn;
   }
 
-  private createMailboxFunction({ table, bucket, userPool, userPoolClient, outboundQueue }: ApiStackProps): lambda.Function {
+  private createMailboxFunction({ table, bucket, userPool, userPoolClient, outboundQueue, pushPublicKey }: ApiStackProps): lambda.Function {
     const fn = goFunction(this, 'MailboxFunction', MAILBOX_FUNCTION_NAME, 'mailbox', {
-      description: 'Mailbox API: mark, move and delete messages; sender name, signature, drafts, automatic reply and forwarding',
+      description: 'Mailbox API: mark, move and delete messages; sender name, signature, drafts, automatic reply, forwarding and notifications',
       memorySize: MAILBOX_MEMORY_MB,
       timeout: MAILBOX_TIMEOUT,
       environment: {
@@ -419,6 +428,7 @@ export class ApiStack extends Stack {
         CLIENT_ID: userPoolClient.userPoolClientId,
         BUCKET_NAME: bucket.bucketName,
         OUTBOUND_QUEUE_URL: outboundQueue.queueUrl,
+        PUSH_PUBLIC_KEY: pushPublicKey,
       },
     });
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: TABLE_READS, resources: [table.tableArn] }));
