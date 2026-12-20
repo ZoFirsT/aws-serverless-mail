@@ -3,6 +3,7 @@ module github.com/ZoFirsT/aws-serverless-mail/backend
 go 1.27.3
 
 require (
+	github.com/SherClockHolmes/webpush-go v1.4.0
 	github.com/aws/aws-lambda-go v1.55.1
 	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/aws/aws-sdk-go-v2/config v1.34.1
@@ -16,6 +17,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sesv2 v1.83.0
 	github.com/aws/aws-sdk-go-v2/service/sns v1.50.1
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.55.1
+	github.com/aws/aws-sdk-go-v2/service/ssm v1.86.2
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.1
 	github.com/aws/smithy-go v1.31.2
 	github.com/emersion/go-message v0.18.2
@@ -41,9 +43,11 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sso v1.41.1 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.1 // indirect
 	github.com/aymerick/douceur v0.2.0 // indirect
+	github.com/golang-jwt/jwt/v5 v5.4.0 // indirect
 	github.com/gorilla/css v1.0.1 // indirect
 	github.com/ryszard/goskiplist v0.0.0-20150312221310-2dfbae5fcf46 // indirect
 	go.shabbyrobe.org/gocovmerge v0.0.0-20230507111327-fa4f82cfbf4d // indirect
+	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/tools v0.53.0 // indirect
 )

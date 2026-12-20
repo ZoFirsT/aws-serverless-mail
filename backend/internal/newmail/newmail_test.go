@@ -187,3 +187,29 @@ func TestOffer_SendsNothingForASuspendedUser(t *testing.T) {
 		t.Errorf("calls for a suspended user: replies %d, forwards %d; want none", len(replies.calls), len(forwards.calls))
 	}
 }
+
+type fakeNotices struct {
+	uids []int64
+	err  error
+}
+
+func (f *fakeNotices) Notify(_ context.Context, _ string, _ routing.Folder, uid int64) error {
+	f.uids = append(f.uids, uid)
+	return f.err
+}
+
+func TestOffer_NotifiesOncePerInboxCopy(t *testing.T) {
+	inbox, junk, again, suspended := arrival(routing.FolderInbox), arrival(routing.FolderJunk), arrival(routing.FolderInbox), arrival(routing.FolderInbox)
+	inbox.UID, junk.UID, again.Again, suspended.Target.Suspended = 7, 8, true, true
+	notices := &fakeNotices{err: errors.New("queue down")}
+
+	for _, a := range []routing.Arrival{inbox, junk, again, suspended} {
+		if err := (Offers{Notices: notices}).Offer(context.Background(), a, slog.New(slog.DiscardHandler)); err != nil {
+			t.Errorf("Offer = %v: mail must not wait for a notification", err)
+		}
+	}
+
+	if len(notices.uids) != 1 || notices.uids[0] != 7 {
+		t.Errorf("notified of %v, want only the new Inbox copy", notices.uids)
+	}
+}

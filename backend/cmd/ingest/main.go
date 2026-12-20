@@ -22,6 +22,7 @@ import (
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/autoreply"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/forwarding"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/ingest"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/notify"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -41,8 +42,9 @@ func main() {
 
 func newHandler(ctx context.Context, log *slog.Logger) (ingest.Handler, error) {
 	table, bucket, queueURL := os.Getenv("TABLE_NAME"), os.Getenv("BUCKET_NAME"), os.Getenv("OUTBOUND_QUEUE_URL")
-	if table == "" || bucket == "" || queueURL == "" {
-		return ingest.Handler{}, errors.New("TABLE_NAME, BUCKET_NAME and OUTBOUND_QUEUE_URL must be set")
+	noticeURL := os.Getenv("NOTICE_QUEUE_URL")
+	if table == "" || bucket == "" || queueURL == "" || noticeURL == "" {
+		return ingest.Handler{}, errors.New("TABLE_NAME, BUCKET_NAME, OUTBOUND_QUEUE_URL and NOTICE_QUEUE_URL must be set")
 	}
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
@@ -69,9 +71,10 @@ func newHandler(ctx context.Context, log *slog.Logger) (ingest.Handler, error) {
 			Outbox:   outbound.QueueOutbox{S3: s3Client, Bucket: bucket, SQS: sqsClient, QueueURL: queueURL},
 			Now:      time.Now,
 		},
-		Log:    log,
-		Bucket: bucket,
-		Prefix: rawPrefix,
+		Notices: notify.Queue{SQS: sqsClient, URL: noticeURL},
+		Log:     log,
+		Bucket:  bucket,
+		Prefix:  rawPrefix,
 	}
 	return ingest.Handler{Processor: processor, Log: log}, nil
 }

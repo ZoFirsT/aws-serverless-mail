@@ -20,6 +20,7 @@ func TestNewHandler_WiresTheProcessor(t *testing.T) {
 	t.Setenv("TABLE_NAME", "aws-serverless-mail-data")
 	t.Setenv("BUCKET_NAME", "store")
 	t.Setenv("OUTBOUND_QUEUE_URL", "https://sqs.ap-southeast-1.amazonaws.com/111122223333/q")
+	t.Setenv("NOTICE_QUEUE_URL", "https://sqs.ap-southeast-1.amazonaws.com/111122223333/n")
 	t.Setenv("AWS_REGION", "ap-southeast-1")
 
 	h, err := newHandler(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil)))

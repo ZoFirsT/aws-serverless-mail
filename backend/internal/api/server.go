@@ -89,6 +89,10 @@ type Server struct {
 	// ForwardingEdits and Codes set and verify forwarding; the mailbox function has them.
 	ForwardingEdits ForwardingEditor
 	Codes           CodeSender
+	// Notifications keeps the devices that show the user's new mail (#28), and
+	// PushPublicKey is the key they subscribe with; the mailbox function has them.
+	Notifications Notifications
+	PushPublicKey string
 	// Drafts saves and discards the user's drafts; the mailbox function has it.
 	Drafts Drafts
 	// Recoveries, Logins and Mail make this the password-recovery API (#114),

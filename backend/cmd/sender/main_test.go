@@ -16,12 +16,13 @@ func setEnv(t *testing.T) {
 	t.Setenv("BUCKET_NAME", "mail-bucket")
 	t.Setenv("CONFIGURATION_SET", "aws-serverless-mail")
 	t.Setenv("OUTBOUND_QUEUE_URL", "https://sqs.ap-southeast-1.amazonaws.com/123456789012/aws-serverless-mail-outbound")
+	t.Setenv("NOTICE_QUEUE_URL", "https://sqs.ap-southeast-1.amazonaws.com/123456789012/aws-serverless-mail-notices")
 	t.Setenv("MAX_RECEIVES", "5")
 	t.Setenv("AWS_REGION", "ap-southeast-1")
 }
 
 func TestNewHandler_RequiresItsSettings(t *testing.T) {
-	for _, name := range []string{"TABLE_NAME", "BUCKET_NAME", "CONFIGURATION_SET", "OUTBOUND_QUEUE_URL", "MAX_RECEIVES"} {
+	for _, name := range []string{"TABLE_NAME", "BUCKET_NAME", "CONFIGURATION_SET", "OUTBOUND_QUEUE_URL", "NOTICE_QUEUE_URL", "MAX_RECEIVES"} {
 		t.Run(name, func(t *testing.T) {
 			setEnv(t)
 			t.Setenv(name, "")

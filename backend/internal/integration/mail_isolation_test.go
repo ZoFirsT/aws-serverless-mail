@@ -143,12 +143,18 @@ func TestTenantIsolation_SettingsAreTheCallersOwn(t *testing.T) {
 		{"mailbox", http.MethodPut, "/api/settings/sender-name", `{"name":"bob-name"}`},
 		{"mailbox", http.MethodPut, "/api/settings/vacation", `{"enabled":true,"subject":"bob-away","text":"bob-away"}`},
 		{"mailbox", http.MethodPut, "/api/settings/forwarding", `{"address":"bob-forward@example.info"}`},
+		{"mailbox", http.MethodPut, "/api/settings/notifications", `{"onlyFrom":["bob-boss@example.info"]}`},
+		{"mailbox", http.MethodPost, "/api/settings/notifications/devices", pushDevice("bob-phone")},
 	} {
 		if got := call(t, w.handlerFor(r.fn), w.bob, r.method, r.path, r.body); got.status < 200 || got.status > 299 {
 			t.Fatalf("Bob's %s %s = %d %s", r.method, r.path, got.status, got.body)
 		}
 	}
 	bobBefore := w.itemsOf(t, w.bob)
+	bobsDevices, err := w.db.PushDevices(t.Context(), w.bob.userID)
+	if err != nil || len(bobsDevices) != 1 {
+		t.Fatalf("Bob's devices = %v, %v", bobsDevices, err)
+	}
 
 	var answers []response
 	for _, path := range []string{"/api/me", "/api/identities", "/api/settings/signature", "/api/settings/vacation", "/api/settings/forwarding"} {
@@ -165,13 +171,26 @@ func TestTenantIsolation_SettingsAreTheCallersOwn(t *testing.T) {
 		{"mailbox", http.MethodPut, "/api/settings/forwarding", `{"address":"alice-forward@example.info"}`},
 		{"mailbox", http.MethodPost, "/api/settings/forwarding/verify", `{"code":"000000"}`},
 		{"mailbox", http.MethodDelete, "/api/settings/forwarding", ""},
+		{"mailbox", http.MethodGet, "/api/settings/notifications", ""},
+		{"mailbox", http.MethodPut, "/api/settings/notifications", `{"hideSubject":true}`},
+		{"mailbox", http.MethodPost, "/api/settings/notifications/devices", pushDevice("alice-phone")},
+		{"mailbox", http.MethodDelete, "/api/settings/notifications/devices/" + bobsDevices[0].ID, ""},
 	} {
 		answers = append(answers, call(t, w.handlerFor(r.fn), w.alice, r.method, r.path, r.body))
 	}
 	if bobAfter := w.itemsOf(t, w.bob); !reflect.DeepEqual(bobBefore, bobAfter) {
 		t.Error("Alice's settings changed Bob's")
 	}
+	if left, err := w.db.PushDevices(t.Context(), w.bob.userID); err != nil || !reflect.DeepEqual(left, bobsDevices) {
+		t.Errorf("Alice changed Bob's devices to %v, %v", left, err)
+	}
 	w.noneOfBobs(t, answers...)
+}
+
+// pushDevice is a browser that asks to be told of new mail.
+func pushDevice(name string) string {
+	return fmt.Sprintf(`{"endpoint":"https://web.push.apple.com/%s","name":%q,
+		"p256dh":"BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4","auth":"BTBZMqHH6r4Tts7J_aSIgg"}`, name, name)
 }
 
 // bobsUpload puts a file in Bob's uploads and returns its ID.

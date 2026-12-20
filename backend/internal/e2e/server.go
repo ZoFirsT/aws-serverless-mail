@@ -25,6 +25,9 @@ import (
 // maxBodyBytes matches cmd/api.
 const maxBodyBytes = 4 << 20
 
+// pushPublicKey is the key browsers would subscribe with; nothing is pushed here.
+const pushPublicKey = "BAd-Oq8TWs_0kBG45XVUG3p88DZijU6AACFc5ko66s_Vebff-1JxRicLkImP6Qyi_Ju-fpOGqUPQFyWzZnqpE_g"
+
 // Handler serves /config.json, the API, and /__e2e/sent and /__e2e/letters
 // (what the fake SES sent for users, and from the platform's own address) for
 // the tests to check.
@@ -72,6 +75,7 @@ func (e *Env) functions() []http.Handler {
 	mailbox := e.base() // cmd/mailbox
 	mailbox.Changes, mailbox.SignatureEdits, mailbox.SenderNameEdits, mailbox.VacationEdits = db, db, db, db
 	mailbox.Forwardings, mailbox.ForwardingEdits = db, db
+	mailbox.Notifications, mailbox.PushPublicKey = db, pushPublicKey
 	mailbox.Codes = api.CodeSender{Outbox: outbox, NewID: newID, Now: time.Now}
 	mailbox.Drafts = drafts.Service{
 		Directory: db, Mailboxes: db, Objects: objects, Files: files, Now: time.Now, NewID: newID, Log: e.log,

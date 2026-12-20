@@ -208,6 +208,8 @@ func (s *Store) RedeemResetCode(ctx context.Context, p auth.Principal, r Recover
 			ExpressionAttributeValues: map[string]types.AttributeValue{":uid": str(p.UserID), ":active": str(string(auth.StatusActive))},
 		}},
 		{Put: s.auditPut(p.Domain, by, AuditPasswordRecover, p.Email, nil)},
+		// Whoever knew the old password may have turned notifications on.
+		{Delete: &types.Delete{TableName: aws.String(s.table), Key: pushKey(p.UserID)}},
 	}})
 	switch {
 	case err == nil:
