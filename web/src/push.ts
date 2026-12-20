@@ -1,4 +1,5 @@
-import { ApiError } from './api/client'
+import { ApiError, type ApiClient } from './api/client'
+import { DEVICES_PATH } from './api/queries'
 
 /**
  * This browser's part of new-mail notifications (#28): the permission, the
@@ -49,12 +50,13 @@ export interface DeviceRequest {
   readonly name: string
 }
 
-/** Asks for permission and subscribes; undefined if the user did not allow it. */
-export async function subscribe(publicKey: string, userId: string): Promise<DeviceRequest | undefined> {
-  // Before anything else: Safari asks only right after a click.
-  if ((await Notification.requestPermission()) !== 'granted') {
-    return undefined
-  }
+/** Asks the user. Call it straight from a click: Safari does not ask at any other time. */
+export async function askPermission(): Promise<boolean> {
+  return (await Notification.requestPermission()) === 'granted'
+}
+
+/** Subscribes this browser, once the user allowed it. */
+export async function subscribe(publicKey: string, userId: string): Promise<DeviceRequest> {
   try {
     await navigator.serviceWorker.register(WORKER)
     const { pushManager } = await navigator.serviceWorker.ready
@@ -68,18 +70,47 @@ export async function subscribe(publicKey: string, userId: string): Promise<Devi
   }
 }
 
-/** Ends the subscription and clears what is shown. The notifier forgets the device when its next message is refused. */
-export async function unsubscribe(): Promise<void> {
-  const registration = await worker()
-  await (await registration?.pushManager?.getSubscription())?.unsubscribe()
-  const shown = (await registration?.getNotifications?.()) ?? []
+async function clearShown(): Promise<void> {
+  const shown = (await (await worker())?.getNotifications?.()) ?? []
   shown.forEach((notification) => notification.close())
 }
 
-/** After someone signed in: the notifications of whoever used this browser before are not theirs to see. */
+/** Ends the subscription and clears what is shown. */
+export async function unsubscribe(): Promise<void> {
+  await (await (await worker())?.pushManager?.getSubscription())?.unsubscribe()
+  await clearShown()
+}
+
+/** Turns this browser off for good, while there is still a token to tell the API. */
+export async function forgetThisDevice(api: ApiClient): Promise<void> {
+  const id = await thisDeviceId()
+  // If the API does not hear of it, the notifier finds out from the push service.
+  await Promise.allSettled([id && api.send('DELETE', `${DEVICES_PATH}/${id}`), unsubscribe()])
+}
+
+/** Clears the notifications whenever the app is looked at, so the next one counts only what came since. */
+export function clearWhenLookedAt(): () => void {
+  const look = () => {
+    if (document.visibilityState === 'visible') {
+      // A notification that stays is no harm.
+      clearShown().catch(() => undefined)
+    }
+  }
+  look()
+  window.addEventListener('focus', look)
+  document.addEventListener('visibilitychange', look)
+  return () => {
+    window.removeEventListener('focus', look)
+    document.removeEventListener('visibilitychange', look)
+  }
+}
+
+/**
+ * After someone signed in: the notifications of whoever used this browser
+ * before are not theirs to see, nor those of nobody knows whom.
+ */
 export async function keepOnlyFor(userId: string): Promise<void> {
-  const owner = localStorage.getItem(USER_KEY)
-  if (owner !== null && owner !== userId) {
+  if (localStorage.getItem(USER_KEY) !== userId) {
     await unsubscribe()
     localStorage.removeItem(USER_KEY)
   }

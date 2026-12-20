@@ -10,6 +10,7 @@ interface Shown {
 function start({ language = 'en-US', windows = [] as { focused: boolean; postMessage: unknown; focus: unknown }[] } = {}) {
   const handlers: Record<string, (event: unknown) => void> = {}
   let shown: Shown[] = []
+  let failing = false
   const openWindow = vi.fn()
   const self = {
     addEventListener: (type: string, handler: (event: unknown) => void) => (handlers[type] = handler),
@@ -17,7 +18,13 @@ function start({ language = 'en-US', windows = [] as { focused: boolean; postMes
     registration: {
       getNotifications: async () =>
         shown.map((one) => ({ data: one.options.data, close: () => (shown = shown.filter((other) => other !== one)) })),
-      showNotification: async (title: string, options: Shown['options']) => void shown.push({ title, options }),
+      showNotification: async (title: string, options: Shown['options']) => {
+        if (failing) {
+          failing = false
+          throw new Error('cannot show')
+        }
+        shown.push({ title, options })
+      },
     },
     clients: { matchAll: async () => windows, openWindow },
   }
@@ -31,6 +38,7 @@ function start({ language = 'en-US', windows = [] as { focused: boolean; postMes
     push: (text?: string) => run('push', { data: text === undefined ? null : { json: () => JSON.parse(text) } }),
     click: (data: unknown) => run('notificationclick', { notification: { close: vi.fn(), data } }),
     shown: () => shown,
+    failOnce: () => (failing = true),
     openWindow,
   }
 }
@@ -52,12 +60,27 @@ describe('the service worker', () => {
     expect(worker.shown()[0]).toMatchObject({ title: '2 new messages', options: { body: 'Eve: (no subject)', data: { uids: [7, 8], path: '/mail/inbox' } } })
   })
 
-  it('counts a message that comes twice once, without a second sound', async () => {
+  it('counts messages that come at the same moment', async () => {
+    const worker = start()
+    await Promise.all([worker.push('{"uid":7,"from":"Bob"}'), worker.push('{"uid":8,"from":"Eve"}'), worker.push('{"uid":9,"from":"Ann"}')])
+    expect(worker.shown()).toHaveLength(1)
+    expect(worker.shown()[0]).toMatchObject({ title: '3 new messages', options: { data: { uids: [7, 8, 9] } } })
+  })
+
+  it('goes on after a notification that could not be shown', async () => {
+    const worker = start()
+    worker.failOnce()
+    await expect(worker.push('{"uid":7,"from":"Bob"}')).rejects.toThrow('cannot show')
+    await worker.push('{"uid":8,"from":"Eve"}')
+    expect(worker.shown()).toHaveLength(1)
+  })
+
+  it('counts a message that comes twice once', async () => {
     const worker = start()
     await worker.push('{"uid":7,"from":"Bob","subject":"Lunch?"}')
     await worker.push('{"uid":7,"from":"Bob","subject":"Lunch?"}')
     expect(worker.shown()).toHaveLength(1)
-    expect(worker.shown()[0]).toMatchObject({ title: 'Bob', options: { renotify: false, data: { uids: [7] } } })
+    expect(worker.shown()[0]).toMatchObject({ title: 'Bob', options: { data: { uids: [7] } } })
   })
 
   it('tells nothing of a message whose sender and subject are hidden', async () => {

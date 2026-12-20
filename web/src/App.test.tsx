@@ -5,6 +5,7 @@ import App from './App'
 import { ApiError } from './api/client'
 import { fakeApi, fakeAuth, fakeRecovery, fakeScreen } from './test/fakes'
 import { fakePush, removePush } from './test/fakePush'
+import { thisDeviceId } from './push'
 
 describe('App', () => {
   afterEach(() => localStorage.clear())
@@ -57,7 +58,7 @@ describe('App', () => {
         '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
       })
       render(<App boot={vi.fn().mockResolvedValue({ auth, api })} />)
-      return { auth, account: await screen.findByRole('button', { name: /hello@example\.net/ }) }
+      return { auth, api, account: await screen.findByRole('button', { name: /hello@example\.net/ }) }
     }
 
     afterEach(() => {
@@ -69,14 +70,40 @@ describe('App', () => {
     it('stop on this browser when the user signs out', async () => {
       localStorage.setItem(PUSH_USER, 'u1')
       const push = fakePush({ subscribed: true })
-      const { account } = await start()
+      const { account, api, auth } = await start()
       expect(push.isSubscribed()).toBe(true)
+      const id = await thisDeviceId()
 
       await userEvent.click(account)
       await userEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
 
       expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
-      await waitFor(() => expect(push.isSubscribed()).toBe(false))
+      expect(push.isSubscribed()).toBe(false)
+      // The API hears of it while the session is still good.
+      expect(api.send).toHaveBeenCalledWith('DELETE', `/api/settings/notifications/devices/${id}`)
+      expect(api.send.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(auth.signOut).mock.invocationCallOrder[0]!)
+    })
+
+    it('do not hold up signing out when the network hangs', async () => {
+      localStorage.setItem(PUSH_USER, 'u1')
+      const push = fakePush({ subscribed: true })
+      const { account, api } = await start()
+      api.send.mockReturnValue(new Promise(() => undefined))
+
+      await userEvent.click(account)
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
+
+      expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+      expect(push.isSubscribed()).toBe(false)
+    })
+
+    it('go away once the app is looked at', async () => {
+      const push = fakePush()
+      await start()
+      await waitFor(() => expect(push.shown.close).toHaveBeenCalled())
+      push.shown.close.mockClear()
+      act(() => void window.dispatchEvent(new Event('focus')))
+      await waitFor(() => expect(push.shown.close).toHaveBeenCalled())
     })
 
     it('do not keep anyone from signing out', async () => {

@@ -94,13 +94,14 @@ export function useVacation() {
 
 export const NOTIFICATIONS_KEY = ['notifications'] as const
 export const NOTIFICATIONS_PATH = '/api/settings/notifications'
+export const DEVICES_PATH = `${NOTIFICATIONS_PATH}/devices`
 
 /** How I am told of new mail; the NotificationsPanel's actions update this query. */
-export function useNotifications(enabled: boolean) {
+export function useNotifications() {
   const api = useApi()
   return useQuery({
     queryKey: NOTIFICATIONS_KEY,
-    enabled,
+    staleTime: 0,
     queryFn: async ({ signal }) => (await api.get<Notifications>(NOTIFICATIONS_PATH, signal)).data,
   })
 }

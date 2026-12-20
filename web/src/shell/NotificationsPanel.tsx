@@ -9,6 +9,7 @@ import {
   MessageBar,
   MessageBarBody,
   OverlayDrawer,
+  Spinner,
   Subtitle2,
   Switch,
   Text,
@@ -21,15 +22,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { useApi } from '../api/ApiContext'
 import { errorMessage } from '../api/client'
-import { NOTIFICATIONS_KEY, NOTIFICATIONS_PATH, useNotifications } from '../api/queries'
+import { DEVICES_PATH, NOTIFICATIONS_KEY, NOTIFICATIONS_PATH, useNotifications } from '../api/queries'
 import type { NotificationDevice, NotificationRules, Notifications } from '../api/types'
 import type { Messages } from '../i18n/messages'
 import { useI18n } from '../i18n/useI18n'
-import { pushSupport, subscribe, thisDeviceId, unsubscribe } from '../push'
+import { askPermission, pushSupport, subscribe, thisDeviceId, unsubscribe } from '../push'
 import { ReturnFocus } from '../ui/ReturnFocus'
 import { ACCOUNT_BUTTON_ID } from './accountMenu'
 
-const DEVICES_PATH = `${NOTIFICATIONS_PATH}/devices`
 const THIS_DEVICE_KEY = ['this-device'] as const
 
 /** The API's limit and rule (backend/internal/api/notifications.go), checked here first. */
@@ -55,7 +55,6 @@ interface NotificationsPanelProps {
 
 /** A side panel for notifications of new mail: on which devices, and of which mail (#28). */
 export function NotificationsPanel({ userId, open, onClose }: NotificationsPanelProps) {
-  const notifications = useNotifications(open)
   const { t } = useI18n()
   return (
     <OverlayDrawer position="end" open={open} onOpenChange={(_, data) => !data.open && onClose()}>
@@ -65,14 +64,26 @@ export function NotificationsPanel({ userId, open, onClose }: NotificationsPanel
           {t.notifications.title}
         </DrawerHeaderTitle>
       </DrawerHeader>
-      {/* A fresh form each time the panel opens, from what is saved. */}
-      {notifications.data ? (
-        <NotificationsForm key={String(open)} userId={userId} saved={notifications.data} onClose={onClose} />
-      ) : (
-        <DrawerBody>{notifications.isError && <ErrorBar error={notifications.error} />}</DrawerBody>
-      )}
+      {open && <SavedNotifications userId={userId} onClose={onClose} />}
     </OverlayDrawer>
   )
+}
+
+/** A fresh form each time the panel opens, from what is saved now: another browser may have changed it. */
+function SavedNotifications({ userId, onClose }: Omit<NotificationsPanelProps, 'open'>) {
+  const notifications = useNotifications()
+  const { t } = useI18n()
+  if (!notifications.isFetchedAfterMount) {
+    return (
+      <DrawerBody>
+        <Spinner size="small" label={t.notifications.loading} />
+      </DrawerBody>
+    )
+  }
+  if (!notifications.data) {
+    return <DrawerBody>{notifications.isError && <ErrorBar error={notifications.error} />}</DrawerBody>
+  }
+  return <NotificationsForm userId={userId} saved={notifications.data} onClose={onClose} />
 }
 
 function ErrorBar({ error }: { readonly error: unknown }) {
@@ -207,11 +218,11 @@ function useDeviceChanges(userId: string, publicKey: string) {
   const onSettled = () =>
     Promise.all([client.invalidateQueries({ queryKey: NOTIFICATIONS_KEY }), client.invalidateQueries({ queryKey: THIS_DEVICE_KEY })])
   const add = useMutation({
-    mutationFn: async () => {
-      const device = await subscribe(publicKey, userId)
-      if (!device) {
+    mutationFn: async (allowed: Promise<boolean>) => {
+      if (!(await allowed)) {
         return
       }
+      const device = await subscribe(publicKey, userId)
       try {
         await api.send('POST', DEVICES_PATH, device)
       } catch (error) {
@@ -250,13 +261,17 @@ function Devices({ userId, saved }: { readonly userId: string; readonly saved: N
       <Subtitle2 as="h3" id={headingId}>
         {t.notifications.devices}
       </Subtitle2>
-      {support === 'ready' && (
-        <Field hint={t.notifications.hint}>
+      {(support === 'ready' || support === 'blocked') && (
+        <Field
+          hint={t.notifications.hint}
+          validationState={support === 'blocked' ? 'error' : 'none'}
+          validationMessage={support === 'blocked' ? t.notifications.blocked : undefined}
+        >
           <Switch
             label={t.notifications.here}
             checked={here !== undefined}
             disabled={busy || thisDevice.isPending}
-            onChange={() => (here ? remove.mutate({ id: here.id, here: true }) : add.mutate())}
+            onChange={() => (here ? remove.mutate({ id: here.id, here: true }) : add.mutate(askPermission()))}
           />
         </Field>
       )}
@@ -272,9 +287,9 @@ function Devices({ userId, saved }: { readonly userId: string; readonly saved: N
           </ol>
         </>
       )}
-      {(support === 'blocked' || support === 'none') && (
+      {support === 'none' && (
         <MessageBar intent="warning">
-          <MessageBarBody>{t.notifications[support]}</MessageBarBody>
+          <MessageBarBody>{t.notifications.none}</MessageBarBody>
         </MessageBar>
       )}
       {others.length > 0 && (

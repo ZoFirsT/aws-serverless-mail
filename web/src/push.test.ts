@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { deviceName, keepOnlyFor, onNotificationOpened, pushSupport, subscribe, thisDeviceId, unsubscribe } from './push'
+import { askPermission, deviceName, keepOnlyFor, onNotificationOpened, pushSupport, subscribe, thisDeviceId, unsubscribe } from './push'
 import { ENDPOINT, fakePush, removePush } from './test/fakePush'
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1'
@@ -37,27 +37,32 @@ describe('pushSupport', () => {
   })
 })
 
+describe('askPermission', () => {
+  it('asks at once, within the click, and says what the user chose', async () => {
+    const push = fakePush({ answer: 'denied' })
+    const allowed = askPermission()
+    expect(push.notification.requestPermission).toHaveBeenCalledOnce()
+    expect(await allowed).toBe(false)
+
+    fakePush({ answer: 'granted' })
+    expect(await askPermission()).toBe(true)
+  })
+})
+
 describe('subscribe', () => {
-  it('asks for permission first, then subscribes with the platform key', async () => {
+  it('subscribes with the platform key', async () => {
     const push = fakePush()
 
     const device = await subscribe('the-public-key', 'u1')
 
     expect(device).toMatchObject({ endpoint: ENDPOINT, p256dh: 'the-key', auth: 'the-secret' })
     expect(push.pushManager.subscribe).toHaveBeenCalledWith({ userVisibleOnly: true, applicationServerKey: 'the-public-key' })
-    expect(push.notification.requestPermission.mock.invocationCallOrder[0]).toBeLessThan(push.serviceWorker.register.mock.invocationCallOrder[0]!)
   })
 
   it('ends a subscription from before, which may be another user’s', async () => {
     const push = fakePush({ permission: 'granted', subscribed: true })
     await subscribe('key', 'u1')
     expect(push.unsubscribed).toHaveBeenCalledOnce()
-  })
-
-  it('does nothing when the user does not allow it', async () => {
-    const push = fakePush({ answer: 'denied' })
-    expect(await subscribe('key', 'u1')).toBeUndefined()
-    expect(push.serviceWorker.register).not.toHaveBeenCalled()
   })
 
   it('says so when the browser cannot subscribe', async () => {
@@ -93,6 +98,12 @@ describe('this browser’s subscription', () => {
     await keepOnlyFor('u1')
     expect(push.isSubscribed()).toBe(true)
     await keepOnlyFor('u2')
+    expect(push.isSubscribed()).toBe(false)
+  })
+
+  it('ends when nobody knows whose it is', async () => {
+    const push = fakePush({ subscribed: true })
+    await keepOnlyFor('u1')
     expect(push.isSubscribed()).toBe(false)
   })
 })
