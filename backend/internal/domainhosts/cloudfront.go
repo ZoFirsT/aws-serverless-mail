@@ -49,7 +49,8 @@ func (c CloudFront) List(ctx context.Context) ([]Tenant, error) {
 			tenants = append(tenants, Tenant{
 				ID: aws.ToString(t.Id), Name: name,
 				Ours:  aws.ToString(t.DistributionId) == c.DistributionID && strings.HasPrefix(name, tenantPrefix),
-				Hosts: hostsOf(t.Domains), CertificateARN: certificateOf(t.Customizations), Enabled: aws.ToBool(t.Enabled),
+				Hosts: hostsOf(t.Domains), CertificateARN: certificateOf(t.Customizations),
+				SharedCertificate: sharedCertificate(t.Domains), Enabled: aws.ToBool(t.Enabled),
 			})
 		}
 	}
@@ -203,6 +204,22 @@ func hostsOf(domains []types.DomainResult) []string {
 		hosts = append(hosts, aws.ToString(d.Domain))
 	}
 	return hosts
+}
+
+// sharedCertificate says whether CloudFront serves every one of domains with
+// the certificate of the distribution, as it does for those of the webmail's
+// own domain when that certificate is a wildcard. CloudFront works it out when
+// a tenant is created or changed.
+func sharedCertificate(domains []types.DomainResult) bool {
+	if len(domains) == 0 {
+		return false
+	}
+	for _, d := range domains {
+		if d.StatusReasonCode != types.StatusReasonCodeHttpsDistributionCertificate {
+			return false
+		}
+	}
+	return true
 }
 
 func certificateOf(c *types.Customizations) string {

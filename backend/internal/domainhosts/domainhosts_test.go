@@ -71,6 +71,9 @@ type fakeCloudFront struct {
 	certs   map[string]Certificate
 	calls   []string
 	err     error // of every change
+	// shared says the distribution's own certificate covers the names, so that
+	// CloudFront makes none.
+	shared bool
 }
 
 func (f *fakeCloudFront) List(context.Context) ([]Tenant, error) {
@@ -87,8 +90,10 @@ func (f *fakeCloudFront) Create(_ context.Context, name string, hosts []string) 
 	if f.err != nil {
 		return f.err
 	}
-	f.tenants[name] = Tenant{ID: name, Name: name, Ours: true, Hosts: hosts, Enabled: true}
-	f.certs[name] = Certificate{ARN: "arn:1", Status: CertificatePending}
+	f.tenants[name] = Tenant{ID: name, Name: name, Ours: true, Hosts: hosts, Enabled: true, SharedCertificate: f.shared}
+	if !f.shared {
+		f.certs[name] = Certificate{ARN: "arn:1", Status: CertificatePending}
+	}
 	return nil
 }
 
@@ -112,7 +117,9 @@ func (f *fakeCloudFront) Request(_ context.Context, id string, hosts []string) e
 	t := f.tenants[id]
 	t.Hosts, t.Enabled = hosts, true
 	f.tenants[id] = t
-	f.certs[id] = Certificate{ARN: "arn:2", Status: CertificatePending}
+	if !f.shared {
+		f.certs[id] = Certificate{ARN: "arn:2", Status: CertificatePending}
+	}
 	return nil
 }
 
@@ -243,6 +250,24 @@ func TestRun_ServesTheNamesOnceTheyPointHere(t *testing.T) {
 }
 
 // The webmail of every domain may live at mail.<one of them>.
+// The platform's own domain: the webmail's wildcard certificate, which the
+// distribution has too, covers its names, and CloudFront makes no other.
+func TestRun_NeedsNoCertificateForNamesThatHaveOne(t *testing.T) {
+	f := newFixture()
+	f.cf.shared = true
+	delete(f.dns, mtaSTS+" CNAME")
+
+	f.expect(t, "the first name", "create "+webmail, store.HostsIssuing)
+	f.expect(t, "served at once", "", store.HostsReady)
+	f.dns[mtaSTS+" CNAME"] = []string{endpoint + "."}
+	f.expect(t, "another name", "request "+webmail+","+mtaSTS, store.HostsIssuing)
+	f.expect(t, "both served", "", store.HostsReady)
+
+	if !f.check().RetryAt.IsZero() {
+		t.Errorf("RetryAt = %v, want none", f.check().RetryAt)
+	}
+}
+
 func TestRun_LeavesTheWebmailsOwnNameAlone(t *testing.T) {
 	f := newFixture()
 	f.webHost = webmail

@@ -72,7 +72,10 @@ type Tenant struct {
 	Hosts []string
 	// CertificateARN is the certificate it serves, if it has one.
 	CertificateARN string
-	Enabled        bool
+	// SharedCertificate says the distribution's own certificate covers every
+	// one of Hosts: CloudFront serves them with it, and makes no other.
+	SharedCertificate bool
+	Enabled           bool
 }
 
 // CertificateStatus is what came of a tenant's last certificate request.
