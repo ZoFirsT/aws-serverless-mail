@@ -15,7 +15,6 @@ import { formatRoute } from '../routes'
 import { ErrorState } from './ErrorState'
 import { folderLabel, useI18n } from '../i18n/useI18n'
 import { FOLDERS_BUTTON_ID } from '../shell/foldersButton'
-import { useNarrow } from '../shell/useNarrow'
 import { ReturnFocus } from '../ui/ReturnFocus'
 
 const useStyles = makeStyles({
@@ -35,27 +34,32 @@ const ROLE_ICONS: Readonly<Record<string, ReactElement>> = {
 interface FolderNavProps {
   readonly selected: string
   readonly open: boolean
+  /**
+   * Over the mail, not beside it. Given together with open: if this asked for
+   * the width itself, it would hear of a change before its parent does, and
+   * open over the mail for a moment, taking focus from what the user writes.
+   */
+  readonly overlay: boolean
   readonly onSelect: (folder: string) => void
-  /** Over the mail on a narrow screen, the folders close by themselves. */
+  /** Over the mail, the folders close by themselves. */
   readonly onClose: () => void
 }
 
-export function FolderNav({ selected, open, onSelect, onClose }: FolderNavProps) {
+export function FolderNav({ selected, open, overlay, onSelect, onClose }: FolderNavProps) {
   const styles = useStyles()
-  const narrow = useNarrow()
   const folders = useFolders()
   const { t } = useI18n()
   return (
     // NavDrawer is the navigation landmark itself.
     <NavDrawer
-      type={narrow ? 'overlay' : 'inline'}
+      type={overlay ? 'overlay' : 'inline'}
       className={styles.nav}
       open={open}
       onOpenChange={(_, data) => !data.open && onClose()}
       selectedValue={selected}
       aria-label={t.shell.folders}
     >
-        {narrow && <ReturnFocus fallbackId={FOLDERS_BUTTON_ID} />}
+        {overlay && <ReturnFocus fallbackId={FOLDERS_BUTTON_ID} />}
         <NavDrawerBody>
           {folders.isPending && (
             <Skeleton aria-label={t.folders.loading}>
@@ -72,7 +76,7 @@ export function FolderNav({ selected, open, onSelect, onClose }: FolderNavProps)
               onClick={(event) =>
                 handleInAppClick(event, () => {
                   onSelect(folder.id)
-                  if (narrow) {
+                  if (overlay) {
                     onClose()
                   }
                 })

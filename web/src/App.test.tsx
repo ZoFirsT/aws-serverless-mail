@@ -87,6 +87,19 @@ describe('App', () => {
       await waitFor(() => expect(toggle).toHaveFocus())
     })
 
+    it('do not open by themselves when the screen turns back to narrow', async () => {
+      const resize = fakeScreen({ narrow: true })
+      start()
+      await userEvent.click(await screen.findByRole('button', { name: 'Folders' }))
+      await screen.findByRole('navigation', { name: 'Folders' })
+
+      act(() => resize({ narrow: false }))
+      act(() => resize({ narrow: true }))
+
+      await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Folders' })).not.toBeInTheDocument())
+      expect(screen.getByRole('button', { name: 'Folders' })).toHaveAttribute('aria-expanded', 'false')
+    })
+
     it('are open on a wide screen, and follow the window when it changes', async () => {
       const resize = fakeScreen({ narrow: false })
       start()

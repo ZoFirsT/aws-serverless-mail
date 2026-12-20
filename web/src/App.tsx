@@ -171,9 +171,13 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
   const styles = useStyles()
   const me = useMe()
   const narrow = useNarrow()
-  // The folders start open where they fit beside the mail. A choice holds for the kind of window it was made in.
-  const [navChoice, setNavChoice] = useState<{ readonly narrow: boolean; readonly open: boolean }>()
-  const navOpen = navChoice?.narrow === narrow ? navChoice.open : !narrow
+  // The folders start open where they fit beside the mail, and start over when the window changes between the two.
+  const [navOpen, setNavOpen] = useState(!narrow)
+  const [wasNarrow, setWasNarrow] = useState(narrow)
+  if (narrow !== wasNarrow) {
+    setWasNarrow(narrow)
+    setNavOpen(!narrow)
+  }
   const [securityOpen, setSecurityOpen] = useState(false)
   const [signatureOpen, setSignatureOpen] = useState(false)
   const [vacationOpen, setVacationOpen] = useState(false)
@@ -206,7 +210,7 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
     if (wantsAdmin && me.data && isAdmin(me.data.role)) {
       return <AdminPage role={me.data.role} userId={me.data.userId} />
     }
-    return <MailPage navOpen={navOpen} onCloseNav={() => setNavChoice({ narrow, open: false })} />
+    return <MailPage navOpen={navOpen} navOverlay={narrow} onCloseNav={() => setNavOpen(false)} />
   }
 
   return (
@@ -215,7 +219,7 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
         section={wantsAdmin && canAdmin ? 'admin' : 'mail'}
         canAdmin={canAdmin}
         navOpen={navOpen}
-        onToggleNav={() => setNavChoice({ narrow, open: !navOpen })}
+        onToggleNav={() => setNavOpen((open) => !open)}
         onOpenSecurity={() => setSecurityOpen(true)}
         onOpenSignature={() => setSignatureOpen(true)}
         onOpenVacation={() => setVacationOpen(true)}

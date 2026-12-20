@@ -117,6 +117,20 @@ test('on a phone the folders open over the mail and close once one is chosen', a
   await expect(page.getByRole('heading', { name: 'Archive' })).toBeVisible()
 })
 
+test('turning the screen while writing leaves the writer where they were', async ({ page }) => {
+  await signInToMail(page, user)
+  await page.getByRole('button', { name: 'New message' }).click()
+  const to = page.getByRole('dialog', { name: 'New message' }).getByLabel('To', { exact: true })
+  await expect(to).toBeFocused()
+
+  for (const width of [375, 1280, 375]) {
+    await page.setViewportSize({ width, height: 812 })
+    // The bar is behind the open message, so it is found by its id, not its role.
+    await expect(page.locator('#folders-button')).toHaveAttribute('aria-expanded', String(width > 900))
+    await expect(to).toBeFocused()
+  }
+})
+
 test('the rows stay where they are when the first one is ticked', async ({ page }) => {
   await signInToMail(page, user)
   const row = page.getByRole('listitem').filter({ hasText: welcomeTitle })
