@@ -11,6 +11,7 @@
 //	mailctl dns --dkim t1,t2,t3 [--mail-from bounce] [--dmarc-rua dmarc@example.com] example.com
 //	mailctl domain dns-sync example.com
 //	mailctl directory reindex
+//	mailctl import [--yes] [--folder "Posteingang=inbox"] alice@example.com <export>
 //
 // "domain add" never replaces a domain, so it cannot lift a suspension (#47).
 // "domain dns-sync" copies the domain's Easy DKIM tokens and MAIL FROM label
@@ -25,8 +26,13 @@
 // password to pass on. "user invite" creates the sign-in for a mailbox that has none,
 // retries one that failed, or changes the role (without --role the role stays;
 // neither command lifts a suspension). Roles: USER, DOMAIN_ADMIN, SUPER_ADMIN.
-// The domain must exist first. TABLE_NAME and USER_POOL_ID override the
-// defaults.
+// The domain must exist first.
+//
+// "import" puts mail exported from another host into a mailbox (docs/import.md):
+// an mbox or .eml file, or a folder of them. Without --yes it only shows what
+// would go where. It is safe to run again: it imports what is new.
+//
+// TABLE_NAME, USER_POOL_ID and BUCKET_NAME override the defaults.
 package main
 
 import (
@@ -41,11 +47,15 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	cip "github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/auth"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/cognito"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/dnsrecords"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/ingest"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailimport"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -60,7 +70,7 @@ const (
 // operator is the audit log's actor for changes made with mailctl.
 var operator = store.SystemActor("mailctl")
 
-var errUsage = errors.New("usage: mailctl domain add | domain dns-sync | user add | user invite | alias add | directory reindex | dns (see the package comment)")
+var errUsage = errors.New("usage: mailctl domain add | domain dns-sync | user add | user invite | alias add | directory reindex | import | dns (see the package comment)")
 
 // adminStore is the part of the store mailctl reads and writes.
 type adminStore interface {
@@ -90,6 +100,9 @@ type services struct {
 	logins     loginProvider
 	scanner    store.Scanner
 	identities identityReader
+	imports    importStore
+	// objects opens the mail store; only an import that writes needs it.
+	objects func(ctx context.Context) (mailimport.Objects, error)
 }
 
 type command func(ctx context.Context, svc services, args []string, out io.Writer) error
@@ -108,11 +121,17 @@ func openServices(ctx context.Context) (services, error) {
 		return services{}, fmt.Errorf("load AWS config: %w", err)
 	}
 	db := dynamodb.NewFromConfig(cfg)
+	mail := store.New(db, envOr("TABLE_NAME", defaultTable))
 	return services{
-		store:      store.New(db, envOr("TABLE_NAME", defaultTable)),
+		store:      mail,
+		imports:    mail,
 		logins:     &cognito.Logins{Client: cip.NewFromConfig(cfg), PoolName: defaultUserPool, PoolID: os.Getenv("USER_POOL_ID")},
 		scanner:    db,
 		identities: sesIdentities{client: sesv2.NewFromConfig(cfg), region: defaultRegion},
+		objects: func(ctx context.Context) (mailimport.Objects, error) {
+			bucket, err := mailBucket(ctx, sts.NewFromConfig(cfg))
+			return ingest.S3Objects{Client: s3.NewFromConfig(cfg), Bucket: bucket}, err
+		},
 	}, nil
 }
 
@@ -123,7 +142,10 @@ func run(ctx context.Context, args []string, out io.Writer, open func(context.Co
 	if len(args) < 2 {
 		return errUsage
 	}
-	cmd := lookup(args[0] + " " + args[1])
+	cmd, rest := lookup(args[0]+" "+args[1]), args[2:]
+	if args[0] == "import" {
+		cmd, rest = importMail, args[1:]
+	}
 	if cmd == nil {
 		return errUsage
 	}
@@ -131,7 +153,7 @@ func run(ctx context.Context, args []string, out io.Writer, open func(context.Co
 	if err != nil {
 		return err
 	}
-	return cmd(ctx, svc, args[2:], out)
+	return cmd(ctx, svc, rest, out)
 }
 
 func lookup(name string) command {
