@@ -60,6 +60,7 @@ Check the address, the folders and the files it could not read. Then run it agai
 
 - **Folders:** the usual names (Sent Items, Deleted Items, Junk Email and so on) go to the system folders; the others are created. For a name it does not know, as in another language, add `--folder "Posteingang=inbox"`, once per folder. The targets are `inbox`, `sent`, `drafts`, `junk`, `trash` and `archive`.
 - **Space:** it stops before writing anything when the mail does not fit in the mailbox's quota, and says how much it needs. A super admin sets a larger quota in the admin panel.
+- **Time:** about five messages a second, so 10,000 take about half an hour. If the AWS sign-in ends before that, sign in and run the command again.
 - **Stopped halfway?** Run the same command again: it goes on where it stopped. A message that was imported once is not imported again, also when it was moved at the old host, or moved or deleted here, since. Export the same folders each time.
 - **Junk and Trash** are emptied 30 days after the import, as for all mail.
 - **Left out:** messages above 50 MB, listed with their folder and size, and messages the mail program had deleted already. A message that is in one folder twice is imported once.
