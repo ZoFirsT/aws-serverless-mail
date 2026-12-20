@@ -37,6 +37,27 @@ function toStep(nextStep: NextStep, accountName: string): SignInStep {
 
 const ALREADY_SIGNED_IN = 'UserAlreadyAuthenticatedException'
 
+async function isTotpPreferred(): Promise<boolean> {
+  const preference = await fetchMFAPreference()
+  return preference.enabled?.includes('TOTP') ?? false
+}
+
+/**
+ * The pool asks everyone for a code, but Cognito lists TOTP for an account only
+ * once it is the preferred method. Setting it up during sign-in does not do
+ * that, so Security said "off" (#114). The sign-in stands if this fails: the
+ * next one tries again.
+ */
+async function preferTotpOnce(): Promise<void> {
+  try {
+    if (!(await isTotpPreferred())) {
+      await updateMFAPreference({ totp: 'PREFERRED' })
+    }
+  } catch {
+    // Only what Security shows is at stake; a code is asked for either way.
+  }
+}
+
 /** Cognito through Amplify: SRP only, so the password never leaves the browser. */
 export function createAmplifyAuth(config: CognitoConfig): AuthService {
   // The email of the sign-in in progress, to label a TOTP entry if Cognito asks for one.
@@ -67,7 +88,11 @@ export function createAmplifyAuth(config: CognitoConfig): AuthService {
     },
     async confirmTotp(code) {
       const { nextStep } = await confirmSignIn({ challengeResponse: code })
-      return toStep(nextStep, pendingEmail)
+      const step = toStep(nextStep, pendingEmail)
+      if (step.kind === 'done') {
+        await preferTotpOnce()
+      }
+      return step
     },
     async signOut() {
       pendingEmail = ''
@@ -77,10 +102,7 @@ export function createAmplifyAuth(config: CognitoConfig): AuthService {
       const session = await fetchAuthSession()
       return session.tokens?.accessToken?.toString()
     },
-    async isTotpEnabled() {
-      const preference = await fetchMFAPreference()
-      return preference.enabled?.includes('TOTP') ?? false
-    },
+    isTotpEnabled: isTotpPreferred,
     async startTotpSetup(accountName) {
       const { sharedSecret } = await setUpTOTP()
       return { secret: sharedSecret, uri: otpauthUri(sharedSecret, accountName) }
