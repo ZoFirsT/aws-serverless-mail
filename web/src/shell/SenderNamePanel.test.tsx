@@ -1,6 +1,6 @@
 import { FluentProvider, webLightTheme } from '@fluentui/react-components'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { ApiProvider } from '../api/ApiContext'
@@ -52,6 +52,24 @@ describe('SenderNamePanel', () => {
     expect(api.send).toHaveBeenCalledWith('PUT', '/api/settings/sender-name', { name: 'New Name' })
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     // The next message goes out under it, without a reload.
+    expect(queryClient.getQueryData(IDENTITIES_KEY)).toEqual(identities('New Name').data)
+  })
+
+  it('does not let a list asked for before the save bring the old name back', async () => {
+    const user = userEvent.setup()
+    const api = fakeApi({ '/api/identities': identities('Old Name'), [PUT]: { data: { name: 'New Name' }, meta: {} } })
+    const { queryClient, onClose, panel, box } = await renderPanel(api)
+    await waitFor(() => expect(box).toHaveValue('Old Name'))
+    let answer: (list: unknown) => void = () => {}
+    api.get.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    void queryClient.refetchQueries({ queryKey: IDENTITIES_KEY })
+
+    await user.clear(box)
+    await user.type(box, 'New Name')
+    await user.click(panel.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    await act(async () => answer(identities('Old Name')))
+
     expect(queryClient.getQueryData(IDENTITIES_KEY)).toEqual(identities('New Name').data)
   })
 

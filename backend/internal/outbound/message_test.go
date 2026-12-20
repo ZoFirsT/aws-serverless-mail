@@ -61,6 +61,35 @@ func TestBuild_WritesAMessageAnyClientCanRead(t *testing.T) {
 	}
 }
 
+// A sender name is free text a user types: whatever it holds, the message
+// keeps one From with the real address, and no header of its own.
+func TestBuild_ANameCannotChangeTheFromAddress(t *testing.T) {
+	for _, name := range []string{
+		`Doe, John`, `John "Jack" Doe`, `back\slash`, `Support <help@example.org>`, `a@example.org, b`,
+		`อลิซ <help@example.org>, "x"`, `(comment)`, `;:`, `'`,
+	} {
+		m := Message{
+			From: mail.Address{Name: name, Address: "hello@company-a.com"}, To: []mail.Address{{Address: "bob@example.net"}},
+			Subject: "hi", Text: "x",
+		}
+
+		raw, err := Build(m, "id@company-a.com", time.Unix(0, 0))
+
+		if err != nil {
+			t.Errorf("%q: %v", name, err)
+			continue
+		}
+		got, err := mail.ReadMessage(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatalf("%q: read back: %v", name, err)
+		}
+		from, err := got.Header.AddressList("From")
+		if err != nil || len(from) != 1 || from[0].Address != "hello@company-a.com" || from[0].Name != name {
+			t.Errorf("%q: From = %v, %v; want that name on the one real address\n%s", name, from, err, got.Header.Get("From"))
+		}
+	}
+}
+
 func TestBuild_KeepsLinesShortAndSendsOnlyThePartsGiven(t *testing.T) {
 	m := sample()
 	m.HTML = ""
