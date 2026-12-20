@@ -44,6 +44,8 @@ export interface InboundStackProps extends StackProps {
   readonly alarmTopic: sns.ITopic;
   /** Where ingest puts automatic replies (#23), as the send API does. */
   readonly outboundQueue: sqs.IQueue;
+  /** Events of new mail, for the notifier (#28). */
+  readonly noticesQueue: sqs.IQueue;
   /** The platform's own address, which the mail probe sends from; without it there is no probe. */
   readonly probeFrom?: string;
 }
@@ -112,6 +114,7 @@ export class InboundStack extends Stack {
         TABLE_NAME: props.table.tableName,
         BUCKET_NAME: props.bucket.bucketName,
         OUTBOUND_QUEUE_URL: props.outboundQueue.queueUrl,
+        NOTICE_QUEUE_URL: props.noticesQueue.queueUrl,
       },
     });
     const raw = `${RAW_MAIL_PREFIX}*`;
@@ -138,7 +141,7 @@ export class InboundStack extends Stack {
         resources: [props.bucket.arnForObjects(`${OUTBOUND_PREFIX}*`), props.bucket.arnForObjects(`${ENVELOPE_PREFIX}*`)],
       }),
     );
-    fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['sqs:SendMessage'], resources: [props.outboundQueue.queueArn] }));
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['sqs:SendMessage'], resources: [props.outboundQueue.queueArn, props.noticesQueue.queueArn] }));
     alarmOnErrors(this, fn, INGEST_FUNCTION_NAME, props.alarmTopic, 'inbound mail waits in the queue');
     fn.addEventSource(
       new SqsEventSource(queue, {

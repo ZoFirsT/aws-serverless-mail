@@ -77,6 +77,8 @@ export interface OutboundStackProps extends StackProps {
   readonly table: dynamodb.ITable;
   readonly bucket: s3.IBucket;
   readonly alarmTopic: sns.ITopic;
+  /** Events of new mail between users, for the notifier (#28). */
+  readonly noticesQueue: sqs.IQueue;
 }
 
 /**
@@ -130,6 +132,7 @@ export class OutboundStack extends Stack {
         BUCKET_NAME: props.bucket.bucketName,
         CONFIGURATION_SET: SES_CONFIGURATION_SET_NAME,
         OUTBOUND_QUEUE_URL: queue.queueUrl,
+        NOTICE_QUEUE_URL: props.noticesQueue.queueUrl,
         // On the last receive the sender tells the user that the message did not go out.
         MAX_RECEIVES: String(MAX_RECEIVES),
       },
@@ -158,7 +161,7 @@ export class OutboundStack extends Stack {
         resources: [props.bucket.arnForObjects(`${OUTBOUND_PREFIX}*`), props.bucket.arnForObjects(`${ENVELOPE_PREFIX}*`)],
       }),
     );
-    fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['sqs:SendMessage'], resources: [queue.queueArn] }));
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['sqs:SendMessage'], resources: [queue.queueArn, props.noticesQueue.queueArn] }));
     // The sender sends raw MIME with the API v2's SendEmail, up to 40 MB with
     // attachments (#18); IAM names it SendEmail, with SendRawEmail for raw
     // content. Their identity resource takes no condition keys (no tags), so

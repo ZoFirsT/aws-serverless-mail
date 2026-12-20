@@ -26,6 +26,7 @@ describe('ObservabilityStack', () => {
       'Reputation.BounceRate',
       'ApproximateAgeOfOldestMessage',
       'aws-serverless-mail-outbound-dlq',
+      'aws-serverless-mail-notices-dlq',
       'aws-serverless-mail-ingest',
       'ConcurrentExecutions',
     ]) {

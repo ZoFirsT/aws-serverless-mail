@@ -36,6 +36,8 @@ const RECOVERY_ACCESS: readonly ScopedWrite[] = [
   { keys: ['MBX#*', 'SUB#*', 'DOM#*', 'RCV#*'], actions: ['dynamodb:GetItem'] },
   // The recovery address and the codes for a forgotten password.
   { keys: ['RCV#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'] },
+  // A new password turns off notifications on every device (#28).
+  { keys: ['PUSH#*'], actions: ['dynamodb:DeleteItem'] },
   // The daily counts of confirmation codes and of reset codes.
   { keys: ['RCVA#*', 'RCVP#*'], actions: ['dynamodb:UpdateItem'] },
   { keys: ['AUD#*'], actions: ['dynamodb:PutItem'] },

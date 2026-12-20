@@ -3,6 +3,7 @@ import { Match, Template } from 'aws-cdk-lib/assertions';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sns from 'aws-cdk-lib/aws-sns';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { describe, expect, it } from 'vitest';
 import { OutboundStack } from '../lib/outbound-stack';
 
@@ -18,7 +19,8 @@ function synth(): Template {
   });
   const bucket = new s3.Bucket(support, 'Bucket', { bucketName: 'aws-serverless-mail-store-123456789012-ap-southeast-1' });
   const alarmTopic = new sns.Topic(support, 'Alarms');
-  return Template.fromStack(new OutboundStack(app, 'TestOutbound', { env: ENV, table, bucket, alarmTopic }));
+  const noticesQueue = new sqs.Queue(support, 'Notices', { queueName: 'aws-serverless-mail-notices' });
+  return Template.fromStack(new OutboundStack(app, 'TestOutbound', { env: ENV, table, bucket, alarmTopic, noticesQueue }));
 }
 
 type Statement = { Action: string | string[]; Resource: unknown; Condition?: unknown };
@@ -112,6 +114,7 @@ describe('OutboundStack', () => {
           TABLE_NAME: Match.anyValue(),
           BUCKET_NAME: Match.anyValue(),
           OUTBOUND_QUEUE_URL: { Ref: Match.stringLikeRegexp('^OutboundQueue') },
+          NOTICE_QUEUE_URL: Match.anyValue(),
           // The sender gives up on the same receive as the queue.
           MAX_RECEIVES: '5',
         }),
@@ -136,12 +139,15 @@ describe('OutboundStack', () => {
     expect(prefixes).toEqual(['dsn', 'envelopes', 'outbound', 'parsed']);
   });
 
-  it('queues automatic replies and forwards of local mail on its own queue only (#114)', () => {
+  it('queues automatic replies and forwards of local mail on its own queue, and events for the notifier, and no more (#114, #28)', () => {
     const send = senderStatements(synth()).filter((s) => actions(s).includes('sqs:SendMessage'));
 
     expect(send).toHaveLength(1);
     expect(actions(send[0]!)).toEqual(['sqs:SendMessage']);
-    expect(send[0]!.Resource).toEqual({ 'Fn::GetAtt': [expect.stringMatching(/^OutboundQueue[0-9A-F]+$/), 'Arn'] });
+    expect(send[0]!.Resource).toEqual([
+      { 'Fn::GetAtt': [expect.stringMatching(/^OutboundQueue[0-9A-F]+$/), 'Arn'] },
+      { 'Fn::ImportValue': expect.stringMatching(/^Support:ExportsOutputFnGetAttNotices[0-9A-F]+Arn/) },
+    ]);
   });
 
   it('writes only deliveries, its SES marker and reply or forward limits in the table, each limited by partition', () => {

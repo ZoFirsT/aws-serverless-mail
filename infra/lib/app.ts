@@ -13,6 +13,7 @@ import { FoundationStack } from './foundation-stack';
 import { GithubOidcStack } from './github-oidc-stack';
 import { InboundStack } from './inbound-stack';
 import { OutboundStack } from './outbound-stack';
+import { NotificationsStack } from './notifications-stack';
 import { WEB_DIST_DIR, WebStack } from './web-stack';
 import { ObservabilityStack } from './observability-stack';
 
@@ -21,6 +22,7 @@ export const STACK_IDS = {
   foundation: 'MailFoundation',
   access: 'MailAccess',
   data: 'MailData',
+  notifications: 'MailNotifications',
   inbound: 'MailInbound',
   outbound: 'MailOutbound',
   auth: 'MailAuth',
@@ -31,6 +33,9 @@ export const STACK_IDS = {
   cdkGuard: 'MailCdkGuard',
   audit: 'MailAudit',
 } as const;
+
+/** Whom push services contact about this sender, if the webmail has no name of its own. */
+const PROJECT_URL = 'https://github.com/ZoFirsT/aws-serverless-mail';
 
 export interface BuildOptions {
   /** The built webmail; defaults to web/dist. */
@@ -62,12 +67,21 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     uploadOrigins: config.web ? [`https://${config.web.domain}`] : [],
   });
 
+  const notifications = new NotificationsStack(app, STACK_IDS.notifications, {
+    env,
+    description: 'New-mail notifications: SQS, the notifier Lambda and the Web Push key for aws-serverless-mail',
+    table: data.table,
+    alarmTopic: foundation.alarmTopic,
+    contact: config.web ? `https://${config.web.domain}` : PROJECT_URL,
+  });
+
   const outbound = new OutboundStack(app, STACK_IDS.outbound, {
     env,
     description: 'Outbound mail: SQS, the sender Lambda and the SES configuration set for aws-serverless-mail',
     table: data.table,
     bucket: data.bucket,
     alarmTopic: foundation.alarmTopic,
+    noticesQueue: notifications.queue,
   });
 
   new InboundStack(app, STACK_IDS.inbound, {
@@ -77,6 +91,7 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     bucket: data.bucket,
     alarmTopic: foundation.alarmTopic,
     outboundQueue: outbound.queue,
+    noticesQueue: notifications.queue,
     probeFrom: config.authMailFrom,
   });
 
@@ -108,6 +123,7 @@ export function buildApp(app: App, config: AppConfig, account: string | undefine
     userPoolClient: auth.userPoolClient,
     alarmTopic: foundation.alarmTopic,
     outboundQueue: outbound.queue,
+    pushPublicKey: notifications.publicKey,
     noticeFrom: config.authMailFrom,
     domainHosts: hosts && config.web && { endpoint: hosts.endpoint, webHost: config.web.domain },
   });

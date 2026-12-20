@@ -41,6 +41,13 @@ export const SES_EVENTS_RULE_NAME = `${PROJECT_NAME}-ses-events`;
 export const SES_EVENTS_QUEUE_NAME = `${PROJECT_NAME}-ses-events`;
 export const SES_EVENTS_DLQ_NAME = `${PROJECT_NAME}-ses-events-dlq`;
 export const EVENTS_FUNCTION_NAME = `${PROJECT_NAME}-events`;
+/** Notifications of new mail (#28): the deliveries' events, and the function that sends them. */
+export const NOTICES_QUEUE_NAME = `${PROJECT_NAME}-notices`;
+export const NOTICES_DLQ_NAME = `${PROJECT_NAME}-notices-dlq`;
+export const NOTIFIER_FUNCTION_NAME = `${PROJECT_NAME}-notifier`;
+export const PUSH_KEY_FUNCTION_NAME = `${PROJECT_NAME}-push-key`;
+/** The private key of Web Push, a SecureString. Browsers are bound to it: losing it turns every device off. */
+export const PUSH_KEY_PARAMETER = `/mail/${PROJECT_NAME}/vapid-private-key`;
 /** The hosted domains' own names on the web (MailHosts, #114). */
 export const DOMAIN_HOSTS_FUNCTION_NAME = `${PROJECT_NAME}-domain-hosts`;
 export const DOMAIN_HOSTS_RULE_NAME = `${PROJECT_NAME}-domain-hosts`;

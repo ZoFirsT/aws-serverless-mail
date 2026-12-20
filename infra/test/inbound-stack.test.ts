@@ -20,7 +20,10 @@ function synth(probeFrom: string | undefined = 'no-reply@example.net'): Template
   const bucket = new s3.Bucket(support, 'Bucket', { bucketName: 'aws-serverless-mail-store-123456789012-ap-southeast-1' });
   const alarmTopic = new sns.Topic(support, 'Alarms');
   const outboundQueue = new sqs.Queue(support, 'Outbound', { queueName: 'aws-serverless-mail-outbound' });
-  return Template.fromStack(new InboundStack(app, 'TestInbound', { env: ENV, table, bucket, alarmTopic, outboundQueue, probeFrom }));
+  const noticesQueue = new sqs.Queue(support, 'Notices', { queueName: 'aws-serverless-mail-notices' });
+  return Template.fromStack(
+    new InboundStack(app, 'TestInbound', { env: ENV, table, bucket, alarmTopic, outboundQueue, noticesQueue, probeFrom }),
+  );
 }
 
 type Statement = { Action: string | string[]; Resource: unknown; Condition?: unknown };
@@ -90,6 +93,7 @@ describe('InboundStack ingest Lambda', () => {
           BUCKET_NAME: Match.anyValue(),
           // Automatic replies go through the outbox (#23); they have their own daily limit.
           OUTBOUND_QUEUE_URL: Match.anyValue(),
+          NOTICE_QUEUE_URL: Match.anyValue(),
         }),
       },
     });
@@ -120,7 +124,7 @@ describe('InboundStack ingest Lambda', () => {
     const outbox = s3Statements.find((s) => JSON.stringify(s.Resource).includes('/outbound/'));
     expect(JSON.stringify(outbox?.Resource)).toContain('/envelopes/*');
     const send = statements.find((s) => actions(s).includes('sqs:SendMessage'));
-    expect(JSON.stringify(send?.Resource)).toContain('Outbound');
+    expect(JSON.stringify(send?.Resource)).toMatch(/Outbound.*Notices/);
     const all = statements.flatMap(actions);
     for (const action of ['s3:PutObjectTagging', 's3:DeleteObjectTagging', 'ses:SendBounce']) {
       expect(all).toContain(action);

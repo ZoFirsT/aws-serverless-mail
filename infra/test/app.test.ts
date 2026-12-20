@@ -29,6 +29,7 @@ describe('buildApp', () => {
         STACK_IDS.foundation,
         STACK_IDS.githubOidc,
         STACK_IDS.data,
+        STACK_IDS.notifications,
         STACK_IDS.inbound,
         STACK_IDS.outbound,
         STACK_IDS.auth,
@@ -80,7 +81,7 @@ describe('buildApp', () => {
       .flatMap((stack) => Object.values(Template.fromStack(stack).findResources('AWS::CloudWatch::Alarm')))
       .map((alarm) => alarm.Properties.AlarmName as string);
 
-    for (const fn of ['api', 'admin-users', 'admin-domains', 'mailbox', 'submit', 'ingest', 'sender', 'events', 'recovery']) {
+    for (const fn of ['api', 'admin-users', 'admin-domains', 'mailbox', 'submit', 'ingest', 'sender', 'events', 'recovery', 'notifier']) {
       expect(alarmNames).toContain(`aws-serverless-mail-${fn}-errors`);
     }
   });
