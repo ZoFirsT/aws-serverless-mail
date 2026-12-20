@@ -11,13 +11,15 @@ import { SignInPage } from './auth/SignInPage'
 import type { Services } from './boot'
 import { ErrorState } from './mail/ErrorState'
 import { MailPage } from './mail/MailPage'
-import { replaceWith, usePathname } from './navigation'
+import { navigateTo, replaceWith, usePathname } from './navigation'
+import { keepOnlyFor, onNotificationOpened, unsubscribe } from './push'
 import { DEFAULT_FOLDER, formatRoute } from './routes'
 import { SecurityPanel } from './shell/SecurityPanel'
 import { SenderNamePanel } from './shell/SenderNamePanel'
 import { SignaturePanel } from './shell/SignaturePanel'
 import { VacationPanel } from './shell/VacationPanel'
 import { ForwardingPanel } from './shell/ForwardingPanel'
+import { NotificationsPanel } from './shell/NotificationsPanel'
 import { RecoveryPanel } from './shell/RecoveryPanel'
 import { TopBar } from './shell/TopBar'
 import { useNarrow } from './shell/useNarrow'
@@ -85,6 +87,13 @@ export default function App({ boot }: { boot: () => Promise<Services> }) {
     },
     [signedOut],
   )
+
+  /** The user leaves, so this browser stops showing their mail. A session that only ran out keeps its notifications. */
+  const signOut = (services: Services) => {
+    // Signing out does not wait for it, nor fail with it.
+    unsubscribe().catch(() => undefined)
+    return endSession(services)
+  }
 
   const signedIn = useCallback(
     (services: Services) => {
@@ -160,7 +169,7 @@ export default function App({ boot }: { boot: () => Promise<Services> }) {
         return (
           <QueryClientProvider client={state.queryClient}>
             <ApiProvider api={state.services.api}>
-              <SignedInApp services={state.services} onSignOut={() => void endSession(state.services)} />
+              <SignedInApp services={state.services} onSignOut={() => void signOut(state.services)} />
             </ApiProvider>
           </QueryClientProvider>
         )
@@ -184,6 +193,7 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
   const [signatureOpen, setSignatureOpen] = useState(false)
   const [vacationOpen, setVacationOpen] = useState(false)
   const [forwardingOpen, setForwardingOpen] = useState(false)
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [recoveryOpen, setRecoveryOpen] = useState(false)
   const canRecover = services.recovery !== undefined
   const role = me.data?.role
@@ -197,6 +207,15 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
       replaceWith(formatRoute({ folder: DEFAULT_FOLDER }))
     }
   }, [sendToMail])
+
+  const userId = me.data?.userId
+  useEffect(() => {
+    if (userId) {
+      // Failing leaves things as they were; the next start tries again.
+      keepOnlyFor(userId).catch(() => undefined)
+    }
+  }, [userId])
+  useEffect(() => onNotificationOpened(navigateTo), [])
 
   function section() {
     if (wantsAdmin && me.isPending) {
@@ -227,6 +246,7 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
         onOpenSignature={() => setSignatureOpen(true)}
         onOpenVacation={() => setVacationOpen(true)}
         onOpenForwarding={() => setForwardingOpen(true)}
+        onOpenNotifications={() => setNotificationsOpen(true)}
         onOpenRecovery={canRecover ? () => setRecoveryOpen(true) : undefined}
         onSignOut={onSignOut}
       />
@@ -238,6 +258,9 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
       {me.data && <SignaturePanel open={signatureOpen} onClose={() => setSignatureOpen(false)} />}
       {me.data && <VacationPanel open={vacationOpen} onClose={() => setVacationOpen(false)} />}
       {me.data && <ForwardingPanel open={forwardingOpen} onClose={() => setForwardingOpen(false)} />}
+      {me.data && (
+        <NotificationsPanel userId={me.data.userId} open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
+      )}
       {me.data && canRecover && <RecoveryPanel open={recoveryOpen} onClose={() => setRecoveryOpen(false)} />}
     </div>
   )
