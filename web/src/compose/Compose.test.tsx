@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiProvider } from '../api/ApiContext'
 import { ApiError } from '../api/client'
+import { IDENTITIES_KEY } from '../api/queries'
 import { MailPage } from '../mail/MailPage'
 import { fakeApi } from '../test/fakes'
 
@@ -85,6 +86,10 @@ function routes(overrides: Parameters<typeof fakeApi>[0] = {}): Parameters<typeo
 }
 
 function renderAt(path: string, api = fakeApi(routes())) {
+  return renderWithClient(path, api).api
+}
+
+function renderWithClient(path: string, api: ReturnType<typeof fakeApi>) {
   window.history.replaceState(null, '', path)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -96,7 +101,7 @@ function renderAt(path: string, api = fakeApi(routes())) {
       </QueryClientProvider>
     </FluentProvider>,
   )
-  return api
+  return { api, queryClient }
 }
 
 afterEach(() => window.history.replaceState(null, '', '/'))
@@ -226,6 +231,20 @@ describe('Compose', () => {
     const drawer = await composeDrawer('New message')
 
     expect(await within(drawer).findByText(/Add your name under Sender name in the account menu/)).toBeInTheDocument()
+  })
+
+  it('keeps my name, and says nothing is wrong, when the list only fails to refresh', async () => {
+    const user = userEvent.setup()
+    const { queryClient } = renderWithClient('/mail/inbox', fakeApi(routes({ '/api/identities': new ApiError(503, 'unavailable', 'try again later') })))
+    // Loaded a while ago, so opening a message asks again.
+    queryClient.setQueryData(IDENTITIES_KEY, [{ address: 'hello@example.net', kind: 'mailbox', name: 'Hello Team' }], { updatedAt: 1 })
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await composeDrawer('New message')
+    await waitFor(() => expect(queryClient.getQueryState(IDENTITIES_KEY)?.status).toBe('error'))
+
+    expect(within(drawer).getByRole('combobox', { name: 'From' })).toHaveDisplayValue('Hello Team <hello@example.net>')
+    expect(within(drawer).queryByText(/could not be loaded/)).not.toBeInTheDocument()
   })
 
   it('still sends from my own address when the list of identities cannot load', async () => {

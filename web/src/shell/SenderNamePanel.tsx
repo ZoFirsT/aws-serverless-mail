@@ -41,7 +41,9 @@ function useSaveSenderName(onSaved: () => void) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: async (name: string) => (await api.send<{ name: string }>('PUT', '/api/settings/sender-name', { name })).data,
-    onSuccess: ({ name }) => {
+    onSuccess: async ({ name }) => {
+      // A list asked for before the save would put the old name back.
+      await client.cancelQueries({ queryKey: IDENTITIES_KEY })
       // Compose reads the name with my addresses; the next message has the new one.
       client.setQueryData<Identity[]>(IDENTITIES_KEY, (list) => list?.map((identity) => ({ ...identity, name })))
       onSaved()
@@ -110,7 +112,7 @@ function SenderNameForm({ mailbox, loadError, onClose }: SenderNameFormProps) {
             validationState={problem ? 'error' : 'none'}
             validationMessage={problem}
           >
-            <Input value={typed} disabled={!mailbox || save.isPending} autoComplete="name" onChange={(_, data) => setEdited(data.value)} />
+            <Input value={typed} disabled={!mailbox} readOnly={save.isPending} autoComplete="name" onChange={(_, data) => setEdited(data.value)} />
           </Field>
           {mailbox && !problem && (
             <div>

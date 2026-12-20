@@ -266,7 +266,10 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
       <DrawerBody className={styles.body}>
         <Field
           label={words.from}
-          hint={identities.isError ? words.aliasesFailed : identities.isSuccess && !name ? words.noSenderName : undefined}
+          hint={identities.data && !name ? words.noSenderName : undefined}
+          // Only while nothing loaded: after a failed refetch the name and aliases are still here.
+          validationState={identities.isLoadingError ? 'warning' : 'none'}
+          validationMessage={identities.isLoadingError ? words.aliasesFailed : undefined}
         >
           {/* Waits for the list, so a reply's sender does not change under the user. */}
           <Select value={sender} disabled={identities.isPending} onChange={(_, data) => chooseSender(data.value)}>
