@@ -288,24 +288,31 @@ func recipients(emails []string, reason string) []BouncedRecipient {
 // fallbackMessage stands in for a message the parser rejected; the raw
 // message stays on S3 for download.
 func fallbackMessage(n Notification, cause error) *mailparse.Message {
-	warning := "message could not be parsed"
-	if errors.Is(cause, mailparse.ErrTooComplex) {
-		warning = "message is too complex to parse safely"
-	}
-	msg := &mailparse.Message{
-		Subject:  truncate(strings.TrimSpace(n.Mail.CommonHeaders.Subject), maxSubjectBytes),
-		Snippet:  "This message could not be displayed. Download the original to read it.",
-		Warnings: []string{warning},
-	}
-	if msg.Subject == "" {
-		msg.Subject = unreadableSubject
-	}
+	msg := Placeholder(n.Mail.CommonHeaders.Subject, cause)
 	if len(n.Mail.CommonHeaders.From) > 0 {
 		if a, err := mail.ParseAddress(n.Mail.CommonHeaders.From[0]); err == nil {
 			msg.From = []mailparse.Address{{Name: truncate(a.Name, maxSubjectBytes), Email: truncate(a.Address, maxSubjectBytes)}}
 		}
 	}
 	return msg
+}
+
+// Placeholder is what the mailbox shows for a message the parser rejected
+// with cause; its subject may be unknown.
+func Placeholder(subject string, cause error) *mailparse.Message {
+	warning := "message could not be parsed"
+	if errors.Is(cause, mailparse.ErrTooComplex) {
+		warning = "message is too complex to parse safely"
+	}
+	subject = truncate(strings.TrimSpace(subject), maxSubjectBytes)
+	if subject == "" {
+		subject = unreadableSubject
+	}
+	return &mailparse.Message{
+		Subject:  subject,
+		Snippet:  "This message could not be displayed. Download the original to read it.",
+		Warnings: []string{warning},
+	}
 }
 
 // trackingReader remembers the first read error from S3, so a dropped
