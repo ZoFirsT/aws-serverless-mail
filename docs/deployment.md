@@ -237,3 +237,5 @@ Latest result (2026-12-16, #25): mail-tester **6.6/10**, the highest score a `.x
 ```bash
 cd infra && npx cdk destroy --all
 ```
+
+The key of Web Push notifications stays in Parameter Store (`/mail/aws-serverless-mail/vapid-private-key`), so that a new deploy keeps the devices users turned on. Delete it by hand if the platform is not coming back.

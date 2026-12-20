@@ -22,6 +22,7 @@ Short format: **Context → Decision → Consequences → Revisit when**
 | [016](#adr-016) | Restrict the CDK CloudFormation execution role with a project policy and a permissions boundary | Accepted |
 | [017](#adr-017) | Recover passwords with our own code to a confirmed outside address, not Cognito's reset | Accepted |
 | [018](#adr-018) | Each domain's own web names as CloudFront distribution tenants | Accepted |
+| [019](#adr-019) | New-mail notifications with Web Push from one queue | Accepted |
 
 ---
 
@@ -336,3 +337,34 @@ Short format: **Context → Decision → Consequences → Revisit when**
 - A suspended domain keeps its names, so that resuming it needs no new certificate.
 - CDK has no construct for tenants yet, so the distribution is a `CfnDistribution`.
 - Revisit when: more than 10 domains want their names, or the webmail is branded for each domain.
+
+---
+
+<a id="adr-019"></a>
+## ADR-019: New-mail notifications with Web Push from one queue
+
+**Context**: Users should learn of new mail while the webmail is closed, on phones too (#28). The first design published an event to an SNS topic, which the IMAP gateway would also read for IDLE.
+
+| Option | Why not |
+|---|---|
+| SNS topic → SQS | There is one reader until the gateway exists. A topic can be put in front of the queue then |
+| Amazon SNS mobile push, or Firebase's SDK | Needs a native app, or another company's library in the page |
+| A DynamoDB stream | Every change to the table would start a function, to find the few that are new mail |
+| Sending from λ ingest | A slow push service would hold up mail |
+
+**Decision**
+- λ ingest and λ sender put `{userId, folder, uid}` on an SQS queue, and λ notifier sends Web Push (VAPID, RFC 8291) with `webpush-go`. The payload is encrypted without padding: a message padded to 4 KB is refused on some Android phones.
+- A delivery never fails or repeats because of a notification. One may be lost, which costs nothing but the notification.
+- All of a user's devices are one item outside `USR#`. The notifier's role can then change only that, the limit and the new device are one step, and a password reset removes all of them in its transaction.
+- A custom resource makes the VAPID key and keeps it in Parameter Store as a SecureString under the account's default SSM key. CloudFormation cannot create a SecureString, and a key in the configuration would have to pass through CI.
+- Only known push services are accepted as endpoints.
+- The notification shows the sender and the subject by default, as mail apps do, and the user can hide them.
+
+**Consequences**
+- The key cannot be rotated without every user turning notifications on again. Deleting the stack keeps the parameter for that reason.
+- Whoever signs in with a stolen password can add a device and see senders and subjects until the password is reset, which removes it. The list of devices shows it.
+- Push services learn when a user gets mail, though not from whom or what.
+- A browser with a push service that is not on the list cannot be used until the list is extended.
+- On an iPhone the user must add the app to the Home Screen first, which is Apple's rule.
+- The service worker's words follow the browser's language, since it cannot read the app's own setting.
+- Revisit when: the gateway needs the same events for IDLE, webhooks are added, or iOS allows Web Push in the browser.

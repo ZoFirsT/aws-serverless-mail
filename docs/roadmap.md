@@ -56,7 +56,7 @@ Each phase ends with something that actually deploys and that the README can lis
 - [ ] EC2 Spot ASG (1 instance) + Elastic IP + certmagic (Cloudflare DNS-01) + SSM Session Manager
 - [ ] `.mobileconfig` for iOS/macOS + SRV records
 - [ ] WebSocket push for webmail, SNS → SQS to notify IDLE
-- [ ] New-mail notifications with Web Push (PWA), including iPhone through Add to Home Screen
+- [x] New-mail notifications with Web Push (PWA), including iPhone through Add to Home Screen (#28, [ADR-019](decisions.md#adr-019))
 - [ ] Conversation/thread view, vacation auto-reply, forwarding, filters UI
 - [ ] Test with Thunderbird, iOS Mail, Outlook + imaptest
 

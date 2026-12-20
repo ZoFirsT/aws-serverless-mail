@@ -131,7 +131,7 @@ flowchart LR
 | Auth | Cognito User Pool (Lite) | login, MFA TOTP, password reset | Free up to 10,000 MAU |
 | Workflows | Step Functions Standard | domain onboarding (wait for DNS + verify) | Wait states are not billed by time; 4,000 transitions/month free |
 | Secrets | SSM Parameter Store (SecureString) | Cloudflare API token (if auto-DNS is enabled) | Free (Secrets Manager charges $0.40/secret/month) |
-| Notifications (Phase 2) | SNS + SQS + Lambda (Web Push) | New-mail notifications even when the web app is closed | ≈ $0, not on the mail receiving path |
+| Notifications | SQS + Lambda (Web Push) | New-mail notifications even when the web app is closed | ≈ $0, not on the mail receiving path |
 | Protocol gateway (Phase 2) | EC2 t4g.nano Spot + Elastic IP | IMAP4rev1/IDLE + SMTP submission (Go) | Stateless, so Spot works; about $6/month including IPv4 |
 | Observability | CloudWatch Logs/Metrics/Alarms, Budgets | JSON logs, EMF metrics, DLQ/bounce rate alarms | 14-day log retention; X-Ray not always on |
 
@@ -450,7 +450,7 @@ A single table, `aws-serverless-mail-data` (on-demand, PITR, TTL attribute `expi
 | Message | `USR#{userId}` | `MSG#{folderId}#{uid:010d}` | blobKey, threadId, internalDate, enteredAt (when it entered this folder), size, flags, from, to, subject, snippet, hasAttachments, modseq |
 | Thread index | `MID#{userId}#{sha1(Message-ID)}` | `#` | threadId (computed from References/In-Reply-To) |
 | Blob refcount | `BLOB#{s3Key}` | `#` | refs, size |
-| Settings | `USR#{userId}` | `SET#{name}` | `SET#signature` and `SET#sender-name`: text, updatedAt (#18); `SET#vacation`; `SET#forwarding`: address, verified, code hash and expiry, stopped (why the platform turned it off), updatedAt; later filters |
+| Settings | `USR#{userId}` | `SET#{name}` | `SET#signature` and `SET#sender-name`: text, updatedAt (#18); `SET#vacation`; `SET#forwarding`: address, verified, code hash and expiry, stopped (why the platform turned it off), updatedAt; `SET#notifications`: hideSubject, onlyFrom, quiet hours (#28); later filters |
 | App password | `USR#{userId}` | `APP#{id}` | name, argon2Hash, lastUsedAt |
 | Contact | `USR#{userId}` | `CON#{id}` | name, emails (autocomplete) |
 | Idempotency | `ING#{sesMessageId}` | `#` | TTL 7 days |
@@ -459,6 +459,7 @@ A single table, `aws-serverless-mail-data` (on-demand, PITR, TTL attribute `expi
 | Domain event counts | `EVC#{domain}` | `{yyyy-mm-dd}` | sent, bounced, complained, TTL 32 days |
 | Event seen | `EVT#{key}` | `#` | Prevents counting an event twice, TTL 15 days |
 | Recovery address | `RCV#{userId}` | `#ADDRESS` | address, verified, the hash of the code that confirms it, its expiry and tries, version (changes with every new address and every reset, which voids the codes made for the one before). A partition of its own, so `λ recovery` needs no access to `USR#` |
+| Push devices | `PUSH#{userId}` | `#DEVICES` | A map of at most 10 devices (#28): endpoint, p256dh, auth, name, addedAt, by a hash of the endpoint. A partition of its own, so `λ notifier` can write nothing else of the user's |
 | Reset code | `RCV#{userId}` | `CODE#{hash}` | The hash covers the user, the address, its version and the code; TTL 1 hour |
 | Recovery counts | `RCVA#{userId}` / `RCVP#{userId}` | `{yyyy-mm-dd}` | Codes sent today to confirm an address / to reset the password, TTL |
 | Rate limit | `RL#{scope}#{yyyymmdd}` | `#` | counter, TTL 2 days |
@@ -522,7 +523,7 @@ Every endpoint is under `/api` (CloudFront → HTTP API → λ api)
 | Search | `GET /folders/{folder}/search?q=&cursor=&limit=` (#23) |
 | Bulk | `POST /api/messages/{folder}/bulk` (#75) on the mailbox function accepts `{uids (1–50), action: flags (seen, flagged) / move (to) / delete}` and processes messages one at a time, like the single-message routes. It returns `done` (uid and the message's new state, if it still exists) and `failed` (uid and a code: `not_found`, `no_such_folder`, `busy`, `error`, or `not_done` when the Lambda is close to its timeout). The webmail sends batches of 50 in sequence |
 | Compose | `POST /uploads`, `POST /drafts`, `DELETE /drafts/{uid}`, `POST /send` |
-| Settings | `GET/PUT /settings/{signature,vacation,forwarding,filters}`, `PUT /settings/sender-name`, `GET/POST/DELETE /app-passwords` |
+| Settings | `GET/PUT /settings/{signature,vacation,forwarding,filters}`, `PUT /settings/sender-name`, `GET/PUT /settings/notifications`, `POST /settings/notifications/devices`, `DELETE /settings/notifications/devices/{id}`, `GET/POST/DELETE /app-passwords` |
 | Admin | `GET/POST /admin/domains`, `GET /admin/domains/{d}/dns`, `POST /admin/domains/{d}/verify`, `CRUD /admin/domains/{d}/users`, `CRUD /admin/domains/{d}/aliases`, `GET /admin/domains/{d}/stats` |
 
 - **Response format**: success `{"data": …, "meta": {…}}`, error `{"error": {"code", "message"}}` (`unauthorized` 401, `forbidden` 403, `bad_request` 400, `not_found` 404, `unavailable` 503 without stating the cause; the cause goes to the log). Each refusal a person can act on has a code of its own (`address_taken`, `rights_changed`, `send_limit`, …), and the webmail words it in the reader's language (`web/src/i18n/errorWords.ts`); a test there fails when the API answers with a code that has no words. The API's own text is English and shows only as the detail of `bad_request`, `invalid_message`, `invalid_file` and `forbidden`, and of a code the app does not have. Every response has `Cache-Control: no-store`.
@@ -537,6 +538,7 @@ Every endpoint is under `/api` (CloudFront → HTTP API → λ api)
   - `DELETE /messages/{folder}/{uid}` moves a message to `trash`, or deletes it permanently if it is already in `trash` (204)
   - `PUT /settings/signature` (`{text}`) saves the user's signature at `USR#{id}` / `SET#signature` (#18) as plain text: at most 1000 characters and 20 lines; no control characters (except tab and newline), no format characters (zero-width, bidi override), no line/paragraph separators or U+FFFD (which JSON produces from invalid UTF-8), and no lines starting with `>` (they would render as quotes). Trailing whitespace on lines and trailing blank lines are trimmed. Empty text deletes the signature. `GET /settings/signature` (`{text, updatedAt?}`) is served by `λ api` through the existing GET route. The compose page inserts the signature below a `-- ` line, above quoted or forwarded text
   - `PUT /settings/sender-name` (`{name}`) saves the name recipients see with the user's address, at `SET#sender-name`: at most 64 characters, no hidden characters (as in a signature) and no `=?`, which would read as an encoded word. Runs of spaces become one, and an empty name clears it. There is no `GET`: `GET /identities` returns the name with each address the user may send as, so the compose page, which waits for that list, puts it in `from.name`. Automatic replies carry it too; a forwarded copy keeps its original sender's name
+  - `GET /settings/notifications` (#28) returns the rules (`hideSubject`, `onlyFrom`, `quiet: {from, to, zone}` or null), the `publicKey` to subscribe with, and the `devices` (id, name, addedAt; never the endpoint). `PUT` saves the rules. `POST …/devices` (`{endpoint, p256dh, auth, name}`) adds the browser: 201, 400 `push_not_supported` for an unknown push service, 409 `too_many_devices` above 10. `DELETE …/devices/{id}` (204) removes one, also if it is gone already. λ mailbox serves the `GET` too, since only it has the key
   - `POST /drafts` (same body as `POST /send` plus `replaces`, 201 `{uid, modseq}`) saves a draft to the `drafts` folder (#18) as a real message: MIME with Bcc kept at `drafts/{ulid}`, parsed at `parsed/draft-{ulid}.json`, and a message with the `\Draft` and `\Seen` flags. It counts toward quota like any other message (507 `mailbox_full` when full). A draft does not need recipients, a subject or a body yet, but everything else is checked as for sending, and From must be an address the user can send as (drafts can be saved for inactive domains). `replaces` is the UID of the previous draft: the new draft goes in and the old one comes out in one transaction (modseq advances by 2: the old draft's tombstone, then the new draft). Only messages with `\Draft` can be replaced (otherwise 404), and the old object is then deleted. A replacement writes `DRP#{old uid}` → new uid (TTL 1 day) in the same transaction, so a retried save, or a save from another tab with the old uid, follows through and replaces the latest draft instead of creating a duplicate. If the save definitely failed (quota, no draft, conflicts until retries run out), the object just written is deleted; if the error is ambiguous (timeout), it is kept, because the transaction may have committed. Drafts are not added to the thread index (no Message-ID is stored), and Bcc is read only from drafts (`mailparse.ParseDraft`); Bcc on incoming mail is not shown
   - `DELETE /messages/drafts/{uid}` on a draft deletes it permanently along with its object immediately (it skips trash, which would leave the Bcc in S3). Other messages in the drafts folder still move to trash as usual
   - `DELETE /drafts/{uid}` (204) permanently deletes a draft and its object after sending or when the user discards it; it applies only to messages with `\Draft`
@@ -562,7 +564,7 @@ Every endpoint is under `/api` (CloudFront → HTTP API → λ api)
 - **Pagination**: `cursor` is the UID of the last item on the previous page (`meta.nextCursor`); `limit` defaults to 50, maximum 100.
 - Message content (`parsed/{id}.json`) is returned in the response if it is at most 4 MB. If it is larger, the response has `meta.bodyTooLarge`; if the file is missing, `meta.bodyMissing`. In both cases, download the raw instead. The `html` field comes from the sender, so the web client must render it in a sandboxed iframe (#17).
 
-**Realtime**: Phase 1 uses delta sync every 30 seconds (requests are very small because only changes are returned); Phase 2 adds API Gateway WebSocket push.
+**Realtime**: Phase 1 uses delta sync every 30 seconds while the page is shown (requests are very small because only changes are returned), and Web Push while it is not (section 12); Phase 2 adds API Gateway WebSocket push.
 
 ---
 
@@ -622,20 +624,35 @@ Lets standard mail apps work, reading and writing the same data as the webmail.
 
 ## 12. New-mail notifications
 
-Notifies on new mail **without sitting on the mail receiving path**: after ingest writes the message, it publishes a `MessageDelivered` event to SNS `mailbox-events` (the same topic the gateway uses for IMAP IDLE) → SQS + DLQ → `λ notifier` → the channels the user enabled. Slow or failed notifications never affect mail receipt.
+Notifies on new mail **without sitting on the mail receiving path**. Web Push is live (#28, `internal/notify`, `internal/webpush`, stack `MailNotifications`, [ADR-019](decisions.md#adr-019)); the other channels come later.
 
 | Channel | Notifies when | Cost | Phase |
 |---|---|---|---|
-| **Web Push** (PWA + service worker, VAPID) | Even after the tab/browser is closed, on desktop and Android; on iPhone/iPad (iOS 16.4+) when installed via "Add to Home Screen" | Free (sent directly to the browser's push service) | 2 |
+| **Web Push** (PWA + service worker, VAPID) | Even after the tab/browser is closed, on desktop and Android; on iPhone/iPad (iOS 16.4+) when installed via "Add to Home Screen" | Free (sent directly to the browser's push service) | Done (#28) |
 | In-app realtime (WebSocket) | Webmail is open | ≈ $0 | 2 |
 | IMAP IDLE | Desktop and Android mail apps | Included in the gateway | 2 |
 | Webhook: Telegram / Slack / Discord / LINE Messaging API | Inside that app | Free (LINE Official Account has a limited free message quota; LINE Notify has been discontinued) | 3 |
 
-- iOS Mail does not support instant push with generic IMAP (it polls on a schedule), so iPhone users should use Web Push through the PWA
-- Per-user settings: on/off per channel, Inbox only (no Junk notifications), VIP only, quiet hours, hide subject
-- Subscriptions are stored at `USR#{userId}` / `PUSH#{subscriptionId}` (endpoint, p256dh, auth) and deleted automatically when the push service returns 404/410
-- The VAPID private key is in SSM Parameter Store (SecureString)
-- The Web Push `tag` groups several messages into one notification, avoiding a burst of alerts
+**From a delivery to a device**
+1. After a message is stored in an Inbox, λ ingest (mail from outside) or λ sender (mail from another user here) puts an event on the SQS queue `aws-serverless-mail-notices`. It holds only `{userId, folder, uid}`. If that fails, it is logged and the mail goes on: nothing waits for a notification or is tried again for it. Junk, suspended users and imported mail cause no event.
+2. λ notifier reads the user's devices and settings, then the message. It stays quiet if there is no device, during quiet hours, for a sender that is not on the user's list, or if the message was read, moved or deleted meanwhile.
+3. It sends `{uid, from, subject}` to each device, or only `{uid}` if the user hides them. The push service cannot read it (RFC 8291).
+4. The service worker (`web/public/sw.js`) shows one notification for all the mail not looked at yet, with a count. Choosing it opens the message, or the Inbox if there are several. In an app that is already open it changes the page without loading it again, so a message being written stays.
+
+**Devices and settings**
+- Account menu → Notifications. Turning a device on asks the browser for permission, so it happens on each device. On an iPhone or iPad outside the Home Screen, the page shows how to install the app instead.
+- A user has at most 10 devices, in one item `PUSH#{userId}`. Signing out ends the browser's subscription, as does another user signing in there. A session that only expires keeps it, so notifications go on.
+- Resetting a password or sign-in (by an admin or through recovery) forgets every device, in the same transaction.
+- Settings (`SET#notifications`): hide the sender and the subject, only from certain addresses or domains (at most 50), and quiet hours in the time zone of the browser that set them. They apply to all the user's devices.
+
+**Sending**
+- The endpoint comes from the browser, so the API and the notifier accept only the hosts of known push services (Google, Mozilla, Apple, Microsoft), over HTTPS and without redirects. Otherwise anyone could make the platform send requests to any address.
+- 404 or 410 from the push service removes the device. A refusal (400, 401, 403) is logged and removes nothing, since the fault may be ours. The event is tried again only if no device got it and a push service was unavailable, so nobody is notified twice.
+- Events live an hour on the queue: after that the notification is of no use. Push services keep a message for a device that is off for a day, and only the newest one (`Topic`).
+- The VAPID private key is in SSM Parameter Store (SecureString). A custom resource (`cmd/push-key`) makes it on the first deploy and never replaces it, because browsers are bound to the key they subscribed with. The stack and the API see only the public half.
+- λ notifier reads the table and may change only `PUSH#*`. It has no access to S3.
+
+iOS Mail does not support instant push with generic IMAP (it polls on a schedule), so iPhone users should use Web Push through the PWA.
 
 ---
 
@@ -677,6 +694,7 @@ OpenSearch Serverless is not used because its minimum cost is hundreds of dollar
 - Alarms → SNS email:
   - DLQ > 0 on every queue, outbound queue backlog of 15 minutes, API 5xx, sign-in guard
   - Lambda errors (crash/timeout ≥ 3 in 5 minutes) on every core function: api, admin-users, admin-domains, recovery, mailbox, submit, ingest, sender, events
+  - λ notifier errors. Its DLQ alarm means missed notifications, not missed mail; that DLQ empties itself after a day
   - Failed rounds of the two 5-minute checks, `λ domain-checker` and `λ domain-hosts` (≥ 2 in 15 minutes), and of the daily and weekly cleanups (any)
   - Any error in the log of `λ recovery`: a reset code that could not be sent answers like one that was
   - Any Lambda throttle in the account ≥ 1 (shared concurrency quota, #3)
@@ -703,7 +721,8 @@ aws-serverless-mail/
 │   │   ├── recovery/      # λ password recovery: the only public API routes
 │   │   ├── janitor/       # λ weekly cleanup of stored mail that no mailbox uses
 │   │   ├── domain-hosts/  # λ each domain's own web names and their certificates
-│   │   ├── notifier/      # λ new-mail notifications (Web Push, webhooks)
+│   │   ├── notifier/      # λ new-mail notifications (Web Push)
+│   │   ├── push-key/      # λ custom resource that makes the Web Push key once
 │   │   └── gateway/       # IMAP + SMTP submission (EC2)
 │   └── internal/
 │       ├── dnsrecords/    # Per-domain DNS records + BIND export (done)
