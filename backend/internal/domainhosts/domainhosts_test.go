@@ -249,7 +249,6 @@ func TestRun_ServesTheNamesOnceTheyPointHere(t *testing.T) {
 	}
 }
 
-// The webmail of every domain may live at mail.<one of them>.
 // The platform's own domain: the webmail's wildcard certificate, which the
 // distribution has too, covers its names, and CloudFront makes no other.
 func TestRun_NeedsNoCertificateForNamesThatHaveOne(t *testing.T) {
@@ -263,11 +262,31 @@ func TestRun_NeedsNoCertificateForNamesThatHaveOne(t *testing.T) {
 	f.expect(t, "another name", "request "+webmail+","+mtaSTS, store.HostsIssuing)
 	f.expect(t, "both served", "", store.HostsReady)
 
+	delete(f.dns, mtaSTS+" CNAME")
+	f.expect(t, "a name is gone for a moment", "", store.HostsReady)
+	f.now = f.now.Add(leaveAfter)
+	f.expect(t, "an hour later", "request "+webmail, store.HostsIssuing)
+	f.expect(t, "the other is still served", "", store.HostsReady)
+}
+
+// A check from before the platform knew of such names left a day's wait.
+func TestRun_ForgetsARefusalOnceTheNamesNeedNoCertificate(t *testing.T) {
+	f := newFixture()
+	f.cf.shared = true
+	f.run(t)
+	f.did()
+	info := f.domains.infos["example.net"]
+	info.Hosts.Status, info.Hosts.RetryAt = store.HostsRefused, f.now.Add(retryAfter)
+	f.domains.infos["example.net"] = info
+
+	f.expect(t, "the next round", "", store.HostsReady)
+
 	if !f.check().RetryAt.IsZero() {
 		t.Errorf("RetryAt = %v, want none", f.check().RetryAt)
 	}
 }
 
+// The webmail of every domain may live at mail.<one of them>.
 func TestRun_LeavesTheWebmailsOwnNameAlone(t *testing.T) {
 	f := newFixture()
 	f.webHost = webmail
