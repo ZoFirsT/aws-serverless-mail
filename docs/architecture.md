@@ -459,7 +459,7 @@ A single table, `aws-serverless-mail-data` (on-demand, PITR, TTL attribute `expi
 | Domain event counts | `EVC#{domain}` | `{yyyy-mm-dd}` | sent, bounced, complained, TTL 32 days |
 | Event seen | `EVT#{key}` | `#` | Prevents counting an event twice, TTL 15 days |
 | Recovery address | `RCV#{userId}` | `#ADDRESS` | address, verified, the hash of the code that confirms it, its expiry and tries, version (changes with every new address and every reset, which voids the codes made for the one before). A partition of its own, so `λ recovery` needs no access to `USR#` |
-| Push devices | `PUSH#{userId}` | `#DEVICES` | A map of at most 10 devices (#28): endpoint, p256dh, auth, name, addedAt, by a hash of the endpoint. A partition of its own, so `λ notifier` can write nothing else of the user's |
+| Push devices | `PUSH#{userId}` | `#DEVICES` | A map of at most 10 devices (#28): endpoint, p256dh, auth, name, addedAt, by a hash of the endpoint; and `resetAt`, the time of the last password or sign-in reset. A partition of its own, so `λ notifier` can write nothing else of the user's |
 | Reset code | `RCV#{userId}` | `CODE#{hash}` | The hash covers the user, the address, its version and the code; TTL 1 hour |
 | Recovery counts | `RCVA#{userId}` / `RCVP#{userId}` | `{yyyy-mm-dd}` | Codes sent today to confirm an address / to reset the password, TTL |
 | Rate limit | `RL#{scope}#{yyyymmdd}` | `#` | counter, TTL 2 days |
@@ -637,12 +637,12 @@ Notifies on new mail **without sitting on the mail receiving path**. Web Push is
 1. After a message is stored in an Inbox, λ ingest (mail from outside) or λ sender (mail from another user here) puts an event on the SQS queue `aws-serverless-mail-notices`. It holds only `{userId, folder, uid}`. If that fails, it is logged and the mail goes on: nothing waits for a notification or is tried again for it. Junk, suspended users and imported mail cause no event.
 2. λ notifier reads the user's devices and settings, then the message. It stays quiet if there is no device, during quiet hours, for a sender that is not on the user's list, or if the message was read, moved or deleted meanwhile.
 3. It sends `{uid, from, subject}` to each device, or only `{uid}` if the user hides them. The push service cannot read it (RFC 8291).
-4. The service worker (`web/public/sw.js`) shows one notification for all the mail not looked at yet, with a count. Choosing it opens the message, or the Inbox if there are several. In an app that is already open it changes the page without loading it again, so a message being written stays.
+4. The service worker (`web/public/sw.js`) shows one notification for all the mail since the app was last looked at, with a count. The app clears it whenever it is shown. Choosing it opens the message, or the Inbox if there are several. In an app that is already open it changes the page without loading it again, so a message being written stays.
 
 **Devices and settings**
 - Account menu → Notifications. Turning a device on asks the browser for permission, so it happens on each device. On an iPhone or iPad outside the Home Screen, the page shows how to install the app instead.
-- A user has at most 10 devices, in one item `PUSH#{userId}`. Signing out ends the browser's subscription, as does another user signing in there. A session that only expires keeps it, so notifications go on.
-- Resetting a password or sign-in (by an admin or through recovery) forgets every device, in the same transaction.
+- A user has at most 10 devices, in one item `PUSH#{userId}`. Signing out removes the device and ends the browser's subscription, as does another user signing in there. A session that only expires keeps it, so notifications go on.
+- Resetting a password or sign-in (by an admin or through recovery) forgets every device, in the same transaction. An access token from before the reset works for up to 15 minutes more, so the item also keeps the time of the reset (`resetAt`), and only a session that signed in later (`auth_time`) can add a device.
 - Settings (`SET#notifications`): hide the sender and the subject, only from certain addresses or domains (at most 50), and quiet hours in the time zone of the browser that set them. They apply to all the user's devices.
 
 **Sending**
@@ -650,7 +650,7 @@ Notifies on new mail **without sitting on the mail receiving path**. Web Push is
 - 404 or 410 from the push service removes the device. A refusal (400, 401, 403) is logged and removes nothing, since the fault may be ours. The event is tried again only if no device got it and a push service was unavailable, so nobody is notified twice.
 - Events live an hour on the queue: after that the notification is of no use. Push services keep a message for a device that is off for a day, and only the newest one (`Topic`).
 - The VAPID private key is in SSM Parameter Store (SecureString). A custom resource (`cmd/push-key`) makes it on the first deploy and never replaces it, because browsers are bound to the key they subscribed with. The stack and the API see only the public half.
-- λ notifier reads the table and may change only `PUSH#*`. It has no access to S3.
+- λ notifier reads the table and may change only the `devices` of `PUSH#*`. It has no access to S3.
 
 iOS Mail does not support instant push with generic IMAP (it polls on a schedule), so iPhone users should use Web Push through the PWA.
 

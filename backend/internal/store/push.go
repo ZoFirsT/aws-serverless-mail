@@ -32,8 +32,12 @@ const (
 	clockLayout   = "15:04"
 )
 
-// ErrTooManyDevices is returned for a device above MaxPushDevices.
-var ErrTooManyDevices = errors.New("store: too many devices")
+var (
+	// ErrTooManyDevices is returned for a device above MaxPushDevices.
+	ErrTooManyDevices = errors.New("store: too many devices")
+	// ErrSessionReset is returned to a session from before the last reset.
+	ErrSessionReset = errors.New("store: the sign-in was reset after this session began")
+)
 
 // PushDevice is a browser that shows the user's new mail (Web Push). The API
 // checks its values; whoever has them, and the platform's key, can notify it.
@@ -61,6 +65,17 @@ func pushKey(userID string) map[string]types.AttributeValue {
 	return itemKey(pushPKPrefix+userID, pushSK)
 }
 
+// forgetDevices is the part of a reset that removes every device: whoever knew
+// the old password may have turned notifications on. It notes the time, since
+// an access token from before the reset goes on working for some minutes.
+func (s *Store) forgetDevices(userID string) types.TransactWriteItem {
+	return types.TransactWriteItem{Update: &types.Update{
+		TableName: aws.String(s.table), Key: pushKey(userID),
+		UpdateExpression:          aws.String("SET resetAt = :now REMOVE devices"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{":now": num(s.now().Unix())},
+	}}
+}
+
 // PushDevices lists the user's devices, oldest first.
 func (s *Store) PushDevices(ctx context.Context, userID string) ([]PushDevice, error) {
 	if !validKeyPart(userID) {
@@ -86,8 +101,9 @@ func (s *Store) PushDevices(ctx context.Context, userID string) ([]PushDevice, e
 }
 
 // AddPushDevice adds a device, or replaces the one with the same endpoint,
-// and returns it with its ID.
-func (s *Store) AddPushDevice(ctx context.Context, userID string, d PushDevice) (PushDevice, error) {
+// and returns it with its ID. The session that adds it must have signed in
+// after the user's last reset.
+func (s *Store) AddPushDevice(ctx context.Context, userID string, signedInAt time.Time, d PushDevice) (PushDevice, error) {
 	if !validKeyPart(userID) || d.Endpoint == "" {
 		return PushDevice{}, ErrInvalidKey
 	}
@@ -99,12 +115,21 @@ func (s *Store) AddPushDevice(ctx context.Context, userID string, d PushDevice) 
 	if err != nil {
 		return PushDevice{}, fmt.Errorf("encode device: %w", err)
 	}
-	// A device goes into a map that must exist; the limit and the new device are one step.
+	// A device goes into a map that must exist; the limit and the new device are
+	// one step. A reset between the two removes the map, so the second one fails.
 	_, err = s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
 		TableName: aws.String(s.table), Key: pushKey(userID),
-		UpdateExpression:          aws.String("SET devices = if_not_exists(devices, :none)"),
-		ExpressionAttributeValues: map[string]types.AttributeValue{":none": &types.AttributeValueMemberM{Value: map[string]types.AttributeValue{}}},
+		UpdateExpression:    aws.String("SET devices = if_not_exists(devices, :none)"),
+		ConditionExpression: aws.String("attribute_not_exists(resetAt) OR resetAt <= :signedIn"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":none":     &types.AttributeValueMemberM{Value: map[string]types.AttributeValue{}},
+			":signedIn": num(signedInAt.Unix()),
+		},
 	})
+	var refused *types.ConditionalCheckFailedException
+	if errors.As(err, &refused) {
+		return PushDevice{}, ErrSessionReset
+	}
 	if err != nil {
 		return PushDevice{}, fmt.Errorf("store: add a device: %w", err)
 	}
@@ -115,8 +140,7 @@ func (s *Store) AddPushDevice(ctx context.Context, userID string, d PushDevice) 
 		ExpressionAttributeNames:  map[string]string{"#id": d.ID},
 		ExpressionAttributeValues: map[string]types.AttributeValue{":device": value, ":max": num(MaxPushDevices)},
 	})
-	var full *types.ConditionalCheckFailedException
-	if errors.As(err, &full) {
+	if errors.As(err, &refused) {
 		return PushDevice{}, ErrTooManyDevices
 	}
 	if err != nil {

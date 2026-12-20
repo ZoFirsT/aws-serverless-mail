@@ -211,7 +211,8 @@ describe('ApiStack user-management function', () => {
       { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], keys: ['MBX#*', 'USR#*'] },
       { actions: ['dynamodb:ConditionCheckItem', 'dynamodb:UpdateItem'], keys: ['SUB#*'] },
       // A reset by an admin forgets the recovery address (#114) and the devices (#28).
-      { actions: ['dynamodb:DeleteItem'], keys: ['RCV#*', 'PUSH#*'] },
+      { actions: ['dynamodb:DeleteItem'], keys: ['RCV#*'] },
+      { actions: ['dynamodb:UpdateItem'], keys: ['PUSH#*'] },
     ]);
   });
 
@@ -744,7 +745,7 @@ describe('password recovery (#114)', () => {
     expectScopedWrites('RecoveryFunction', [
       { actions: ['dynamodb:GetItem'], keys: ['MBX#*', 'SUB#*', 'DOM#*', 'RCV#*'] },
       { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'], keys: ['RCV#*'] },
-      { actions: ['dynamodb:DeleteItem'], keys: ['PUSH#*'] },
+      { actions: ['dynamodb:UpdateItem'], keys: ['PUSH#*'] },
       { actions: ['dynamodb:UpdateItem'], keys: ['RCVA#*', 'RCVP#*'] },
       { actions: ['dynamodb:PutItem'], keys: ['AUD#*'] },
       { actions: ['dynamodb:ConditionCheckItem'], keys: ['SUB#*'] },

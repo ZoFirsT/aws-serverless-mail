@@ -80,7 +80,11 @@ describe('NotificationsStack', () => {
     expect(table.filter((s) => s.Condition)).toEqual([
       expect.objectContaining({
         Action: 'dynamodb:UpdateItem',
-        Condition: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PUSH#*'] }, Null: { 'dynamodb:LeadingKeys': 'false' } },
+        Condition: {
+          'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PUSH#*'] },
+          'ForAllValues:StringEquals': { 'dynamodb:Attributes': ['PK', 'SK', 'devices'] },
+          Null: { 'dynamodb:LeadingKeys': 'false', 'dynamodb:Attributes': 'false' },
+        },
       }),
     ]);
     const key = statements.filter((s) => actionsOf(s).some((a) => a.startsWith('ssm:')));

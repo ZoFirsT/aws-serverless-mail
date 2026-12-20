@@ -138,7 +138,8 @@ const USER_ADMIN_WRITES: readonly ScopedWrite[] = [
   // Role, status and the link of a new sign-in; the acting admin's check.
   { keys: ['SUB#*'], actions: ['dynamodb:UpdateItem', 'dynamodb:ConditionCheckItem'] },
   // A reset forgets the user's recovery address (#114) and the devices that show new mail (#28).
-  { keys: ['RCV#*', 'PUSH#*'], actions: ['dynamodb:DeleteItem'] },
+  { keys: ['RCV#*'], actions: ['dynamodb:DeleteItem'] },
+  { keys: ['PUSH#*'], actions: ['dynamodb:UpdateItem'] },
 ];
 
 /**

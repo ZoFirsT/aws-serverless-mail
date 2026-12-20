@@ -30,12 +30,12 @@ func TestPushDevices_AreKeptPerUserOldestFirst(t *testing.T) {
 		t.Fatalf("a new user has %v", none)
 	}
 
-	first, err := s.AddPushDevice(ctx, "u1", device(1))
+	first, err := s.AddPushDevice(ctx, "u1", s.now(), device(1))
 	if err != nil || first.ID == "" || first.AddedAt.IsZero() {
 		t.Fatalf("AddPushDevice = %+v, %v", first, err)
 	}
 	tick(s, time.Minute)
-	if _, err := s.AddPushDevice(ctx, "u1", device(2)); err != nil {
+	if _, err := s.AddPushDevice(ctx, "u1", s.now(), device(2)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -52,7 +52,7 @@ func TestAddPushDevice_TheSameBrowserIsOneDevice(t *testing.T) {
 	s, _ := newTestStore(t)
 	ctx := context.Background()
 	for range 2 {
-		if _, err := s.AddPushDevice(ctx, "u1", device(1)); err != nil {
+		if _, err := s.AddPushDevice(ctx, "u1", s.now(), device(1)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -65,15 +65,15 @@ func TestAddPushDevice_HasALimit(t *testing.T) {
 	s, _ := newTestStore(t)
 	ctx := context.Background()
 	for n := range MaxPushDevices {
-		if _, err := s.AddPushDevice(ctx, "u1", device(n)); err != nil {
+		if _, err := s.AddPushDevice(ctx, "u1", s.now(), device(n)); err != nil {
 			t.Fatalf("device %d: %v", n, err)
 		}
 	}
 
-	if _, err := s.AddPushDevice(ctx, "u1", device(MaxPushDevices)); !errors.Is(err, ErrTooManyDevices) {
+	if _, err := s.AddPushDevice(ctx, "u1", s.now(), device(MaxPushDevices)); !errors.Is(err, ErrTooManyDevices) {
 		t.Errorf("one more = %v, want ErrTooManyDevices", err)
 	}
-	if _, err := s.AddPushDevice(ctx, "u1", device(0)); err != nil {
+	if _, err := s.AddPushDevice(ctx, "u1", s.now(), device(0)); err != nil {
 		t.Errorf("a known device again = %v", err)
 	}
 }
@@ -84,7 +84,7 @@ func TestRemovePushDevice_IsDoneOnceOrMore(t *testing.T) {
 	if err := s.RemovePushDevice(ctx, "u1", "none"); err != nil {
 		t.Errorf("a user without devices: %v", err)
 	}
-	added, err := s.AddPushDevice(ctx, "u1", device(1))
+	added, err := s.AddPushDevice(ctx, "u1", s.now(), device(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestRecordReset_ForgetsTheDevices(t *testing.T) {
 	ctx := context.Background()
 	host(t, s, "company-a.com")
 	user := linkedUser(t, s, auth.RoleUser)
-	if _, err := s.AddPushDevice(ctx, user.ID, device(1)); err != nil {
+	if _, err := s.AddPushDevice(ctx, user.ID, s.now(), device(1)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -114,6 +114,15 @@ func TestRecordReset_ForgetsTheDevices(t *testing.T) {
 
 	if got := devices(t, s, user.ID); len(got) != 0 {
 		t.Errorf("devices after a reset = %+v, want none", got)
+	}
+
+	// The other session's token still works for some minutes; the user's next one is new.
+	before := s.now().Add(-time.Minute)
+	if _, err := s.AddPushDevice(ctx, user.ID, before, device(1)); !errors.Is(err, ErrSessionReset) {
+		t.Errorf("a session from before the reset adds a device: %v", err)
+	}
+	if _, err := s.AddPushDevice(ctx, user.ID, s.now(), device(2)); err != nil {
+		t.Errorf("a session from after the reset: %v", err)
 	}
 }
 
@@ -187,7 +196,7 @@ func TestPush_RefusesABadUserID(t *testing.T) {
 	s, _ := newTestStore(t)
 	ctx := context.Background()
 	_, listErr := s.PushDevices(ctx, "a#b")
-	_, addErr := s.AddPushDevice(ctx, "", device(1))
+	_, addErr := s.AddPushDevice(ctx, "", s.now(), device(1))
 	_, getErr := s.GetNotificationSettings(ctx, "a#b")
 	for name, err := range map[string]error{
 		"PushDevices": listErr, "AddPushDevice": addErr, "RemovePushDevice": s.RemovePushDevice(ctx, "a#b", "x"),
