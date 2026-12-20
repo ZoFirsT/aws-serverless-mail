@@ -176,7 +176,7 @@ jobs:
         run: |
           account=$(cut -d: -f5 <<<"$ROLE_ARN")
           if [ -n "$account" ]; then echo "::add-mask::$account"; fi
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           # A secret, not a variable: the ARN holds the account ID, and the runner
           # prints step inputs in the public log (ADR-013).
@@ -252,7 +252,7 @@ jobs:
         run: |
           account=$(cut -d: -f5 <<<"$ROLE_ARN")
           if [ -n "$account" ]; then echo "::add-mask::$account"; fi
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
