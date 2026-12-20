@@ -6,7 +6,6 @@ import {
   MessageBarActions,
   MessageBarBody,
   Spinner,
-  Table,
   TableBody,
   TableCell,
   TableHeader,
@@ -28,6 +27,7 @@ import { CredentialDialog, type Credential } from './CredentialDialog'
 import { ResetSignInDialog } from './ResetSignInDialog'
 import { AddUserDialog, EditUserDialog, InviteUserDialog } from './UserDialogs'
 import { useI18n } from '../i18n/useI18n'
+import { WideTable } from './WideTable'
 
 interface UsersTabProps {
   readonly domain: DomainSummary
@@ -96,7 +96,7 @@ export function UsersTab({ domain, viewer }: UsersTabProps) {
       {users.isError && <ErrorState error={users.error} onRetry={() => void users.refetch()} />}
       {users.isSuccess && rows.length === 0 && <Body1 className={styles.muted}>{t.admin.users.none}</Body1>}
       {rows.length > 0 && (
-        <Table aria-label={t.admin.users.table} size="small">
+        <WideTable aria-label={t.admin.users.table} size="small">
           <TableHeader>
             <TableRow>
               <TableHeaderCell>{t.admin.users.address}</TableHeaderCell>
@@ -121,7 +121,7 @@ export function UsersTab({ domain, viewer }: UsersTabProps) {
               />
             ))}
           </TableBody>
-        </Table>
+        </WideTable>
       )}
       <LoadMore hasMore={users.hasNextPage} isLoading={users.isFetchingNextPage} onLoad={() => void users.fetchNextPage()} />
       {open?.kind === 'add' && (

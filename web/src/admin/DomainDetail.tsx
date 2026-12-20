@@ -34,7 +34,14 @@ const useStyles = makeStyles({
     gap: tokens.spacingHorizontalM,
     padding: `${tokens.spacingVerticalL} ${tokens.spacingHorizontalL} ${tokens.spacingVerticalS}`,
   },
-  tabs: { padding: `0 ${tokens.spacingHorizontalS}`, borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
+  name: { minWidth: 0, overflowWrap: 'anywhere' },
+  // Five tabs are wider than a phone: they scroll in their own row. Scrolling, it could also shrink to nothing.
+  tabs: {
+    flexShrink: 0,
+    overflowX: 'auto',
+    padding: `0 ${tokens.spacingHorizontalS}`,
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+  },
   body: { padding: tokens.spacingHorizontalL },
   stale: { marginBottom: tokens.spacingVerticalM },
 })
@@ -113,7 +120,7 @@ export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {
   return (
     <>
       <div className={styles.header}>
-        <Title3 as="h1">{detail.domain.name}</Title3>
+        <Title3 as="h1" className={styles.name}>{detail.domain.name}</Title3>
         <Badge appearance="tint" color={status.color}>
           {status.text}
         </Badge>
