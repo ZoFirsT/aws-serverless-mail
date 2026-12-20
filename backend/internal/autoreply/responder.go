@@ -11,9 +11,11 @@ import (
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
 
-// Settings reads a user's automatic reply, and claims and counts replies.
+// Settings reads a user's automatic reply and sender name, and claims and
+// counts replies.
 type Settings interface {
 	GetVacation(ctx context.Context, userID string) (store.Vacation, error)
+	GetSenderName(ctx context.Context, userID string) (string, error)
 	ClaimAutoReply(ctx context.Context, userID, sender string, window time.Duration) (bool, error)
 	ReleaseAutoReply(ctx context.Context, userID, sender string) error
 	CountAutoReply(ctx context.Context, userID string, limit int) (bool, error)
@@ -45,7 +47,11 @@ func (r Responder) Respond(ctx context.Context, userID string, in Incoming) (Out
 	if why := Skip(in); why != "" {
 		return why, nil
 	}
-	m := Reply(v, in)
+	name, err := r.Settings.GetSenderName(ctx, userID)
+	if err != nil {
+		return "", fmt.Errorf("autoreply: read sender name: %w", err)
+	}
+	m := Reply(v, name, in)
 	if strings.TrimSpace(m.Text) == "" || m.Validate() != nil {
 		return Invalid, nil // the API keeps an empty reply from being turned on; the store may still hold one
 	}

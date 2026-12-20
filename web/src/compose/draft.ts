@@ -102,7 +102,13 @@ function isAddress(address: string): boolean {
   )
 }
 
-function nameProblem(name: string, words: ComposeWords): string | undefined {
+/** An address as recipients see it: with the name, when there is one. */
+export function senderLabel(address: string, name?: string): string {
+  return name ? `${name} <${address}>` : address
+}
+
+/** Why a name cannot go with an address, if it cannot. */
+export function nameProblem(name: string, words: ComposeWords): string | undefined {
   if ([...name].length > MAX_NAME_CHARS) {
     return words.nameTooLong(MAX_NAME_CHARS, name)
   }
@@ -326,16 +332,16 @@ function draftFiles(folder: string, uid: number, attachments: readonly Attachmen
 }
 
 /** The request to send a draft from me, or what to fix first. */
-export function toSendRequest(draft: Draft, me: string, words: ComposeWords = en.compose): { request: SendRequest } | { error: string } {
+export function toSendRequest(draft: Draft, me: SendAddress, words: ComposeWords = en.compose): { request: SendRequest } | { error: string } {
   return checkedRequest(draft, me, true, words)
 }
 
 /** The request to save a draft from me: as to send it, but it may have no recipients yet. */
-export function toDraftRequest(draft: Draft, me: string, words: ComposeWords = en.compose): { request: SendRequest } | { error: string } {
+export function toDraftRequest(draft: Draft, me: SendAddress, words: ComposeWords = en.compose): { request: SendRequest } | { error: string } {
   return checkedRequest(draft, me, false, words)
 }
 
-function checkedRequest(draft: Draft, me: string, toSend: boolean, words: ComposeWords): { request: SendRequest } | { error: string } {
+function checkedRequest(draft: Draft, me: SendAddress, toSend: boolean, words: ComposeWords): { request: SendRequest } | { error: string } {
   const lists = [draft.to, draft.cc, draft.bcc].map(parseAddresses)
   const invalid = lists.flatMap((l) => l.invalid)
   if (invalid.length > 0) {
@@ -366,5 +372,5 @@ function checkedRequest(draft: Draft, me: string, toSend: boolean, words: Compos
     return { error: words.bodyTooLong }
   }
   const thread = draft.inReplyTo ? { inReplyTo: draft.inReplyTo, references: draft.references ?? [] } : {}
-  return { request: { from: { address: me }, to, cc, bcc, subject: draft.subject, text: draft.text, ...html, ...thread } }
+  return { request: { from: me, to, cc, bcc, subject: draft.subject, text: draft.text, ...html, ...thread } }
 }

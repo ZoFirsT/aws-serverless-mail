@@ -195,6 +195,39 @@ describe('Compose', () => {
     expect(api.send).toHaveBeenCalledWith('POST', '/api/send', expect.objectContaining({ from: { address: 'sales@example.net' } }), SEND_KEY)
   })
 
+  it('sends under my sender name, from any of my addresses, and shows it', async () => {
+    const user = userEvent.setup()
+    const named = {
+      data: [
+        { address: 'hello@example.net', kind: 'mailbox', name: 'Hello Team' },
+        { address: 'sales@example.net', kind: 'alias', name: 'Hello Team' },
+      ],
+      meta: {},
+    }
+    const api = renderAt('/mail/inbox', fakeApi(routes({ '/api/identities': named })))
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await composeDrawer('New message')
+    const from = within(drawer).getByRole('combobox', { name: 'From' })
+    await user.selectOptions(from, await within(drawer).findByRole('option', { name: 'Hello Team <sales@example.net>' }))
+    expect(within(drawer).queryByText(/Sender name/)).not.toBeInTheDocument()
+    await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'carol@example.org')
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+
+    const request = expect.objectContaining({ from: { address: 'sales@example.net', name: 'Hello Team' } })
+    expect(api.send).toHaveBeenCalledWith('POST', '/api/send', request, SEND_KEY)
+  })
+
+  it('says where to set a sender name while I have none', async () => {
+    const user = userEvent.setup()
+    renderAt('/mail/inbox')
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await composeDrawer('New message')
+
+    expect(await within(drawer).findByText(/Add your name under Sender name in the account menu/)).toBeInTheDocument()
+  })
+
   it('still sends from my own address when the list of identities cannot load', async () => {
     const user = userEvent.setup()
     const api = renderAt('/mail/inbox', fakeApi(routes({ '/api/identities': new ApiError(503, 'unavailable', 'try again later') })))

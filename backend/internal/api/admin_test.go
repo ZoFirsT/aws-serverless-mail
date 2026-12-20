@@ -29,6 +29,21 @@ type fakeAdmin struct {
 	writeErr error
 	// aliases replaces the default list (team@ → bob@) when set.
 	aliases []store.Alias
+	// names are the users' sender names, by user ID.
+	names   map[string]string
+	nameErr error
+}
+
+func (f *fakeAdmin) GetSenderName(_ context.Context, userID string) (string, error) {
+	return f.names[userID], f.nameErr
+}
+
+func (f *fakeAdmin) PutSenderName(_ context.Context, userID, name string) error {
+	if f.nameErr != nil {
+		return f.nameErr
+	}
+	f.names = map[string]string{userID: name}
+	return nil
 }
 
 func newAdmin() *fakeAdmin {

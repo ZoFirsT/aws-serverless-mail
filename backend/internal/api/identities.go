@@ -9,9 +9,11 @@ import (
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
 
-// SendAsDirectory lists the aliases a user may send as.
+// SendAsDirectory lists the aliases a user may send as, and reads the name
+// their mail goes out under.
 type SendAsDirectory interface {
 	ListAliases(ctx context.Context, domain string) ([]store.Alias, error)
+	GetSenderName(ctx context.Context, userID string) (string, error)
 }
 
 // identityView is an address the user may put in From.
@@ -19,6 +21,8 @@ type identityView struct {
 	Address string `json:"address"`
 	// Kind is "mailbox" (the user's own address) or "alias".
 	Kind string `json:"kind"`
+	// Name is the user's sender name, the same on every address.
+	Name string `json:"name,omitempty"`
 }
 
 // identities lists the addresses the user may send as: their mailbox, then
@@ -35,6 +39,11 @@ func (s Server) identities(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	name, err := s.SendAs.GetSenderName(r.Context(), p.UserID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	own := strings.ToLower(p.Email)
 	var forwarding []string
 	for _, a := range aliases {
@@ -43,9 +52,9 @@ func (s Server) identities(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	slices.Sort(forwarding)
-	views := []identityView{{Address: own, Kind: "mailbox"}}
+	views := []identityView{{Address: own, Kind: "mailbox", Name: name}}
 	for _, address := range forwarding {
-		views = append(views, identityView{Address: address, Kind: "alias"})
+		views = append(views, identityView{Address: address, Kind: "alias", Name: name})
 	}
 	writeJSON(w, http.StatusOK, envelope{Data: views})
 }

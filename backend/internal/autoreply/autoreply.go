@@ -109,12 +109,13 @@ func addressed(msg *mailparse.Message, recipient string) bool {
 var safeID = regexp.MustCompile(`^[!-;=?-~]{1,250}@[!-;=?-~]{1,250}$`)
 
 // Reply writes the automatic reply to a message Skip passed: from the address
-// written to, to the From address, with the user's subject or DefaultSubject.
+// written to, under the user's sender name, to the From address, with the
+// user's subject or DefaultSubject.
 // It is nil-safe, but a message Skip refuses gets a reply with no recipient,
 // which Validate refuses.
-func Reply(v store.Vacation, in Incoming) outbound.Message {
+func Reply(v store.Vacation, name string, in Incoming) outbound.Message {
 	m := outbound.Message{
-		From:      mail.Address{Address: strings.ToLower(in.Recipient)},
+		From:      mail.Address{Name: name, Address: strings.ToLower(in.Recipient)},
 		Subject:   v.Subject,
 		Text:      v.Text,
 		AutoReply: true,

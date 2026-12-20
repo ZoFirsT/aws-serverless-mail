@@ -14,6 +14,7 @@ import { MailPage } from './mail/MailPage'
 import { replaceWith, usePathname } from './navigation'
 import { DEFAULT_FOLDER, formatRoute } from './routes'
 import { SecurityPanel } from './shell/SecurityPanel'
+import { SenderNamePanel } from './shell/SenderNamePanel'
 import { SignaturePanel } from './shell/SignaturePanel'
 import { VacationPanel } from './shell/VacationPanel'
 import { ForwardingPanel } from './shell/ForwardingPanel'
@@ -179,6 +180,7 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
     setNavOpen(!narrow)
   }
   const [securityOpen, setSecurityOpen] = useState(false)
+  const [senderNameOpen, setSenderNameOpen] = useState(false)
   const [signatureOpen, setSignatureOpen] = useState(false)
   const [vacationOpen, setVacationOpen] = useState(false)
   const [forwardingOpen, setForwardingOpen] = useState(false)
@@ -221,6 +223,7 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
         navOpen={navOpen}
         onToggleNav={() => setNavOpen((open) => !open)}
         onOpenSecurity={() => setSecurityOpen(true)}
+        onOpenSenderName={() => setSenderNameOpen(true)}
         onOpenSignature={() => setSignatureOpen(true)}
         onOpenVacation={() => setVacationOpen(true)}
         onOpenForwarding={() => setForwardingOpen(true)}
@@ -231,6 +234,7 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
       {me.data && (
         <SecurityPanel auth={services.auth} email={me.data.email} open={securityOpen} onClose={() => setSecurityOpen(false)} />
       )}
+      {me.data && <SenderNamePanel open={senderNameOpen} onClose={() => setSenderNameOpen(false)} />}
       {me.data && <SignaturePanel open={signatureOpen} onClose={() => setSignatureOpen(false)} />}
       {me.data && <VacationPanel open={vacationOpen} onClose={() => setVacationOpen(false)} />}
       {me.data && <ForwardingPanel open={forwardingOpen} onClose={() => setForwardingOpen(false)} />}

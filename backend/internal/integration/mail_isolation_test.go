@@ -140,6 +140,7 @@ func TestTenantIsolation_SettingsAreTheCallersOwn(t *testing.T) {
 	w := newMailWorld(t)
 	for _, r := range []route{
 		{"mailbox", http.MethodPut, "/api/settings/signature", `{"text":"bob-signature"}`},
+		{"mailbox", http.MethodPut, "/api/settings/sender-name", `{"name":"bob-name"}`},
 		{"mailbox", http.MethodPut, "/api/settings/vacation", `{"enabled":true,"subject":"bob-away","text":"bob-away"}`},
 		{"mailbox", http.MethodPut, "/api/settings/forwarding", `{"address":"bob-forward@example.info"}`},
 	} {
@@ -159,6 +160,7 @@ func TestTenantIsolation_SettingsAreTheCallersOwn(t *testing.T) {
 	}
 	for _, r := range []route{
 		{"mailbox", http.MethodPut, "/api/settings/signature", `{"text":"alice-signature"}`},
+		{"mailbox", http.MethodPut, "/api/settings/sender-name", `{"name":"alice-name"}`},
 		{"mailbox", http.MethodPut, "/api/settings/vacation", `{"enabled":false}`},
 		{"mailbox", http.MethodPut, "/api/settings/forwarding", `{"address":"alice-forward@example.info"}`},
 		{"mailbox", http.MethodPost, "/api/settings/forwarding/verify", `{"code":"000000"}`},

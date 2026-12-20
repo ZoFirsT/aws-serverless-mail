@@ -57,10 +57,11 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 	s3Client := s3.NewFromConfig(cfg)
 	newID := func() string { return ulid.Make().String() }
 	server := api.Server{
-		Principals:     api.NewPrincipalCache(db, principalTTL),
-		Changes:        db,
-		SignatureEdits: db,
-		VacationEdits:  db,
+		Principals:      api.NewPrincipalCache(db, principalTTL),
+		Changes:         db,
+		SignatureEdits:  db,
+		SenderNameEdits: db,
+		VacationEdits:   db,
 		// Forwarding (#23): the code goes out through the outbox, from the user's address.
 		Forwardings:     db,
 		ForwardingEdits: db,

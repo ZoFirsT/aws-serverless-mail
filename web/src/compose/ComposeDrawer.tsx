@@ -24,7 +24,7 @@ import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { ReturnFocus } from '../ui/ReturnFocus'
 import { AttachmentList } from './AttachmentList'
 import { attachmentsOf, savedRequestOf } from './attachments'
-import { type Draft, type SendRequest, toDraftRequest, toSendRequest } from './draft'
+import { type Draft, type SendAddress, type SendRequest, senderLabel, toDraftRequest, toSendRequest } from './draft'
 import { type MessageBody, RichTextEditor } from './RichTextEditor'
 import { useAttachments } from './useAttachments'
 import { AUTOSAVE_MS, AUTOSAVE_WITH_FILES_MS, type SaveState, useDraftSaver } from './useDraftSaver'
@@ -124,6 +124,8 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   // A saved draft keeps its sender; a reply goes out from the address it came to, when that is mine.
   const sender =
     chosenSender ?? senders.find((a) => a === initial.from) ?? senders.find((a) => initial.receivedAs?.includes(a)) ?? from
+  const name = identities.data?.[0]?.name
+  const me: SendAddress = name ? { address: sender, name } : { address: sender }
   const [draft, setDraft] = useState(initial)
   const [problem, setProblem] = useState<string | undefined>()
   const [asking, setAsking] = useState<'discard' | 'close' | undefined>()
@@ -150,7 +152,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   // The editor tidies the opening text, so only a change made in it counts.
   const [touched, setTouched] = useState(false)
   // A draft keeps its files (#86): the uploads done, and the parts it takes from another message or its last save.
-  const asDraft = touched ? toDraftRequest(draft, sender, words) : undefined
+  const asDraft = touched ? toDraftRequest(draft, me, words) : undefined
   const pending = asDraft && 'request' in asDraft ? { request: { ...asDraft.request, ...attachmentsOf(files.files, files.forwardOf) } } : asDraft
   const saver = useDraftSaver(pending, initial.savedUid, {
     delayMs: files.files.length > 0 ? AUTOSAVE_WITH_FILES_MS : AUTOSAVE_MS,
@@ -218,7 +220,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   }
 
   async function submit(): Promise<void> {
-    const result = toSendRequest(draft, sender, words)
+    const result = toSendRequest(draft, me, words)
     if ('error' in result) {
       setProblem(result.error)
       return
@@ -264,13 +266,13 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
       <DrawerBody className={styles.body}>
         <Field
           label={words.from}
-          hint={identities.isError ? words.aliasesFailed : undefined}
+          hint={identities.isError ? words.aliasesFailed : identities.isSuccess && !name ? words.noSenderName : undefined}
         >
           {/* Waits for the list, so a reply's sender does not change under the user. */}
           <Select value={sender} disabled={identities.isPending} onChange={(_, data) => chooseSender(data.value)}>
             {senders.map((address) => (
               <option key={address} value={address}>
-                {address}
+                {senderLabel(address, name)}
               </option>
             ))}
           </Select>

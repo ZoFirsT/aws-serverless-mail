@@ -21,11 +21,16 @@ export function useMe() {
   return useQuery({ queryKey: ['me'], queryFn: async ({ signal }) => (await api.get<Me>('/api/me', signal)).data })
 }
 
-/** The addresses I may send as: my mailbox first, then aliases that forward to it. */
+export const IDENTITIES_KEY = ['identities'] as const
+
+/**
+ * The addresses I may send as, with my sender name: my mailbox first, then
+ * aliases that forward to it. Saving the name updates this query (SenderNamePanel).
+ */
 export function useIdentities() {
   const api = useApi()
   return useQuery({
-    queryKey: ['identities'],
+    queryKey: IDENTITIES_KEY,
     // Aliases change rarely; a new one shows on the next sign-in or refetch.
     staleTime: 5 * 60 * 1000,
     queryFn: async ({ signal }) => (await api.get<Identity[]>('/api/identities', signal)).data,

@@ -83,6 +83,8 @@ export interface MessageDetail {
 export interface Identity {
   readonly address: string
   readonly kind: 'mailbox' | 'alias'
+  /** My sender name, the same on every address; missing or empty while I have none. */
+  readonly name?: string
 }
 
 /** The text added under each message I write (GET/PUT /api/settings/signature). */

@@ -143,7 +143,7 @@ describe('drafts', () => {
     expect(draft.subject).not.toMatch(/\t/)
     expect(draft.text).toContain('> one\n> two')
     expect(draft.text).not.toContain('\r')
-    expect('error' in toSendRequest(draft, ME)).toBe(false)
+    expect('error' in toSendRequest(draft, { address: ME })).toBe(false)
   })
 
   it('replies unthreaded to a message whose ID the API would refuse, and drops bad references', () => {
@@ -188,7 +188,7 @@ describe('toSendRequest', () => {
   it('sends from me, with the thread headers of a reply', () => {
     const draft = { ...replyDraft(detail(), [ME], true), bcc: 'secret@example.org' }
 
-    expect(toSendRequest(draft, ME)).toEqual({
+    expect(toSendRequest(draft, { address: ME })).toEqual({
       request: {
         from: { address: ME },
         to: [{ name: 'Alice', address: 'alice@example.org' }],
@@ -205,33 +205,33 @@ describe('toSendRequest', () => {
   it('refuses names, subjects and bodies the API would refuse', () => {
     const base = { ...newDraft(), to: 'alice@example.org' }
 
-    expect(toSendRequest({ ...base, to: `${'N'.repeat(65)} <a@example.org>` }, ME)).toEqual({ error: expect.stringContaining('Name too long') })
-    expect(toSendRequest({ ...base, to: 'Eve\u202E <a@example.org>' }, ME)).toEqual({ error: expect.stringContaining('cannot be sent') })
-    expect(toSendRequest({ ...base, subject: 'x'.repeat(251) }, ME)).toEqual({ error: 'The subject is too long (at most 250 characters).' })
-    expect(toSendRequest({ ...base, subject: 'a\tb' }, ME)).toEqual({ error: 'The subject has a character that cannot be sent.' })
+    expect(toSendRequest({ ...base, to: `${'N'.repeat(65)} <a@example.org>` }, { address: ME })).toEqual({ error: expect.stringContaining('Name too long') })
+    expect(toSendRequest({ ...base, to: 'Eve\u202E <a@example.org>' }, { address: ME })).toEqual({ error: expect.stringContaining('cannot be sent') })
+    expect(toSendRequest({ ...base, subject: 'x'.repeat(251) }, { address: ME })).toEqual({ error: 'The subject is too long (at most 250 characters).' })
+    expect(toSendRequest({ ...base, subject: 'a\tb' }, { address: ME })).toEqual({ error: 'The subject has a character that cannot be sent.' })
     const tooLong = { error: 'The message is too long (at most 1 MB with its formatting).' }
-    expect(toSendRequest({ ...base, text: 'x'.repeat((1 << 20) + 1) }, ME)).toEqual(tooLong)
+    expect(toSendRequest({ ...base, text: 'x'.repeat((1 << 20) + 1) }, { address: ME })).toEqual(tooLong)
     // The text and its HTML count together, as the API counts them.
     const half = 'x'.repeat(1 << 19)
-    expect(toSendRequest({ ...base, text: half, html: `<p>${half}</p>` }, ME)).toEqual(tooLong)
+    expect(toSendRequest({ ...base, text: half, html: `<p>${half}</p>` }, { address: ME })).toEqual(tooLong)
   })
 
   it('sends the HTML with its text, and no HTML part for an empty message', () => {
     const base = { ...newDraft(), to: 'alice@example.org' }
 
-    expect(toSendRequest({ ...base, text: 'Hi', html: '<p>Hi</p>' }, ME)).toEqual({
+    expect(toSendRequest({ ...base, text: 'Hi', html: '<p>Hi</p>' }, { address: ME })).toEqual({
       request: expect.objectContaining({ text: 'Hi', html: '<p>Hi</p>' }),
     })
     for (const text of ['', ' \n ']) {
-      expect(toSendRequest({ ...base, text, html: '<p></p>' }, ME)).toEqual({ request: expect.not.objectContaining({ html: expect.anything() }) })
+      expect(toSendRequest({ ...base, text, html: '<p></p>' }, { address: ME })).toEqual({ request: expect.not.objectContaining({ html: expect.anything() }) })
     }
   })
 
   it('names the problem instead of sending', () => {
-    expect(toSendRequest(newDraft(), ME)).toEqual({ error: 'Add at least one recipient.' })
-    expect(toSendRequest({ ...newDraft(), to: 'alice@example.org, oops' }, ME)).toEqual({ error: 'Not an address: oops' })
+    expect(toSendRequest(newDraft(), { address: ME })).toEqual({ error: 'Add at least one recipient.' })
+    expect(toSendRequest({ ...newDraft(), to: 'alice@example.org, oops' }, { address: ME })).toEqual({ error: 'Not an address: oops' })
     const many = Array.from({ length: 51 }, (_, i) => `u${i}@example.org`).join(', ')
-    expect(toSendRequest({ ...newDraft(), to: many }, ME)).toEqual({ error: 'A message can go to at most 50 recipients.' })
+    expect(toSendRequest({ ...newDraft(), to: many }, { address: ME })).toEqual({ error: 'A message can go to at most 50 recipients.' })
   })
 })
 
@@ -253,13 +253,13 @@ describe('withSignature', () => {
 
 describe('toDraftRequest', () => {
   it('saves a draft that has no recipients yet', () => {
-    expect(toDraftRequest({ ...newDraft(), subject: 'Ideas', text: 'later', html: '<p>later</p>' }, ME)).toEqual({
+    expect(toDraftRequest({ ...newDraft(), subject: 'Ideas', text: 'later', html: '<p>later</p>' }, { address: ME })).toEqual({
       request: { from: { address: ME }, to: [], cc: [], bcc: [], subject: 'Ideas', text: 'later', html: '<p>later</p>' },
     })
   })
 
   it('waits for addresses that are not finished', () => {
-    expect(toDraftRequest({ ...newDraft(), to: 'carol@exa' }, ME)).toEqual({ error: 'Not an address: carol@exa' })
+    expect(toDraftRequest({ ...newDraft(), to: 'carol@exa' }, { address: ME })).toEqual({ error: 'Not an address: carol@exa' })
   })
 })
 
@@ -352,8 +352,8 @@ describe('drafts in Thai', () => {
   })
 
   it('say what to fix in Thai', () => {
-    expect(toSendRequest({ ...newDraft(), to: '' }, ME, th.compose)).toEqual({ error: 'ใส่ผู้รับอย่างน้อยหนึ่งคน' })
-    expect(toSendRequest({ ...newDraft(), to: 'nope' }, ME, th.compose)).toEqual({ error: 'ไม่ใช่ที่อยู่อีเมล: nope' })
+    expect(toSendRequest({ ...newDraft(), to: '' }, { address: ME }, th.compose)).toEqual({ error: 'ใส่ผู้รับอย่างน้อยหนึ่งคน' })
+    expect(toSendRequest({ ...newDraft(), to: 'nope' }, { address: ME }, th.compose)).toEqual({ error: 'ไม่ใช่ที่อยู่อีเมล: nope' })
   })
 })
 
