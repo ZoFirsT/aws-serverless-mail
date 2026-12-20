@@ -2,9 +2,12 @@ package mailimport
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"mime"
+	"sync"
 
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/ingest"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/mailparse"
@@ -16,8 +19,10 @@ const (
 	// janitor removes it there once no mailbox has it.
 	rawPrefix    = "inbound/"
 	parsedPrefix = "parsed/"
-	// uploads is how many messages are read, parsed and uploaded at a time.
-	uploads = 8
+	// How many messages, and bytes of them, are read, parsed and uploaded at a
+	// time. A message takes several times its size in memory.
+	maxUploads     = 16
+	maxUploadBytes = 64 << 20
 )
 
 // Mailbox is the part of the store an import writes to.
@@ -39,6 +44,8 @@ type Importer struct {
 	Objects Objects
 	// Progress, when set, hears how many messages are stored, after each.
 	Progress func(done int)
+
+	maxAhead int64 // instead of maxUploadBytes, for tests
 }
 
 // Result counts what Run stored. Unreadable messages are stored too, as
@@ -58,8 +65,6 @@ type uploaded struct {
 // messages are listed one by one in the order of the plan. It stops at the
 // first failure; the next run goes on from there.
 func (i Importer) Run(ctx context.Context, userID string, p Plan) (Result, error) {
-	ctx, stop := context.WithCancel(ctx)
-	defer stop()
 	var result Result
 	for _, f := range p.Folders {
 		if !f.Own || f.New == 0 {
@@ -69,55 +74,61 @@ func (i Importer) Run(ctx context.Context, userID string, p Plan) (Result, error
 			return result, err
 		}
 	}
-	next := i.upload(ctx, p)
-	for _, m := range p.Messages {
-		var up uploaded
-		select {
-		case <-ctx.Done():
-			return result, ctx.Err()
-		case ready := <-next:
-			up = <-ready
-		}
-		if up.err != nil {
-			return result, up.err
-		}
-		_, err := i.Mailbox.Deliver(ctx, store.Delivery{
-			UserID: userID, Folder: m.Folder, SESMessageID: m.ID, BlobKey: rawPrefix + m.ID, Size: m.Size, InternalDate: m.Date,
-			Message: up.parsed, Seen: m.Seen || m.draft(), Flagged: m.Flagged, Draft: m.draft(), Imported: true,
-		})
-		if err != nil {
-			return result, fmt.Errorf("mailimport: %w", err)
-		}
-		result.Stored++
-		if up.unreadable {
-			result.Unreadable++
-		}
-		if i.Progress != nil {
-			i.Progress(result.Stored)
+	for left := p.Messages; len(left) > 0; {
+		batch := left[:i.batch(left)]
+		left = left[len(batch):]
+		for n, up := range i.upload(ctx, p.export, batch) {
+			if err := errors.Join(ctx.Err(), up.err); err != nil {
+				return result, err
+			}
+			if err := i.deliver(ctx, userID, batch[n], up.parsed); err != nil {
+				return result, err
+			}
+			result.Stored++
+			if up.unreadable {
+				result.Unreadable++
+			}
+			if i.Progress != nil {
+				i.Progress(result.Stored)
+			}
 		}
 	}
 	return result, nil
 }
 
-func (m Message) draft() bool { return m.Folder == store.DraftsFolder }
-
-// upload starts the uploads, a few ahead of what is listed, and gives their
-// results in order.
-func (i Importer) upload(ctx context.Context, p Plan) <-chan chan uploaded {
-	next := make(chan chan uploaded, uploads)
-	go func() {
-		for _, m := range p.Messages {
-			ready := make(chan uploaded, 1)
-			select {
-			case <-ctx.Done():
-				return
-			case next <- ready:
-			}
-			go func() { ready <- i.uploadOne(ctx, p.export, m) }()
+// batch is how many of the messages to upload together: at least one.
+func (i Importer) batch(left []Message) int {
+	room := cmp.Or(i.maxAhead, maxUploadBytes)
+	for n, m := range left[:min(len(left), maxUploads)] {
+		if room -= m.Size; room < 0 {
+			return max(n, 1)
 		}
-	}()
-	return next
+	}
+	return min(len(left), maxUploads)
 }
+
+func (i Importer) upload(ctx context.Context, e *Export, batch []Message) []uploaded {
+	ups := make([]uploaded, len(batch))
+	var all sync.WaitGroup
+	for n, m := range batch {
+		all.Go(func() { ups[n] = i.uploadOne(ctx, e, m) })
+	}
+	all.Wait()
+	return ups
+}
+
+func (i Importer) deliver(ctx context.Context, userID string, m Message, parsed *mailparse.Message) error {
+	_, err := i.Mailbox.Deliver(ctx, store.Delivery{
+		UserID: userID, Folder: m.Folder, SESMessageID: m.ID, BlobKey: rawPrefix + m.ID, Size: m.Size, InternalDate: m.Date,
+		Message: parsed, Seen: m.Seen || m.draft(), Flagged: m.Flagged, Draft: m.draft(), Imported: true,
+	})
+	if err != nil {
+		return fmt.Errorf("mailimport: %w", err)
+	}
+	return nil
+}
+
+func (m Message) draft() bool { return m.Folder == store.DraftsFolder }
 
 func (i Importer) uploadOne(ctx context.Context, e *Export, m Message) uploaded {
 	c, err := e.load(m.at)

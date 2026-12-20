@@ -51,13 +51,14 @@ func (fakeObjects) PutJSON(context.Context, string, any) error        { return n
 
 const separatorLine = "From - Sat Jan 03 01:05:34 2026\n"
 
-// export is a folder with two messages in Inbox and one in Work.
+// export is a folder with two messages in Inbox, one in Work and one in Big=1.
 func export(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	for name, content := range map[string]string{
 		"Inbox":     separatorLine + "Subject: secret one\n\nx\n\n" + separatorLine + "X-Mozilla-Status: 0000\nSubject: two\n\nx\n",
 		"Work":      separatorLine + "Subject: three\n\nx\n\n" + separatorLine + "X-Mozilla-Status: 0008\nSubject: gone\n\nx\n",
+		"Big=1":     separatorLine + "Subject: huge\n\n" + strings.Repeat(strings.Repeat("x", 1<<20)+"\n", 50) + "\n" + separatorLine + "Subject: four\n\nx\n\nFrom someone\nSubject: hidden\n",
 		"notes.txt": "x",
 	} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
@@ -89,7 +90,7 @@ func TestImport_OnlyLooksUnlessToldToWrite(t *testing.T) {
 	if err != nil || len(imports.stored) != 0 || len(imports.recorded) != 0 {
 		t.Fatalf("err %v, stored %d, recorded %v; want nothing written", err, len(imports.stored), imports.recorded)
 	}
-	for _, want := range []string{"Inbox", "Work (new folder)", "3 messages", "1 message deleted", "notes.txt", "Nothing was written", "--yes"} {
+	for _, want := range []string{"Inbox", "Work (new folder)", "4 messages", "1 message deleted", "1 message too large", "50.0 MB in Big=1", "1 line may begin", "notes.txt", "Nothing was written", "--yes"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -102,9 +103,9 @@ func TestImport_OnlyLooksUnlessToldToWrite(t *testing.T) {
 func TestImport_WritesAndRecordsIt(t *testing.T) {
 	imports := &fakeImports{}
 
-	out, err := runImport(t, imports, "--yes", "--folder", "Work=archive", "Alice@company-a.com", export(t))
+	out, err := runImport(t, imports, "--yes", "--folder", "Work=archive", "--folder", "Big=1=junk", "Alice@company-a.com", export(t))
 
-	if err != nil || len(imports.stored) != 3 || len(imports.recorded) != 1 || imports.recorded[0] != "alice@company-a.com" {
+	if err != nil || len(imports.stored) != 4 || len(imports.recorded) != 1 || imports.recorded[0] != "alice@company-a.com" {
 		t.Fatalf("err %v, stored %d, recorded %v\n%s", err, len(imports.stored), imports.recorded, out)
 	}
 	archived := 0
@@ -116,7 +117,7 @@ func TestImport_WritesAndRecordsIt(t *testing.T) {
 			archived++
 		}
 	}
-	if archived != 1 || !strings.Contains(out, "Imported 3 messages") {
+	if archived != 1 || !strings.Contains(out, "Imported 4 messages") {
 		t.Errorf("%d in the archive, want 1\n%s", archived, out)
 	}
 }
@@ -160,6 +161,7 @@ func TestImport_Refuses(t *testing.T) {
 		"an alias":          {"team@company-a.com", root},
 		"an unknown person": {"bob@company-a.com", root},
 		"a missing export":  {"alice@company-a.com", filepath.Join(root, "missing")},
+		"a late option":     {"alice@company-a.com", root, "--yes"},
 		"a bad folder":      {"--folder", "Work", "alice@company-a.com", root},
 		"an unknown target": {"--folder", "Work=attic", "alice@company-a.com", root},
 	} {

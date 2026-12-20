@@ -20,6 +20,7 @@ type fakeMailbox struct {
 	delivered []store.Delivery
 	folders   map[string]string
 	fail      map[string]error // by subject
+	before    func()
 }
 
 func (f *fakeMailbox) EnsureFolder(_ context.Context, _, id, name string) error {
@@ -31,6 +32,9 @@ func (f *fakeMailbox) EnsureFolder(_ context.Context, _, id, name string) error 
 }
 
 func (f *fakeMailbox) Deliver(_ context.Context, d store.Delivery) (store.Delivered, error) {
+	if f.before != nil {
+		f.before()
+	}
 	if err := f.fail[d.Message.Subject]; err != nil {
 		return store.Delivered{}, err
 	}
@@ -187,5 +191,29 @@ func TestRun_StopsAtTheFirstFailure(t *testing.T) {
 	}
 	if _, err := (Importer{Mailbox: box, Objects: newObjects()}).Run(context.Background(), "user-1", p); !errors.Is(err, errChanged) {
 		t.Errorf("changed file: %v, want errChanged", err)
+	}
+}
+
+func TestRun_HoldsFewLargeMessagesAtATime(t *testing.T) {
+	var messages []string
+	for i := range 6 {
+		messages = append(messages, message(fmt.Sprint(i), anyDay)+strings.Repeat("\n"+strings.Repeat("x", 99), 1000))
+	}
+	p := planned(t, open(t, exported(t, map[string]string{"Inbox": mbox(messages...)})), nil)
+	box, objects := &fakeMailbox{}, newObjects()
+	most := 0
+	box.before = func() {
+		objects.mu.Lock()
+		defer objects.mu.Unlock()
+		most = max(most, len(objects.raw)-len(box.delivered))
+	}
+
+	result, err := Importer{Mailbox: box, Objects: objects, maxAhead: 250_000}.Run(context.Background(), "user-1", p)
+
+	if err != nil || result.Stored != 6 || most > 2 {
+		t.Errorf("Run = %+v, %v, with %d messages at a time, want at most 2", result, err, most)
+	}
+	if _, err := (Importer{Mailbox: box, Objects: objects, maxAhead: 10}).Run(context.Background(), "user-1", p); err != nil {
+		t.Errorf("a message above the limit: %v, want it alone", err)
 	}
 }

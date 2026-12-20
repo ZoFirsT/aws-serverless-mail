@@ -30,6 +30,7 @@ func TestClean_IsTheSameForEveryExportOfAMessage(t *testing.T) {
 		"Subject: Hi\n\nHello\n\n",
 		"X-Mozilla-Status: 0000\nSubject: Hi\n\nHello\n",
 		"Subject: Hi\nX-Mozilla-Status: 0001\nX-Status: F\nStatus: O\n\nHello\n",
+		"X-IMAPbase: 1 2\nX-UID: 7\nX-Keywords: \nSubject: Hi\n\nHello\n",
 	} {
 		if got := string(clean([]byte(export), true).raw); got != want {
 			t.Errorf("%q = %q, want %q", export, got, want)
@@ -60,11 +61,13 @@ func TestClean_TakesTheDateTheMessageArrived(t *testing.T) {
 	arrived := time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC)
 	for header, want := range map[string]time.Time{
 		"Received: by a;\n Mon, 6 May 2024 14:08:09 +0700 (ICT)\nReceived: by b; Sun, 5 May 2024 00:00:00 +0000\nDate: Sat, 4 May 2024 00:00:00 +0000\n": arrived,
-		"Received: by a\nDate: Mon, 6 May 2024 07:08:09 GMT\n": arrived,
-		"Date: Mon, 6 May 2024 07:08:09 +0000\n":               arrived,
-		"Date: Thu, 1 Jan 1970 00:00:00 +0000\n":               {},
-		"Date: yesterday\n":                                    {},
-		"Subject: none\n":                                      {},
+		"Received: by a\nDate: Mon, 6 May 2024 07:08:09 GMT\n":                                   arrived,
+		"Date: Mon, 6 May 2024 07:08:09 +0000\n":                                                 arrived,
+		"Date: Thu, 1 Jan 1970 00:00:00 +0000\n":                                                 {},
+		"Date: Thu, 1 Jan 2099 00:00:00 +0000\n":                                                 {},
+		"Received: by a; Thu, 1 Jan 2099 00:00:00 +0000\nDate: Mon, 6 May 2024 07:08:09 +0000\n": arrived,
+		"Date: yesterday\n": {},
+		"Subject: none\n":   {},
 	} {
 		if got := clean([]byte(header+"\nbody\n"), false).date; !got.Equal(want) {
 			t.Errorf("%q: date = %v, want %v", header, got, want)
