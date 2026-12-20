@@ -85,6 +85,36 @@ describe('createAmplifyAuth', () => {
     })
   })
 
+  // Cognito lists TOTP for an account only once it is the preferred method, so
+  // Security said "off" to everyone who set it up at their first sign-in (#114).
+  it('makes TOTP the preferred method after a sign-in that used it, when it is not yet', async () => {
+    amplify.confirmSignIn.mockResolvedValue({ nextStep: { signInStep: 'DONE' } })
+    amplify.fetchMFAPreference.mockResolvedValueOnce({}).mockResolvedValueOnce({ enabled: ['TOTP'], preferred: 'TOTP' })
+    const auth = createAmplifyAuth(CONFIG)
+
+    await auth.confirmTotp('123456')
+    expect(amplify.updateMFAPreference).toHaveBeenCalledExactlyOnceWith({ totp: 'PREFERRED' })
+
+    await auth.confirmTotp('123456')
+    expect(amplify.updateMFAPreference).toHaveBeenCalledOnce()
+  })
+
+  it('signs in even when the preferred method cannot be saved', async () => {
+    amplify.confirmSignIn.mockResolvedValue({ nextStep: { signInStep: 'DONE' } })
+    amplify.fetchMFAPreference.mockResolvedValue({})
+    amplify.updateMFAPreference.mockRejectedValueOnce(new Error('offline'))
+
+    await expect(createAmplifyAuth(CONFIG).confirmTotp('123456')).resolves.toEqual({ kind: 'done' })
+  })
+
+  it('leaves the preferred method alone while sign-in still has a step to go', async () => {
+    amplify.confirmSignIn.mockResolvedValue({ nextStep: { signInStep: 'CONFIRM_SIGN_IN_WITH_TOTP_CODE' } })
+
+    await createAmplifyAuth(CONFIG).confirmTotp('000000')
+
+    expect(amplify.fetchMFAPreference).not.toHaveBeenCalled()
+  })
+
   it('reports whether TOTP is on', async () => {
     amplify.fetchMFAPreference.mockResolvedValueOnce({ enabled: ['TOTP'], preferred: 'TOTP' }).mockResolvedValueOnce({})
     const auth = createAmplifyAuth(CONFIG)
