@@ -132,7 +132,11 @@ export function FolderMessages({ folder, label, selectedUid, onOpen, onOpenLeft 
         busy={bulk.isPending}
         onRun={(change) => run(checkedUids, change)}
         onSelectAll={() => select(() => new Set(all.map((m) => m.uid)))}
-        onClear={() => select(() => new Set())}
+        onClear={() => {
+          select(() => new Set())
+          // The button that had focus goes away with the selection.
+          focusMessageList()
+        }}
       />
       {status}
       {PURGED_FOLDERS.includes(folder) && <Caption1 className={styles.note}>{t.mail.purgeNote}</Caption1>}

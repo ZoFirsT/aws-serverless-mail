@@ -72,7 +72,7 @@ export const en = {
     noRecipient: '(no recipient in To)',
   },
   bulk: {
-    toolbar: 'Selected messages',
+    toolbar: 'Message selection',
     selected: (n: number) => (n === 1 ? '1 selected' : `${n} selected`),
     select: (subject: string, sender: string) => `Select ${subject}, from ${sender}`,
     selectTo: (subject: string, to: string) => `Select ${subject}, to ${to}`,
@@ -708,7 +708,7 @@ export const th: Messages = {
     noRecipient: '(ไม่มีผู้รับในช่องถึง)',
   },
   bulk: {
-    toolbar: 'เมลที่เลือก',
+    toolbar: 'การเลือกเมล',
     selected: (n: number) => `เลือกไว้ ${n} ฉบับ`,
     select: (subject: string, sender: string) => `เลือก ${subject} จาก ${sender}`,
     selectTo: (subject: string, to: string) => `เลือก ${subject} ถึง ${to}`,

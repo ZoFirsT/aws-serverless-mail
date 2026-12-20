@@ -32,13 +32,33 @@ async function expectWhole(...items: readonly Locator[]) {
   }
 }
 
+/**
+ * What is wider than its box in the mailbox. The page clips that (MailPage),
+ * so it would not show as a sideways scroll, but the reader would miss it.
+ * Text cut with an ellipsis is meant to be cut: its box hides the rest.
+ */
+async function expectNothingCut(page: Page) {
+  const wide = () =>
+    page.getByRole('main').evaluate((main) =>
+      [main, ...main.querySelectorAll('*')]
+        .filter((box) => box.clientWidth > 0 && box.scrollWidth > box.clientWidth + 1 && getComputedStyle(box).overflowX !== 'hidden')
+        .map((box) => `${box.tagName} ${box.className}: ${box.scrollWidth} in ${box.clientWidth}`),
+    )
+  await expect.poll(wide).toEqual([])
+}
+
 test('every button of a message can be reached at any size', async ({ page }) => {
   await signInToMail(page, user)
+  await expect(page.getByText(welcomeTitle)).toBeVisible()
+  await atEachSize(page, () => expectNothingCut(page))
   await page.getByText(welcomeTitle).click()
   const buttons = page.getByRole('toolbar', { name: 'Message actions' }).getByRole('button')
   await expect(buttons).toHaveCount(9)
 
-  await atEachSize(page, async () => expectWhole(...(await buttons.all())))
+  await atEachSize(page, async () => {
+    await expectWhole(...(await buttons.all()))
+    await expectNothingCut(page)
+  })
 })
 
 test('the top of the page fits at any size, with the longest bar there is', async ({ page }) => {
@@ -77,7 +97,7 @@ test('the admin pages fit at any size, each table in its own box', async ({ page
   for (const tab of ['Overview', 'DNS records', 'Mailboxes', 'Aliases', 'Audit log']) {
     await page.getByRole('tab', { name: tab }).click()
     await atEachSize(page, async () => {
-      const blade = page.getByRole('region', { name: domain })
+      const blade = page.getByRole('region', { name: domain, exact: true })
       // Polled: a message bar breaks its lines anew just after the size changes.
       await expect.poll(() => blade.evaluate((box) => box.scrollWidth - box.clientWidth), tab).toBeLessThanOrEqual(0)
     })

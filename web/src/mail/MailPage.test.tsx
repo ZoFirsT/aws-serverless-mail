@@ -478,7 +478,7 @@ describe('MailPage', () => {
       })))
 
       await user.click(await screen.findByRole('checkbox', { name: 'Select Lunch, from Alice' }))
-      const bar = screen.getByRole('toolbar', { name: 'Selected messages' })
+      const bar = screen.getByRole('toolbar', { name: 'Message selection' })
       expect(within(bar).getByText('1 selected')).toBeInTheDocument()
       await user.click(within(bar).getByRole('button', { name: 'Mark read' }))
 
@@ -494,13 +494,24 @@ describe('MailPage', () => {
       const user = userEvent.setup()
       renderAt('/mail/inbox')
 
-      const bar = await screen.findByRole('toolbar', { name: 'Selected messages' })
+      const bar = await screen.findByRole('toolbar', { name: 'Message selection' })
       expect(within(bar).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Select all shown'])
       await user.click(within(bar).getByRole('button', { name: 'Select all shown' }))
 
-      expect(screen.getByRole('toolbar', { name: 'Selected messages' })).toBe(bar)
+      expect(screen.getByRole('toolbar', { name: 'Message selection' })).toBe(bar)
       expect(within(bar).getByText('2 selected')).toBeInTheDocument()
       expect(within(bar).getByRole('button', { name: 'Select all shown' })).toHaveFocus()
+    })
+
+    it('keeps focus on the list when the selection is cleared', async () => {
+      const user = userEvent.setup()
+      renderAt('/mail/inbox')
+
+      await user.click(await screen.findByRole('checkbox', { name: 'Select Lunch, from Alice' }))
+      await user.click(screen.getByRole('button', { name: 'Clear selection' }))
+
+      expect(screen.queryByRole('button', { name: 'Clear selection' })).not.toBeInTheDocument()
+      await waitFor(() => expect(screen.getByRole('list', { name: 'Messages in Inbox' })).toHaveFocus())
     })
 
     it('selects from the keyboard with Space or x, with one tab stop in each row', async () => {
@@ -597,7 +608,7 @@ describe('MailPage', () => {
       })))
 
       await user.click(await screen.findByRole('checkbox', { name: 'Select Lunch, from Alice' }))
-      const bar = screen.getByRole('toolbar', { name: 'Selected messages' })
+      const bar = screen.getByRole('toolbar', { name: 'Message selection' })
       await user.click(within(bar).getByRole('button', { name: 'Select all shown' }))
       await user.click(within(bar).getByRole('button', { name: 'Move to' }))
       await user.click(await screen.findByRole('menuitem', { name: 'Junk' }))
