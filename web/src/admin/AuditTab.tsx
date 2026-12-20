@@ -1,4 +1,4 @@
-import { Body1, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow } from '@fluentui/react-components'
+import { Body1, Spinner, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow } from '@fluentui/react-components'
 import { ErrorState } from '../mail/ErrorState'
 import { useAudit } from './directoryQueries'
 import { formatAuditTime, plainText } from './format'
@@ -6,6 +6,7 @@ import { LoadMore } from './LoadMore'
 import { useTabStyles } from './tabStyles'
 import type { AuditEntry } from './types'
 import { useI18n } from '../i18n/useI18n'
+import { WideTable } from './WideTable'
 
 const SHORT_ID = 6
 
@@ -36,7 +37,7 @@ export function AuditTab({ domain }: { readonly domain: string }) {
       {audit.isError && <ErrorState error={audit.error} onRetry={() => void audit.refetch()} />}
       {audit.isSuccess && rows.length === 0 && <Body1 className={styles.muted}>{t.admin.audit.none}</Body1>}
       {rows.length > 0 && (
-        <Table aria-label={t.admin.audit.table} size="small">
+        <WideTable aria-label={t.admin.audit.table} size="small">
           <TableHeader>
             <TableRow>
               <TableHeaderCell>{t.admin.audit.when}</TableHeaderCell>
@@ -60,7 +61,7 @@ export function AuditTab({ domain }: { readonly domain: string }) {
               </TableRow>
             ))}
           </TableBody>
-        </Table>
+        </WideTable>
       )}
       <LoadMore hasMore={audit.hasNextPage} isLoading={audit.isFetchingNextPage} onLoad={() => void audit.fetchNextPage()} />
     </div>

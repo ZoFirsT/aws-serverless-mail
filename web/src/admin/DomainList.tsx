@@ -5,7 +5,6 @@ import {
   Link,
   Spinner,
   Subtitle1,
-  Table,
   TableBody,
   TableCell,
   TableHeader,
@@ -25,6 +24,7 @@ import { useDomains } from './queries'
 import { formatAdminRoute, isHostname } from './routes'
 import type { DomainStatus } from './types'
 import { useI18n } from '../i18n/useI18n'
+import { WideTable } from './WideTable'
 
 /** A domain being set up opens at its DNS records: they are what it waits for. */
 const SETTING_UP: readonly DomainStatus[] = ['PENDING_DNS', 'VERIFYING', 'FAILED']
@@ -69,7 +69,7 @@ export function DomainList({ isSuperAdmin }: DomainListProps) {
         {domains.isError && <ErrorState error={domains.error} onRetry={() => void domains.refetch()} />}
         {domains.data?.length === 0 && <Body1 className={styles.muted}>{t.admin.noDomains}</Body1>}
         {domains.data && domains.data.length > 0 && (
-          <Table aria-label={t.admin.domains}>
+          <WideTable aria-label={t.admin.domains}>
             <TableHeader>
               <TableRow>
                 <TableHeaderCell>{t.admin.domain}</TableHeaderCell>
@@ -104,7 +104,7 @@ export function DomainList({ isSuperAdmin }: DomainListProps) {
                 )
               })}
             </TableBody>
-          </Table>
+          </WideTable>
         )}
       </div>
       {adding && <AddDomainDialog onClose={() => setAdding(false)} />}

@@ -5,7 +5,6 @@ import {
   MessageBarActions,
   MessageBarBody,
   Spinner,
-  Table,
   TableBody,
   TableCell,
   TableHeader,
@@ -24,6 +23,7 @@ import type { Alias, DomainSummary, Viewer } from './types'
 import { localOf } from './rules'
 import { SuspendedNotice } from './SuspendedNotice'
 import { useI18n } from '../i18n/useI18n'
+import { WideTable } from './WideTable'
 
 interface AliasesTabProps {
   readonly domain: DomainSummary
@@ -68,7 +68,7 @@ export function AliasesTab({ domain, viewer }: AliasesTabProps) {
       {aliases.isError && <ErrorState error={aliases.error} onRetry={() => void aliases.refetch()} />}
       {aliases.data?.length === 0 && <Body1 className={styles.muted}>{t.admin.aliases.none}</Body1>}
       {aliases.data && aliases.data.length > 0 && (
-        <Table aria-label={t.admin.aliases.table} size="small">
+        <WideTable aria-label={t.admin.aliases.table} size="small">
           <TableHeader>
             <TableRow>
               <TableHeaderCell>{t.admin.aliases.alias}</TableHeaderCell>
@@ -103,7 +103,7 @@ export function AliasesTab({ domain, viewer }: AliasesTabProps) {
               </TableRow>
             ))}
           </TableBody>
-        </Table>
+        </WideTable>
       )}
       {editing && (
         <AliasDialog
