@@ -25,12 +25,12 @@ describe('moveTargets', () => {
     expect(ids('trash', [sent])).toEqual(['inbox', 'sent', '01ABC'])
   })
 
-  it('offers Drafts for a draft', () => {
-    expect(ids('trash', [draft])).toContain('drafts')
+  it('offers Drafts for a draft, and not Sent: it was never sent', () => {
+    expect(ids('trash', [draft])).toEqual(['inbox', 'drafts', '01ABC'])
   })
 
   it('offers a folder for several messages only when it suits them all', () => {
     expect(ids('trash', [sent, received])).toEqual(['inbox', '01ABC'])
-    expect(ids('trash', [sent, draft])).toEqual(['inbox', 'sent', '01ABC'])
+    expect(ids('trash', [sent, draft])).toEqual(['inbox', '01ABC'])
   })
 })

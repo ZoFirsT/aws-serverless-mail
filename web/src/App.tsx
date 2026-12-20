@@ -171,7 +171,7 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
   const styles = useStyles()
   const me = useMe()
   const narrow = useNarrow()
-  // The folders start open where they fit beside the mail. A choice holds until the window changes between the two.
+  // The folders start open where they fit beside the mail. A choice holds for the kind of window it was made in.
   const [navChoice, setNavChoice] = useState<{ readonly narrow: boolean; readonly open: boolean }>()
   const navOpen = navChoice?.narrow === narrow ? navChoice.open : !narrow
   const [securityOpen, setSecurityOpen] = useState(false)

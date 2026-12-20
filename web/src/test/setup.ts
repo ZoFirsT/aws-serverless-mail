@@ -48,3 +48,5 @@ Element.prototype.getClientRects = () => NO_RECTS as unknown as DOMRectList
 Range.prototype.getClientRects = () => NO_RECTS as unknown as DOMRectList
 Range.prototype.getBoundingClientRect = Element.prototype.getBoundingClientRect
 document.elementFromPoint ??= () => null
+// Nothing to scroll without layout.
+Element.prototype.scrollIntoView ??= () => {}

@@ -13,6 +13,7 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components'
+import { useEffect } from 'react'
 import { handleInAppClick } from '../links'
 import { ErrorState } from '../mail/ErrorState'
 import { navigateTo } from '../navigation'
@@ -47,6 +48,7 @@ const useStyles = makeStyles({
 })
 
 const PANEL_ID = 'admin-tab-panel'
+const tabId = (tab: AdminTab) => `admin-tab-${tab}`
 
 interface DomainDetailProps {
   readonly name: string
@@ -99,6 +101,33 @@ function TabContent({ tab, detail, viewer }: { readonly tab: AdminTab; readonly 
   }
 }
 
+function DomainTabs({ name, tab }: { readonly name: string; readonly tab: AdminTab }) {
+  const { t } = useI18n()
+  const styles = useStyles()
+  // A link can open a tab that is past the edge of a phone.
+  useEffect(() => {
+    document.getElementById(tabId(tab))?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [tab])
+  return (
+    <TabList
+      className={styles.tabs}
+      selectedValue={tab}
+      onTabSelect={(_, data) => {
+        const next = parseTab(data.value)
+        if (next) {
+          navigateTo(formatAdminRoute({ domain: name, tab: next }))
+        }
+      }}
+    >
+      {TAB_LABELS.map((item) => (
+        <Tab key={item.tab} value={item.tab} id={tabId(item.tab)} aria-controls={PANEL_ID}>
+          {t.admin.tabs[item.tab]}
+        </Tab>
+      ))}
+    </TabList>
+  )
+}
+
 export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {
   const { t } = useI18n()
   const styles = useStyles()
@@ -125,23 +154,8 @@ export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {
           {status.text}
         </Badge>
       </div>
-      <TabList
-        className={styles.tabs}
-        selectedValue={tab}
-        onTabSelect={(_, data) => {
-          const next = parseTab(data.value)
-          if (next) {
-            navigateTo(formatAdminRoute({ domain: name, tab: next }))
-          }
-        }}
-      >
-        {TAB_LABELS.map((item) => (
-          <Tab key={item.tab} value={item.tab} id={`admin-tab-${item.tab}`} aria-controls={PANEL_ID}>
-            {t.admin.tabs[item.tab]}
-          </Tab>
-        ))}
-      </TabList>
-      <div className={styles.body} role="tabpanel" id={PANEL_ID} aria-labelledby={`admin-tab-${tab}`} tabIndex={0}>
+      <DomainTabs name={name} tab={tab} />
+      <div className={styles.body} role="tabpanel" id={PANEL_ID} aria-labelledby={tabId(tab)} tabIndex={0}>
         {domain.isError && (
           <MessageBar intent="warning" className={styles.stale}>
             <MessageBarBody role="alert">{t.admin.staleDomain}</MessageBarBody>
