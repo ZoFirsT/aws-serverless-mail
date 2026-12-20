@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiProvider } from '../api/ApiContext'
 import { ApiError } from '../api/client'
+import { NOTIFICATIONS_KEY } from '../api/queries'
 import type { Notifications } from '../api/types'
 import { thisDeviceId } from '../push'
 import { fakeApi } from '../test/fakes'
@@ -23,12 +24,16 @@ afterEach(() => {
   localStorage.clear()
 })
 
-async function renderPanel(routes: Parameters<typeof fakeApi>[0]) {
+async function renderPanel(routes: Parameters<typeof fakeApi>[0], cached?: Notifications) {
   const api = fakeApi(routes)
   const onClose = vi.fn()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
+  if (cached) {
+    client.setQueryData(NOTIFICATIONS_KEY, cached)
+  }
   render(
     <FluentProvider theme={webLightTheme}>
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <QueryClientProvider client={client}>
         <ApiProvider api={api}>
           <NotificationsPanel userId="u1" open onClose={onClose} />
         </ApiProvider>
@@ -39,6 +44,14 @@ async function renderPanel(routes: Parameters<typeof fakeApi>[0]) {
 }
 
 const HERE = { name: 'Notify me of new mail on this device' }
+
+describe('NotificationsPanel', () => {
+  it('starts from what is saved now, not from what this browser saw before', async () => {
+    fakePush()
+    const { panel } = await renderPanel({ [PATH]: answer({ ...NONE, hideSubject: true }) }, NONE)
+    expect(await panel.findByRole('switch', { name: 'Hide the sender and the subject' })).toBeChecked()
+  })
+})
 
 describe('NotificationsPanel devices', () => {
   it('turns this device on, then off', async () => {
@@ -90,14 +103,17 @@ describe('NotificationsPanel devices', () => {
 
   it('says how to allow them once the user said no', async () => {
     const user = userEvent.setup()
-    fakePush({ answer: 'denied' })
+    const push = fakePush({ answer: 'denied' })
     const { api, panel } = await renderPanel({ [PATH]: answer(NONE) })
     const here = await panel.findByRole('switch', HERE)
     await waitFor(() => expect(here).toBeEnabled())
 
     await user.click(here)
 
-    expect(await panel.findByText(/blocks notifications from this site/)).toBeInTheDocument()
+    expect(await panel.findByRole('alert')).toHaveTextContent(/blocks notifications from this site/)
+    // The switch stays, with the focus, for another try.
+    expect(here).toHaveFocus()
+    expect(push.pushManager.subscribe).not.toHaveBeenCalled()
     expect(api.send).not.toHaveBeenCalled()
   })
 

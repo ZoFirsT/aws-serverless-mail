@@ -12,7 +12,7 @@ import type { Services } from './boot'
 import { ErrorState } from './mail/ErrorState'
 import { MailPage } from './mail/MailPage'
 import { navigateTo, replaceWith, usePathname } from './navigation'
-import { keepOnlyFor, onNotificationOpened, unsubscribe } from './push'
+import { clearWhenLookedAt, forgetThisDevice, keepOnlyFor, onNotificationOpened } from './push'
 import { DEFAULT_FOLDER, formatRoute } from './routes'
 import { SecurityPanel } from './shell/SecurityPanel'
 import { SenderNamePanel } from './shell/SenderNamePanel'
@@ -42,6 +42,7 @@ type State =
   | { readonly kind: 'signedIn'; readonly services: Services; readonly queryClient: QueryClient }
 
 const STALE_MS = 30_000
+const FORGET_DEVICE_MS = 2_000
 
 /** A fresh cache per session, so one user's mail never shows for the next. */
 function sessionClient(onUnauthorized: () => void): QueryClient {
@@ -89,9 +90,10 @@ export default function App({ boot }: { boot: () => Promise<Services> }) {
   )
 
   /** The user leaves, so this browser stops showing their mail. A session that only ran out keeps its notifications. */
-  const signOut = (services: Services) => {
-    // Signing out does not wait for it, nor fail with it.
-    unsubscribe().catch(() => undefined)
+  const signOut = async (services: Services) => {
+    // It needs the session, so it goes first, but signing out neither waits long for it nor fails with it.
+    const tooLong = new Promise<void>((resolve) => setTimeout(resolve, FORGET_DEVICE_MS))
+    await Promise.race([forgetThisDevice(services.api).catch(() => undefined), tooLong])
     return endSession(services)
   }
 
@@ -216,6 +218,7 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
     }
   }, [userId])
   useEffect(() => onNotificationOpened(navigateTo), [])
+  useEffect(clearWhenLookedAt, [])
 
   function section() {
     if (wantsAdmin && me.isPending) {

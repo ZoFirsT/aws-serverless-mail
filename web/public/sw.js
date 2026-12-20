@@ -13,7 +13,13 @@ const WORDS = navigator.language.startsWith('th')
   : { one: 'New mail', many: (n) => `${n} new messages`, noSubject: '(no subject)' }
 
 self.addEventListener('install', () => self.skipWaiting())
-self.addEventListener('push', (event) => event.waitUntil(show(read(event.data))))
+// One at a time: pushes that come together would not see, nor count, each other.
+let turn = Promise.resolve()
+self.addEventListener('push', (event) => {
+  const message = read(event.data)
+  turn = turn.catch(() => undefined).then(() => show(message))
+  event.waitUntil(turn)
+})
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
   event.waitUntil(open(event.notification.data?.path ?? INBOX))
@@ -27,11 +33,13 @@ function read(data) {
   }
 }
 
-/** One notification for all the mail not looked at yet. Browsers insist that every push shows something. */
+/**
+ * One notification for all the mail since the app was last looked at (the page
+ * clears it then). Browsers insist that every push shows something.
+ */
 async function show({ uid, from, subject }) {
   const shown = await self.registration.getNotifications({ tag: TAG })
-  const before = shown.flatMap((notification) => notification.data?.uids ?? [])
-  const uids = [...new Set([...before, ...(uid ? [uid] : [])])]
+  const uids = [...new Set([...shown.flatMap((notification) => notification.data?.uids ?? []), ...(uid ? [uid] : [])])]
   // Safari keeps the old one next to a new one with the same tag.
   shown.forEach((notification) => notification.close())
   const single = uids.length <= 1
@@ -40,8 +48,7 @@ async function show({ uid, from, subject }) {
     body: single ? from && (subject || WORDS.noSubject) : latest,
     icon: '/icon-192.png',
     tag: TAG,
-    // The same message twice makes no second sound.
-    renotify: !before.includes(uid),
+    renotify: true,
     data: { uids, path: single && uid ? `${INBOX}/${uid}` : INBOX },
   })
 }
