@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"os"
 	"time"
+	_ "time/tzdata" // quiet hours name a time zone; the runtime may have no zones
 
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -46,8 +47,9 @@ func main() {
 func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 	table, poolID, clientID := os.Getenv("TABLE_NAME"), os.Getenv("USER_POOL_ID"), os.Getenv("CLIENT_ID")
 	bucket, queueURL := os.Getenv("BUCKET_NAME"), os.Getenv("OUTBOUND_QUEUE_URL")
-	if table == "" || poolID == "" || clientID == "" || bucket == "" || queueURL == "" {
-		return api.Server{}, errors.New("TABLE_NAME, USER_POOL_ID, CLIENT_ID, BUCKET_NAME and OUTBOUND_QUEUE_URL must be set")
+	pushKey := os.Getenv("PUSH_PUBLIC_KEY")
+	if table == "" || poolID == "" || clientID == "" || bucket == "" || queueURL == "" || pushKey == "" {
+		return api.Server{}, errors.New("TABLE_NAME, USER_POOL_ID, CLIENT_ID, BUCKET_NAME, OUTBOUND_QUEUE_URL and PUSH_PUBLIC_KEY must be set")
 	}
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
@@ -62,6 +64,8 @@ func newServer(ctx context.Context, log *slog.Logger) (api.Server, error) {
 		SignatureEdits:  db,
 		SenderNameEdits: db,
 		VacationEdits:   db,
+		Notifications:   db,
+		PushPublicKey:   pushKey,
 		// Forwarding (#23): the code goes out through the outbox, from the user's address.
 		Forwardings:     db,
 		ForwardingEdits: db,

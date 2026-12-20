@@ -150,6 +150,7 @@ func (w *world) wire() {
 	mailbox := base() // cmd/mailbox
 	mailbox.Changes, mailbox.SignatureEdits, mailbox.SenderNameEdits, mailbox.VacationEdits = w.db, w.db, w.db, w.db
 	mailbox.Forwardings, mailbox.ForwardingEdits = w.db, w.db
+	mailbox.Notifications, mailbox.PushPublicKey = w.db, "public-key"
 	mailbox.Codes = api.CodeSender{Outbox: w.outbox, NewID: w.newID, Now: time.Now}
 	mailbox.Drafts = drafts.Service{
 		Directory: w.db, Mailboxes: w.db, Objects: w.bucket, Files: files,

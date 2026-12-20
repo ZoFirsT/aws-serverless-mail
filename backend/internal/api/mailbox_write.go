@@ -52,6 +52,9 @@ func (s Server) registerChanges(mux *http.ServeMux) {
 	if s.SenderNameEdits != nil {
 		mux.HandleFunc("PUT /api/settings/sender-name", s.setSenderName)
 	}
+	if s.Notifications != nil {
+		s.registerNotifications(mux)
+	}
 	if s.Drafts != nil {
 		mux.HandleFunc("POST /api/drafts", s.saveDraft)
 		mux.HandleFunc("DELETE /api/drafts/{uid}", s.discardDraft)

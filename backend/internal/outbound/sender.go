@@ -499,25 +499,26 @@ func (s *Sender) deliverLocal(ctx context.Context, job Job, recipients []string,
 			return outcome{}, fmt.Errorf("outbound: deliver to user %s: %w", t.UserID, err)
 		default:
 			res.local++
-			res.notForwarded = errors.Join(res.notForwarded, s.offer(ctx, job, t, d, stored.Duplicate, log))
+			res.notForwarded = errors.Join(res.notForwarded, s.offer(ctx, job, t, d, stored, log))
 		}
 	}
 	return res, nil
 }
 
-// offer gives a local delivery to automatic replies and forwarding. An
+// offer gives a local delivery to automatic replies, forwarding and
+// notifications. An
 // automatic reply is never offered, so two away users cannot answer each
 // other forever (RFC 3834). Forwards and confirmations never get here
 // (trustForward refuses hosted domains); the check only keeps it so. Like
 // ingest, a copy that a previous try stored is offered again: that try may
 // have failed to forward it.
-func (s *Sender) offer(ctx context.Context, job Job, t routing.Target, d store.Delivery, again bool, log *slog.Logger) error {
+func (s *Sender) offer(ctx context.Context, job Job, t routing.Target, d store.Delivery, stored store.Delivered, log *slog.Logger) error {
 	if s.Arrivals == nil || job.generated() {
 		return nil
 	}
 	return s.Arrivals.Offer(ctx, routing.Arrival{
 		Target: t, ReturnPath: job.From, Verdicts: clean, Message: d.Message,
-		RawKey: d.BlobKey, MessageID: job.ID, Again: again,
+		RawKey: d.BlobKey, MessageID: job.ID, UID: stored.UID, Again: stored.Duplicate,
 	}, log)
 }
 

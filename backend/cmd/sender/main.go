@@ -26,6 +26,7 @@ import (
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/forwarding"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/ingest"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/newmail"
+	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/notify"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/outbound"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -42,9 +43,9 @@ func main() {
 
 func newHandler(ctx context.Context, log *slog.Logger) (outbound.Handler, error) {
 	table, bucket, configSet := os.Getenv("TABLE_NAME"), os.Getenv("BUCKET_NAME"), os.Getenv("CONFIGURATION_SET")
-	queueURL := os.Getenv("OUTBOUND_QUEUE_URL")
-	if table == "" || bucket == "" || configSet == "" || queueURL == "" {
-		return outbound.Handler{}, errors.New("TABLE_NAME, BUCKET_NAME, CONFIGURATION_SET and OUTBOUND_QUEUE_URL must be set")
+	queueURL, noticeURL := os.Getenv("OUTBOUND_QUEUE_URL"), os.Getenv("NOTICE_QUEUE_URL")
+	if table == "" || bucket == "" || configSet == "" || queueURL == "" || noticeURL == "" {
+		return outbound.Handler{}, errors.New("TABLE_NAME, BUCKET_NAME, CONFIGURATION_SET, OUTBOUND_QUEUE_URL and NOTICE_QUEUE_URL must be set")
 	}
 	maxReceives, err := strconv.Atoi(os.Getenv("MAX_RECEIVES"))
 	if err != nil || maxReceives < 1 {
@@ -57,7 +58,8 @@ func newHandler(ctx context.Context, log *slog.Logger) (outbound.Handler, error)
 	db := store.New(dynamodb.NewFromConfig(cfg), table)
 	s3Client := s3.NewFromConfig(cfg)
 	objects := ingest.S3Objects{Client: s3Client, Bucket: bucket}
-	outbox := outbound.QueueOutbox{S3: s3Client, Bucket: bucket, SQS: sqs.NewFromConfig(cfg), QueueURL: queueURL}
+	sqsClient := sqs.NewFromConfig(cfg)
+	outbox := outbound.QueueOutbox{S3: s3Client, Bucket: bucket, SQS: sqsClient, QueueURL: queueURL}
 	sender := &outbound.Sender{
 		Mailboxes:   db,
 		Forwardings: db,
@@ -68,6 +70,7 @@ func newHandler(ctx context.Context, log *slog.Logger) (outbound.Handler, error)
 		Arrivals: newmail.Offers{
 			Replies:  autoreply.Responder{Settings: db, Directory: db, Outbox: outbox, Now: time.Now, NewID: func() string { return ulid.Make().String() }},
 			Forwards: forwarding.Forwarder{Settings: db, Objects: objects, Outbox: outbox, Now: time.Now},
+			Notices:  notify.Queue{SQS: sqsClient, URL: noticeURL},
 			Service:  "Sender",
 		},
 		Log: log,

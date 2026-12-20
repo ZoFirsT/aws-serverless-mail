@@ -102,6 +102,9 @@ func TestResetCode_WorksOnceAndIsAudited(t *testing.T) {
 			t.Fatalf("PutResetCode: %v", err)
 		}
 	}
+	if _, err := s.AddPushDevice(ctx, alice.UserID, device(1)); err != nil {
+		t.Fatal(err)
+	}
 
 	if ok, err := s.RedeemResetCode(ctx, alice, r, "three"); err != nil || ok {
 		t.Errorf("a wrong code = %v, %v", ok, err)
@@ -112,6 +115,9 @@ func TestResetCode_WorksOnceAndIsAudited(t *testing.T) {
 	}
 	if got := auditActions(t, s)[0]; got != AuditPasswordRecover+" alice@company-a.com " {
 		t.Errorf("newest audit entry = %q", got)
+	}
+	if left := devices(t, s, alice.UserID); len(left) != 0 {
+		t.Errorf("devices that show new mail after a reset = %+v, want none", left)
 	}
 
 	// The same code, and any other sent before, are good for nothing now.

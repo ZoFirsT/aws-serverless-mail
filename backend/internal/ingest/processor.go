@@ -74,6 +74,9 @@ type Replies = newmail.Replies
 // outside address (#23).
 type Forwards = newmail.Forwards
 
+// Notices tells the user's devices of new mail (#28).
+type Notices = newmail.Notices
+
 // Processor handles one notification at a time. It is safe to run again for
 // the same message: delivery is idempotent per mailbox and a bounce is claimed
 // once. Bucket and Prefix pin which objects a notification may refer to.
@@ -85,9 +88,11 @@ type Processor struct {
 	Replies Replies
 	// Forwards, when set, is offered each new Inbox delivery too.
 	Forwards Forwards
-	Log      *slog.Logger
-	Bucket   string
-	Prefix   string
+	// Notices, when set, is told of each new Inbox delivery.
+	Notices Notices
+	Log     *slog.Logger
+	Bucket  string
+	Prefix  string
 }
 
 // Process routes, stores and bounces one received message. Errors that may be
@@ -199,7 +204,7 @@ func (p *Processor) deliver(ctx context.Context, n Notification, targets []routi
 	if err := p.Objects.PutJSON(ctx, "parsed/"+id+".json", msg); err != nil {
 		return done, fmt.Errorf("ingest: save parsed message: %w", err)
 	}
-	offers := newmail.Offers{Replies: p.Replies, Forwards: p.Forwards, Service: "Ingest"}
+	offers := newmail.Offers{Replies: p.Replies, Forwards: p.Forwards, Notices: p.Notices, Service: "Ingest"}
 	for _, t := range targets {
 		res, err := p.Mailboxes.Deliver(ctx, store.Delivery{
 			UserID: t.UserID, Folder: t.Folder, SESMessageID: id, BlobKey: key,
@@ -217,7 +222,7 @@ func (p *Processor) deliver(ctx context.Context, n Notification, targets []routi
 		}
 		done.notForwarded = errors.Join(done.notForwarded, offers.Offer(ctx, routing.Arrival{
 			Target: t, ReturnPath: returnPath(n.Mail.Source), Verdicts: n.Verdicts(), Message: msg,
-			RawKey: key, MessageID: id, Again: res.Duplicate,
+			RawKey: key, MessageID: id, UID: res.UID, Again: res.Duplicate,
 		}, log))
 	}
 	return done, nil

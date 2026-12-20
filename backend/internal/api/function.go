@@ -45,6 +45,7 @@ func (s Server) Check(f Function) error {
 			{"SenderNameEdits", s.SenderNameEdits != nil}, {"VacationEdits", s.VacationEdits != nil},
 			{"Forwardings", s.Forwardings != nil}, {"ForwardingEdits", s.ForwardingEdits != nil},
 			{"Codes", s.Codes.Outbox != nil && s.Codes.NewID != nil && s.Codes.Now != nil}, {"Drafts", s.Drafts != nil},
+			{"Notifications", s.Notifications != nil}, {"PushPublicKey", s.PushPublicKey != ""},
 		},
 		SubmitFunction:     {{"Sends", s.Sends != nil}, {"Uploads", s.Uploads != nil}},
 		AdminUsersFunction: {{"Admin", s.Admin != nil}, {"Users", s.Users != nil}, {"Logins", s.Logins != nil}},
