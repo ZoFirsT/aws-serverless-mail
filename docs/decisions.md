@@ -331,6 +331,7 @@ Short format: **Context → Decision → Consequences → Revisit when**
 - The limit counts every tenant in the account, so another workload's tenants take up room here.
 - IAM cannot tell a tag on a new tenant from one on a tenant that exists. The function's role could therefore put the project's tag on another workload's tenant and then change it, though on no other kind of resource. An account that runs other multi-tenant distributions should keep them apart from this one.
 - `MailApi` imports the endpoint from `MailHosts`, so CloudFormation refuses to replace the connection group while the API uses it. That is wanted: the group must not be replaced, since other people's DNS points to it.
+- The distribution has the webmail's certificate. When that is a wildcard ([ADR-013](#adr-013)), it covers the names of the platform's own domain: CloudFront serves them with it at once and makes no certificate. Every other domain gets its own.
 - Certificates that are no longer used stay in ACM. They cost nothing, cannot be exported and expire.
 - A suspended domain keeps its names, so that resuming it needs no new certificate.
 - CDK has no construct for tenants yet, so the distribution is a `CfnDistribution`.

@@ -96,6 +96,34 @@ func TestList_ReadsEveryPageAndKnowsItsOwnTenants(t *testing.T) {
 	}
 }
 
+func TestList_KnowsNamesThatTheDistributionsCertificateCovers(t *testing.T) {
+	const shared, own, none = types.StatusReasonCodeHttpsDistributionCertificate, types.StatusReasonCodeHttpsTenantCertificate, types.StatusReasonCodeHttpOnlyNoCoveringCertificate
+	for name, tt := range map[string]struct {
+		reasons []types.StatusReasonCode
+		want    bool
+	}{
+		"all of them":        {[]types.StatusReasonCode{shared, shared}, true},
+		"one of them":        {[]types.StatusReasonCode{shared, none}, false},
+		"their own":          {[]types.StatusReasonCode{own, own}, false},
+		"not said":           {[]types.StatusReasonCode{"", ""}, false},
+		"a tenant with none": {nil, false},
+	} {
+		var domains []types.DomainResult
+		for _, reason := range tt.reasons {
+			domains = append(domains, types.DomainResult{Domain: aws.String(webmail), StatusReasonCode: reason})
+		}
+		api := &fakeAPI{pages: []*cloudfront.ListDistributionTenantsOutput{{
+			DistributionTenantList: []types.DistributionTenantSummary{{Id: aws.String("dt_1"), Domains: domains}},
+		}}}
+
+		got, err := cloudFront(api).List(context.Background())
+
+		if err != nil || len(got) != 1 || got[0].SharedCertificate != tt.want {
+			t.Errorf("%s: List = %+v, %v; want shared %v", name, got, err, tt.want)
+		}
+	}
+}
+
 func TestCreate_AsksForTheCertificateOfTheNames(t *testing.T) {
 	api := &fakeAPI{}
 

@@ -122,6 +122,20 @@ func (c Checker) settle(ctx context.Context, last store.HostCheck, tenant Tenant
 		}
 		return store.HostsIssuing, never, c.Tenants.Remove(ctx, tenant)
 	}
+	if tenant.SharedCertificate {
+		// No certificate was made for these names, and none is needed.
+		if tenant.serves(hosts) {
+			return store.HostsReady, never, nil
+		}
+		return store.HostsIssuing, never, c.Tenants.Request(ctx, tenant.ID, hosts)
+	}
+	return c.certify(ctx, last, tenant, hosts)
+}
+
+// certify takes the next step towards a certificate of the tenant's own for
+// hosts.
+func (c Checker) certify(ctx context.Context, last store.HostCheck, tenant Tenant, hosts []string) (store.HostStatus, time.Time, error) {
+	never := time.Time{}
 	cert, err := c.Tenants.Certificate(ctx, tenant.ID)
 	if err != nil {
 		return "", never, err
@@ -144,7 +158,7 @@ func (c Checker) settle(ctx context.Context, last store.HostCheck, tenant Tenant
 		return store.HostsIssuing, never, c.Tenants.Request(ctx, tenant.ID, hosts)
 	case CertificateIssued:
 	}
-	if len(hosts) != len(tenant.Hosts) || !containsAll(hosts, tenant.Hosts) {
+	if !tenant.serves(hosts) {
 		return store.HostsIssuing, never, c.Tenants.Request(ctx, tenant.ID, hosts)
 	}
 	if tenant.CertificateARN != cert.ARN {
@@ -167,6 +181,11 @@ func (c Checker) open(ctx context.Context, name string, hosts []string, room *in
 	}
 	*room--
 	return store.HostsIssuing, nil
+}
+
+// serves says whether the tenant has exactly hosts.
+func (t Tenant) serves(hosts []string) bool {
+	return len(hosts) == len(t.Hosts) && containsAll(hosts, t.Hosts)
 }
 
 // containsAll says whether every one of names is in set.

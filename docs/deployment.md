@@ -192,7 +192,7 @@ gh secret set WEB_CERTIFICATE_ARN --body "$ARN"
 
 ## The domains' own names (`MailHosts`)
 
-`MailHosts` is deployed together with the webmail hostname (`webDomain`), and uses its certificate for the minimum TLS version. Each hosted domain's `mail` and `mta-sts` names point to its `HostsEndpoint` output ([dns-setup](dns-setup.md#optional-its-own-address-and-tls-only-delivery), [ADR-018](decisions.md#adr-018)).
+`MailHosts` is deployed together with the webmail hostname (`webDomain`), and uses its certificate for the minimum TLS version. A wildcard there also covers the names of the platform's own domain, so a test with that domain says nothing about certificates: use another one for that. Each hosted domain's `mail` and `mta-sts` names point to its `HostsEndpoint` output ([dns-setup](dns-setup.md#optional-its-own-address-and-tls-only-delivery), [ADR-018](decisions.md#adr-018)).
 
 - CloudFront requests the certificates with the permissions of `λ domain-hosts`, so its role and the permissions boundary allow `acm:RequestCertificate`, but only through CloudFront. In an account with an older `MailCdkGuard`, deploy that stack by hand first
 - The connection group is kept when the stack changes or is deleted, because the domains' DNS records point to its endpoint. To remove it for good, remove those records, then disable and delete it in the CloudFront console. A stack created again cannot use its name until then

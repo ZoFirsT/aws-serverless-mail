@@ -126,8 +126,9 @@ export class DomainHostsStack extends Stack {
         connectionMode: 'tenant-only',
         enabled: true,
         httpVersion: cloudfront.HttpVersion.HTTP2_AND_3,
-        // Each tenant has its own certificate. This one is here for the TLS
-        // versions, which CloudFront only lets a distribution with one choose.
+        // Each tenant has its own certificate, unless this one covers its names,
+        // as a wildcard does for the platform's own domain. It is here for the
+        // TLS versions, which CloudFront only lets a distribution with one choose.
         viewerCertificate: {
           acmCertificateArn: web.certificateArn,
           sslSupportMethod: cloudfront.SSLMethod.SNI,
