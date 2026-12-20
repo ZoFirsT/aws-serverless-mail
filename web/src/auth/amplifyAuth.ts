@@ -42,13 +42,16 @@ async function isTotpPreferred(): Promise<boolean> {
   return preference.enabled?.includes('TOTP') ?? false
 }
 
+/** How long a finished sign-in may wait for ensureTotpPreferred. */
+const PREFERENCE_WAIT_MS = 3000
+
 /**
  * The pool asks everyone for a code, but Cognito lists TOTP for an account only
  * once it is the preferred method. Setting it up during sign-in does not do
  * that, so Security said "off" (#114). The sign-in stands if this fails: the
  * next one tries again.
  */
-async function preferTotpOnce(): Promise<void> {
+async function ensureTotpPreferred(): Promise<void> {
   try {
     if (!(await isTotpPreferred())) {
       await updateMFAPreference({ totp: 'PREFERRED' })
@@ -56,6 +59,16 @@ async function preferTotpOnce(): Promise<void> {
   } catch {
     // Only what Security shows is at stake; a code is asked for either way.
   }
+}
+
+/** Waits for work, but not longer than ms; it goes on by itself after that. */
+async function waitAtMost(ms: number, work: Promise<void>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms)
+  })
+  await Promise.race([work, timeout])
+  clearTimeout(timer)
 }
 
 /** Cognito through Amplify: SRP only, so the password never leaves the browser. */
@@ -90,7 +103,7 @@ export function createAmplifyAuth(config: CognitoConfig): AuthService {
       const { nextStep } = await confirmSignIn({ challengeResponse: code })
       const step = toStep(nextStep, pendingEmail)
       if (step.kind === 'done') {
-        await preferTotpOnce()
+        await waitAtMost(PREFERENCE_WAIT_MS, ensureTotpPreferred())
       }
       return step
     },

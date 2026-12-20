@@ -99,12 +99,35 @@ describe('createAmplifyAuth', () => {
     expect(amplify.updateMFAPreference).toHaveBeenCalledOnce()
   })
 
-  it('signs in even when the preferred method cannot be saved', async () => {
+  it.each([
+    ['read', () => amplify.fetchMFAPreference.mockRejectedValueOnce(new Error('offline'))],
+    [
+      'saved',
+      () => {
+        amplify.fetchMFAPreference.mockResolvedValueOnce({})
+        amplify.updateMFAPreference.mockRejectedValueOnce(new Error('offline'))
+      },
+    ],
+  ])('signs in even when the preferred method cannot be %s', async (_, fail) => {
     amplify.confirmSignIn.mockResolvedValue({ nextStep: { signInStep: 'DONE' } })
-    amplify.fetchMFAPreference.mockResolvedValue({})
-    amplify.updateMFAPreference.mockRejectedValueOnce(new Error('offline'))
+    fail()
 
     await expect(createAmplifyAuth(CONFIG).confirmTotp('123456')).resolves.toEqual({ kind: 'done' })
+  })
+
+  it('does not keep the user waiting when Cognito does not answer about the preferred method', async () => {
+    vi.useFakeTimers()
+    try {
+      amplify.confirmSignIn.mockResolvedValue({ nextStep: { signInStep: 'DONE' } })
+      amplify.fetchMFAPreference.mockReturnValueOnce(new Promise(() => {}))
+      const step = createAmplifyAuth(CONFIG).confirmTotp('123456')
+
+      await vi.advanceTimersByTimeAsync(3000)
+
+      await expect(step).resolves.toEqual({ kind: 'done' })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('leaves the preferred method alone while sign-in still has a step to go', async () => {
