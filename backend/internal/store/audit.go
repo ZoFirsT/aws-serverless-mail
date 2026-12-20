@@ -29,6 +29,8 @@ const (
 	// AuditPasswordRecover is a user who set a new password with a code sent
 	// to their recovery address (RedeemResetCode).
 	AuditPasswordRecover = "user.password_recover"
+	// AuditMailImport is mail of another host put in a mailbox (#163).
+	AuditMailImport = "mail.import"
 )
 
 const (

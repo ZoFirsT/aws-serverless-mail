@@ -62,6 +62,11 @@ type Delivery struct {
 	Copy string
 	// Draft marks the copy as a message being written (#18).
 	Draft bool
+	// Flagged stores the copy starred, as it was where it came from.
+	Flagged bool
+	// Imported is mail from another host (#163). Its marker never expires:
+	// the same export may be read again at any time.
+	Imported bool
 }
 
 // flags are the flags a new copy starts with, sorted.
@@ -69,6 +74,9 @@ func (d Delivery) flags() []string {
 	var flags []string
 	if d.Draft {
 		flags = append(flags, flagDraft)
+	}
+	if d.Flagged {
+		flags = append(flags, flagFlagged)
 	}
 	if d.Seen {
 		flags = append(flags, flagSeen)
@@ -209,6 +217,14 @@ func (s *Store) deliveryItems(d Delivery, msg *mailparse.Message, next Delivered
 	if err != nil {
 		return nil, err
 	}
+	// The marker keeps where the copy went: the events of a sent message find
+	// its Sent copy by it (#20).
+	marker := map[string]types.AttributeValue{
+		"PK": str(userPK), "SK": str(d.marker()), "folderId": str(string(d.Folder)), "uid": num(next.UID),
+	}
+	if !d.Imported {
+		marker["expiresAt"] = num(s.expiresAt())
+	}
 	items := []types.TransactWriteItem{
 		txState: {Update: &types.Update{
 			TableName: aws.String(s.table), Key: itemKey(userPK, "#STATE"),
@@ -218,13 +234,8 @@ func (s *Store) deliveryItems(d Delivery, msg *mailparse.Message, next Delivered
 		}},
 		txFolder: s.folderWrite(d, next.UID, oldUID, folderExists),
 		txMarker: {Put: &types.Put{
-			TableName: aws.String(s.table),
-			// The marker keeps where the copy went: the events of a sent
-			// message find its Sent copy by it (#20).
-			Item: map[string]types.AttributeValue{
-				"PK": str(userPK), "SK": str(d.marker()), "expiresAt": num(s.expiresAt()),
-				"folderId": str(string(d.Folder)), "uid": num(next.UID),
-			},
+			TableName:           aws.String(s.table),
+			Item:                marker,
 			ConditionExpression: aws.String("attribute_not_exists(PK)"),
 		}},
 		{Put: &types.Put{TableName: aws.String(s.table), Item: message, ConditionExpression: aws.String("attribute_not_exists(PK)")}},
