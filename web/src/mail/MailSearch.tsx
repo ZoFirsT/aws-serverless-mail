@@ -1,6 +1,5 @@
 import { Button, Caption1, SearchBox, Spinner, makeStyles, tokens } from '@fluentui/react-components'
 import { Search48Regular } from '@fluentui/react-icons'
-import { useState } from 'react'
 import { useSearch } from '../api/queries'
 import { ErrorState } from './ErrorState'
 import { newestFirst } from './listOrder'
@@ -21,6 +20,9 @@ const useStyles = makeStyles({
 interface FolderSearchProps {
   readonly folderName: string
   readonly query?: string
+  /** What is typed in the box, kept by whoever places it (useSearchText). */
+  readonly text: string
+  readonly onTextChange: (text: string) => void
   /** An empty query goes back to the folder. */
   readonly onSearch: (query: string) => void
   /** Where the box stands: in the top bar, or in the list pane when the bar has no room. */
@@ -28,16 +30,9 @@ interface FolderSearchProps {
 }
 
 /** Searches the folder on Enter; clearing the box goes back to its messages. */
-export function FolderSearch({ folderName, query = '', onSearch, placement = 'pane' }: FolderSearchProps) {
+export function FolderSearch({ folderName, query = '', text, onTextChange, onSearch, placement = 'pane' }: FolderSearchProps) {
   const styles = useStyles()
   const { t } = useI18n()
-  const [text, setText] = useState(query)
-  // The URL changes the search too (back, a link): the box follows it.
-  const [shownQuery, setShownQuery] = useState(query)
-  if (query !== shownQuery) {
-    setShownQuery(query)
-    setText(query)
-  }
   return (
     <form
       role="search"
@@ -53,10 +48,9 @@ export function FolderSearch({ folderName, query = '', onSearch, placement = 'pa
         placeholder={t.search.searchIn(folderName)}
         value={text}
         onChange={(_, data) => {
-          setText(data.value)
+          onTextChange(data.value)
           // The dismiss button, or clearing the box, ends the search at once.
           if (data.value === '' && query !== '') {
-            setShownQuery('')
             onSearch('')
           }
         }}

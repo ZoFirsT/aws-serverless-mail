@@ -9,6 +9,7 @@ import { size } from '../design/tokens'
 import { useRoute } from '../useRoute'
 import { FolderNav } from './FolderNav'
 import { FolderSearch, SearchResults } from './MailSearch'
+import { useSearchText } from './useSearchText'
 import { focusMessageList } from './listFocus'
 import { MessageView } from './MessageView'
 import { ShortcutsDialog } from './ShortcutsDialog'
@@ -119,13 +120,14 @@ function Mail({ navOpen, navOverlay, onCloseNav }: MailProps) {
   // The search has the middle of the top bar; a narrow bar has no room for it.
   const topBar = useTopBarSlot()
   const searchInBar = topBar !== null && !navOverlay
-  // Keyed by folder so each starts afresh; the prefixes keep sibling keys apart.
+  const [searchText, setSearchText] = useSearchText(route.folder, route.query ?? '')
   const search = (
     <FolderSearch
-      key={`search:${route.folder}`}
       placement={searchInBar ? 'bar' : 'pane'}
       folderName={folderName}
       query={route.query}
+      text={searchText}
+      onTextChange={setSearchText}
       onSearch={(query) => navigate(query ? { folder: route.folder, query } : { folder: route.folder })}
     />
   )

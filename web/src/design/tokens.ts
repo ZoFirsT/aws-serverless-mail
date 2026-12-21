@@ -130,10 +130,3 @@ export const topBar = {
   pressed: 'rgba(255, 255, 255, 0.16)',
   focus: blue[400],
 } as const
-
-export const motion = {
-  fast: '90ms',
-  normal: '135ms',
-  slow: '180ms',
-  ease: 'cubic-bezier(0, 0, 0, 1)',
-} as const

@@ -74,7 +74,6 @@ const useStyles = makeStyles({
   top: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: tokens.spacingHorizontalM },
   from: { flexGrow: 1 },
   address: { fontWeight: tokens.fontWeightRegular, color: tokens.colorNeutralForeground3 },
-  muted: { color: tokens.colorNeutralForeground3 },
   center: { padding: tokens.spacingVerticalXXL },
 })
 
@@ -280,13 +279,13 @@ function MessageContent({ detail }: { detail: MessageDetail }) {
                 {/* One sender with a name: the address says who it really is. */}
                 {message.from.length === 1 && sender?.name && <span className={styles.address}> &lt;{sender.email}&gt;</span>}
               </Body1Strong>
-              <Caption1 className={styles.muted}>{formatFullDate(message.internalDate, locale)}</Caption1>
+              <Caption1 className={ui.muted}>{formatFullDate(message.internalDate, locale)}</Caption1>
             </div>
-            <Caption1 className={styles.muted}>
+            <Caption1 className={ui.muted}>
               {t.message.to}: {formatAddresses(message.to, t.mail.unknownSender)}
             </Caption1>
             {body?.cc && body.cc.length > 0 && (
-              <Caption1 className={styles.muted}>
+              <Caption1 className={ui.muted}>
                 {t.message.cc}: {formatAddresses(body.cc, t.mail.unknownSender)}
               </Caption1>
             )}

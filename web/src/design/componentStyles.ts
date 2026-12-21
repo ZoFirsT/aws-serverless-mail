@@ -40,8 +40,9 @@ const useButtonStyles = makeStyles({
       borderLeftColor: tokens.colorBrandStroke1,
       [`& .${iconFilledClassName}, & .${iconRegularClassName}`]: { color: tokens.colorBrandForeground1 },
     },
+    // The deeper tint needs the deeper blue to stay readable on it.
     ':hover:active': {
-      color: tokens.colorBrandForeground1,
+      color: tokens.colorBrandForeground2,
       backgroundColor: tokens.colorBrandBackground2Hover,
       borderTopColor: tokens.colorBrandStroke1,
       borderRightColor: tokens.colorBrandStroke1,
@@ -74,6 +75,13 @@ const useControlStyles = makeStyles({
       borderBottomColor: tokens.colorCompoundBrandStroke,
       borderLeftColor: tokens.colorCompoundBrandStroke,
       boxShadow: `0 0 0 1px ${tokens.colorCompoundBrandStroke}`,
+      // A pointer over the field it is typing in must not grey the border again.
+      ':hover': {
+        borderTopColor: tokens.colorCompoundBrandStroke,
+        borderRightColor: tokens.colorCompoundBrandStroke,
+        borderBottomColor: tokens.colorCompoundBrandStroke,
+        borderLeftColor: tokens.colorCompoundBrandStroke,
+      },
     },
     ':focus': {
       borderTopColor: tokens.colorCompoundBrandStroke,
@@ -136,7 +144,7 @@ const useNavItemStyles = makeStyles({
     backgroundColor: tokens.colorBrandBackground2,
     color: tokens.colorBrandForeground1,
     '::after': { display: 'none' },
-    ':hover': { backgroundColor: tokens.colorBrandBackground2Hover },
+    ':hover': { backgroundColor: tokens.colorBrandBackground2Hover, color: tokens.colorBrandForeground2 },
   },
 })
 
