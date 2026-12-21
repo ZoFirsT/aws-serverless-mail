@@ -1,5 +1,4 @@
 import {
-  Badge,
   Body1,
   Button,
   MessageBar,
@@ -28,6 +27,9 @@ import { ResetSignInDialog } from './ResetSignInDialog'
 import { AddUserDialog, EditUserDialog, InviteUserDialog } from './UserDialogs'
 import { useI18n } from '../i18n/useI18n'
 import { WideTable } from './WideTable'
+import { StatusIndicator } from '../ui/StatusIndicator'
+import { People48Regular } from '@fluentui/react-icons'
+import { EmptyState } from '../ui/EmptyState'
 
 interface UsersTabProps {
   readonly domain: DomainSummary
@@ -94,7 +96,7 @@ export function UsersTab({ domain, viewer }: UsersTabProps) {
       )}
       {users.isPending && <Spinner label={t.admin.users.loading} />}
       {users.isError && <ErrorState error={users.error} onRetry={() => void users.refetch()} />}
-      {users.isSuccess && rows.length === 0 && <Body1 className={styles.muted}>{t.admin.users.none}</Body1>}
+      {users.isSuccess && rows.length === 0 && <EmptyState icon={<People48Regular />}>{t.admin.users.none}</EmptyState>}
       {rows.length > 0 && (
         <WideTable aria-label={t.admin.users.table} size="small">
           <TableHeader>
@@ -165,7 +167,7 @@ function UserRow({ user, viewer, canWrite, onInvite, onEdit, onReset }: UserRowP
       <TableCell className={styles.wrap}>{user.email}</TableCell>
       <TableCell>{user.role ? roleLabel(user.role, t.admin) : <span className={styles.muted}>{t.admin.noneYet}</span>}</TableCell>
       <TableCell>
-        <UserStatusBadge user={user} />
+        <UserStatus user={user} />
       </TableCell>
       <TableCell>{formatUsage(user.usedBytes, user.quotaBytes, t.admin)}</TableCell>
       <TableCell>
@@ -196,22 +198,22 @@ function UserRow({ user, viewer, canWrite, onInvite, onEdit, onReset }: UserRowP
   )
 }
 
-function UserStatusBadge({ user }: { readonly user: DirectoryUser }) {
+function UserStatus({ user }: { readonly user: DirectoryUser }) {
   const { t } = useI18n()
   if (!user.signIn) {
     return (
-      <Badge appearance="tint" color="warning">
+      <StatusIndicator color="warning">
         {t.admin.users.notInvited}
-      </Badge>
+      </StatusIndicator>
     )
   }
   return user.status === 'SUSPENDED' ? (
-    <Badge appearance="tint" color="severe">
+    <StatusIndicator color="severe">
       {t.admin.statuses.SUSPENDED}
-    </Badge>
+    </StatusIndicator>
   ) : (
-    <Badge appearance="tint" color="success">
+    <StatusIndicator color="success">
       {t.admin.statuses.ACTIVE}
-    </Badge>
+    </StatusIndicator>
   )
 }

@@ -22,8 +22,10 @@ import { ForwardingPanel } from './shell/ForwardingPanel'
 import { NotificationsPanel } from './shell/NotificationsPanel'
 import { RecoveryPanel } from './shell/RecoveryPanel'
 import { TopBar } from './shell/TopBar'
+import { TopBarSlotProvider } from './shell/TopBarSlot'
 import { useNarrow } from './shell/useNarrow'
-import { appDarkTheme, appTheme } from './theme'
+import { componentStyles } from './design/componentStyles'
+import { appDarkTheme, appTheme } from './design/theme'
 import { ColorSchemeContext, useColorScheme } from './shell/useColorScheme'
 import { I18nProvider } from './i18n/I18n'
 import { useI18n } from './i18n/useI18n'
@@ -148,7 +150,9 @@ export default function App({ boot }: { boot: () => Promise<Services> }) {
   return (
     <I18nProvider>
       <ColorSchemeContext.Provider value={colorScheme}>
-        <FluentProvider ref={page} theme={colorScheme.dark ? appDarkTheme : appTheme}>{render()}</FluentProvider>
+        <FluentProvider ref={page} theme={colorScheme.dark ? appDarkTheme : appTheme} customStyleHooks_unstable={componentStyles}>
+          {render()}
+        </FluentProvider>
       </ColorSchemeContext.Provider>
     </I18nProvider>
   )
@@ -171,7 +175,9 @@ export default function App({ boot }: { boot: () => Promise<Services> }) {
         return (
           <QueryClientProvider client={state.queryClient}>
             <ApiProvider api={state.services.api}>
-              <SignedInApp services={state.services} onSignOut={() => void signOut(state.services)} />
+              <TopBarSlotProvider>
+                <SignedInApp services={state.services} onSignOut={() => void signOut(state.services)} />
+              </TopBarSlotProvider>
             </ApiProvider>
           </QueryClientProvider>
         )

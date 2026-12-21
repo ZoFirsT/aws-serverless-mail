@@ -1,10 +1,8 @@
 import {
-  Badge,
-  Body1,
   Button,
   Link,
   Spinner,
-  Subtitle1,
+  Title3,
   TableBody,
   TableCell,
   TableHeader,
@@ -13,7 +11,7 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components'
-import { Add20Regular } from '@fluentui/react-icons'
+import { Add20Regular, Globe48Regular } from '@fluentui/react-icons'
 import { useState } from 'react'
 import { handleInAppClick } from '../links'
 import { ErrorState } from '../mail/ErrorState'
@@ -25,20 +23,15 @@ import { formatAdminRoute, isHostname } from './routes'
 import type { DomainStatus } from './types'
 import { useI18n } from '../i18n/useI18n'
 import { WideTable } from './WideTable'
+import { StatusIndicator } from '../ui/StatusIndicator'
+import { EmptyState } from '../ui/EmptyState'
+import { useUiStyles } from '../ui/styles'
 
 /** A domain being set up opens at its DNS records: they are what it waits for. */
 const SETTING_UP: readonly DomainStatus[] = ['PENDING_DNS', 'VERIFYING', 'FAILED']
 
 const useStyles = makeStyles({
-  header: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalM,
-    padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalL}`,
-    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
-  },
   title: { flexGrow: 1 },
-  body: { padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalL}` },
   muted: { color: tokens.colorNeutralForeground3 },
 })
 
@@ -49,25 +42,26 @@ interface DomainListProps {
 export function DomainList({ isSuperAdmin }: DomainListProps) {
   const { t } = useI18n()
   const styles = useStyles()
+  const ui = useUiStyles()
   const domains = useDomains()
   const [adding, setAdding] = useState(false)
 
   return (
     <>
-      <div className={styles.header}>
-        <Subtitle1 as="h1" className={styles.title}>
+      <div className={ui.pageHeader}>
+        <Title3 as="h1" className={styles.title}>
           {t.admin.domains}
-        </Subtitle1>
+        </Title3>
         {isSuperAdmin && (
           <Button appearance="primary" icon={<Add20Regular />} onClick={() => setAdding(true)}>
             {t.admin.addDomain}
           </Button>
         )}
       </div>
-      <div className={styles.body}>
+      <div className={ui.pageBody}>
         {domains.isPending && <Spinner label={t.admin.loadingDomains} />}
         {domains.isError && <ErrorState error={domains.error} onRetry={() => void domains.refetch()} />}
-        {domains.data?.length === 0 && <Body1 className={styles.muted}>{t.admin.noDomains}</Body1>}
+        {domains.data?.length === 0 && <EmptyState icon={<Globe48Regular />}>{t.admin.noDomains}</EmptyState>}
         {domains.data && domains.data.length > 0 && (
           <WideTable aria-label={t.admin.domains}>
             <TableHeader>
@@ -94,9 +88,9 @@ export function DomainList({ isSuperAdmin }: DomainListProps) {
                       )}
                     </TableCell>
                     <TableCell>
-                      <Badge appearance="tint" color={status.color}>
+                      <StatusIndicator color={status.color}>
                         {status.text}
-                      </Badge>
+                      </StatusIndicator>
                     </TableCell>
                     <TableCell>{typeLabel(domain, t.admin)}</TableCell>
                     <TableCell>{domain.catchAll ?? <span className={styles.muted}>{t.admin.none}</span>}</TableCell>

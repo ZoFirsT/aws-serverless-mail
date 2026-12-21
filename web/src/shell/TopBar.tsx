@@ -1,8 +1,10 @@
 import {
   Avatar,
   Button,
-  FluentProvider,
   Menu,
+  MenuDivider,
+  MenuGroup,
+  MenuGroupHeader,
   MenuItem,
   MenuItemCheckbox,
   MenuItemRadio,
@@ -17,6 +19,7 @@ import {
 import {
   Alert20Regular,
   CalendarArrowRight20Regular,
+  ChevronDown16Regular,
   DarkTheme20Regular,
   Keyboard20Regular,
   LocalLanguage20Regular,
@@ -27,8 +30,11 @@ import {
   PersonEdit20Regular,
   Signature20Regular,
   SignOut20Regular,
+  iconFilledClassName,
+  iconRegularClassName,
 } from '@fluentui/react-icons'
 import { useMe } from '../api/queries'
+import { orange, size, topBar } from '../design/tokens'
 import { ACCOUNT_BUTTON_ID } from './accountMenu'
 import { FOLDERS_BUTTON_ID } from './foldersButton'
 import { NARROW_MEDIA } from './useNarrow'
@@ -37,33 +43,68 @@ import { navigateTo } from '../navigation'
 import { DEFAULT_FOLDER, formatRoute } from '../routes'
 import { useI18n } from '../i18n/useI18n'
 import type { Language } from '../i18n/messages'
-import { headerTheme } from '../theme'
+import { Logo } from '../ui/Logo'
 import { type ColorScheme, useColorSchemeChoice } from './useColorScheme'
 import { setShortcutsEnabled, useShortcutsEnabled } from './useShortcutsEnabled'
+import { useTopBarSlotRef } from './useTopBarSlot'
+
+const ICONS = `& .${iconFilledClassName}, & .${iconRegularClassName}`
 
 const useStyles = makeStyles({
+  // Ink in light and dark alike, so its colors are the bar's own, not the theme's.
   bar: {
     display: 'flex',
     alignItems: 'center',
     gap: tokens.spacingHorizontalS,
-    height: '40px',
-    padding: `0 ${tokens.spacingHorizontalS}`,
-    backgroundColor: tokens.colorNeutralBackground1,
+    boxSizing: 'border-box',
+    height: size.topBar,
+    padding: `0 ${tokens.spacingHorizontalM}`,
+    backgroundColor: topBar.background,
+    borderBottom: `1px solid ${topBar.border}`,
+    color: topBar.foreground,
     flexShrink: 0,
+    [NARROW_MEDIA]: { padding: `0 ${tokens.spacingHorizontalS}` },
+  },
+  // A button on the ink bar: light words, and a veil of white under the pointer.
+  onInk: {
+    color: topBar.foreground,
+    [ICONS]: { color: topBar.foreground },
+    ':hover': { color: topBar.foregroundStrong, backgroundColor: topBar.hover, [ICONS]: { color: topBar.foregroundStrong } },
+    ':hover:active': { color: topBar.foregroundStrong, backgroundColor: topBar.pressed, [ICONS]: { color: topBar.foregroundStrong } },
   },
   // The first to give way when the bar runs out of room.
+  brand: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS, minWidth: 0, padding: `0 ${tokens.spacingHorizontalXS}` },
+  mark: { flexShrink: 0, display: 'flex' },
   product: {
     minWidth: 0,
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
-    fontWeight: tokens.fontWeightSemibold,
-    padding: `0 ${tokens.spacingHorizontalS}`,
+    color: topBar.foregroundStrong,
+    fontWeight: tokens.fontWeightBold,
+    letterSpacing: '-0.01em',
   },
-  sections: { display: 'flex', flexShrink: 0, gap: tokens.spacingHorizontalXS, flexGrow: 1 },
-  section: { [NARROW_MEDIA]: { minWidth: 'auto' } },
-  current: { fontWeight: tokens.fontWeightSemibold, boxShadow: `inset 0 -2px 0 ${tokens.colorBrandStroke1}` },
-  account: { flexShrink: 0, color: tokens.colorNeutralForeground1, [NARROW_MEDIA]: { minWidth: 'auto' } },
+  sections: { display: 'flex', flexShrink: 0, alignSelf: 'stretch' },
+  section: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    boxSizing: 'border-box',
+    padding: `0 ${tokens.spacingHorizontalM}`,
+    // The same room above the word as the marker takes below it.
+    borderTop: '3px solid transparent',
+    borderBottom: '3px solid transparent',
+    color: topBar.foreground,
+    fontWeight: tokens.fontWeightSemibold,
+    textDecorationLine: 'none',
+    whiteSpace: 'nowrap',
+    ':hover': { color: topBar.foregroundStrong, backgroundColor: topBar.hover },
+    ':focus-visible': { outline: `2px solid ${topBar.focus}`, outlineOffset: '-2px' },
+    [NARROW_MEDIA]: { padding: `0 ${tokens.spacingHorizontalS}` },
+  },
+  current: { color: topBar.foregroundStrong, borderBottomColor: orange[500] },
+  // The page's own part of the bar (the mailbox's search), in the middle.
+  slot: { flexGrow: 1, minWidth: 0, display: 'flex', justifyContent: 'center' },
+  account: { flexShrink: 0, [NARROW_MEDIA]: { minWidth: 'auto' } },
   // On a phone the picture stands for it; the button's name still says it.
   email: { [NARROW_MEDIA]: { display: 'none' } },
 })
@@ -92,7 +133,7 @@ interface TopBarProps {
   readonly onSignOut: () => void
 }
 
-/** The dark, thin bar of a cloud console: menu, product name, account. */
+/** The ink bar of a console: menu, mark and product name, the page's search, account. */
 export function TopBar({
   section,
   canAdmin,
@@ -110,104 +151,111 @@ export function TopBar({
   const shortcutsOn = useShortcutsEnabled()
   const { t } = useI18n()
   const styles = useStyles()
+  const slotRef = useTopBarSlotRef()
   const me = useMe()
   const email = me.data?.email ?? ''
   return (
-    <FluentProvider theme={headerTheme}>
-      <header className={styles.bar}>
-        {section === 'mail' && (
-          <Button
-            appearance="subtle"
-            id={FOLDERS_BUTTON_ID}
-            icon={<Navigation20Regular />}
-            aria-label={t.shell.folders}
-            aria-expanded={navOpen}
-            onClick={onToggleNav}
-          />
-        )}
+    <header className={styles.bar}>
+      {section === 'mail' && (
+        <Button
+          appearance="subtle"
+          className={styles.onInk}
+          id={FOLDERS_BUTTON_ID}
+          icon={<Navigation20Regular />}
+          aria-label={t.shell.folders}
+          aria-expanded={navOpen}
+          onClick={onToggleNav}
+        />
+      )}
+      <div className={styles.brand}>
+        <span className={styles.mark}>
+          <Logo />
+        </span>
         <Text className={styles.product}>{t.shell.product}</Text>
-        {canAdmin ? (
-          <nav className={styles.sections} aria-label={t.shell.sections}>
-            {SECTIONS.map((item) => (
-              <Button
-                key={item.section}
-                as="a"
-                appearance="subtle"
-                href={item.href}
-                aria-current={item.section === section ? 'page' : undefined}
-                className={mergeClasses(styles.section, item.section === section && styles.current)}
-                onClick={(event) => handleInAppClick(event, () => navigateTo(item.href))}
-              >
-                {t.shell[item.label]}
-              </Button>
-            ))}
-          </nav>
-        ) : (
-          <span className={styles.sections} />
-        )}
-        <Menu positioning="below-end">
-          <MenuTrigger disableButtonEnhancement>
-            <Button
-              id={ACCOUNT_BUTTON_ID}
-              appearance="subtle"
-              className={styles.account}
-              aria-label={t.shell.account(email ?? '')}
-              icon={<Avatar size={24} name={email || undefined} color="colorful" />}
+      </div>
+      {canAdmin && (
+        <nav className={styles.sections} aria-label={t.shell.sections}>
+          {SECTIONS.map((item) => (
+            <a
+              key={item.section}
+              href={item.href}
+              aria-current={item.section === section ? 'page' : undefined}
+              className={mergeClasses(styles.section, item.section === section && styles.current)}
+              onClick={(event) => handleInAppClick(event, () => navigateTo(item.href))}
             >
-              <span className={styles.email}>{email}</span>
-            </Button>
-          </MenuTrigger>
-          <MenuPopover>
-            <MenuList
-              checkedValues={{ shortcuts: shortcutsOn ? ['on'] : [] }}
-              onCheckedValueChange={(_, data) => data.name === 'shortcuts' && setShortcutsEnabled(data.checkedItems.includes('on'))}
-            >
-              {email && (
-                <MenuItem icon={<PersonEdit20Regular />} onClick={onOpenSenderName}>
-                  {t.senderName.title}
-                </MenuItem>
-              )}
-              {email && (
-                <MenuItem icon={<Signature20Regular />} onClick={onOpenSignature}>
-                  {t.shell.signature}
-                </MenuItem>
-              )}
-              {email && (
-                <MenuItem icon={<CalendarArrowRight20Regular />} onClick={onOpenVacation}>
-                  {t.vacation.menu}
-                </MenuItem>
-              )}
-              {email && (
-                <MenuItem icon={<MailArrowForward20Regular />} onClick={onOpenForwarding}>
-                  {t.forwarding.menu}
-                </MenuItem>
-              )}
-              {email && (
-                <MenuItem icon={<Alert20Regular />} onClick={onOpenNotifications}>
-                  {t.notifications.title}
-                </MenuItem>
-              )}
-              {email && (
-                <MenuItem icon={<Shield20Regular />} onClick={onOpenSecurity}>
-                  {t.shell.security}
-                </MenuItem>
-              )}
-              {email && onOpenRecovery && (
-                <MenuItem icon={<KeyReset20Regular />} onClick={onOpenRecovery}>
-                  {t.recovery.menu}
-                </MenuItem>
-              )}
+              {t.shell[item.label]}
+            </a>
+          ))}
+        </nav>
+      )}
+      <div ref={slotRef} className={styles.slot} />
+      <Menu positioning="below-end">
+        <MenuTrigger disableButtonEnhancement>
+          <Button
+            id={ACCOUNT_BUTTON_ID}
+            appearance="subtle"
+            className={mergeClasses(styles.onInk, styles.account)}
+            aria-label={t.shell.account(email ?? '')}
+            icon={<Avatar size={24} name={email || undefined} color="colorful" />}
+          >
+            <span className={styles.email}>{email}</span>
+            <ChevronDown16Regular className={styles.email} aria-hidden />
+          </Button>
+        </MenuTrigger>
+        <MenuPopover>
+          <MenuList
+            checkedValues={{ shortcuts: shortcutsOn ? ['on'] : [] }}
+            onCheckedValueChange={(_, data) => data.name === 'shortcuts' && setShortcutsEnabled(data.checkedItems.includes('on'))}
+          >
+            {email && (
+              <>
+                <MenuGroup>
+                  <MenuGroupHeader>{t.shell.menuMail}</MenuGroupHeader>
+                  <MenuItem icon={<PersonEdit20Regular />} onClick={onOpenSenderName}>
+                    {t.senderName.title}
+                  </MenuItem>
+                  <MenuItem icon={<Signature20Regular />} onClick={onOpenSignature}>
+                    {t.shell.signature}
+                  </MenuItem>
+                  <MenuItem icon={<CalendarArrowRight20Regular />} onClick={onOpenVacation}>
+                    {t.vacation.menu}
+                  </MenuItem>
+                  <MenuItem icon={<MailArrowForward20Regular />} onClick={onOpenForwarding}>
+                    {t.forwarding.menu}
+                  </MenuItem>
+                  <MenuItem icon={<Alert20Regular />} onClick={onOpenNotifications}>
+                    {t.notifications.title}
+                  </MenuItem>
+                </MenuGroup>
+                <MenuDivider />
+                <MenuGroup>
+                  <MenuGroupHeader>{t.shell.menuAccount}</MenuGroupHeader>
+                  <MenuItem icon={<Shield20Regular />} onClick={onOpenSecurity}>
+                    {t.shell.security}
+                  </MenuItem>
+                  {onOpenRecovery && (
+                    <MenuItem icon={<KeyReset20Regular />} onClick={onOpenRecovery}>
+                      {t.recovery.menu}
+                    </MenuItem>
+                  )}
+                </MenuGroup>
+                <MenuDivider />
+              </>
+            )}
+            <MenuGroup>
+              <MenuGroupHeader>{t.shell.menuPreferences}</MenuGroupHeader>
               <AppearanceMenu />
               <LanguageMenu />
               <ShortcutsSwitch />
-              <MenuItem icon={<SignOut20Regular />} onClick={onSignOut}>
-                {t.shell.signOut}
-              </MenuItem>
-            </MenuList>
-          </MenuPopover>
-        </Menu>
-      </header>
-    </FluentProvider>
+            </MenuGroup>
+            <MenuDivider />
+            <MenuItem icon={<SignOut20Regular />} onClick={onSignOut}>
+              {t.shell.signOut}
+            </MenuItem>
+          </MenuList>
+        </MenuPopover>
+      </Menu>
+    </header>
   )
 }
 

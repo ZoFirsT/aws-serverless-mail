@@ -23,10 +23,13 @@ import { useUpdateDomain } from './queries'
 import { formatAdminRoute } from './routes'
 import type { DomainDetail } from './types'
 import { useI18n } from '../i18n/useI18n'
+import { DANGER_TONE } from '../design/componentStyles'
+import { size } from '../design/tokens'
+import { StatusIndicator } from '../ui/StatusIndicator'
+import { useUiStyles } from '../ui/styles'
 
 const useStyles = makeStyles({
-  sections: { display: 'grid', gap: tokens.spacingVerticalXXL, maxWidth: '720px' },
-  section: { display: 'grid', gap: tokens.spacingVerticalS, justifyItems: 'start' },
+  sections: { display: 'grid', gap: tokens.spacingVerticalL, maxWidth: size.readable },
   row: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalM, flexWrap: 'wrap' },
   muted: { color: tokens.colorNeutralForeground3 },
 })
@@ -39,35 +42,38 @@ interface DomainOverviewProps {
 export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
   const { t } = useI18n()
   const styles = useStyles()
+  const ui = useUiStyles()
   const { domain } = detail
   const [editingCatchAll, setEditingCatchAll] = useState(false)
   const [editingAlias, setEditingAlias] = useState(false)
   const [deleting, setDeleting] = useState(false)
   // Only super admins may change a suspended domain.
   const canEdit = isSuperAdmin || domain.status !== 'SUSPENDED'
+  const status = domainStatusLabel(domain, t.admin)
 
   return (
     <div className={styles.sections}>
-      <section className={styles.section} aria-labelledby="domain-status">
+      <section className={ui.section} aria-labelledby="domain-status">
         <Subtitle2 as="h2" id="domain-status">
           {t.admin.status}
         </Subtitle2>
-        <Body1>
-          {domainStatusLabel(domain, t.admin).text} · {typeLabel(domain, t.admin)}
+        <Body1 className={styles.row}>
+          <StatusIndicator color={status.color}>{status.text}</StatusIndicator>
+          <span className={styles.muted}>{typeLabel(domain, t.admin)}</span>
         </Body1>
         <SetupStep detail={detail} />
         {domain.sendingPaused && <SendingPaused name={domain.name} isSuperAdmin={isSuperAdmin} />}
         {isSuperAdmin && <StatusActions detail={detail} />}
       </section>
       {isSuperAdmin && (
-        <section className={styles.section} aria-labelledby="domain-alias">
+        <section className={ui.section} aria-labelledby="domain-alias">
           <Subtitle2 as="h2" id="domain-alias">
             {t.admin.aliasSection}
           </Subtitle2>
           <Caption1 className={styles.muted}>{t.admin.aliasExplain}</Caption1>
           <div className={styles.row}>
             <Body1>{domain.aliasOf ? t.admin.aliasOf(domain.aliasOf) : t.admin.ownDomain}</Body1>
-            <Button size="small" onClick={() => setEditingAlias(true)}>
+            <Button onClick={() => setEditingAlias(true)}>
               {t.admin.changeAlias}
             </Button>
           </div>
@@ -75,26 +81,26 @@ export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
       )}
       {/* An alias domain's mail goes to its target's addresses: it has no catch-all of its own. */}
       {!domain.aliasOf && (
-        <section className={styles.section} aria-labelledby="domain-catch-all">
+        <section className={ui.section} aria-labelledby="domain-catch-all">
           <Subtitle2 as="h2" id="domain-catch-all">
             {t.admin.catchAll}
           </Subtitle2>
           <Caption1 className={styles.muted}>{t.admin.catchAllExplain}</Caption1>
           <div className={styles.row}>
             <Body1>{domain.catchAll ?? <span className={styles.muted}>{t.admin.none}</span>}</Body1>
-            <Button size="small" disabled={!canEdit} onClick={() => setEditingCatchAll(true)}>
+            <Button disabled={!canEdit} onClick={() => setEditingCatchAll(true)}>
               {t.admin.changeCatchAll}
             </Button>
           </div>
         </section>
       )}
       {isSuperAdmin && (
-        <section className={styles.section} aria-labelledby="domain-delete">
+        <section className={ui.section} aria-labelledby="domain-delete">
           <Subtitle2 as="h2" id="domain-delete">
             {t.admin.deleteDomain}
           </Subtitle2>
           <Caption1 className={styles.muted}>{t.admin.deleteDomainExplain}</Caption1>
-          <Button size="small" onClick={() => setDeleting(true)}>
+          <Button data-tone={DANGER_TONE} onClick={() => setDeleting(true)}>
             {t.admin.deleteDomain}
           </Button>
         </section>

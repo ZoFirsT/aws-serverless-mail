@@ -1,4 +1,4 @@
-import { CounterBadge, NavDrawer, NavDrawerBody, NavItem, Skeleton, SkeletonItem, makeStyles } from '@fluentui/react-components'
+import { CounterBadge, NavDrawer, NavDrawerBody, NavDrawerHeader, NavItem, Skeleton, SkeletonItem, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
 import {
   Archive20Regular,
   Delete20Regular,
@@ -8,7 +8,7 @@ import {
   MailWarning20Regular,
   Send20Regular,
 } from '@fluentui/react-icons'
-import type { ReactElement } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import { useFolders } from '../api/queries'
 import { handleInAppClick } from '../links'
 import { formatRoute } from '../routes'
@@ -16,10 +16,19 @@ import { ErrorState } from './ErrorState'
 import { folderLabel, useI18n } from '../i18n/useI18n'
 import { FOLDERS_BUTTON_ID } from '../shell/foldersButton'
 import { ReturnFocus } from '../ui/ReturnFocus'
+import { size } from '../design/tokens'
 
 const useStyles = makeStyles({
   // The mail beside it takes what is left; it does not squeeze the folders.
-  nav: { flexShrink: 0 },
+  nav: { flexShrink: 0, width: size.folderNav },
+  // Beside the mail the folders lie on the canvas, like the panes do; over it they are a sheet.
+  inline: { backgroundColor: tokens.colorNeutralBackground2 },
+  sheet: { backgroundColor: tokens.colorNeutralBackground1 },
+  header: { padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalM} ${tokens.spacingVerticalS}` },
+  body: { padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalS}`, rowGap: '2px' },
+  loading: { display: 'grid', gap: tokens.spacingVerticalS, padding: tokens.spacingHorizontalS },
+  // Pushed to the row's end, away from the folder's name.
+  count: { marginLeft: 'auto' },
 })
 
 const ROLE_ICONS: Readonly<Record<string, ReactElement>> = {
@@ -43,9 +52,11 @@ interface FolderNavProps {
   readonly onSelect: (folder: string) => void
   /** Over the mail, the folders close by themselves. */
   readonly onClose: () => void
+  /** What stands above the folders, such as the button that starts a message. */
+  readonly header?: ReactNode
 }
 
-export function FolderNav({ selected, open, overlay, onSelect, onClose }: FolderNavProps) {
+export function FolderNav({ selected, open, overlay, onSelect, onClose, header }: FolderNavProps) {
   const styles = useStyles()
   const folders = useFolders()
   const { t } = useI18n()
@@ -53,16 +64,18 @@ export function FolderNav({ selected, open, overlay, onSelect, onClose }: Folder
     // NavDrawer is the navigation landmark itself.
     <NavDrawer
       type={overlay ? 'overlay' : 'inline'}
-      className={styles.nav}
+      className={mergeClasses(styles.nav, overlay ? styles.sheet : styles.inline)}
       open={open}
       onOpenChange={(_, data) => !data.open && onClose()}
       selectedValue={selected}
       aria-label={t.shell.folders}
     >
         {overlay && <ReturnFocus fallbackId={FOLDERS_BUTTON_ID} />}
-        <NavDrawerBody>
+        {header && <NavDrawerHeader className={styles.header}>{header}</NavDrawerHeader>}
+        <NavDrawerBody className={styles.body}>
           {folders.isPending && (
-            <Skeleton aria-label={t.folders.loading}>
+            <Skeleton aria-label={t.folders.loading} className={styles.loading}>
+              <SkeletonItem />
               <SkeletonItem />
               <SkeletonItem />
             </Skeleton>
@@ -85,7 +98,7 @@ export function FolderNav({ selected, open, overlay, onSelect, onClose }: Folder
             >
               {folderLabel(t, folder)}
               {folder.unseen > 0 && (
-                <CounterBadge count={folder.unseen} size="small" appearance="ghost" aria-label={t.folders.unread(folder.unseen)} />
+                <CounterBadge className={styles.count} count={folder.unseen} size="small" appearance="ghost" aria-label={t.folders.unread(folder.unseen)} />
               )}
             </NavItem>
           ))}

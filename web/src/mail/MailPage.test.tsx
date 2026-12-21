@@ -658,7 +658,8 @@ describe('MailPage', () => {
 
       expect(api.send).toHaveBeenCalledWith('POST', '/api/messages/trash/bulk', { uids: [4], action: 'delete' })
       const empty = await screen.findByText('No messages in this folder.')
-      await waitFor(() => expect(empty).toHaveFocus())
+      // The words stand under an icon; focus is on the two together.
+      await waitFor(() => expect(empty.parentElement).toHaveFocus())
     })
   })
 })

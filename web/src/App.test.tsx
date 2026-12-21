@@ -204,6 +204,26 @@ describe('App', () => {
 
       await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Folders' })).not.toBeInTheDocument())
     })
+
+    it('have the button that starts a message above them, and the search in the top bar, on a wide screen', async () => {
+      fakeScreen({ narrow: false })
+      start()
+
+      const nav = await screen.findByRole('navigation', { name: 'Folders' })
+      expect(within(nav).getByRole('button', { name: 'New message' })).toBeInTheDocument()
+      expect(await within(screen.getByRole('banner')).findByRole('searchbox', { name: 'Search Inbox' })).toBeInTheDocument()
+      expect(screen.getAllByRole('button', { name: 'New message' })).toHaveLength(1)
+    })
+
+    it('leave the button and the search to the list on a narrow screen, where they are closed', async () => {
+      fakeScreen({ narrow: true })
+      start()
+
+      const list = await screen.findByRole('region', { name: 'Inbox' })
+      expect(await within(list).findByRole('button', { name: 'New message' })).toBeInTheDocument()
+      expect(within(list).getByRole('searchbox', { name: 'Search Inbox' })).toBeInTheDocument()
+      expect(within(screen.getByRole('banner')).queryByRole('searchbox')).not.toBeInTheDocument()
+    })
   })
 
   it('opens the security settings from the account menu', async () => {

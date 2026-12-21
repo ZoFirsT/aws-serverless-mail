@@ -1,10 +1,11 @@
-import { Badge, Body1, Caption1, Link, Subtitle2, makeStyles, tokens } from '@fluentui/react-components'
+import { Body1, Caption1, Link, Subtitle2, makeStyles, tokens } from '@fluentui/react-components'
 import { useId } from 'react'
 import { useI18n } from '../i18n/useI18n'
 import { DnsTable, type DnsTableProps } from './DnsTable'
 import { hostsSetup, hostsStatusLabel, type PublishPolicies } from './domainHosts'
 import { formatAuditTime } from './format'
 import type { DomainDetail } from './types'
+import { StatusIndicator } from '../ui/StatusIndicator'
 
 const useStyles = makeStyles({
   section: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: tokens.spacingVerticalM },
@@ -46,9 +47,9 @@ export function DomainHostsSection({ detail, copied, copy }: DomainHostsSectionP
       </Subtitle2>
       <Caption1 className={styles.hint}>{words.explain}</Caption1>
       <div role="status" className={styles.status}>
-        <Badge appearance="tint" color={status.color}>
+        <StatusIndicator color={status.color}>
           {status.text}
-        </Badge>
+        </StatusIndicator>
         <Body1>
           {status.body} {hosts.retryAt && words.retry(formatAuditTime(hosts.retryAt, locale))}
         </Body1>

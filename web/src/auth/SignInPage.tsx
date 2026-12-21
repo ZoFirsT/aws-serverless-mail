@@ -1,14 +1,14 @@
 import {
   Button,
-  Card,
   Field,
   Input,
   Link,
   MessageBar,
   MessageBarBody,
-  Subtitle2,
+  Subtitle1,
   Text,
-  Title2,
+  Title3,
+  mergeClasses,
   makeStyles,
   tokens,
 } from '@fluentui/react-components'
@@ -22,16 +22,46 @@ import { TotpSetup } from './TotpSetup'
 import type { AuthService, SignInStep } from './types'
 import { useFocusOnMount } from './useFocusOnMount'
 import { useI18n } from '../i18n/useI18n'
+import { radius, size } from '../design/tokens'
+import { NARROW_MEDIA } from '../shell/useNarrow'
+import { Logo } from '../ui/Logo'
+import { useUiStyles } from '../ui/styles'
 
 const useStyles = makeStyles({
+  // The page scrolls by itself (the body does not), so a tall step is never cut off on a short screen.
   page: {
-    minHeight: '100vh',
-    display: 'grid',
-    placeItems: 'center',
+    boxSizing: 'border-box',
+    // dvh leaves out a phone browser's own bars; the first value is for browsers without it.
+    height: ['100vh', '100dvh'],
+    overflowY: 'auto',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
     backgroundColor: tokens.colorNeutralBackground2,
-    padding: tokens.spacingHorizontalL,
+    padding: `${tokens.spacingVerticalXXXL} ${tokens.spacingHorizontalL}`,
   },
-  card: { width: 'min(400px, 100%)', padding: tokens.spacingHorizontalXXL },
+  // Kept a little above the middle, where the eye lands first; the auto margins give way when the step is tall.
+  column: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: tokens.spacingVerticalXL,
+    width: `min(${size.formCard}, 100%)`,
+    marginTop: 'auto',
+    marginBottom: 'auto',
+    paddingBottom: tokens.spacingVerticalXXXL,
+  },
+  brand: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalM },
+  card: {
+    boxSizing: 'border-box',
+    width: '100%',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: tokens.spacingVerticalL,
+    padding: tokens.spacingHorizontalXXL,
+    // A card on every screen: the page keeps its margins around it.
+    [NARROW_MEDIA]: { borderRadius: radius.surface, boxShadow: tokens.shadow4 },
+  },
 })
 
 type Stage =
@@ -69,6 +99,7 @@ interface SignInPageProps {
  */
 export function SignInPage({ auth, recovery, onSignedIn }: SignInPageProps) {
   const styles = useStyles()
+  const ui = useUiStyles()
   const { t } = useI18n()
   const [stage, setStage] = useState<Stage>({ kind: 'credentials' })
   const [error, setError] = useState<string>()
@@ -144,53 +175,58 @@ export function SignInPage({ auth, recovery, onSignedIn }: SignInPageProps) {
 
   return (
     <main className={styles.page}>
-      <Card className={styles.card}>
-        <Title2 as="h1">Serverless Mail</Title2>
-        {stage.kind === 'credentials' && (
-          <CredentialsForm
-            busy={busy}
-            typedEmail={stage.email}
-            onSubmit={(e, p) => advance(() => auth.signIn(e, p))}
-            onForgot={(email) => goTo({ kind: 'forgot', email })}
-          />
-        )}
-        {stage.kind === 'forgot' && !recovery && <AskAdmin onBack={() => goTo({ kind: 'credentials', email: stage.email })} />}
-        {stage.kind === 'forgot' && recovery && (
-          <ForgotForm
-            busy={busy}
-            initialEmail={stage.email}
-            onSubmit={(email) => void requestCode(recovery, email)}
-            onBack={(email) => goTo({ kind: 'credentials', email })}
-          />
-        )}
-        {stage.kind === 'recoveryCode' && recovery && (
-          <RecoveryCodeForm
-            busy={busy}
-            email={stage.email}
-            onSubmit={(code) => advance(() => signInWithCode(recovery, stage.email, code))}
-            onNewCode={() => attempt(() => recovery.requestCode(stage.email))}
-            onBack={() => goTo({ kind: 'credentials', email: stage.email })}
-          />
-        )}
-        {stage.kind === 'newPassword' && (
-          <NewPasswordForm busy={busy} onMismatch={setError} onSubmit={(p) => advance(() => auth.confirmNewPassword(p))} />
-        )}
-        {stage.kind === 'totp' && <TotpForm busy={busy} onSubmit={(c) => advance(() => auth.confirmTotp(c))} />}
-        {stage.kind === 'totpSetup' && (
-          <>
-            <Subtitle2 as="h2">{t.auth.setupForm}</Subtitle2>
-            <TotpSetup setup={stage.setup} busy={busy} onVerify={(c) => advance(() => auth.confirmTotp(c))} />
-          </>
-        )}
-        {/* Always mounted, so screen readers announce the message when it appears. */}
-        <div role="alert">
-          {error && (
-            <MessageBar intent="error">
-              <MessageBarBody>{error}</MessageBarBody>
-            </MessageBar>
-          )}
+      <div className={styles.column}>
+        <div className={styles.brand}>
+          <Logo size={40} />
+          <Title3 as="h1">{t.shell.product}</Title3>
         </div>
-      </Card>
+        <div className={mergeClasses(ui.surface, styles.card)}>
+          {stage.kind === 'credentials' && (
+            <CredentialsForm
+              busy={busy}
+              typedEmail={stage.email}
+              onSubmit={(e, p) => advance(() => auth.signIn(e, p))}
+              onForgot={(email) => goTo({ kind: 'forgot', email })}
+            />
+          )}
+          {stage.kind === 'forgot' && !recovery && <AskAdmin onBack={() => goTo({ kind: 'credentials', email: stage.email })} />}
+          {stage.kind === 'forgot' && recovery && (
+            <ForgotForm
+              busy={busy}
+              initialEmail={stage.email}
+              onSubmit={(email) => void requestCode(recovery, email)}
+              onBack={(email) => goTo({ kind: 'credentials', email })}
+            />
+          )}
+          {stage.kind === 'recoveryCode' && recovery && (
+            <RecoveryCodeForm
+              busy={busy}
+              email={stage.email}
+              onSubmit={(code) => advance(() => signInWithCode(recovery, stage.email, code))}
+              onNewCode={() => attempt(() => recovery.requestCode(stage.email))}
+              onBack={() => goTo({ kind: 'credentials', email: stage.email })}
+            />
+          )}
+          {stage.kind === 'newPassword' && (
+            <NewPasswordForm busy={busy} onMismatch={setError} onSubmit={(p) => advance(() => auth.confirmNewPassword(p))} />
+          )}
+          {stage.kind === 'totp' && <TotpForm busy={busy} onSubmit={(c) => advance(() => auth.confirmTotp(c))} />}
+          {stage.kind === 'totpSetup' && (
+            <>
+              <Subtitle1 as="h2">{t.auth.setupForm}</Subtitle1>
+              <TotpSetup setup={stage.setup} busy={busy} onVerify={(c) => advance(() => auth.confirmTotp(c))} />
+            </>
+          )}
+          {/* Always mounted, so screen readers announce the message when it appears. */}
+          <div role="alert">
+            {error && (
+              <MessageBar intent="error">
+                <MessageBarBody>{error}</MessageBarBody>
+              </MessageBar>
+            )}
+          </div>
+        </div>
+      </div>
     </main>
   )
 }

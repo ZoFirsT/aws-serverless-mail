@@ -1,4 +1,4 @@
-import { Subtitle2, makeStyles, tokens } from '@fluentui/react-components'
+import { Subtitle1, makeStyles, tokens } from '@fluentui/react-components'
 import type { FormEvent, ReactNode } from 'react'
 
 const useStyles = makeStyles({
@@ -20,7 +20,7 @@ export function AuthForm({ title, onSubmit, children }: AuthFormProps) {
   }
   return (
     <form className={styles.form} onSubmit={submit} aria-label={title}>
-      <Subtitle2 as="h2">{title}</Subtitle2>
+      <Subtitle1 as="h2">{title}</Subtitle1>
       {children}
     </form>
   )

@@ -1,16 +1,20 @@
-import { Body1, Button, Caption1, SearchBox, Spinner, makeStyles, tokens } from '@fluentui/react-components'
+import { Button, Caption1, SearchBox, Spinner, makeStyles, tokens } from '@fluentui/react-components'
+import { Search48Regular } from '@fluentui/react-icons'
 import { useState } from 'react'
 import { useSearch } from '../api/queries'
 import { ErrorState } from './ErrorState'
 import { newestFirst } from './listOrder'
 import { MessageList } from './MessageList'
 import { useI18n } from '../i18n/useI18n'
+import { EmptyState } from '../ui/EmptyState'
 
 const useStyles = makeStyles({
-  form: { padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalL}` },
+  // In the list pane, under the folder's name.
+  pane: { padding: `0 ${tokens.spacingHorizontalL} ${tokens.spacingVerticalM}` },
+  // In the top bar, where the search has the middle to itself.
+  bar: { width: '100%', maxWidth: '640px' },
   box: { width: '100%', maxWidth: 'none' },
-  note: { display: 'grid', gap: tokens.spacingVerticalS, justifyItems: 'start', padding: tokens.spacingHorizontalL },
-  muted: { color: tokens.colorNeutralForeground3 },
+  note: { padding: tokens.spacingVerticalXXL },
   count: { padding: `0 ${tokens.spacingHorizontalL} ${tokens.spacingVerticalXS}`, color: tokens.colorNeutralForeground3 },
 })
 
@@ -19,10 +23,12 @@ interface FolderSearchProps {
   readonly query?: string
   /** An empty query goes back to the folder. */
   readonly onSearch: (query: string) => void
+  /** Where the box stands: in the top bar, or in the list pane when the bar has no room. */
+  readonly placement?: 'bar' | 'pane'
 }
 
 /** Searches the folder on Enter; clearing the box goes back to its messages. */
-export function FolderSearch({ folderName, query = '', onSearch }: FolderSearchProps) {
+export function FolderSearch({ folderName, query = '', onSearch, placement = 'pane' }: FolderSearchProps) {
   const styles = useStyles()
   const { t } = useI18n()
   const [text, setText] = useState(query)
@@ -35,7 +41,7 @@ export function FolderSearch({ folderName, query = '', onSearch }: FolderSearchP
   return (
     <form
       role="search"
-      className={styles.form}
+      className={placement === 'bar' ? styles.bar : styles.pane}
       onSubmit={(event) => {
         event.preventDefault()
         onSearch(text.trim())
@@ -86,17 +92,22 @@ export function SearchResults({ folder, folderName, query, selectedUid, onOpen }
   const scanned = search.data.pages.reduce((sum, page) => sum + page.scanned, 0)
   if (found.length === 0) {
     return (
-      <div className={styles.note}>
-        <Body1 className={styles.muted} role="status">
+      <>
+        <EmptyState
+          role="status"
+          icon={<Search48Regular />}
+          actions={
+            search.hasNextPage && (
+              <Button disabled={search.isFetchingNextPage} onClick={() => void search.fetchNextPage()}>
+                {t.search.older}
+              </Button>
+            )
+          }
+        >
           {search.hasNextPage ? t.search.noneSoFar(scanned, folderName) : t.search.none(folderName, query)}
-        </Body1>
-        {search.hasNextPage && (
-          <Button disabled={search.isFetchingNextPage} onClick={() => void search.fetchNextPage()}>
-            {t.search.older}
-          </Button>
-        )}
+        </EmptyState>
         {search.isFetchNextPageError && <ErrorState error={search.error} onRetry={() => void search.fetchNextPage()} />}
-      </div>
+      </>
     )
   }
   return (

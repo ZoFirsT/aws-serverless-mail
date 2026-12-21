@@ -34,6 +34,9 @@ export const en = {
     dark: 'Dark',
     language: 'Language',
     keyboardShortcuts: 'Keyboard shortcuts',
+    menuMail: 'Mail settings',
+    menuAccount: 'Account',
+    menuPreferences: 'Preferences',
   },
   folders: {
     /** System folders, by role; a user's own folders keep their names. */
@@ -50,7 +53,6 @@ export const en = {
   },
   mail: {
     newMessage: 'New message',
-    location: 'Location',
     selectMessage: 'Select a message to read it.',
     loadingMessages: 'Loading messages',
     emptyFolder: 'No messages in this folder.',
@@ -708,6 +710,9 @@ export const th: Messages = {
     dark: 'มืด',
     language: 'ภาษา',
     keyboardShortcuts: 'คีย์ลัด',
+    menuMail: 'ตั้งค่าอีเมล',
+    menuAccount: 'บัญชี',
+    menuPreferences: 'การใช้งาน',
   },
   folders: {
     roles: {
@@ -723,7 +728,6 @@ export const th: Messages = {
   },
   mail: {
     newMessage: 'เขียนเมล',
-    location: 'ตำแหน่ง',
     selectMessage: 'เลือกเมลเพื่ออ่าน',
     loadingMessages: 'กำลังโหลดเมล',
     emptyFolder: 'ไม่มีเมลในโฟลเดอร์นี้',
