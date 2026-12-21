@@ -59,6 +59,7 @@ Full design: [docs/architecture.md](docs/architecture.md)
 | Document | Contents |
 |---|---|
 | [Architecture](docs/architecture.md) | components, flows, data model, API, security, testing |
+| [Design system](docs/design-system.md) | The webmail's look: tokens, layout, component recipes, rules |
 | [DNS setup](docs/dns-setup.md) | DNS records to create in Cloudflare for each domain |
 | [Moving mail in](docs/import.md) | Export a mailbox from another host and import it |
 | [Cost estimate](docs/cost-estimate.md) | Costs for two scenarios, break-even points, what was cut to save money |
