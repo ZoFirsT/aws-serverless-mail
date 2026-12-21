@@ -416,6 +416,52 @@ describe('Compose', () => {
     await waitFor(() => expect(within(drawer).getByRole('textbox', { name: 'To' })).toHaveFocus())
   })
 
+  it('keeps Cc and Bcc out of the way until one is asked for', async () => {
+    const user = userEvent.setup()
+    renderAt('/mail/inbox')
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await composeDrawer('New message')
+    expect(within(drawer).queryByRole('textbox', { name: 'Cc' })).not.toBeInTheDocument()
+    expect(within(drawer).queryByRole('textbox', { name: 'Bcc' })).not.toBeInTheDocument()
+
+    await user.click(within(drawer).getByRole('button', { name: 'Add Cc' }))
+
+    expect(within(drawer).getByRole('textbox', { name: 'Cc' })).toHaveFocus()
+    expect(within(drawer).queryByRole('button', { name: 'Add Cc' })).not.toBeInTheDocument()
+    expect(within(drawer).queryByRole('textbox', { name: 'Bcc' })).not.toBeInTheDocument()
+
+    await user.click(within(drawer).getByRole('button', { name: 'Add Bcc' }))
+
+    expect(within(drawer).getByRole('textbox', { name: 'Bcc' })).toHaveFocus()
+    expect(within(drawer).getByRole('textbox', { name: 'Cc' })).toBeInTheDocument()
+  })
+
+  it('sends to the Cc and Bcc that were added', async () => {
+    const user = userEvent.setup()
+    const api = renderAt('/mail/inbox')
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await composeDrawer('New message')
+    await user.type(within(drawer).getByRole('textbox', { name: 'To' }), 'bob@example.org')
+    await user.click(within(drawer).getByRole('button', { name: 'Add Cc' }))
+    await user.type(within(drawer).getByRole('textbox', { name: 'Cc' }), 'carol@example.org')
+    await user.click(within(drawer).getByRole('button', { name: 'Add Bcc' }))
+    await user.type(within(drawer).getByRole('textbox', { name: 'Bcc' }), 'dan@example.org')
+    await user.type(within(drawer).getByRole('textbox', { name: 'Subject' }), 'Hello')
+    await user.type(await within(drawer).findByRole('textbox', { name: 'Message' }), 'Hi there')
+    await user.click(within(drawer).getByRole('button', { name: 'Send' }))
+
+    await waitFor(() =>
+      expect(api.send).toHaveBeenCalledWith(
+        'POST',
+        '/api/send',
+        expect.objectContaining({ cc: [{ address: 'carol@example.org' }], bcc: [{ address: 'dan@example.org' }] }),
+        SEND_KEY,
+      ),
+    )
+  })
+
   it('starts a reply in the message, above the quote', async () => {
     const user = userEvent.setup()
     renderAt('/mail/inbox/2')
@@ -520,6 +566,7 @@ describe('Compose', () => {
 
     await user.click(await screen.findByRole('button', { name: 'New message' }))
     const drawer = await composeDrawer('New message')
+    await user.click(within(drawer).getByRole('button', { name: 'Add Bcc' }))
     await user.type(within(drawer).getByRole('textbox', { name: 'Bcc' }), 'secret@example.org')
     await user.type(within(drawer).getByRole('textbox', { name: 'Subject' }), 'Ideas')
     await user.click(within(drawer).getByRole('button', { name: 'Close' }))
@@ -584,6 +631,10 @@ describe('Compose', () => {
     expect(within(drawer).getByRole('combobox', { name: 'From' })).toHaveValue('sales@example.net')
     expect(within(drawer).getByRole('textbox', { name: 'To' })).toHaveValue('carol@example.org')
     expect(within(drawer).getByRole('textbox', { name: 'Bcc' })).toHaveValue('secret@example.org')
+    // A field with someone in it is there from the start; the empty one still waits.
+    expect(within(drawer).queryByRole('textbox', { name: 'Cc' })).not.toBeInTheDocument()
+    expect(within(drawer).getByRole('button', { name: 'Add Cc' })).toBeInTheDocument()
+    expect(within(drawer).queryByRole('button', { name: 'Add Bcc' })).not.toBeInTheDocument()
     const message = await within(drawer).findByRole('textbox', { name: 'Message' })
     // The formatting comes back, and the signature is not added again.
     expect(within(message).getByText('done').tagName).toBe('STRONG')
