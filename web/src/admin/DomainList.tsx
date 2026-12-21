@@ -9,7 +9,6 @@ import {
   TableHeaderCell,
   TableRow,
   makeStyles,
-  tokens,
 } from '@fluentui/react-components'
 import { Add20Regular, Globe48Regular } from '@fluentui/react-icons'
 import { useState } from 'react'
@@ -32,7 +31,6 @@ const SETTING_UP: readonly DomainStatus[] = ['PENDING_DNS', 'VERIFYING', 'FAILED
 
 const useStyles = makeStyles({
   title: { flexGrow: 1 },
-  muted: { color: tokens.colorNeutralForeground3 },
 })
 
 interface DomainListProps {
@@ -93,7 +91,7 @@ export function DomainList({ isSuperAdmin }: DomainListProps) {
                       </StatusIndicator>
                     </TableCell>
                     <TableCell>{typeLabel(domain, t.admin)}</TableCell>
-                    <TableCell>{domain.catchAll ?? <span className={styles.muted}>{t.admin.none}</span>}</TableCell>
+                    <TableCell>{domain.catchAll ?? <span className={ui.muted}>{t.admin.none}</span>}</TableCell>
                   </TableRow>
                 )
               })}

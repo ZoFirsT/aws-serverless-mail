@@ -1,4 +1,4 @@
-import { Body1, makeStyles, tokens } from '@fluentui/react-components'
+import { Body1, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
 import type { ReactElement, ReactNode } from 'react'
 
 const useStyles = makeStyles({
@@ -37,7 +37,7 @@ interface EmptyStateProps {
 export function EmptyState({ icon, children, actions, fill = false, id, tabIndex, role }: EmptyStateProps) {
   const styles = useStyles()
   return (
-    <div id={id} tabIndex={tabIndex} className={fill ? `${styles.root} ${styles.fill}` : styles.root}>
+    <div id={id} tabIndex={tabIndex} className={mergeClasses(styles.root, fill && styles.fill)}>
       {icon && (
         <span className={styles.icon} aria-hidden>
           {icon}

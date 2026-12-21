@@ -215,6 +215,18 @@ describe('App', () => {
       expect(screen.getAllByRole('button', { name: 'New message' })).toHaveLength(1)
     })
 
+    it('keep what is typed in the search when the window moves the box from the bar to the list', async () => {
+      const resize = fakeScreen({ narrow: false })
+      start()
+      const inBar = await within(await screen.findByRole('banner')).findByRole('searchbox', { name: 'Search Inbox' })
+      await userEvent.type(inBar, 'invoice')
+
+      act(() => resize({ narrow: true }))
+
+      const list = await screen.findByRole('region', { name: 'Inbox' })
+      expect(await within(list).findByRole('searchbox', { name: 'Search Inbox' })).toHaveValue('invoice')
+    })
+
     it('leave the button and the search to the list on a narrow screen, where they are closed', async () => {
       fakeScreen({ narrow: true })
       start()

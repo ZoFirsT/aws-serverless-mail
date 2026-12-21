@@ -73,7 +73,7 @@ Text on the orange button is ink, never white: white on `#ff9900` does not reach
   (20/28); a section's heading `Subtitle2` (16/22); notes `Caption1` (12/16).
 - **Weight**: regular for text, semibold for labels, headings and unread mail.
 
-### Shape, depth and motion
+### Shape and depth
 
 | Token | Value | Used by |
 |---|---|---|
@@ -85,9 +85,8 @@ Text on the orange button is ink, never white: white on `#ff9900` does not reach
 | `shadow.surface` | hairline and a soft 8 px blur | Panes |
 | `shadow.raised` | 20 px blur | Menus, popovers |
 | `shadow.overlay` | 36 px blur | Dialogs, drawers |
-| `motion.fast` / `normal` / `slow` | 90 / 135 / 180 ms | Hover, open, slide |
 
-Spacing is Fluent's 4 px scale: 4, 8, 12, 16, 20, 24, 32.
+Spacing is Fluent's 4 px scale: 4, 8, 12, 16, 20, 24, 32. Motion is Fluent's own too: its durations and curves are not changed.
 
 ### Sizes
 

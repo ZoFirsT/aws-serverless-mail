@@ -31,7 +31,6 @@ import { useUiStyles } from '../ui/styles'
 const useStyles = makeStyles({
   sections: { display: 'grid', gap: tokens.spacingVerticalL, maxWidth: size.readable },
   row: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalM, flexWrap: 'wrap' },
-  muted: { color: tokens.colorNeutralForeground3 },
 })
 
 interface DomainOverviewProps {
@@ -59,7 +58,7 @@ export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
         </Subtitle2>
         <Body1 className={styles.row}>
           <StatusIndicator color={status.color}>{status.text}</StatusIndicator>
-          <span className={styles.muted}>{typeLabel(domain, t.admin)}</span>
+          <span className={ui.muted}>{typeLabel(domain, t.admin)}</span>
         </Body1>
         <SetupStep detail={detail} />
         {domain.sendingPaused && <SendingPaused name={domain.name} isSuperAdmin={isSuperAdmin} />}
@@ -70,7 +69,7 @@ export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
           <Subtitle2 as="h2" id="domain-alias">
             {t.admin.aliasSection}
           </Subtitle2>
-          <Caption1 className={styles.muted}>{t.admin.aliasExplain}</Caption1>
+          <Caption1 className={ui.muted}>{t.admin.aliasExplain}</Caption1>
           <div className={styles.row}>
             <Body1>{domain.aliasOf ? t.admin.aliasOf(domain.aliasOf) : t.admin.ownDomain}</Body1>
             <Button onClick={() => setEditingAlias(true)}>
@@ -85,9 +84,9 @@ export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
           <Subtitle2 as="h2" id="domain-catch-all">
             {t.admin.catchAll}
           </Subtitle2>
-          <Caption1 className={styles.muted}>{t.admin.catchAllExplain}</Caption1>
+          <Caption1 className={ui.muted}>{t.admin.catchAllExplain}</Caption1>
           <div className={styles.row}>
-            <Body1>{domain.catchAll ?? <span className={styles.muted}>{t.admin.none}</span>}</Body1>
+            <Body1>{domain.catchAll ?? <span className={ui.muted}>{t.admin.none}</span>}</Body1>
             <Button disabled={!canEdit} onClick={() => setEditingCatchAll(true)}>
               {t.admin.changeCatchAll}
             </Button>
@@ -99,7 +98,7 @@ export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
           <Subtitle2 as="h2" id="domain-delete">
             {t.admin.deleteDomain}
           </Subtitle2>
-          <Caption1 className={styles.muted}>{t.admin.deleteDomainExplain}</Caption1>
+          <Caption1 className={ui.muted}>{t.admin.deleteDomainExplain}</Caption1>
           <Button data-tone={DANGER_TONE} onClick={() => setDeleting(true)}>
             {t.admin.deleteDomain}
           </Button>
@@ -155,6 +154,7 @@ function SendingPaused({ name, isSuperAdmin }: { readonly name: string; readonly
 
 /** Suspend an active domain, lift a suspension, or activate a domain SES has verified. */
 function StatusActions({ detail }: { readonly detail: DomainDetail }) {
+  const ui = useUiStyles()
   const { t } = useI18n()
   const styles = useStyles()
   const { name, status } = detail.domain
@@ -182,7 +182,7 @@ function StatusActions({ detail }: { readonly detail: DomainDetail }) {
             <Button onClick={() => update.mutate({ status: 'ACTIVE' })} disabled={update.isPending}>
               {t.admin.activate}
             </Button>
-            <Caption1 className={styles.muted}>{t.admin.checkAgainHint}</Caption1>
+            <Caption1 className={ui.muted}>{t.admin.checkAgainHint}</Caption1>
           </>
         )}
         {(status === 'PENDING_DNS' || status === 'VERIFYING') && (
@@ -190,7 +190,7 @@ function StatusActions({ detail }: { readonly detail: DomainDetail }) {
             <Button appearance="primary" onClick={() => update.mutate({ status: 'ACTIVE' })} disabled={update.isPending}>
               {t.admin.activate}
             </Button>
-            <Caption1 className={styles.muted}>{t.admin.activateHint}</Caption1>
+            <Caption1 className={ui.muted}>{t.admin.activateHint}</Caption1>
           </>
         )}
       </div>
