@@ -437,6 +437,36 @@ describe('Compose', () => {
     expect(within(drawer).getByRole('textbox', { name: 'Cc' })).toBeInTheDocument()
   })
 
+  it('leaves a field that was opened open, even once it is empty again', async () => {
+    const user = userEvent.setup()
+    renderAt('/mail/inbox')
+
+    await user.click(await screen.findByRole('button', { name: 'New message' }))
+    const drawer = await composeDrawer('New message')
+    await user.click(within(drawer).getByRole('button', { name: 'Add Cc' }))
+    const cc = within(drawer).getByRole('textbox', { name: 'Cc' })
+    await user.type(cc, 'carol@example.org')
+    await user.clear(cc)
+
+    expect(within(drawer).getByRole('textbox', { name: 'Cc' })).toHaveValue('')
+    expect(within(drawer).queryByRole('button', { name: 'Add Cc' })).not.toBeInTheDocument()
+  })
+
+  it('shows Cc from the start in a reply to everyone who was copied', async () => {
+    const user = userEvent.setup()
+    const copied = { ...BODY, cc: [{ email: 'carol@example.org' }] }
+    renderAt('/mail/inbox/2', fakeApi(routes({ '/api/messages/inbox/2': { data: { message: MESSAGE, body: copied }, meta: {} } })))
+
+    const replyAll = await screen.findByRole('button', { name: 'Reply all' })
+    await waitFor(() => expect(replyAll).toBeEnabled())
+    await user.click(replyAll)
+    const drawer = await composeDrawer('Reply')
+
+    expect(within(drawer).getByRole('textbox', { name: 'Cc' })).toHaveValue('carol@example.org')
+    expect(within(drawer).queryByRole('button', { name: 'Add Cc' })).not.toBeInTheDocument()
+    expect(within(drawer).getByRole('button', { name: 'Add Bcc' })).toBeInTheDocument()
+  })
+
   it('sends to the Cc and Bcc that were added', async () => {
     const user = userEvent.setup()
     const api = renderAt('/mail/inbox')
