@@ -119,6 +119,7 @@ function SelectionActions({ folder, selected, busy, onRun, onClear }: SelectionP
       <ConfirmDialog
         open={confirming}
         title={t.bulk.deleteForeverTitle(selected.length)}
+        destructive
         confirmLabel={t.message.deleteForever}
         onCancel={() => setConfirming(false)}
         onConfirm={() => {

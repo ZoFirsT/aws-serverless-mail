@@ -1,8 +1,11 @@
-import { Body1, Caption1, makeStyles, MessageBar, MessageBarBody, Spinner, tokens } from '@fluentui/react-components'
+import { Caption1, makeStyles, MessageBar, MessageBarBody, Spinner, tokens } from '@fluentui/react-components'
+import { MailInbox48Regular } from '@fluentui/react-icons'
 import { Fragment, useMemo, useState } from 'react'
 import { errorMessage } from '../api/client'
 import { useMessages } from '../api/queries'
 import { useI18n } from '../i18n/useI18n'
+import { EmptyState } from '../ui/EmptyState'
+import { useUiStyles } from '../ui/styles'
 import { BulkBar } from './BulkBar'
 import { ErrorState } from './ErrorState'
 import { focusMessageList, MESSAGE_LIST_ID } from './listFocus'
@@ -14,16 +17,13 @@ import { type BulkChange, type BulkOutcome, useBulkActions } from './useBulkActi
 const PURGED_FOLDERS: readonly string[] = ['trash', 'junk']
 
 const useStyles = makeStyles({
-  note: { padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalM}`, color: tokens.colorNeutralForeground3 },
-  empty: { padding: tokens.spacingHorizontalL, color: tokens.colorNeutralForeground3 },
-  hidden: {
-    position: 'absolute',
-    width: '1px',
-    height: '1px',
-    overflow: 'hidden',
-    clip: 'rect(0 0 0 0)',
-    whiteSpace: 'nowrap',
+  note: {
+    padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalL}`,
+    color: tokens.colorNeutralForeground3,
+    backgroundColor: tokens.colorNeutralBackground3,
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
   },
+  loading: { padding: tokens.spacingVerticalXXL },
 })
 
 interface FolderMessagesProps {
@@ -38,6 +38,7 @@ interface FolderMessagesProps {
 /** A folder's messages, with boxes to act on several at once (#75). */
 export function FolderMessages({ folder, label, selectedUid, onOpen, onOpenLeft }: FolderMessagesProps) {
   const styles = useStyles()
+  const ui = useUiStyles()
   const { t } = useI18n()
   const messages = useMessages(folder)
   const bulk = useBulkActions(folder)
@@ -83,7 +84,7 @@ export function FolderMessages({ folder, label, selectedUid, onOpen, onOpenLeft 
   // reader says what changes in a region, not one that comes with its text.
   const status = (
     <Fragment key="status">
-      <div role="status" className={styles.hidden}>
+      <div role="status" className={ui.visuallyHidden}>
         {news}
       </div>
       {outcome && outcome.failed.length > 0 && (
@@ -98,7 +99,7 @@ export function FolderMessages({ folder, label, selectedUid, onOpen, onOpenLeft 
   )
 
   if (messages.isPending) {
-    return <Spinner className={styles.empty} label={t.mail.loadingMessages} />
+    return <Spinner className={styles.loading} label={t.mail.loadingMessages} />
   }
   if (!messages.data) {
     return <ErrorState error={messages.error} onRetry={() => void messages.refetch()} />
@@ -108,9 +109,9 @@ export function FolderMessages({ folder, label, selectedUid, onOpen, onOpenLeft 
       <>
         {status}
         {/* Focus lands here when the last messages are moved or deleted. */}
-        <Body1 id={MESSAGE_LIST_ID} tabIndex={-1} className={styles.empty}>
+        <EmptyState id={MESSAGE_LIST_ID} tabIndex={-1} fill icon={<MailInbox48Regular />}>
           {t.mail.emptyFolder}
-        </Body1>
+        </EmptyState>
       </>
     )
   }

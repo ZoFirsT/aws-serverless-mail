@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
 import { ConfirmDialog } from './ConfirmDialog'
 
-function Harness() {
+function Harness({ destructive = false }: { readonly destructive?: boolean }) {
   const [open, setOpen] = useState(false)
   return (
     <FluentProvider theme={webLightTheme}>
@@ -16,6 +16,7 @@ function Harness() {
         open={open}
         title="Delete this?"
         confirmLabel="Delete for good"
+        destructive={destructive}
         onConfirm={() => setOpen(false)}
         onCancel={() => setOpen(false)}
       >
@@ -49,5 +50,17 @@ describe('ConfirmDialog', () => {
     // place, and an open drawer behind the dialog stops being the active modal.
     await waitFor(() => expect(screen.queryByRole('alertdialog', { hidden: true })).not.toBeInTheDocument())
     expect(trigger).toHaveFocus()
+  })
+
+  it('marks the button of a change that destroys something, and no other', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<Harness destructive />)
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByRole('button', { name: 'Delete for good' })).toHaveAttribute('data-tone', 'danger')
+    unmount()
+
+    render(<Harness />)
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByRole('button', { name: 'Delete for good' })).not.toHaveAttribute('data-tone')
   })
 })

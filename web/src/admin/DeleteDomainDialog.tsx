@@ -39,6 +39,7 @@ export function DeleteDomainDialog({ name, onClose }: DeleteDomainDialogProps) {
       error={remove.error}
       onSubmit={submit}
       onClose={onClose}
+      destructive
     >
       <Body1>{words.body}</Body1>
       <Field label={words.confirm(name)} validationMessage={mismatch ? words.mismatch : undefined}>

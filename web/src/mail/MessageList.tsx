@@ -1,4 +1,4 @@
-import { Body1, Body1Strong, Button, Caption1, Checkbox, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
+import { Avatar, Body1, Body1Strong, Button, Caption1, Checkbox, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
 import { Attach16Regular, Flag16Filled } from '@fluentui/react-icons'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { type KeyboardEvent, type ReactNode, useRef } from 'react'
@@ -11,8 +11,9 @@ import { shortcutKey } from './shortcutKey'
 import { useShortcutsEnabled } from '../shell/useShortcutsEnabled'
 import { useI18n } from '../i18n/useI18n'
 import type { Messages } from '../i18n/messages'
+import { size } from '../design/tokens'
 
-const ROW_HEIGHT = 76
+const ROW_HEIGHT = size.messageRow
 
 const useStyles = makeStyles({
   scroller: { flexGrow: 1, overflowY: 'auto', minHeight: 0 },
@@ -38,18 +39,31 @@ const useStyles = makeStyles({
     color: 'inherit',
     textDecoration: 'none',
     height: '100%',
-    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
+    padding: `0 ${tokens.spacingHorizontalL} 0 ${tokens.spacingHorizontalS}`,
     cursor: 'pointer',
-    display: 'grid',
-    gridTemplateColumns: '1fr auto',
-    rowGap: '2px',
+    display: 'flex',
+    alignItems: 'center',
+    gap: tokens.spacingHorizontalM,
     ':focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '-2px' },
   },
-  unread: { borderLeftColor: tokens.colorBrandStroke1 },
-  selected: { backgroundColor: tokens.colorNeutralBackground1Selected },
+  // Without boxes the avatar keeps the same distance from the edge.
+  rowAlone: { paddingLeft: tokens.spacingHorizontalL },
+  avatar: { flexShrink: 0 },
+  text: { flexGrow: 1, minWidth: 0, display: 'grid', gridTemplateColumns: '1fr auto', columnGap: tokens.spacingHorizontalS, rowGap: '1px' },
+  // The open message: the tint and the bar of a selected item.
+  selected: {
+    backgroundColor: tokens.colorNeutralBackground1Selected,
+    borderLeftColor: tokens.colorCompoundBrandStroke,
+    ':hover': { backgroundColor: tokens.colorNeutralBackground1Selected },
+  },
   ellipsis: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  who: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalXS, minWidth: 0 },
+  // An unread message: a dot, and its sender and subject in bold.
+  dot: { flexShrink: 0, width: '8px', height: '8px', borderRadius: tokens.borderRadiusCircular, backgroundColor: tokens.colorCompoundBrandBackground },
   meta: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalXS, color: tokens.colorNeutralForeground3 },
+  metaUnread: { color: tokens.colorBrandForeground1, fontWeight: tokens.fontWeightSemibold },
   wholeRow: { gridColumn: '1 / -1' },
+  read: { color: tokens.colorNeutralForeground2 },
   snippet: { color: tokens.colorNeutralForeground3 },
   more: { margin: tokens.spacingVerticalM, alignSelf: 'center' },
   flag: { color: tokens.colorPaletteRedForeground1 },
@@ -64,6 +78,8 @@ interface Correspondents {
   readonly shown: string
   readonly row: string
   readonly box: string
+  /** The first of them, whose initials stand in the row's avatar. */
+  readonly first: string
 }
 
 function correspondentsOf(message: MessageSummary, folder: string, t: Messages): Correspondents {
@@ -74,10 +90,11 @@ function correspondentsOf(message: MessageSummary, folder: string, t: Messages):
       shown: message.to.length > 0 ? t.mail.toShort(to) : to,
       row: t.mail.rowTo(to),
       box: t.bulk.selectTo(subject, to),
+      first: formatAddresses(message.to.slice(0, 1), ''),
     }
   }
   const from = formatAddresses(message.from, t.mail.unknownSender)
-  return { shown: from, row: t.mail.rowFrom(from), box: t.bulk.select(subject, from) }
+  return { shown: from, row: t.mail.rowFrom(from), box: t.bulk.select(subject, from), first: formatAddresses(message.from.slice(0, 1), '') }
 }
 
 function describe(message: MessageSummary, who: string, isChecked: boolean, t: Messages): string {
@@ -156,7 +173,7 @@ export function MessageList(props: MessageListProps) {
           return (
             <li
               key={message.uid}
-              className={mergeClasses(styles.item, unread && styles.unread, selected && styles.selected)}
+              className={mergeClasses(styles.item, selected && styles.selected)}
               aria-setsize={messages.length}
               aria-posinset={item.index + 1}
               style={{ transform: `translateY(${item.start}px)` }}
@@ -182,17 +199,23 @@ export function MessageList(props: MessageListProps) {
                 aria-label={describe(message, who.row, isChecked, t)}
                 aria-current={selected ? 'true' : undefined}
                 aria-keyshortcuts={onCheck ? (shortcutsOn ? 'Space x' : 'Space') : undefined}
-                className={styles.row}
+                className={mergeClasses(styles.row, !onCheck && styles.rowAlone)}
                 onClick={(event) => handleInAppClick(event, () => onOpen(message.uid))}
               >
-                <Line className={styles.ellipsis}>{who.shown}</Line>
-                <Caption1 className={styles.meta}>
-                  {isFlagged(message.flags) && <Flag16Filled aria-hidden className={styles.flag} />}
-                  {message.hasAttachments && <Attach16Regular aria-hidden />}
-                  {formatListDate(message.internalDate, new Date(), locale)}
-                </Caption1>
-                <Line className={mergeClasses(styles.wholeRow, styles.ellipsis)}>{message.subject || t.common.noSubject}</Line>
-                <Caption1 className={mergeClasses(styles.wholeRow, styles.snippet, styles.ellipsis)}>{message.snippet}</Caption1>
+                <Avatar aria-hidden className={styles.avatar} name={who.first || undefined} color="colorful" size={36} />
+                <span className={styles.text}>
+                  <span className={styles.who}>
+                    {unread && <span className={styles.dot} />}
+                    <Line className={mergeClasses(styles.ellipsis, !unread && styles.read)}>{who.shown}</Line>
+                  </span>
+                  <Caption1 className={mergeClasses(styles.meta, unread && styles.metaUnread)}>
+                    {isFlagged(message.flags) && <Flag16Filled aria-hidden className={styles.flag} />}
+                    {message.hasAttachments && <Attach16Regular aria-hidden />}
+                    {formatListDate(message.internalDate, new Date(), locale)}
+                  </Caption1>
+                  <Line className={mergeClasses(styles.wholeRow, styles.ellipsis, !unread && styles.read)}>{message.subject || t.common.noSubject}</Line>
+                  <Caption1 className={mergeClasses(styles.wholeRow, styles.snippet, styles.ellipsis)}>{message.snippet}</Caption1>
+                </span>
               </a>
             </li>
           )

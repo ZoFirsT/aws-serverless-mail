@@ -1,5 +1,6 @@
 import {
-  Body1,
+  Avatar,
+  Body1Strong,
   Button,
   Caption1,
   Menu,
@@ -48,21 +49,31 @@ import { MessageBody } from './MessageBody'
 import { moveTargets } from './moveTargets'
 import { ToolbarAction } from './ToolbarAction'
 import { folderLabel, useI18n } from '../i18n/useI18n'
+import { useUiStyles } from '../ui/styles'
 
 const useStyles = makeStyles({
   view: { display: 'flex', flexDirection: 'column', minHeight: 0, flexGrow: 1 },
   // ToolbarAction drops its words by the width of this box.
-  tools: { containerType: 'inline-size', flexShrink: 0 },
-  toolbar: { flexWrap: 'wrap' },
+  tools: { containerType: 'inline-size', flexShrink: 0, borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
+  toolbar: { flexWrap: 'wrap', padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalS}` },
+  // Closing stands apart at the end of the row, as on a window.
+  close: { marginLeft: 'auto' },
   header: {
     display: 'flex',
     flexDirection: 'column',
-    gap: tokens.spacingVerticalXS,
-    padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalL}`,
+    gap: tokens.spacingVerticalM,
+    padding: `${tokens.spacingVerticalL} ${tokens.spacingHorizontalXL} ${tokens.spacingVerticalM}`,
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
     // A long address or subject has no space to break at.
     overflowWrap: 'anywhere',
   },
+  sender: { display: 'flex', alignItems: 'flex-start', gap: tokens.spacingHorizontalM },
+  avatar: { flexShrink: 0 },
+  people: { display: 'flex', flexDirection: 'column', gap: '2px', flexGrow: 1, minWidth: 0 },
+  // The date keeps to the right, and goes under the names when there is no room beside them.
+  top: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: tokens.spacingHorizontalM },
+  from: { flexGrow: 1 },
+  address: { fontWeight: tokens.fontWeightRegular, color: tokens.colorNeutralForeground3 },
   muted: { color: tokens.colorNeutralForeground3 },
   center: { padding: tokens.spacingVerticalXXL },
 })
@@ -211,7 +222,7 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
           />
           <ToolbarAction label={t.message.downloadOriginal} icon={<ArrowDownload20Regular />} disabled={download.busy} onClick={download.start} />
           <Tooltip content={t.message.closeMessage} relationship="label">
-            <Button appearance="subtle" icon={<Dismiss20Regular />} onClick={onClose} />
+            <Button className={styles.close} appearance="subtle" icon={<Dismiss20Regular />} onClick={onClose} />
           </Tooltip>
         </Toolbar>
       </div>
@@ -223,6 +234,7 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
       <ConfirmDialog
         open={confirmingDelete}
         title={t.message.confirmDeleteTitle}
+        destructive
         confirmLabel={t.message.deleteForever}
         onCancel={() => setConfirmingDelete(false)}
         onConfirm={() => {
@@ -246,28 +258,40 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
 
 function MessageContent({ detail }: { detail: MessageDetail }) {
   const styles = useStyles()
+  const ui = useUiStyles()
   const { t, locale } = useI18n()
   const { message, body } = detail
   const { shown, files } = useMemo(() => splitAttachments(body ?? {}), [body])
   const [askedRemote, setAskedRemote] = useState(false)
   const { data: inlineImages, isPlaceholderData } = useInlineImages(message.folder, message.uid, shown, askedRemote)
   const unavailable = inlineImages ? shown.filter((a) => !inlineImages.has(a.contentId ?? '')) : []
+  const sender = message.from[0]
   return (
     <>
       <header className={styles.header}>
         <Title3 as="h2">{message.subject || t.common.noSubject}</Title3>
-        <Body1>
-          {t.message.from}: {formatAddresses(message.from, t.mail.unknownSender)}
-        </Body1>
-        <Caption1 className={styles.muted}>
-          {t.message.to}: {formatAddresses(message.to, t.mail.unknownSender)}
-        </Caption1>
-        {body?.cc && body.cc.length > 0 && (
-          <Caption1 className={styles.muted}>
-            {t.message.cc}: {formatAddresses(body.cc, t.mail.unknownSender)}
-          </Caption1>
-        )}
-        <Caption1 className={styles.muted}>{formatFullDate(message.internalDate, locale)}</Caption1>
+        <div className={styles.sender}>
+          <Avatar aria-hidden className={styles.avatar} name={sender ? sender.name || sender.email : undefined} color="colorful" size={40} />
+          <div className={styles.people}>
+            <div className={styles.top}>
+              <Body1Strong className={styles.from}>
+                <span className={ui.visuallyHidden}>{t.message.from}: </span>
+                {formatAddresses(message.from, t.mail.unknownSender)}
+                {/* One sender with a name: the address says who it really is. */}
+                {message.from.length === 1 && sender?.name && <span className={styles.address}> &lt;{sender.email}&gt;</span>}
+              </Body1Strong>
+              <Caption1 className={styles.muted}>{formatFullDate(message.internalDate, locale)}</Caption1>
+            </div>
+            <Caption1 className={styles.muted}>
+              {t.message.to}: {formatAddresses(message.to, t.mail.unknownSender)}
+            </Caption1>
+            {body?.cc && body.cc.length > 0 && (
+              <Caption1 className={styles.muted}>
+                {t.message.cc}: {formatAddresses(body.cc, t.mail.unknownSender)}
+              </Caption1>
+            )}
+          </div>
+        </div>
         <AttachmentDownloads folder={message.folder} uid={message.uid} files={[...unavailable, ...files]} />
       </header>
       <DeliveryStatus delivery={message.delivery} />

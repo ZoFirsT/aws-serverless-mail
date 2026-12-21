@@ -24,6 +24,8 @@ import { localOf } from './rules'
 import { SuspendedNotice } from './SuspendedNotice'
 import { useI18n } from '../i18n/useI18n'
 import { WideTable } from './WideTable'
+import { ArrowForward48Regular } from '@fluentui/react-icons'
+import { EmptyState } from '../ui/EmptyState'
 
 interface AliasesTabProps {
   readonly domain: DomainSummary
@@ -66,7 +68,7 @@ export function AliasesTab({ domain, viewer }: AliasesTabProps) {
       )}
       {aliases.isPending && <Spinner label={t.admin.aliases.loading} />}
       {aliases.isError && <ErrorState error={aliases.error} onRetry={() => void aliases.refetch()} />}
-      {aliases.data?.length === 0 && <Body1 className={styles.muted}>{t.admin.aliases.none}</Body1>}
+      {aliases.data?.length === 0 && <EmptyState icon={<ArrowForward48Regular />}>{t.admin.aliases.none}</EmptyState>}
       {aliases.data && aliases.data.length > 0 && (
         <WideTable aria-label={t.admin.aliases.table} size="small">
           <TableHeader>
@@ -116,6 +118,7 @@ export function AliasesTab({ domain, viewer }: AliasesTabProps) {
       <ConfirmDialog
         open={deleting !== undefined}
         title={t.admin.aliases.deleteTitle(deleting?.email ?? '')}
+        destructive
         confirmLabel={t.admin.delete}
         onCancel={() => setDeleting(undefined)}
         onConfirm={() => {

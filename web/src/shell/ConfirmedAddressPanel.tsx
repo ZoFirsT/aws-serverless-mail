@@ -24,6 +24,7 @@ import { useI18n } from '../i18n/useI18n'
 import { CODE_INPUT_LENGTH, readCode } from '../ui/oneTimeCode'
 import { ReturnFocus } from '../ui/ReturnFocus'
 import { ACCOUNT_BUTTON_ID } from './accountMenu'
+import { DANGER_TONE } from '../design/componentStyles'
 
 /** A plain address: what the API takes (plainAddress in backend/internal/api/recovery.go). */
 const PLAIN_ADDRESS = /^[^\s@,<>()[\]]+@[^\s@,<>()[\]]+\.[^\s@,<>()[\]]+$/
@@ -163,7 +164,7 @@ function SettingForm({ current, words, path, queryKey, notice }: SettingFormProp
           <Button disabled={actions.remove.isPending} onClick={() => setChanging(true)}>
             {words.change}
           </Button>
-          <Button appearance="primary" disabled={actions.remove.isPending} onClick={() => run(() => actions.remove.mutate())}>
+          <Button data-tone={DANGER_TONE} disabled={actions.remove.isPending} onClick={() => run(() => actions.remove.mutate())}>
             {actions.remove.isPending ? words.removing : words.remove}
           </Button>
         </div>

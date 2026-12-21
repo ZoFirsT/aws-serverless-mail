@@ -4,6 +4,7 @@ import {
   BreadcrumbDivider,
   BreadcrumbItem,
   makeStyles,
+  mergeClasses,
   tokens,
 } from '@fluentui/react-components'
 import { navigateTo, usePathname } from '../navigation'
@@ -12,6 +13,8 @@ import { DomainList } from './DomainList'
 import { formatAdminRoute, parseAdminRoute } from './routes'
 import type { AdminRole } from './types'
 import { useI18n } from '../i18n/useI18n'
+import { NARROW_MEDIA } from '../shell/useNarrow'
+import { useUiStyles } from '../ui/styles'
 
 const useStyles = makeStyles({
   page: {
@@ -21,16 +24,16 @@ const useStyles = makeStyles({
     minHeight: 0,
     backgroundColor: tokens.colorNeutralBackground2,
   },
-  breadcrumb: { padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalL}` },
+  breadcrumb: { padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalXL}`, [NARROW_MEDIA]: { padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalS}` } },
+  // One sheet on the canvas, which scrolls by itself.
   blade: {
     display: 'flex',
     flexDirection: 'column',
     flexGrow: 1,
     minHeight: 0,
     overflowY: 'auto',
-    margin: `0 ${tokens.spacingHorizontalS} ${tokens.spacingVerticalS}`,
-    backgroundColor: tokens.colorNeutralBackground1,
-    boxShadow: tokens.shadow4,
+    margin: `0 ${tokens.spacingHorizontalM} ${tokens.spacingVerticalM}`,
+    [NARROW_MEDIA]: { margin: 0 },
   },
 })
 
@@ -44,6 +47,7 @@ interface AdminPageProps {
 export function AdminPage({ role, userId }: AdminPageProps) {
   const { t } = useI18n()
   const styles = useStyles()
+  const ui = useUiStyles()
   const route = parseAdminRoute(usePathname())
   const isSuperAdmin = role === 'SUPER_ADMIN'
   const viewer = { userId, isSuperAdmin }
@@ -65,7 +69,7 @@ export function AdminPage({ role, userId }: AdminPageProps) {
           </>
         )}
       </Breadcrumb>
-      <section className={styles.blade} aria-label={route.domain ?? t.admin.domains}>
+      <section className={mergeClasses(ui.surface, styles.blade)} aria-label={route.domain ?? t.admin.domains}>
         {route.domain === undefined ? (
           <DomainList isSuperAdmin={isSuperAdmin} />
         ) : (

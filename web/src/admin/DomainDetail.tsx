@@ -1,5 +1,4 @@
 import {
-  Badge,
   Body1,
   Button,
   Link,
@@ -27,23 +26,21 @@ import { type AdminTab, formatAdminRoute, parseTab } from './routes'
 import type { DomainDetail as Detail, Viewer } from './types'
 import { UsersTab } from './UsersTab'
 import { useI18n } from '../i18n/useI18n'
+import { StatusIndicator } from '../ui/StatusIndicator'
+import { NARROW_MEDIA } from '../shell/useNarrow'
+import { useUiStyles } from '../ui/styles'
 
 const useStyles = makeStyles({
-  header: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalM,
-    padding: `${tokens.spacingVerticalL} ${tokens.spacingHorizontalL} ${tokens.spacingVerticalS}`,
-  },
   name: { minWidth: 0, overflowWrap: 'anywhere' },
   // Five tabs are wider than a phone: they scroll in their own row. Scrolling, it could also shrink to nothing.
   tabs: {
     flexShrink: 0,
     overflowX: 'auto',
-    padding: `0 ${tokens.spacingHorizontalS}`,
+    padding: `0 ${tokens.spacingHorizontalXL}`,
+    [NARROW_MEDIA]: { padding: `0 ${tokens.spacingHorizontalS}` },
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
   },
-  body: { padding: tokens.spacingHorizontalL },
+  body: { padding: `${tokens.spacingVerticalXL} ${tokens.spacingHorizontalXXL}`, [NARROW_MEDIA]: { padding: tokens.spacingHorizontalL } },
   stale: { marginBottom: tokens.spacingVerticalM },
 })
 
@@ -131,6 +128,7 @@ function DomainTabs({ name, tab }: { readonly name: string; readonly tab: AdminT
 export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {
   const { t } = useI18n()
   const styles = useStyles()
+  const ui = useUiStyles()
   const domain = useDomain(name)
 
   if (domain.isPending) {
@@ -148,11 +146,11 @@ export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {
   const status = domainStatusLabel(detail.domain, t.admin)
   return (
     <>
-      <div className={styles.header}>
+      <div className={ui.pageHeader}>
         <Title3 as="h1" className={styles.name}>{detail.domain.name}</Title3>
-        <Badge appearance="tint" color={status.color}>
+        <StatusIndicator color={status.color}>
           {status.text}
-        </Badge>
+        </StatusIndicator>
       </div>
       <DomainTabs name={name} tab={tab} />
       <div className={styles.body} role="tabpanel" id={PANEL_ID} aria-labelledby={tabId(tab)} tabIndex={0}>

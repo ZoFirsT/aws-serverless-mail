@@ -7,6 +7,8 @@ import { useTabStyles } from './tabStyles'
 import type { AuditEntry } from './types'
 import { useI18n } from '../i18n/useI18n'
 import { WideTable } from './WideTable'
+import { History48Regular } from '@fluentui/react-icons'
+import { EmptyState } from '../ui/EmptyState'
 
 const SHORT_ID = 6
 
@@ -35,7 +37,7 @@ export function AuditTab({ domain }: { readonly domain: string }) {
       <Body1 className={styles.hint}>{t.admin.audit.hint}</Body1>
       {audit.isPending && <Spinner label={t.admin.audit.loading} />}
       {audit.isError && <ErrorState error={audit.error} onRetry={() => void audit.refetch()} />}
-      {audit.isSuccess && rows.length === 0 && <Body1 className={styles.muted}>{t.admin.audit.none}</Body1>}
+      {audit.isSuccess && rows.length === 0 && <EmptyState icon={<History48Regular />}>{t.admin.audit.none}</EmptyState>}
       {rows.length > 0 && (
         <WideTable aria-label={t.admin.audit.table} size="small">
           <TableHeader>

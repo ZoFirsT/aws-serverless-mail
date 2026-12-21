@@ -15,6 +15,7 @@ import type { FormEvent, ReactNode } from 'react'
 import { errorMessage } from '../api/client'
 import { useI18n } from '../i18n/useI18n'
 import { ReturnFocus } from '../ui/ReturnFocus'
+import { DANGER_TONE } from '../design/componentStyles'
 
 const useStyles = makeStyles({
   content: { display: 'grid', gap: tokens.spacingVerticalM },
@@ -29,11 +30,13 @@ interface FormDialogProps {
   readonly error?: unknown
   readonly onSubmit: () => void
   readonly onClose: () => void
+  /** Submitting destroys something for good: the button says so in red. */
+  readonly destructive?: boolean
   readonly children: ReactNode
 }
 
 /** A dialog around one form: the browser's own validation is off, the fields validate themselves. */
-export function FormDialog({ title, submitLabel, pendingLabel, isPending, error, onSubmit, onClose, children }: FormDialogProps) {
+export function FormDialog({ title, submitLabel, pendingLabel, isPending, error, onSubmit, onClose, destructive = false, children }: FormDialogProps) {
   const { t } = useI18n()
   const styles = useStyles()
 
@@ -61,7 +64,7 @@ export function FormDialog({ title, submitLabel, pendingLabel, isPending, error,
               <Button appearance="secondary" onClick={onClose} disabled={isPending}>
                 {t.common.cancel}
               </Button>
-              <Button appearance="primary" type="submit" disabled={isPending}>
+              <Button appearance="primary" type="submit" data-tone={destructive ? DANGER_TONE : undefined} disabled={isPending}>
                 {isPending ? pendingLabel : submitLabel}
               </Button>
             </DialogActions>

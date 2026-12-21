@@ -1,5 +1,4 @@
 import {
-  Badge,
   Button,
   Caption1,
   TableBody,
@@ -16,6 +15,7 @@ import { stateLabel } from './dnsSetup'
 import { purposeLabel } from './labels'
 import type { DnsRecord } from './types'
 import { WideTable } from './WideTable'
+import { StatusIndicator } from '../ui/StatusIndicator'
 
 const useStyles = makeStyles({
   table: { minWidth: '880px' },
@@ -79,9 +79,9 @@ export function DnsTable({ label, records, copied, copy }: DnsTableProps) {
               <TableCell>{purposeLabel(record.purpose, t.admin)}</TableCell>
               <TableCell>
                 <div className={styles.state}>
-                  <Badge appearance="tint" color={state.color}>
+                  <StatusIndicator color={state.color}>
                     {state.text}
-                  </Badge>
+                  </StatusIndicator>
                   {state.hint && <Caption1>{state.hint}</Caption1>}
                 </div>
               </TableCell>

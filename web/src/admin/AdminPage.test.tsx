@@ -226,7 +226,9 @@ describe('AdminPage: domain status', () => {
   it('shows a domain admin the status but no way to change it', async () => {
     renderAt('/admin/domains/example.net', 'DOMAIN_ADMIN')
 
-    expect(await screen.findByText('Active')).toBeInTheDocument()
+    // The page's header names the status too; this is the section about it.
+    const status = await screen.findByRole('region', { name: 'Status' })
+    expect(within(status).getByText('Active')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Suspend' })).not.toBeInTheDocument()
   })
 })

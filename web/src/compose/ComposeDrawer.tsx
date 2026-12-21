@@ -354,6 +354,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
       <ConfirmDialog
         open={asking === 'discard'}
         title={words.discardTitle}
+        destructive
         confirmLabel={words.discard}
         onCancel={() => setAsking(undefined)}
         onConfirm={() => void discard()}
