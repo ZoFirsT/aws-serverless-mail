@@ -24,6 +24,7 @@ import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { ReturnFocus } from '../ui/ReturnFocus'
 import { AttachmentList } from './AttachmentList'
 import { attachmentsOf, savedRequestOf } from './attachments'
+import { CopyFields } from './CopyFields'
 import { type Draft, type SendAddress, type SendRequest, senderLabel, toDraftRequest, toSendRequest } from './draft'
 import { type MessageBody, RichTextEditor } from './RichTextEditor'
 import { useAttachments } from './useAttachments'
@@ -283,12 +284,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
         <Field label={words.to}>
           <Input ref={toField} value={draft.to} onChange={set('to')} autoComplete="off" spellCheck={false} />
         </Field>
-        <Field label={words.cc}>
-          <Input value={draft.cc} onChange={set('cc')} autoComplete="off" spellCheck={false} />
-        </Field>
-        <Field label={words.bcc} hint={words.bccHint}>
-          <Input value={draft.bcc} onChange={set('bcc')} autoComplete="off" spellCheck={false} />
-        </Field>
+        <CopyFields cc={draft.cc} bcc={draft.bcc} onChange={set} />
         <Field label={words.subject}>
           <Input value={draft.subject} onChange={set('subject')} />
         </Field>
