@@ -169,6 +169,10 @@ section links in the top bar are `<a>`, not buttons.
   drawer's footer and in a form (Save, then Cancel).
 - Use sentence case for every label.
 - Give an icon-only button a tooltip that names it.
+- Put an action that cannot be undone out of reach of a slip: in a menu or a section of its own,
+  never beside an everyday button. Its dialog says what is lost, offers the way that can be undone,
+  starts on Cancel, ignores Enter and clicks beside it, and enables the red button only once the
+  loss is accepted and the full name is typed. `DeleteMailboxDialog` is the example.
 - Show the state of a thing with `StatusIndicator`, not with a colored badge.
 - Check a new screen in light and dark, in English and Thai, and at 320 px.
 
