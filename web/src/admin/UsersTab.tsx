@@ -1,6 +1,11 @@
 import {
   Body1,
   Button,
+  Menu,
+  MenuItem,
+  MenuList,
+  MenuPopover,
+  MenuTrigger,
   MessageBar,
   MessageBarActions,
   MessageBarBody,
@@ -11,7 +16,7 @@ import {
   TableHeaderCell,
   TableRow,
 } from '@fluentui/react-components'
-import { PersonAdd20Regular } from '@fluentui/react-icons'
+import { Delete20Regular, MoreHorizontal20Regular, PersonAdd20Regular } from '@fluentui/react-icons'
 import { useState } from 'react'
 import { ErrorState } from '../mail/ErrorState'
 import { useUsers } from './directoryQueries'
@@ -23,7 +28,10 @@ import { SuspendedNotice } from './SuspendedNotice'
 import { useTabStyles } from './tabStyles'
 import type { DirectoryUser, DomainSummary, Viewer } from './types'
 import { CredentialDialog, type Credential } from './CredentialDialog'
+import { DeleteMailboxDialog } from './DeleteMailboxDialog'
+import { DeletionNotice } from './DeletionNotice'
 import { ResetSignInDialog } from './ResetSignInDialog'
+import { type MailboxDeletion, useMailboxDeletion } from './useMailboxDeletion'
 import { AddUserDialog, EditUserDialog, InviteUserDialog } from './UserDialogs'
 import { useI18n } from '../i18n/useI18n'
 import { WideTable } from './WideTable'
@@ -37,12 +45,16 @@ interface UsersTabProps {
 }
 
 /** Which dialog is open; a user is named by id, so the dialog always shows the row as listed now. */
-type Open = { readonly kind: 'add' } | { readonly kind: 'invite' | 'edit' | 'reset'; readonly userId: string }
+type Open = { readonly kind: 'add' } | { readonly kind: 'invite' | 'edit' | 'suspend' | 'reset'; readonly userId: string }
 
 const ADD_BUTTON_ID = 'admin-add-mailbox'
 
 function resetButtonId(userId: string): string {
   return `admin-reset-${userId}`
+}
+
+function moreButtonId(userId: string): string {
+  return `admin-more-${userId}`
 }
 
 export function UsersTab({ domain, viewer }: UsersTabProps) {
@@ -53,6 +65,7 @@ export function UsersTab({ domain, viewer }: UsersTabProps) {
   const [notInvited, setNotInvited] = useState<string | undefined>()
   const [credential, setCredential] = useState<(Credential & { readonly returnFocusId: string }) | undefined>()
   const [totpResetFor, setTotpResetFor] = useState<string | undefined>()
+  const deletion = useMailboxDeletion(domain.name)
   // The API refuses every mailbox and alias change on a suspended domain.
   const canWrite = domain.status !== 'SUSPENDED'
   const rows = users.data?.pages.flatMap((page) => page.items) ?? []
@@ -94,18 +107,19 @@ export function UsersTab({ domain, viewer }: UsersTabProps) {
           </MessageBarActions>
         </MessageBar>
       )}
+      <DeletionNotice deletion={deletion} />
       {users.isPending && <Spinner label={t.admin.users.loading} />}
       {users.isError && <ErrorState error={users.error} onRetry={() => void users.refetch()} />}
       {users.isSuccess && rows.length === 0 && <EmptyState icon={<People48Regular />}>{t.admin.users.none}</EmptyState>}
       {rows.length > 0 && (
-        <WideTable aria-label={t.admin.users.table} size="small">
+        <WideTable aria-label={t.admin.users.table} size="small" className={styles.wideActionsTable}>
           <TableHeader>
             <TableRow>
               <TableHeaderCell>{t.admin.users.address}</TableHeaderCell>
               <TableHeaderCell>{t.admin.users.role}</TableHeaderCell>
               <TableHeaderCell>{t.admin.status}</TableHeaderCell>
               <TableHeaderCell>{t.admin.users.storage}</TableHeaderCell>
-              <TableHeaderCell className={styles.actionsCell}>
+              <TableHeaderCell className={styles.wideActionsCell}>
                 <span className={styles.muted}>{t.admin.actions}</span>
               </TableHeaderCell>
             </TableRow>
@@ -120,6 +134,7 @@ export function UsersTab({ domain, viewer }: UsersTabProps) {
                 onInvite={() => setOpen({ kind: 'invite', userId: user.userId })}
                 onEdit={() => setOpen({ kind: 'edit', userId: user.userId })}
                 onReset={() => setOpen({ kind: 'reset', userId: user.userId })}
+                onDelete={() => deletion.ask(user)}
               />
             ))}
           </TableBody>
@@ -144,8 +159,42 @@ export function UsersTab({ domain, viewer }: UsersTabProps) {
       {credential && (
         <CredentialDialog credential={credential} returnFocusId={credential.returnFocusId} onClose={() => setCredential(undefined)} />
       )}
-      {open?.kind === 'edit' && target && <EditUserDialog domain={domain.name} viewer={viewer} user={target} onClose={close} />}
+      {(open?.kind === 'edit' || open?.kind === 'suspend') && target && (
+        <EditUserDialog domain={domain.name} viewer={viewer} user={target} suspending={open.kind === 'suspend'} onClose={close} />
+      )}
+      {deletion.user && (
+        <DeleteMailbox domain={domain} viewer={viewer} deletion={deletion} user={deletion.user} onSuspend={(userId) => setOpen({ kind: 'suspend', userId })} />
+      )}
     </div>
+  )
+}
+
+interface DeleteMailboxProps {
+  readonly domain: DomainSummary
+  readonly viewer: Viewer
+  readonly deletion: MailboxDeletion
+  readonly user: DirectoryUser
+  readonly onSuspend: (userId: string) => void
+}
+
+function DeleteMailbox({ domain, viewer, deletion, user, onSuspend }: DeleteMailboxProps) {
+  const canSuspend = userPermissions(viewer, user).principal && user.status !== 'SUSPENDED'
+  function suspendInstead(): void {
+    deletion.cancel()
+    // Once this dialog has given focus back to the row, so that the next one can too.
+    setTimeout(() => onSuspend(user.userId), 0)
+  }
+  return (
+    <DeleteMailboxDialog
+      domain={domain}
+      user={user}
+      isPending={deletion.isPending}
+      error={deletion.error}
+      returnFocusId={`${moreButtonId(user.userId)} ${ADD_BUTTON_ID}`}
+      onDelete={deletion.run}
+      onCancel={deletion.cancel}
+      onSuspendInstead={canSuspend ? suspendInstead : undefined}
+    />
   )
 }
 
@@ -156,9 +205,10 @@ interface UserRowProps {
   readonly onInvite: () => void
   readonly onEdit: () => void
   readonly onReset: () => void
+  readonly onDelete: () => void
 }
 
-function UserRow({ user, viewer, canWrite, onInvite, onEdit, onReset }: UserRowProps) {
+function UserRow({ user, viewer, canWrite, onInvite, onEdit, onReset, onDelete }: UserRowProps) {
   const { t } = useI18n()
   const styles = useTabStyles()
   const permissions = userPermissions(viewer, user)
@@ -192,9 +242,37 @@ function UserRow({ user, viewer, canWrite, onInvite, onEdit, onReset }: UserRowP
               {t.admin.edit}
             </Button>
           )}
+          {canWrite && permissions.remove && <MoreActions user={user} onDelete={onDelete} />}
         </div>
       </TableCell>
     </TableRow>
+  )
+}
+
+/** Deleting is a step away from the everyday buttons, so that a slip of the hand cannot start it. */
+function MoreActions({ user, onDelete }: { readonly user: DirectoryUser; readonly onDelete: () => void }) {
+  const { t } = useI18n()
+  const styles = useTabStyles()
+  return (
+    <Menu>
+      <MenuTrigger disableButtonEnhancement>
+        <Button
+          id={moreButtonId(user.userId)}
+          size="small"
+          appearance="subtle"
+          icon={<MoreHorizontal20Regular />}
+          title={t.admin.users.more}
+          aria-label={t.admin.users.moreLabel(user.email)}
+        />
+      </MenuTrigger>
+      <MenuPopover>
+        <MenuList>
+          <MenuItem className={styles.danger} icon={<Delete20Regular />} onClick={onDelete}>
+            {t.admin.users.remove.open}
+          </MenuItem>
+        </MenuList>
+      </MenuPopover>
+    </Menu>
   )
 }
 

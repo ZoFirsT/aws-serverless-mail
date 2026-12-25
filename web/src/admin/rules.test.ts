@@ -17,14 +17,14 @@ describe('userPermissions', () => {
   const superAdmin = { userId: 'u1', isSuperAdmin: true }
 
   it.each([
-    ['a user, by a domain admin', domainAdmin, USER, { principal: true, quota: false }],
-    ['a user, by a super admin', superAdmin, USER, { principal: true, quota: true }],
-    ['themselves', domainAdmin, { ...USER, userId: 'u1' }, { principal: false, quota: false }],
-    ['a super admin, by a super admin', superAdmin, { ...USER, role: 'SUPER_ADMIN' as const }, { principal: false, quota: true }],
-    ['a mailbox with no sign-in', domainAdmin, { ...USER, signIn: false, role: undefined }, { principal: false, quota: false }],
-    ['a mailbox with no sign-in, by a super admin', superAdmin, { ...USER, signIn: false, role: undefined }, { principal: false, quota: true }],
-    ['another domain admin', domainAdmin, { ...USER, role: 'DOMAIN_ADMIN' as const }, { principal: true, quota: false }],
-    ['a super admin themselves', superAdmin, { ...USER, userId: 'u1', role: 'SUPER_ADMIN' as const }, { principal: false, quota: true }],
+    ['a user, by a domain admin', domainAdmin, USER, { principal: true, quota: false, remove: true }],
+    ['a user, by a super admin', superAdmin, USER, { principal: true, quota: true, remove: true }],
+    ['themselves', domainAdmin, { ...USER, userId: 'u1' }, { principal: false, quota: false, remove: false }],
+    ['a super admin, by a super admin', superAdmin, { ...USER, role: 'SUPER_ADMIN' as const }, { principal: false, quota: true, remove: false }],
+    ['a mailbox with no sign-in', domainAdmin, { ...USER, signIn: false, role: undefined }, { principal: false, quota: false, remove: true }],
+    ['a mailbox with no sign-in, by a super admin', superAdmin, { ...USER, signIn: false, role: undefined }, { principal: false, quota: true, remove: true }],
+    ['another domain admin', domainAdmin, { ...USER, role: 'DOMAIN_ADMIN' as const }, { principal: true, quota: false, remove: true }],
+    ['a super admin themselves', superAdmin, { ...USER, userId: 'u1', role: 'SUPER_ADMIN' as const }, { principal: false, quota: true, remove: false }],
   ])('%s', (_, viewer, user, want) => {
     expect(userPermissions(viewer, user)).toEqual(want)
   })

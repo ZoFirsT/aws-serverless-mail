@@ -104,6 +104,23 @@ test('the admin pages fit at any size, each table in its own box', async ({ page
   }
 })
 
+test('a mailbox can be deleted, or kept, at any size', async ({ page }) => {
+  await signInToMail(page, superAdmin)
+  await page.goto(`/admin/domains/${domain}/users`)
+  await page.getByRole('button', { name: `More actions for ${user}` }).click()
+  await page.getByRole('menuitem', { name: 'Delete mailbox' }).click()
+  const dialog = page.getByRole('alertdialog')
+
+  await atEachSize(page, async () => {
+    await expectWhole(dialog.getByRole('button', { name: 'Cancel' }), dialog.getByRole('button', { name: 'Delete mailbox' }))
+    // The rest scrolls inside the dialog, never sideways.
+    const content = dialog.locator('.fui-DialogContent')
+    await expect.poll(() => content.evaluate((box) => box.scrollWidth - box.clientWidth)).toBeLessThanOrEqual(0)
+    await dialog.getByRole('textbox').scrollIntoViewIfNeeded()
+    await expect(dialog.getByRole('textbox')).toBeInViewport()
+  })
+})
+
 test('on a phone the folders open over the mail and close once one is chosen', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
   await signInToMail(page, user)

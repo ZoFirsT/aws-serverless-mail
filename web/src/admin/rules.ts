@@ -1,14 +1,31 @@
-import type { DirectoryUser, GrantableRole, UserChange, UserStatus, Viewer } from './types'
+import type { Alias, DirectoryUser, DomainSummary, GrantableRole, UserChange, UserStatus, Viewer } from './types'
 import { en, type Messages } from '../i18n/messages'
 
 /**
  * What the viewer may change, as the API decides it: role and status of a
  * mailbox that has a sign-in, is not a super admin's and is not their own;
- * the quota, for super admins only.
+ * the quota, for super admins only. Such a mailbox can also be removed, with a
+ * sign-in or without.
  */
-export function userPermissions(viewer: Viewer, user: DirectoryUser): { principal: boolean; quota: boolean } {
-  const principal = user.signIn && user.role !== 'SUPER_ADMIN' && user.userId !== viewer.userId
-  return { principal, quota: viewer.isSuperAdmin }
+export function userPermissions(viewer: Viewer, user: DirectoryUser): { principal: boolean; quota: boolean; remove: boolean } {
+  const remove = user.role !== 'SUPER_ADMIN' && user.userId !== viewer.userId
+  return { principal: user.signIn && remove, quota: viewer.isSuperAdmin, remove }
+}
+
+/**
+ * What on the domain still sends mail to a mailbox: the API refuses to delete it
+ * until these point elsewhere. Aliases of other domains only the API knows.
+ */
+export function mailboxUses(
+  email: string,
+  domain: DomainSummary,
+  aliases: readonly Alias[],
+  words: Messages['admin']['users']['remove'] = en.admin.users.remove,
+): readonly string[] {
+  return [
+    ...(domain.catchAll === email ? [words.catchAll(domain.name)] : []),
+    ...aliases.filter((alias) => alias.targets.includes(email)).map((alias) => alias.email),
+  ]
 }
 
 /** The store's cap on one alias's targets. */

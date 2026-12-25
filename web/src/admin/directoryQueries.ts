@@ -1,5 +1,6 @@
 import { type QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useApi } from '../api/ApiContext'
+import { localOf } from './rules'
 import type { Alias, AuditEntry, DirectoryUser, GrantableRole, NewUser, UserChange, UserWithPassword } from './types'
 
 const PAGE_SIZE = '50'
@@ -121,6 +122,25 @@ export function useUpdateUser(domain: string) {
     mutationFn: async ({ local, change }: { local: string; change: UserChange }) =>
       (await api.send<DirectoryUser>('PATCH', `${domainPath(domain)}/users/${encodeURIComponent(local)}`, change)).data,
     onSettled: () => refresh(client, usersKey(domain), auditKey(domain)),
+  })
+}
+
+/**
+ * Deletes a mailbox for good. It stays pending until the list is read again, so
+ * that the row is gone by the time the dialog closes.
+ */
+export function useDeleteUser(domain: string) {
+  const api = useApi()
+  const client = useQueryClient()
+  return useMutation({
+    // The ID as well: the address is free at once, and may be another mailbox's when this is sent again.
+    mutationFn: async ({ email, userId }: DirectoryUser) => {
+      await api.send<void>('DELETE', `${domainPath(domain)}/users/${encodeURIComponent(localOf(email))}?userId=${encodeURIComponent(userId)}`)
+    },
+    onSettled: () => {
+      refresh(client, auditKey(domain))
+      return client.invalidateQueries({ queryKey: usersKey(domain) })
+    },
   })
 }
 

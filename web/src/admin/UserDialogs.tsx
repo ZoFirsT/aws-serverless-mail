@@ -142,17 +142,19 @@ interface EditUserDialogProps {
   readonly viewer: Viewer
   /** The row as the list now shows it, so a failed save is compared with what the API holds. */
   readonly user: DirectoryUser
+  /** Opens with Suspended chosen, for an admin who came to suspend. */
+  readonly suspending?: boolean
   readonly onClose: () => void
 }
 
-export function EditUserDialog({ domain, viewer, user, onClose }: EditUserDialogProps) {
+export function EditUserDialog({ domain, viewer, user, suspending = false, onClose }: EditUserDialogProps) {
   const { t } = useI18n()
   const update = useUpdateUser(domain)
   const permissions = userPermissions(viewer, user)
   const currentRole = parseRole(user.role ?? 'USER')
   const currentStatus: UserStatus = user.status ?? 'ACTIVE'
   const [role, setRole] = useState(currentRole)
-  const [status, setStatus] = useState(currentStatus)
+  const [status, setStatus] = useState<UserStatus>(suspending ? 'SUSPENDED' : currentStatus)
   const [quota, setQuota] = useState(() => quotaToGib(user.quotaBytes))
   const [invalidQuota, setInvalidQuota] = useState(false)
   const [confirming, setConfirming] = useState<UserChange | undefined>()
