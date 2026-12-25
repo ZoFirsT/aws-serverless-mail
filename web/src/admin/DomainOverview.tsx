@@ -7,6 +7,7 @@ import {
   MessageBarBody,
   Subtitle2,
   makeStyles,
+  mergeClasses,
   tokens,
 } from '@fluentui/react-components'
 import { useState } from 'react'
@@ -24,12 +25,20 @@ import { formatAdminRoute } from './routes'
 import type { DomainDetail } from './types'
 import { useI18n } from '../i18n/useI18n'
 import { DANGER_TONE } from '../design/componentStyles'
-import { size } from '../design/tokens'
 import { StatusIndicator } from '../ui/StatusIndicator'
 import { useUiStyles } from '../ui/styles'
 
 const useStyles = makeStyles({
-  sections: { display: 'grid', gap: tokens.spacingVerticalL, maxWidth: size.readable },
+  // Cards side by side where they fit, each as tall as its row.
+  sections: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(360px, 100%), 1fr))', gap: tokens.spacingVerticalL },
+  // What destroys stands alone under the rest.
+  danger: {
+    gridColumn: '1 / -1',
+    borderTopColor: tokens.colorStatusDangerForeground1,
+    borderRightColor: tokens.colorStatusDangerForeground1,
+    borderBottomColor: tokens.colorStatusDangerForeground1,
+    borderLeftColor: tokens.colorStatusDangerForeground1,
+  },
   row: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalM, flexWrap: 'wrap' },
 })
 
@@ -94,7 +103,7 @@ export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
         </section>
       )}
       {isSuperAdmin && (
-        <section className={ui.section} aria-labelledby="domain-delete">
+        <section className={mergeClasses(ui.section, styles.danger)} aria-labelledby="domain-delete">
           <Subtitle2 as="h2" id="domain-delete">
             {t.admin.deleteDomain}
           </Subtitle2>

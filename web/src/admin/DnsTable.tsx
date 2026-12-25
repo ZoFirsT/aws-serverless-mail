@@ -20,8 +20,11 @@ import { StatusIndicator } from '../ui/StatusIndicator'
 const useStyles = makeStyles({
   table: { minWidth: '880px' },
   state: { display: 'grid', justifyItems: 'start', gap: tokens.spacingVerticalXXS, padding: `${tokens.spacingVerticalXS} 0` },
-  value: { fontFamily: tokens.fontFamilyMonospace, overflowWrap: 'anywhere' },
+  value: { fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200, overflowWrap: 'anywhere' },
   narrow: { width: '72px' },
+  // Fixed, so that the name and the value, the long ones, share what is left.
+  purpose: { width: '168px' },
+  status: { width: '132px' },
   copy: { width: '48px' },
   srOnly: {
     position: 'absolute',
@@ -57,8 +60,8 @@ export function DnsTable({ label, records, copied, copy }: DnsTableProps) {
           <TableHeaderCell>{t.admin.dns.name}</TableHeaderCell>
           <TableHeaderCell>{t.admin.dns.value}</TableHeaderCell>
           <TableHeaderCell className={styles.narrow}>{t.admin.dns.priority}</TableHeaderCell>
-          <TableHeaderCell>{t.admin.dns.purpose}</TableHeaderCell>
-          <TableHeaderCell>{t.admin.status}</TableHeaderCell>
+          <TableHeaderCell className={styles.purpose}>{t.admin.dns.purpose}</TableHeaderCell>
+          <TableHeaderCell className={styles.status}>{t.admin.status}</TableHeaderCell>
           <TableHeaderCell className={styles.copy}>
             <span className={styles.srOnly}>{t.admin.dns.copy}</span>
           </TableHeaderCell>

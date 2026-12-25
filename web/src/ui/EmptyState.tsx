@@ -15,7 +15,16 @@ const useStyles = makeStyles({
   },
   // Fills what is left of its pane, with the words in the middle.
   fill: { flexGrow: 1, minHeight: 0 },
-  icon: { display: 'flex', color: tokens.colorNeutralForeground4 },
+  // The icon sits on a round wash of the brand's color.
+  icon: {
+    display: 'grid',
+    placeItems: 'center',
+    width: '88px',
+    height: '88px',
+    borderRadius: tokens.borderRadiusCircular,
+    color: tokens.colorBrandForeground1,
+    backgroundImage: `radial-gradient(circle at 30% 25%, ${tokens.colorBrandBackground2Hover}, ${tokens.colorBrandBackground2})`,
+  },
   actions: { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: tokens.spacingHorizontalS },
 })
 

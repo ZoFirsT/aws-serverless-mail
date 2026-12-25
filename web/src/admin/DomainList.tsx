@@ -2,13 +2,14 @@ import {
   Button,
   Link,
   Spinner,
-  Title3,
   TableBody,
   TableCell,
   TableHeader,
   TableHeaderCell,
   TableRow,
   makeStyles,
+  mergeClasses,
+  tokens,
 } from '@fluentui/react-components'
 import { Add20Regular, Globe48Regular } from '@fluentui/react-icons'
 import { useState } from 'react'
@@ -31,6 +32,8 @@ const SETTING_UP: readonly DomainStatus[] = ['PENDING_DNS', 'VERIFYING', 'FAILED
 
 const useStyles = makeStyles({
   title: { flexGrow: 1 },
+  row: { height: '56px' },
+  name: { fontSize: tokens.fontSizeBase400, fontWeight: tokens.fontWeightSemibold, overflowWrap: 'anywhere' },
 })
 
 interface DomainListProps {
@@ -47,9 +50,7 @@ export function DomainList({ isSuperAdmin }: DomainListProps) {
   return (
     <>
       <div className={ui.pageHeader}>
-        <Title3 as="h1" className={styles.title}>
-          {t.admin.domains}
-        </Title3>
+        <h1 className={mergeClasses(ui.display, styles.title)}>{t.admin.domains}</h1>
         {isSuperAdmin && (
           <Button appearance="primary" icon={<Add20Regular />} onClick={() => setAdding(true)}>
             {t.admin.addDomain}
@@ -75,10 +76,10 @@ export function DomainList({ isSuperAdmin }: DomainListProps) {
                 const status = domainStatusLabel(domain, t.admin)
                 const href = formatAdminRoute({ domain: domain.name, tab: SETTING_UP.includes(domain.status) ? 'dns' : 'overview' })
                 return (
-                  <TableRow key={domain.name}>
+                  <TableRow key={domain.name} className={styles.row}>
                     <TableCell>
                       {isHostname(domain.name) ? (
-                        <Link href={href} onClick={(event) => handleInAppClick(event, () => navigateTo(href))}>
+                        <Link className={styles.name} href={href} onClick={(event) => handleInAppClick(event, () => navigateTo(href))}>
                           {domain.name}
                         </Link>
                       ) : (

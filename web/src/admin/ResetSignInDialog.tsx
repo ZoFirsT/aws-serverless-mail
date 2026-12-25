@@ -58,7 +58,7 @@ export function ResetSignInDialog({ domain, user, onClose, onPassword, onTotpRes
         <Radio value="password" label={words.password} />
         <Radio value="totp" label={words.totp} />
       </RadioGroup>
-      <MessageBar intent="warning">
+      <MessageBar intent="warning" layout="multiline">
         <MessageBarBody>{words.check}</MessageBarBody>
       </MessageBar>
     </FormDialog>

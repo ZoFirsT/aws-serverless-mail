@@ -1,11 +1,11 @@
-import { Button, Caption1, Subtitle1, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
+import { Button, Caption1, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
 import { Compose20Filled, MailRead48Regular } from '@fluentui/react-icons'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useFolders, useMe } from '../api/queries'
 import { ComposeProvider, useCompose } from '../compose/ComposeContext'
 import { newDraft } from '../compose/draft'
-import { size } from '../design/tokens'
+import { radius, rail, size } from '../design/tokens'
 import { useRoute } from '../useRoute'
 import { FolderNav } from './FolderNav'
 import { FolderSearch, SearchResults } from './MailSearch'
@@ -26,36 +26,45 @@ import { useUiStyles } from '../ui/styles'
 const useStyles = makeStyles({
   // Clipped sideways, so nothing too wide can slide the whole page (#114).
   page: { display: 'flex', flexGrow: 1, minHeight: 0, overflowX: 'clip', backgroundColor: tokens.colorNeutralBackground2 },
-  // The panes lie on the canvas with air around them; on a phone one pane is the whole screen.
-  content: {
-    display: 'flex',
-    flexGrow: 1,
-    minWidth: 0,
-    minHeight: 0,
-    gap: tokens.spacingHorizontalM,
-    padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalM} ${tokens.spacingVerticalM} 0`,
-    [NARROW_MEDIA]: { padding: 0 },
-  },
-  // Without the folders beside it, the first pane keeps off the window's edge.
-  contentAlone: { paddingLeft: tokens.spacingHorizontalM, [NARROW_MEDIA]: { paddingLeft: 0 } },
+  // The list is a column of its own, edge to edge; the message being read is a card on the canvas.
+  content: { display: 'flex', flexGrow: 1, minWidth: 0, minHeight: 0 },
   pane: { display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' },
-  listPane: { width: size.listPane, flexShrink: 0, [NARROW_MEDIA]: { width: '100%' } },
-  readPane: { flexGrow: 1, minWidth: 0 },
+  listPane: {
+    width: size.listPane,
+    flexShrink: 0,
+    backgroundColor: tokens.colorNeutralBackground1,
+    borderRight: `1px solid ${tokens.colorNeutralStroke2}`,
+    [NARROW_MEDIA]: { width: '100%', borderRightStyle: 'none' },
+  },
+  readPane: { flexGrow: 1, minWidth: 0, padding: tokens.spacingHorizontalL, [NARROW_MEDIA]: { padding: 0 } },
+  card: { flexGrow: 1, width: '100%', maxWidth: size.message, marginLeft: 'auto', marginRight: 'auto' },
   hiddenOnNarrow: { [NARROW_MEDIA]: { display: 'none' } },
   paneHeader: {
     display: 'flex',
+    // On a narrow phone the button goes under the folder's name rather than cutting it short.
+    flexWrap: 'wrap',
+    // Never squeezed by the list under it, so the wrapped button keeps its own line.
+    flexShrink: 0,
     alignItems: 'center',
     gap: tokens.spacingHorizontalM,
-    minHeight: '32px',
-    padding: `${tokens.spacingVerticalL} ${tokens.spacingHorizontalL} ${tokens.spacingVerticalM}`,
+    minHeight: '40px',
+    padding: `${tokens.spacingVerticalL} ${tokens.spacingHorizontalL} ${tokens.spacingVerticalS} ${tokens.spacingHorizontalXL}`,
   },
   // The folder's name, and beside it how much of it is unread.
-  titles: { display: 'flex', alignItems: 'baseline', columnGap: tokens.spacingHorizontalS, flexGrow: 1, minWidth: 0 },
-  unread: { flexShrink: 0, color: tokens.colorNeutralForeground3 },
+  titles: { display: 'flex', alignItems: 'center', columnGap: tokens.spacingHorizontalS, flexGrow: 1, minWidth: 0 },
+  unread: {
+    flexShrink: 0,
+    padding: `0 ${tokens.spacingHorizontalS}`,
+    borderRadius: radius.pill,
+    color: tokens.colorBrandForeground2,
+    backgroundColor: tokens.colorBrandBackground2,
+    fontWeight: tokens.fontWeightMedium,
+    fontVariantNumeric: 'tabular-nums',
+  },
   title: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   newMessage: { flexShrink: 0, whiteSpace: 'nowrap' },
   // Above the folders the button is as wide as they are.
-  newMessageWide: { width: '100%', minHeight: '40px' },
+  newMessageWide: { width: '100%', minHeight: '40px', boxShadow: rail.edge },
 })
 
 interface MailProps {
@@ -142,16 +151,11 @@ function Mail({ navOpen, navOverlay, onCloseNav }: MailProps) {
         onClose={onCloseNav}
         header={foldersBeside ? <NewMessageButton wide /> : undefined}
       />
-      <main className={mergeClasses(styles.content, !foldersBeside && styles.contentAlone)}>
-        <section
-          aria-label={folderName}
-          className={mergeClasses(ui.surface, styles.pane, styles.listPane, route.uid !== undefined && styles.hiddenOnNarrow)}
-        >
+      <main className={styles.content}>
+        <section aria-label={folderName} className={mergeClasses(styles.pane, styles.listPane, route.uid !== undefined && styles.hiddenOnNarrow)}>
           <div className={styles.paneHeader}>
             <div className={styles.titles}>
-              <Subtitle1 as="h1" className={styles.title}>
-                {route.query ? t.search.title(folderName) : folderName}
-              </Subtitle1>
+              <h1 className={mergeClasses(ui.title, styles.title)}>{route.query ? t.search.title(folderName) : folderName}</h1>
               {!route.query && current && current.unseen > 0 && <Caption1 className={styles.unread}>{t.folders.unread(current.unseen)}</Caption1>}
             </div>
             {!foldersBeside && <NewMessageButton />}
@@ -177,21 +181,23 @@ function Mail({ navOpen, navOverlay, onCloseNav }: MailProps) {
             />
           )}
         </section>
-        <div className={mergeClasses(ui.surface, styles.pane, styles.readPane, route.uid === undefined && styles.hiddenOnNarrow)}>
+        <div className={mergeClasses(styles.pane, styles.readPane, route.uid === undefined && styles.hiddenOnNarrow)}>
           {route.uid === undefined ? (
             <EmptyState fill icon={<MailRead48Regular />}>
               {t.mail.selectMessage}
             </EmptyState>
           ) : (
-            <MessageView
-              key={`${route.folder}/${route.uid}`}
-              folder={route.folder}
-              uid={route.uid}
-              onClose={() => {
-                navigate({ folder: route.folder, query: route.query })
-                focusMessageList()
-              }}
-            />
+            <div className={mergeClasses(ui.surface, styles.pane, styles.card)}>
+              <MessageView
+                key={`${route.folder}/${route.uid}`}
+                folder={route.folder}
+                uid={route.uid}
+                onClose={() => {
+                  navigate({ folder: route.folder, query: route.query })
+                  focusMessageList()
+                }}
+              />
+            </div>
           )}
         </div>
       </main>

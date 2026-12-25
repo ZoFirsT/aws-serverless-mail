@@ -58,6 +58,8 @@ export function useColorScheme(): { preference: ColorScheme; setPreference: (nex
 export interface ColorSchemeChoice {
   readonly preference: ColorScheme
   readonly setPreference: (next: ColorScheme) => void
+  /** Whether the page is dark now, whatever the preference says. */
+  readonly dark?: boolean
 }
 
 /** The choice, for the menu that changes it; App provides it. */

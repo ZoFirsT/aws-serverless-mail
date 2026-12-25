@@ -3,6 +3,7 @@ import { MailInbox48Regular } from '@fluentui/react-icons'
 import { Fragment, useMemo, useState } from 'react'
 import { errorMessage } from '../api/client'
 import { useMessages } from '../api/queries'
+import { radius } from '../design/tokens'
 import { useI18n } from '../i18n/useI18n'
 import { EmptyState } from '../ui/EmptyState'
 import { useUiStyles } from '../ui/styles'
@@ -18,10 +19,11 @@ const PURGED_FOLDERS: readonly string[] = ['trash', 'junk']
 
 const useStyles = makeStyles({
   note: {
-    padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalL}`,
+    margin: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalS} 0`,
+    padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalM}`,
     color: tokens.colorNeutralForeground3,
     backgroundColor: tokens.colorNeutralBackground3,
-    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+    borderRadius: radius.medium,
   },
   loading: { padding: tokens.spacingVerticalXXL },
 })

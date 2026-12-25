@@ -1,132 +1,153 @@
 /**
  * The raw values of the design system (docs/design-system.md): the one place
  * a color, a radius or a fixed size is written down. Components read the
- * Fluent theme built from these (design/theme.ts); only the few surfaces that
- * look the same in light and dark, such as the top bar, read them directly.
+ * Fluent theme built from these (design/theme.ts); only the surfaces that look
+ * the same in light and dark, such as the folder rail and the gradient mesh,
+ * read them directly.
  */
 
-/** Cool neutrals, from paper to ink. */
+/** The one brand color: the action a screen is for, links, selection, focus. */
+export const indigo = {
+  press: '#2e2b8c',
+  deep: '#4434d4',
+  base: '#533afd',
+  soft: '#665efd',
+  bright: '#958ffd',
+  light: '#a9a4ff',
+  subdued: '#b9b9f9',
+  tintHover: '#e3e1fe',
+  tint: '#eeedff',
+} as const
+
+/** Deep navy for type and dark surfaces, cool off-whites for the page. */
 export const neutral = {
   0: '#ffffff',
-  50: '#fcfcfd',
-  100: '#f9f9fa',
-  150: '#f6f6f9',
-  200: '#f3f3f7',
-  250: '#ebebf0',
-  300: '#dedee3',
-  350: '#c6c6cd',
-  400: '#b4b4bb',
-  450: '#a4a4ad',
-  500: '#8c8c94',
-  550: '#72747e',
-  600: '#656871',
-  650: '#424650',
-  700: '#333843',
-  750: '#232b37',
-  800: '#1b232d',
-  850: '#161d26',
-  900: '#131920',
-  950: '#0f141a',
-  1000: '#06080a',
+  soft: '#f6f9fc',
+  sunken: '#eef3f8',
+  hairline: '#e3e8ee',
+  line: '#cfd8e4',
+  disabled: '#a3b1c6',
+  field: '#7c8da6',
+  mute2: '#61718a',
+  mute: '#5b6b84',
+  inkSecondary: '#273951',
+  ink: '#0d253d',
+  navy: '#1c1e54',
 } as const
 
-/** Links, selection and focus. */
-export const blue = {
-  50: '#f0fbff',
-  100: '#d1f1ff',
-  200: '#b8e7ff',
-  300: '#75cfff',
-  400: '#42b4ff',
-  600: '#006ce0',
-  700: '#004a9e',
-  900: '#002b66',
-  1000: '#001129',
-} as const
-
-/** The one warm color: the action a screen is for, and the brand mark. */
-export const orange = {
-  100: '#fff3e0',
-  400: '#ffb347',
-  500: '#ff9900',
-  600: '#fa8900',
-  700: '#e47911',
+/** The dark theme's own neutrals, all leaning to navy (#23). */
+export const night = {
+  canvas: '#0b0f26',
+  surface: '#121735',
+  raised: '#1b2147',
+  pressed: '#232a57',
+  selected: '#242a63',
+  selectedHover: '#2c3377',
+  hairline: '#262d57',
+  line: '#353d70',
+  disabled: '#4f5785',
+  field: '#6a73a8',
+  fieldHover: '#8b93c4',
+  mute2: '#8a91ba',
+  mute: '#9aa1c4',
+  inkSecondary: '#c3c8e0',
+  ink: '#e6e9f5',
+  link: '#c4c1ff',
 } as const
 
 export const status = {
   light: {
-    success: '#00802f',
-    successSurface: '#effff1',
-    danger: '#db0000',
-    dangerSurface: '#fff5f5',
-    warning: '#855900',
-    warningSurface: '#fffef0',
+    success: '#007a3d',
+    successSurface: '#e8f8ef',
+    danger: '#c8102e',
+    dangerHover: '#ab0d27',
+    dangerSurface: '#fff0f2',
+    warning: '#8a5300',
+    warningSurface: '#fff6e3',
   },
   dark: {
-    success: '#2bb534',
-    successSurface: '#001401',
-    danger: '#ff7a7a',
-    dangerSurface: '#1f0000',
-    warning: '#fbd332',
-    warningSurface: '#191100',
+    success: '#4ade8a',
+    successSurface: '#0f2e2c',
+    danger: '#ff8a9b',
+    dangerHover: '#ab0d27',
+    dangerSurface: '#361431',
+    warning: '#ffd27a',
+    warningSurface: '#33261f',
   },
+} as const
+
+/** The stops of the gradient mesh, the brand's backdrop (ui/GradientMesh.tsx). */
+export const mesh = {
+  cream: '#f5e9d4',
+  sherbet: '#ffb879',
+  lavender: '#c4b5ff',
+  indigo: '#533afd',
+  ruby: '#ea2261',
+  magenta: '#f96bee',
 } as const
 
 /**
- * Open Sans with Noto Sans Thai: the two share their proportions, so Thai and
- * Latin sit on one line without a change of rhythm. Both are served by the
- * app itself (main.tsx), so the system fonts after them are only a fallback.
+ * Inter with Noto Sans Thai: Latin and digits from the first, Thai from the
+ * second. Both are served by the app itself (main.tsx), so the system fonts
+ * after them are only a fallback.
  */
 export const fontFamily = {
-  base: "'Open Sans Variable', 'Noto Sans Thai Variable', 'Helvetica Neue', Roboto, Arial, 'Noto Sans Thai', sans-serif",
-  mono: "Monaco, Menlo, Consolas, 'Courier Prime', Courier, 'Courier New', monospace",
+  base: "'Inter Variable', 'Noto Sans Thai Variable', system-ui, -apple-system, 'Noto Sans Thai', sans-serif",
+  mono: "ui-monospace, 'SF Mono', Menlo, Consolas, 'Courier New', monospace",
 } as const
 
 export const radius = {
-  /** Badges, checkboxes, focus rings. */
+  /** Buttons, checkboxes, tags: near-square, decisive. */
   small: '4px',
-  /** Inputs, menus, list rows, dialogs. */
-  medium: '8px',
-  /** Notices. */
-  large: '12px',
-  /** Surfaces that hold a page's content. */
-  surface: '16px',
-  /** Buttons. */
-  pill: '20px',
+  /** Inputs, menus, folder rows. */
+  medium: '6px',
+  /** Message rows, notices. */
+  large: '8px',
+  /** Cards and dialogs. */
+  surface: '12px',
+  /** Status tags and counts only; never buttons. */
+  pill: '999px',
 } as const
 
 export const shadow = {
   light: {
-    surface: '0 0 0 1px #e9ebed, 0 1px 8px 2px rgba(0, 7, 22, 0.08)',
-    raised: '0 4px 20px 1px rgba(0, 7, 22, 0.10)',
-    overlay: '0 8px 36px 2px rgba(0, 7, 22, 0.16)',
+    surface: '0 1px 3px rgba(0, 55, 112, 0.08)',
+    raised: '0 8px 24px rgba(0, 55, 112, 0.10), 0 2px 6px rgba(0, 55, 112, 0.06)',
+    overlay: '0 30px 60px -12px rgba(50, 50, 93, 0.25), 0 18px 36px -18px rgba(0, 0, 0, 0.22)',
   },
   dark: {
-    surface: '0 0 0 1px #232b37, 0 1px 8px 2px rgba(0, 4, 12, 0.6)',
-    raised: '0 4px 20px 1px rgba(0, 4, 12, 0.9)',
-    overlay: '0 8px 36px 2px rgba(0, 4, 12, 0.9)',
+    surface: '0 1px 3px rgba(0, 0, 0, 0.5)',
+    raised: '0 8px 24px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4)',
+    overlay: '0 30px 60px -12px rgba(0, 0, 0, 0.75), 0 18px 36px -18px rgba(0, 0, 0, 0.6)',
   },
 } as const
 
 /** Fixed sizes of the app's frame. */
 export const size = {
-  topBar: '48px',
-  folderNav: '248px',
+  topBar: '56px',
+  folderNav: '232px',
   listPane: '400px',
   /** The width past which a line of text is hard to read. */
   readable: '720px',
+  /** The widest a page of the admin gets. */
+  page: '1120px',
+  /** The widest the card of an open message gets. */
+  message: '960px',
   /** A form that stands alone on a page, such as sign-in. */
   formCard: '400px',
   /** A row of the message list, in px: the list is virtual and must know it. */
-  messageRow: 76,
+  messageRow: 84,
 } as const
 
-/** The top bar is ink in light and dark alike, like the bar of a console. */
-export const topBar = {
-  background: neutral[850],
-  border: neutral[750],
-  foreground: neutral[300],
-  foregroundStrong: neutral[0],
-  hover: 'rgba(255, 255, 255, 0.10)',
-  pressed: 'rgba(255, 255, 255, 0.16)',
-  focus: blue[400],
+/** The folder rail is navy in light and dark alike, like a console's side bar. */
+export const rail = {
+  background: neutral.navy,
+  foreground: '#c9cdf2',
+  foregroundStrong: '#ffffff',
+  hover: 'rgba(255, 255, 255, 0.08)',
+  selected: 'rgba(255, 255, 255, 0.16)',
+  count: 'rgba(255, 255, 255, 0.14)',
+  focus: indigo.subdued,
+  /** A rim of light, so the indigo button does not sink into the navy. */
+  edge: '0 0 0 1px rgba(255, 255, 255, 0.22)',
 } as const

@@ -1,9 +1,18 @@
-import { Table, type TableProps, makeStyles, mergeClasses } from '@fluentui/react-components'
+import { Table, type TableProps, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
+import { radius } from '../design/tokens'
 import { useNarrow } from '../shell/useNarrow'
 
 const useStyles = makeStyles({
-  // The table scrolls in its own box, not the page. minWidth: in a grid, the box would grow with the table.
-  scroll: { minWidth: 0, overflowX: 'auto' },
+  // A card of its own. The table scrolls in it, not the page. minWidth: in a grid, the box would grow with the table.
+  scroll: {
+    minWidth: 0,
+    overflowX: 'auto',
+    padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalM}`,
+    backgroundColor: tokens.colorNeutralBackground1,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    borderRadius: radius.surface,
+    boxShadow: tokens.shadow4,
+  },
   table: { minWidth: '640px' },
 })
 

@@ -15,26 +15,32 @@ import type { AdminRole } from './types'
 import { useI18n } from '../i18n/useI18n'
 import { NARROW_MEDIA } from '../shell/useNarrow'
 import { useUiStyles } from '../ui/styles'
+import { GradientMesh } from '../ui/GradientMesh'
 
 const useStyles = makeStyles({
+  // The page scrolls as one; a band of the mesh washes its head.
   page: {
-    display: 'flex',
-    flexDirection: 'column',
-    flexGrow: 1,
-    minHeight: 0,
-    backgroundColor: tokens.colorNeutralBackground2,
-  },
-  breadcrumb: { padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalXL}`, [NARROW_MEDIA]: { padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalS}` } },
-  // One sheet on the canvas, which scrolls by itself.
-  blade: {
-    display: 'flex',
-    flexDirection: 'column',
+    position: 'relative',
     flexGrow: 1,
     minHeight: 0,
     overflowY: 'auto',
-    margin: `0 ${tokens.spacingHorizontalM} ${tokens.spacingVerticalM}`,
-    [NARROW_MEDIA]: { margin: 0 },
+    overflowX: 'hidden',
+    backgroundColor: tokens.colorNeutralBackground2,
   },
+  band: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: '100%',
+    height: '200px',
+    clipPath: 'polygon(0 0, 100% 0, 100% 66%, 0 100%)',
+  },
+  content: {
+    position: 'relative',
+    padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalXXL} ${tokens.spacingVerticalXXXL}`,
+    [NARROW_MEDIA]: { padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalM} ${tokens.spacingVerticalXXL}` },
+  },
+  breadcrumb: { marginLeft: `calc(-1 * ${tokens.spacingHorizontalS})` },
 })
 
 interface AdminPageProps {
@@ -43,7 +49,7 @@ interface AdminPageProps {
   readonly userId: string
 }
 
-/** Domain administration: the list of domains, then one domain's tabs, in a single blade. */
+/** Domain administration: the list of domains, then one domain's tabs, in a column of cards. */
 export function AdminPage({ role, userId }: AdminPageProps) {
   const { t } = useI18n()
   const styles = useStyles()
@@ -54,28 +60,33 @@ export function AdminPage({ role, userId }: AdminPageProps) {
 
   return (
     <main className={styles.page}>
-      <Breadcrumb className={styles.breadcrumb} aria-label={t.admin.location}>
-        <BreadcrumbItem>
-          <BreadcrumbButton current={route.domain === undefined} onClick={() => navigateTo(formatAdminRoute({ tab: 'overview' }))}>
-            {t.admin.domains}
-          </BreadcrumbButton>
-        </BreadcrumbItem>
-        {route.domain !== undefined && (
-          <>
-            <BreadcrumbDivider />
-            <BreadcrumbItem>
-              <BreadcrumbButton current>{route.domain}</BreadcrumbButton>
-            </BreadcrumbItem>
-          </>
-        )}
-      </Breadcrumb>
-      <section className={mergeClasses(ui.surface, styles.blade)} aria-label={route.domain ?? t.admin.domains}>
-        {route.domain === undefined ? (
-          <DomainList isSuperAdmin={isSuperAdmin} />
-        ) : (
-          <DomainDetail key={route.domain} name={route.domain} tab={route.tab} viewer={viewer} />
-        )}
-      </section>
+      <div className={styles.band}>
+        <GradientMesh soft />
+      </div>
+      <div className={mergeClasses(ui.column, styles.content)}>
+        <Breadcrumb className={styles.breadcrumb} aria-label={t.admin.location}>
+          <BreadcrumbItem>
+            <BreadcrumbButton current={route.domain === undefined} onClick={() => navigateTo(formatAdminRoute({ tab: 'overview' }))}>
+              {t.admin.domains}
+            </BreadcrumbButton>
+          </BreadcrumbItem>
+          {route.domain !== undefined && (
+            <>
+              <BreadcrumbDivider />
+              <BreadcrumbItem>
+                <BreadcrumbButton current>{route.domain}</BreadcrumbButton>
+              </BreadcrumbItem>
+            </>
+          )}
+        </Breadcrumb>
+        <section aria-label={route.domain ?? t.admin.domains}>
+          {route.domain === undefined ? (
+            <DomainList isSuperAdmin={isSuperAdmin} />
+          ) : (
+            <DomainDetail key={route.domain} name={route.domain} tab={route.tab} viewer={viewer} />
+          )}
+        </section>
+      </div>
     </main>
   )
 }

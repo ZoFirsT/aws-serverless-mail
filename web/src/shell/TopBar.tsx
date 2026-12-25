@@ -30,11 +30,9 @@ import {
   PersonEdit20Regular,
   Signature20Regular,
   SignOut20Regular,
-  iconFilledClassName,
-  iconRegularClassName,
 } from '@fluentui/react-icons'
 import { useMe } from '../api/queries'
-import { orange, size, topBar } from '../design/tokens'
+import { radius, size } from '../design/tokens'
 import { ACCOUNT_BUTTON_ID } from './accountMenu'
 import { FOLDERS_BUTTON_ID } from './foldersButton'
 import { NARROW_MEDIA } from './useNarrow'
@@ -48,29 +46,19 @@ import { type ColorScheme, useColorSchemeChoice } from './useColorScheme'
 import { setShortcutsEnabled, useShortcutsEnabled } from './useShortcutsEnabled'
 import { useTopBarSlotRef } from './useTopBarSlot'
 
-const ICONS = `& .${iconFilledClassName}, & .${iconRegularClassName}`
-
 const useStyles = makeStyles({
-  // Ink in light and dark alike, so its colors are the bar's own, not the theme's.
+  // White paper with a hairline, over the page's content.
   bar: {
     display: 'flex',
     alignItems: 'center',
-    gap: tokens.spacingHorizontalS,
+    gap: tokens.spacingHorizontalM,
     boxSizing: 'border-box',
     height: size.topBar,
-    padding: `0 ${tokens.spacingHorizontalM}`,
-    backgroundColor: topBar.background,
-    borderBottom: `1px solid ${topBar.border}`,
-    color: topBar.foreground,
+    padding: `0 ${tokens.spacingHorizontalL}`,
+    backgroundColor: tokens.colorNeutralBackground1,
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
     flexShrink: 0,
-    [NARROW_MEDIA]: { padding: `0 ${tokens.spacingHorizontalS}` },
-  },
-  // A button on the ink bar: light words, and a veil of white under the pointer.
-  onInk: {
-    color: topBar.foreground,
-    [ICONS]: { color: topBar.foreground },
-    ':hover': { color: topBar.foregroundStrong, backgroundColor: topBar.hover, [ICONS]: { color: topBar.foregroundStrong } },
-    ':hover:active': { color: topBar.foregroundStrong, backgroundColor: topBar.pressed, [ICONS]: { color: topBar.foregroundStrong } },
+    [NARROW_MEDIA]: { gap: tokens.spacingHorizontalXS, padding: `0 ${tokens.spacingHorizontalS}` },
   },
   // The first to give way when the bar runs out of room.
   brand: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS, minWidth: 0, padding: `0 ${tokens.spacingHorizontalXS}` },
@@ -80,28 +68,34 @@ const useStyles = makeStyles({
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
-    color: topBar.foregroundStrong,
-    fontWeight: tokens.fontWeightBold,
-    letterSpacing: '-0.01em',
+    fontSize: tokens.fontSizeBase400,
+    fontWeight: tokens.fontWeightSemibold,
+    letterSpacing: '-0.02em',
   },
-  sections: { display: 'flex', flexShrink: 0, alignSelf: 'stretch' },
+  // Beside the sections a small phone has no room for the name, and half a name says less than the mark.
+  productBesideSections: { '@media (max-width: 359px)': { display: 'none' } },
+  sections: { display: 'flex', flexShrink: 0, gap: tokens.spacingHorizontalXXS },
   section: {
     display: 'inline-flex',
     alignItems: 'center',
     boxSizing: 'border-box',
+    minHeight: '32px',
     padding: `0 ${tokens.spacingHorizontalM}`,
-    // The same room above the word as the marker takes below it.
-    borderTop: '3px solid transparent',
-    borderBottom: '3px solid transparent',
-    color: topBar.foreground,
-    fontWeight: tokens.fontWeightSemibold,
+    borderRadius: radius.medium,
+    color: tokens.colorNeutralForeground2,
+    fontWeight: tokens.fontWeightMedium,
     textDecorationLine: 'none',
     whiteSpace: 'nowrap',
-    ':hover': { color: topBar.foregroundStrong, backgroundColor: topBar.hover },
-    ':focus-visible': { outline: `2px solid ${topBar.focus}`, outlineOffset: '-2px' },
+    ':hover': { color: tokens.colorNeutralForeground1, backgroundColor: tokens.colorSubtleBackgroundHover },
+    ':focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '-2px' },
     [NARROW_MEDIA]: { padding: `0 ${tokens.spacingHorizontalS}` },
   },
-  current: { color: topBar.foregroundStrong, borderBottomColor: orange[500] },
+  current: {
+    color: tokens.colorBrandForeground2,
+    backgroundColor: tokens.colorBrandBackground2,
+    fontWeight: tokens.fontWeightSemibold,
+    ':hover': { color: tokens.colorBrandForeground2, backgroundColor: tokens.colorBrandBackground2Hover },
+  },
   // The page's own part of the bar (the mailbox's search), in the middle.
   slot: { flexGrow: 1, minWidth: 0, display: 'flex', justifyContent: 'center' },
   account: { flexShrink: 0, [NARROW_MEDIA]: { minWidth: 'auto' } },
@@ -133,7 +127,7 @@ interface TopBarProps {
   readonly onSignOut: () => void
 }
 
-/** The ink bar of a console: menu, mark and product name, the page's search, account. */
+/** The app's bar: menu, mark and product name, the sections, the page's search, account. */
 export function TopBar({
   section,
   canAdmin,
@@ -159,7 +153,6 @@ export function TopBar({
       {section === 'mail' && (
         <Button
           appearance="subtle"
-          className={styles.onInk}
           id={FOLDERS_BUTTON_ID}
           icon={<Navigation20Regular />}
           aria-label={t.shell.folders}
@@ -169,9 +162,9 @@ export function TopBar({
       )}
       <div className={styles.brand}>
         <span className={styles.mark}>
-          <Logo />
+          <Logo size={28} />
         </span>
-        <Text className={styles.product}>{t.shell.product}</Text>
+        <Text className={mergeClasses(styles.product, canAdmin && styles.productBesideSections)}>{t.shell.product}</Text>
       </div>
       {canAdmin && (
         <nav className={styles.sections} aria-label={t.shell.sections}>
@@ -194,7 +187,7 @@ export function TopBar({
           <Button
             id={ACCOUNT_BUTTON_ID}
             appearance="subtle"
-            className={mergeClasses(styles.onInk, styles.account)}
+            className={styles.account}
             aria-label={t.shell.account(email ?? '')}
             icon={<Avatar size={24} name={email || undefined} color="colorful" />}
           >

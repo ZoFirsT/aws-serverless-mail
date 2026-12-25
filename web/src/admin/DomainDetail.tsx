@@ -8,8 +8,8 @@ import {
   Spinner,
   Tab,
   TabList,
-  Title3,
   makeStyles,
+  mergeClasses,
   tokens,
 } from '@fluentui/react-components'
 import { useEffect } from 'react'
@@ -33,14 +33,8 @@ import { useUiStyles } from '../ui/styles'
 const useStyles = makeStyles({
   name: { minWidth: 0, overflowWrap: 'anywhere' },
   // Five tabs are wider than a phone: they scroll in their own row. Scrolling, it could also shrink to nothing.
-  tabs: {
-    flexShrink: 0,
-    overflowX: 'auto',
-    padding: `0 ${tokens.spacingHorizontalXL}`,
-    [NARROW_MEDIA]: { padding: `0 ${tokens.spacingHorizontalS}` },
-    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
-  },
-  body: { padding: `${tokens.spacingVerticalXL} ${tokens.spacingHorizontalXXL}`, [NARROW_MEDIA]: { padding: tokens.spacingHorizontalL } },
+  tabs: { flexShrink: 0, overflowX: 'auto', borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
+  body: { paddingTop: tokens.spacingVerticalXXL, [NARROW_MEDIA]: { paddingTop: tokens.spacingVerticalL } },
   stale: { marginBottom: tokens.spacingVerticalM },
 })
 
@@ -147,7 +141,7 @@ export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {
   return (
     <>
       <div className={ui.pageHeader}>
-        <Title3 as="h1" className={styles.name}>{detail.domain.name}</Title3>
+        <h1 className={mergeClasses(ui.display, styles.name)}>{detail.domain.name}</h1>
         <StatusIndicator color={status.color}>
           {status.text}
         </StatusIndicator>

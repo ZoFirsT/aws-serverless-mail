@@ -7,7 +7,6 @@ import {
   MessageBarBody,
   Subtitle1,
   Text,
-  Title3,
   mergeClasses,
   makeStyles,
   tokens,
@@ -26,41 +25,87 @@ import { radius, size } from '../design/tokens'
 import { NARROW_MEDIA } from '../shell/useNarrow'
 import { Logo } from '../ui/Logo'
 import { useUiStyles } from '../ui/styles'
+import { GradientMesh } from '../ui/GradientMesh'
 
 const useStyles = makeStyles({
   // The page scrolls by itself (the body does not), so a tall step is never cut off on a short screen.
   page: {
-    boxSizing: 'border-box',
+    position: 'relative',
     // dvh leaves out a phone browser's own bars; the first value is for browsers without it.
     height: ['100vh', '100dvh'],
     overflowY: 'auto',
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
+    overflowX: 'hidden',
     backgroundColor: tokens.colorNeutralBackground2,
-    padding: `${tokens.spacingVerticalXXXL} ${tokens.spacingHorizontalL}`,
   },
-  // Kept a little above the middle, where the eye lands first; the auto margins give way when the step is tall.
-  column: {
+  // The mesh washes the upper part of the page and leaves on a slant.
+  backdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: '100%',
+    height: '68%',
+    minHeight: '420px',
+    clipPath: 'polygon(0 0, 100% 0, 100% 72%, 0 100%)',
+    [NARROW_MEDIA]: { height: '340px', minHeight: 0 },
+  },
+  frame: {
+    position: 'relative',
+    boxSizing: 'border-box',
     display: 'flex',
     flexDirection: 'column',
-    alignItems: 'center',
-    gap: tokens.spacingVerticalXL,
-    width: `min(${size.formCard}, 100%)`,
-    marginTop: 'auto',
-    marginBottom: 'auto',
-    paddingBottom: tokens.spacingVerticalXXXL,
+    minHeight: '100%',
+    width: '100%',
+    maxWidth: size.page,
+    marginLeft: 'auto',
+    marginRight: 'auto',
+    padding: `${tokens.spacingVerticalXXL} ${tokens.spacingHorizontalXXL} ${tokens.spacingVerticalXXXL}`,
+    [NARROW_MEDIA]: { padding: `${tokens.spacingVerticalL} ${tokens.spacingHorizontalL} ${tokens.spacingVerticalXXL}` },
   },
   brand: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalM },
+  product: { margin: 0, fontSize: tokens.fontSizeBase500, fontWeight: tokens.fontWeightSemibold, letterSpacing: '-0.02em' },
+  // What the product is, beside the card that lets you in; the auto margins give way when a step is tall.
+  body: {
+    display: 'grid',
+    gridTemplateColumns: `minmax(0, 1fr) min(${size.formCard}, 100%)`,
+    alignItems: 'center',
+    columnGap: tokens.spacingHorizontalXXXL,
+    rowGap: tokens.spacingVerticalXXL,
+    marginTop: 'auto',
+    marginBottom: 'auto',
+    paddingTop: tokens.spacingVerticalXXXL,
+    [NARROW_MEDIA]: { gridTemplateColumns: 'minmax(0, 1fr)', paddingTop: tokens.spacingVerticalXXL, justifyItems: 'center' },
+  },
+  intro: { display: 'grid', gap: tokens.spacingVerticalL, justifySelf: 'start', maxWidth: '560px', [NARROW_MEDIA]: { justifySelf: 'stretch' } },
+  headline: {
+    margin: 0,
+    fontSize: '56px',
+    lineHeight: '60px',
+    fontWeight: 300,
+    letterSpacing: '-0.025em',
+    textWrap: 'balance',
+    ':lang(th)': { letterSpacing: 0, fontSize: '48px', lineHeight: '68px' },
+    [NARROW_MEDIA]: { fontSize: '32px', lineHeight: '38px', ':lang(th)': { fontSize: '28px', lineHeight: '42px' } },
+  },
+  tagline: { margin: 0, maxWidth: '420px', fontSize: tokens.fontSizeBase400, lineHeight: '26px', color: tokens.colorNeutralForeground2 },
   card: {
     boxSizing: 'border-box',
     width: '100%',
+    maxWidth: size.formCard,
     display: 'flex',
     flexDirection: 'column',
     gap: tokens.spacingVerticalL,
-    padding: tokens.spacingHorizontalXXL,
+    padding: tokens.spacingHorizontalXXXL,
+    boxShadow: tokens.shadow64,
     // A card on every screen: the page keeps its margins around it.
-    [NARROW_MEDIA]: { borderRadius: radius.surface, boxShadow: tokens.shadow4 },
+    [NARROW_MEDIA]: {
+      borderRadius: radius.surface,
+      borderTopStyle: 'solid',
+      borderRightStyle: 'solid',
+      borderBottomStyle: 'solid',
+      borderLeftStyle: 'solid',
+      boxShadow: tokens.shadow16,
+      padding: tokens.spacingHorizontalXXL,
+    },
   },
 })
 
@@ -175,55 +220,64 @@ export function SignInPage({ auth, recovery, onSignedIn }: SignInPageProps) {
 
   return (
     <main className={styles.page}>
-      <div className={styles.column}>
+      <div className={styles.backdrop}>
+        <GradientMesh />
+      </div>
+      <div className={styles.frame}>
         <div className={styles.brand}>
-          <Logo size={40} />
-          <Title3 as="h1">{t.shell.product}</Title3>
+          <Logo size={36} />
+          <h1 className={styles.product}>{t.shell.product}</h1>
         </div>
-        <div className={mergeClasses(ui.surface, styles.card)}>
-          {stage.kind === 'credentials' && (
-            <CredentialsForm
-              busy={busy}
-              typedEmail={stage.email}
-              onSubmit={(e, p) => advance(() => auth.signIn(e, p))}
-              onForgot={(email) => goTo({ kind: 'forgot', email })}
-            />
-          )}
-          {stage.kind === 'forgot' && !recovery && <AskAdmin onBack={() => goTo({ kind: 'credentials', email: stage.email })} />}
-          {stage.kind === 'forgot' && recovery && (
-            <ForgotForm
-              busy={busy}
-              initialEmail={stage.email}
-              onSubmit={(email) => void requestCode(recovery, email)}
-              onBack={(email) => goTo({ kind: 'credentials', email })}
-            />
-          )}
-          {stage.kind === 'recoveryCode' && recovery && (
-            <RecoveryCodeForm
-              busy={busy}
-              email={stage.email}
-              onSubmit={(code) => advance(() => signInWithCode(recovery, stage.email, code))}
-              onNewCode={() => attempt(() => recovery.requestCode(stage.email))}
-              onBack={() => goTo({ kind: 'credentials', email: stage.email })}
-            />
-          )}
-          {stage.kind === 'newPassword' && (
-            <NewPasswordForm busy={busy} onMismatch={setError} onSubmit={(p) => advance(() => auth.confirmNewPassword(p))} />
-          )}
-          {stage.kind === 'totp' && <TotpForm busy={busy} onSubmit={(c) => advance(() => auth.confirmTotp(c))} />}
-          {stage.kind === 'totpSetup' && (
-            <>
-              <Subtitle1 as="h2">{t.auth.setupForm}</Subtitle1>
-              <TotpSetup setup={stage.setup} busy={busy} onVerify={(c) => advance(() => auth.confirmTotp(c))} />
-            </>
-          )}
-          {/* Always mounted, so screen readers announce the message when it appears. */}
-          <div role="alert">
-            {error && (
-              <MessageBar intent="error">
-                <MessageBarBody>{error}</MessageBarBody>
-              </MessageBar>
+        <div className={styles.body}>
+          <div className={styles.intro}>
+            <p className={styles.headline}>{t.signIn.headline}</p>
+            <p className={styles.tagline}>{t.signIn.tagline}</p>
+          </div>
+          <div className={mergeClasses(ui.surface, styles.card)}>
+            {stage.kind === 'credentials' && (
+              <CredentialsForm
+                busy={busy}
+                typedEmail={stage.email}
+                onSubmit={(e, p) => advance(() => auth.signIn(e, p))}
+                onForgot={(email) => goTo({ kind: 'forgot', email })}
+              />
             )}
+            {stage.kind === 'forgot' && !recovery && <AskAdmin onBack={() => goTo({ kind: 'credentials', email: stage.email })} />}
+            {stage.kind === 'forgot' && recovery && (
+              <ForgotForm
+                busy={busy}
+                initialEmail={stage.email}
+                onSubmit={(email) => void requestCode(recovery, email)}
+                onBack={(email) => goTo({ kind: 'credentials', email })}
+              />
+            )}
+            {stage.kind === 'recoveryCode' && recovery && (
+              <RecoveryCodeForm
+                busy={busy}
+                email={stage.email}
+                onSubmit={(code) => advance(() => signInWithCode(recovery, stage.email, code))}
+                onNewCode={() => attempt(() => recovery.requestCode(stage.email))}
+                onBack={() => goTo({ kind: 'credentials', email: stage.email })}
+              />
+            )}
+            {stage.kind === 'newPassword' && (
+              <NewPasswordForm busy={busy} onMismatch={setError} onSubmit={(p) => advance(() => auth.confirmNewPassword(p))} />
+            )}
+            {stage.kind === 'totp' && <TotpForm busy={busy} onSubmit={(c) => advance(() => auth.confirmTotp(c))} />}
+            {stage.kind === 'totpSetup' && (
+              <>
+                <Subtitle1 as="h2">{t.auth.setupForm}</Subtitle1>
+                <TotpSetup setup={stage.setup} busy={busy} onVerify={(c) => advance(() => auth.confirmTotp(c))} />
+              </>
+            )}
+            {/* Always mounted, so screen readers announce the message when it appears. */}
+            <div role="alert">
+              {error && (
+                <MessageBar intent="error">
+                  <MessageBarBody>{error}</MessageBarBody>
+                </MessageBar>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -247,10 +301,11 @@ function CredentialsForm({ busy, typedEmail, onSubmit, onForgot }: CredentialsFo
   return (
     <AuthForm title={t.signIn.title} onSubmit={() => onSubmit(email, password)}>
       <Field label={t.signIn.email}>
-        <Input ref={input} type="email" autoComplete="username" required value={email} onChange={(_, d) => setEmail(d.value)} />
+        <Input size="large" ref={input} type="email" autoComplete="username" required value={email} onChange={(_, d) => setEmail(d.value)} />
       </Field>
       <Field label={t.signIn.password}>
         <Input
+          size="large"
           type="password"
           autoComplete="current-password"
           required
@@ -258,7 +313,7 @@ function CredentialsForm({ busy, typedEmail, onSubmit, onForgot }: CredentialsFo
           onChange={(_, d) => setPassword(d.value)}
         />
       </Field>
-      <Button appearance="primary" type="submit" disabled={busy}>
+      <Button appearance="primary" size="large" type="submit" disabled={busy}>
         {t.signIn.submit}
       </Button>
       <Link as="button" type="button" onClick={() => onForgot(email)}>
@@ -308,7 +363,7 @@ function NewPasswordForm({ busy, onMismatch, onSubmit }: NewPasswordFormProps) {
           onChange={(_, d) => setConfirmation(d.value)}
         />
       </Field>
-      <Button appearance="primary" type="submit" disabled={busy}>
+      <Button appearance="primary" size="large" type="submit" disabled={busy}>
         {t.signIn.setPassword}
       </Button>
     </AuthForm>
@@ -333,7 +388,7 @@ function TotpForm({ busy, onSubmit }: { busy: boolean; onSubmit: (code: string) 
           onChange={(_, d) => setCode(d.value)}
         />
       </Field>
-      <Button appearance="primary" type="submit" disabled={busy}>
+      <Button appearance="primary" size="large" type="submit" disabled={busy}>
         {t.signIn.verify}
       </Button>
     </AuthForm>

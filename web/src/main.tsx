@@ -1,6 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import '@fontsource-variable/open-sans/wght.css'
+// With the optical size axis: large titles take Inter's display shapes.
+import '@fontsource-variable/inter/opsz.css'
 import '@fontsource-variable/noto-sans-thai/wght.css'
 import './index.css'
 import App from './App.tsx'

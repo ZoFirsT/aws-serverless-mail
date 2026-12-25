@@ -39,7 +39,13 @@ const USUAL_NIGHT = { from: '22:00', to: '07:00' }
 
 const useStyles = makeStyles({
   body: { display: 'grid', gap: tokens.spacingVerticalL, alignContent: 'start' },
-  section: { display: 'grid', gap: tokens.spacingVerticalS },
+  section: {
+    display: 'grid',
+    gap: tokens.spacingVerticalS,
+    padding: tokens.spacingHorizontalL,
+    borderRadius: tokens.borderRadiusXLarge,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+  },
   steps: { margin: 0, paddingInlineStart: tokens.spacingHorizontalXL },
   devices: { display: 'grid', gap: tokens.spacingVerticalXS, listStyleType: 'none', margin: 0, padding: 0 },
   device: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: tokens.spacingHorizontalM },

@@ -7,4 +7,8 @@ body,
 
 body {
   overflow: hidden;
+  /* Inter's single-storey a; a font without it ignores this. */
+  font-feature-settings: 'cv11';
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
