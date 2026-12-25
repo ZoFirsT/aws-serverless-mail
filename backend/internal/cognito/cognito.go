@@ -17,6 +17,7 @@ const listPageSize = 60
 
 // API is the part of the Cognito user pools client this package uses.
 type API interface {
+	AdminDeleteUser(ctx context.Context, in *cip.AdminDeleteUserInput, opts ...func(*cip.Options)) (*cip.AdminDeleteUserOutput, error)
 	AdminUserGlobalSignOut(ctx context.Context, in *cip.AdminUserGlobalSignOutInput, opts ...func(*cip.Options)) (*cip.AdminUserGlobalSignOutOutput, error)
 	ListUserPools(ctx context.Context, in *cip.ListUserPoolsInput, opts ...func(*cip.Options)) (*cip.ListUserPoolsOutput, error)
 	AdminCreateUser(ctx context.Context, in *cip.AdminCreateUserInput, opts ...func(*cip.Options)) (*cip.AdminCreateUserOutput, error)
@@ -98,6 +99,26 @@ func (c *Logins) existingLogin(ctx context.Context, poolID, email, domain string
 		return Login{}, err
 	}
 	return Login{Sub: sub}, nil
+}
+
+// DeleteLogin deletes the Cognito user of a deleted mailbox, with its password,
+// its authenticator and its sessions. It takes the sub, which Cognito accepts as
+// the username of a local user: the email may be a new mailbox's by now. A user
+// that is no longer there is a success.
+func (c *Logins) DeleteLogin(ctx context.Context, sub string) error {
+	if sub == "" {
+		return errors.New("cognito: delete a sign-in: no sub")
+	}
+	poolID, err := c.userPoolID(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = c.Client.AdminDeleteUser(ctx, &cip.AdminDeleteUserInput{UserPoolId: aws.String(poolID), Username: aws.String(sub)})
+	var gone *types.UserNotFoundException
+	if err != nil && !errors.As(err, &gone) {
+		return fmt.Errorf("cognito: delete a sign-in: %w", err)
+	}
+	return nil
 }
 
 // SignOut ends every session of a mailbox's Cognito user: its refresh tokens

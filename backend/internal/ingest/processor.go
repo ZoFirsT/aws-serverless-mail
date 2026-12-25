@@ -215,7 +215,9 @@ func (p *Processor) deliver(ctx context.Context, n Notification, targets []routi
 			done.overQuota = append(done.overQuota, t.Recipient)
 			continue
 		case err != nil:
-			// Includes ErrNoSuchUser: retried, then dead-lettered and alarmed.
+			// Includes ErrNoSuchUser. The retry routes the message again, so one
+			// whose mailbox was deleted meanwhile is bounced; an address that
+			// still names a missing mailbox is dead-lettered and alarmed.
 			return done, fmt.Errorf("ingest: deliver to user %s: %w", t.UserID, err)
 		case res.Duplicate:
 			log.Info("already delivered", "userId", t.UserID)

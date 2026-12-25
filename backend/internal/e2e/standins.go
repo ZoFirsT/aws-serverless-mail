@@ -110,6 +110,8 @@ func (logins) ResetTotp(context.Context, string) error { return nil }
 
 func (logins) SignOut(context.Context, string) error { return nil }
 
+func (logins) DeleteLogin(context.Context, string) error { return nil }
+
 // identities stands in for SES identities: a new domain gets fixed DKIM
 // tokens and counts as verified.
 type identities struct{}

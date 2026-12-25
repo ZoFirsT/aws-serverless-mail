@@ -205,8 +205,12 @@ func (s *Store) snapshot(ctx context.Context, userID, folder string, uid int64) 
 	msg = withEmptyLists(msg)
 	slices.Sort(msg.Flags)
 	var state userState
-	if _, err := s.get(ctx, "USR#"+userID, "#STATE", &state); err != nil {
+	open, err := s.get(ctx, "USR#"+userID, "#STATE", &state)
+	if err != nil {
 		return snapshot{}, err
+	}
+	if !open {
+		return snapshot{}, ErrNoSuchMessage // the mailbox is deleted, and this waits to be erased
 	}
 	return snapshot{item: out.Item, msg: msg, stateModSeq: state.ModSeq}, nil
 }

@@ -32,6 +32,10 @@ func everyWrite(s *Store, by Actor) map[string]func() error {
 		"LinkPrincipal": func() error {
 			return s.LinkPrincipal(ctx, by, auth.Link{Sub: "sub-x", UserID: "u-x", Email: "x@company-a.com", Domain: "company-a.com"})
 		},
+		"DeleteUser": func() error {
+			_, err := s.DeleteUser(ctx, by, Deletion{Email: "alice@company-a.com", UserID: "u-x", ExpectRole: auth.RoleUser})
+			return err
+		},
 		"RecordReset":  func() error { return s.RecordReset(ctx, by, "alice@company-a.com", AuditPasswordReset, auth.RoleUser) },
 		"RecordImport": func() error { return s.RecordImport(ctx, by, "alice@company-a.com", 1, 1) },
 		"PutAlias":     func() error { return s.PutAlias(ctx, by, "team@company-a.com", []string{"alice@company-a.com"}) },

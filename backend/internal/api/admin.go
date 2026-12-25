@@ -81,6 +81,7 @@ func (s Server) registerUsers(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/domains/{domain}/users/{local}/password-reset", s.adminOnly(s.forDomain(s.resetPassword)))
 	mux.HandleFunc("POST /api/admin/domains/{domain}/users/{local}/totp-reset", s.adminOnly(s.forDomain(s.resetTotp)))
 	mux.HandleFunc("PATCH /api/admin/domains/{domain}/users/{local}", s.adminOnly(s.forDomain(s.updateUser)))
+	mux.HandleFunc("DELETE /api/admin/domains/{domain}/users/{local}", s.adminOnly(s.forDomain(s.deleteUser)))
 }
 
 // adminOnly lets super and domain admins through; a user gets 403 before

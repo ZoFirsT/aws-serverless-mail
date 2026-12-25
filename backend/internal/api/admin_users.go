@@ -17,14 +17,17 @@ type AdminUsers interface {
 	GetUser(ctx context.Context, email string) (store.UserSummary, error)
 	UpdateUser(ctx context.Context, by store.Actor, email string, c store.UserChange) error
 	RecordReset(ctx context.Context, by store.Actor, email, action string, expectRole auth.Role) error
+	DeleteUser(ctx context.Context, by store.Actor, d store.Deletion) (sub string, err error)
+	IsDeletedSignIn(ctx context.Context, sub string) (bool, error)
 }
 
-// Logins creates, resets and signs out the Cognito users of mailboxes.
+// Logins creates, resets, signs out and deletes the Cognito users of mailboxes.
 type Logins interface {
 	CreateLogin(ctx context.Context, email, domain string) (cognito.Login, error)
 	ResetPassword(ctx context.Context, email string) (string, error)
 	ResetTotp(ctx context.Context, email string) error
 	SignOut(ctx context.Context, email string) error
+	DeleteLogin(ctx context.Context, sub string) error
 }
 
 // errForbiddenChange carries why an admin may not make a change; its text
@@ -40,6 +43,8 @@ var (
 	errChangeSelf      = errForbiddenChange{"you cannot change your own role or status"}
 	errResetSuperAdmin = errForbiddenChange{"only an operator resets a super admin's sign-in"}
 	errResetSelf       = errForbiddenChange{"you cannot reset your own sign-in here"}
+	errDeleteSuper     = errForbiddenChange{"a super admin's mailbox cannot be deleted; an operator changes the role first"}
+	errDeleteSelf      = errForbiddenChange{"you cannot delete your own mailbox"}
 )
 
 type newUserRequest struct {
@@ -123,7 +128,7 @@ func (s Server) inviteUser(w http.ResponseWriter, r *http.Request, info store.Do
 // and the temporary password to pass on.
 func (s Server) finishInvite(w http.ResponseWriter, r *http.Request, userID, email, domain string, role auth.Role, status int) {
 	ctx := r.Context()
-	login, err := s.Logins.CreateLogin(ctx, email, domain)
+	login, err := s.newLogin(ctx, email, domain)
 	if err == nil {
 		err = s.Users.LinkPrincipal(ctx, actorOf(principalFrom(ctx)), auth.Link{
 			Sub: login.Sub, UserID: userID, Email: email, Domain: domain, Role: role,
@@ -156,6 +161,24 @@ func (s Server) finishInvite(w http.ResponseWriter, r *http.Request, userID, ema
 		}
 	}
 	s.writeCredential(w, r, email, password, status)
+}
+
+// newLogin creates the Cognito user of a mailbox, or finds the one a first try
+// made. One that a deleted mailbox left at this address is replaced: its old
+// owner may still have a session, and its authenticator app is theirs.
+func (s Server) newLogin(ctx context.Context, email, domain string) (cognito.Login, error) {
+	login, err := s.Logins.CreateLogin(ctx, email, domain)
+	if err != nil || login.Created {
+		return login, err
+	}
+	deleted, err := s.Users.IsDeletedSignIn(ctx, login.Sub)
+	if err != nil || !deleted {
+		return login, err
+	}
+	if err := s.Logins.DeleteLogin(ctx, login.Sub); err != nil {
+		return cognito.Login{}, err
+	}
+	return s.Logins.CreateLogin(ctx, email, domain)
 }
 
 // updateUser changes a mailbox's role, status or quota. Suspending also ends
