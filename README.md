@@ -63,7 +63,7 @@ Full design: [docs/architecture.md](docs/architecture.md)
 | [DNS setup](docs/dns-setup.md) | DNS records to create in Cloudflare for each domain |
 | [Moving mail in](docs/import.md) | Export a mailbox from another host and import it |
 | [Cost estimate](docs/cost-estimate.md) | Costs for two scenarios, break-even points, what was cut to save money |
-| [Decisions](docs/decisions.md) | Every architecture decision record (ADR-001 … ADR-019) with its rationale |
+| [Decisions](docs/decisions.md) | Every architecture decision record (ADR-001 … ADR-020) with its rationale |
 | [Roadmap](docs/roadmap.md) | Phases 0–3 with checklists |
 | [Deployment](docs/deployment.md) | First-time AWS bootstrap, GitHub OIDC setup, CI/CD |
 

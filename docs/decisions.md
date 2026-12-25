@@ -23,6 +23,7 @@ Short format: **Context → Decision → Consequences → Revisit when**
 | [017](#adr-017) | Recover passwords with our own code to a confirmed outside address, not Cognito's reset | Accepted |
 | [018](#adr-018) | Each domain's own web names as CloudFront distribution tenants | Accepted |
 | [019](#adr-019) | New-mail notifications with Web Push from one queue | Accepted |
+| [020](#adr-020) | Deleting a mailbox is final: closed at once, erased by the daily job | Accepted |
 
 ---
 
@@ -369,3 +370,35 @@ Short format: **Context → Decision → Consequences → Revisit when**
 - On an iPhone the user must add the app to the Home Screen first, which is Apple's rule.
 - The service worker's words follow the browser's language, since it cannot read the app's own setting.
 - Revisit when: the gateway needs the same events for IDLE, webhooks are added, or iOS allows Web Push in the browser.
+
+---
+
+<a id="adr-020"></a>
+## ADR-020: Deleting a mailbox is final: closed at once, erased by the daily job
+
+**Context**: A mailbox could only be suspended, so a domain that ever had one could never be deleted, and the mail of someone who left stayed for good (#183). A mailbox can hold more messages than one request can delete, and other addresses may still send their mail to it.
+
+| Option | Why not |
+|---|---|
+| Delete everything in the request | A big mailbox takes longer than the API's time limit, and a failure halfway leaves a mailbox that works in part |
+| A grace period in which the mailbox can be restored | Suspending already is the step that can be undone. A second one would hold the address and the mail of someone who asked for them to be gone, and make "deleted" mean two things |
+| Repoint or remove aliases and the catch-all automatically | An alias without a mailbox takes mail and drops it without a word. Where that mail should go is the admin's decision |
+| A queue or a state machine that erases the mail | Another resource for something that happens a few times a year. The trash purger already goes through the table every day |
+
+**Decision**
+- One transaction closes the mailbox: address, directory entry, principal, state, recovery address and devices go together, with the audit entry. From then on mail to the address bounces, or goes to the catch-all, and the sign-in opens nothing.
+- The request names the mailbox by its ID as well as its address. The address is free at once, so a request sent twice could otherwise delete a new mailbox there.
+- The Cognito user goes right after, by its sub. If that fails, nobody has to repeat anything: the sign-in opens nothing, and the daily job deletes it. Until then no new mailbox can take it over, because its old owner may still have a session and has its authenticator.
+- The mail is erased by the trash purger, from a list of deleted mailboxes, an hour later at the earliest. The janitor then removes the raw messages that nobody else has.
+- The API refuses while the catch-all or an alias of any domain points at the mailbox, and names what does. Nobody can delete their own mailbox or a super admin's.
+- The webmail makes a slip of the hand harmless: the action is in a menu, not beside the everyday buttons; the dialog starts on Cancel and ignores Enter and clicks beside it; the red button works only after the loss is accepted and the whole address is typed; and suspending is offered in the same place.
+
+**Consequences**
+- There is no way back in the product. Copies stay in the table's point-in-time recovery (35 days) and in old versions of the raw mail (30 days after the janitor deletes them), and only an operator can reach those.
+- The mail is gone from the table within about a day, or a few days for a very big mailbox, not at the moment of the deletion.
+- The address is free at once. A new mailbox with the same address starts empty and gets the mail that people still send to the old owner.
+- `λ trash-purger` may now delete Cognito users of the pool and scan the table's keys. It does both only for a mailbox on the list, and the scan is the only way to find thread index entries of messages that were deleted earlier.
+- An alias saved while its target is being deleted can end up pointing at nothing, as one that names a missing address always could.
+- `λ admin-users` may now delete in the partitions it could already write to, which include the users' mail. Its code deletes only the state item there.
+- `mailctl` has no command for it: an operator uses the webmail.
+- Revisit when: mailboxes must be exported before they go, addresses must stay reserved for a time, or a customer needs a retention period (the rest of #183).
