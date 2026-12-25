@@ -121,22 +121,24 @@ const WEBMAIL_WRITES: readonly ScopedWrite[] = [
 ];
 
 /**
- * The user-management function creates mailboxes and changes principals. It is
- * separate so that the function exposed to mail content never holds these
- * grants. USR#{id} also holds the user's mail, and IAM cannot narrow by sort
- * key, so this role could overwrite mail; its code only writes #STATE and new
- * folders. UpdateItem on SUB# could create an item; the store's conditions
- * never do.
+ * The user-management function creates and deletes mailboxes and changes
+ * principals. It is separate so that the function exposed to mail content never
+ * holds these grants. USR#{id} also holds the user's mail, and IAM cannot narrow
+ * by sort key, so this role could overwrite or delete mail; its code only writes
+ * and deletes #STATE, and creates folders. UpdateItem on SUB# could create an
+ * item; the store's conditions never do.
  */
 const USER_ADMIN_WRITES: readonly ScopedWrite[] = [
-  // A new mailbox claims its address, and a suspension marks it; this role never deletes one.
-  { keys: ['ADDR#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'] },
+  // A new mailbox claims its address, a suspension marks it, and a deletion frees it (#183).
+  { keys: ['ADDR#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'] },
   { keys: ['AUD#*'], actions: ['dynamodb:PutItem'] },
   { keys: ['DOM#*'], actions: ['dynamodb:ConditionCheckItem'] },
   // The mailbox entry, #STATE (quota, sign-in) and the system folders.
-  { keys: ['MBX#*', 'USR#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'] },
-  // Role, status and the link of a new sign-in; the acting admin's check.
-  { keys: ['SUB#*'], actions: ['dynamodb:UpdateItem', 'dynamodb:ConditionCheckItem'] },
+  { keys: ['MBX#*', 'USR#*'], actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'] },
+  // Role, status, and the link of a sign-in that is new or deleted; the acting admin's check.
+  { keys: ['SUB#*'], actions: ['dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:ConditionCheckItem'] },
+  // The list of deleted mailboxes, whose mail the trash purger erases.
+  { keys: ['DELETED'], actions: ['dynamodb:PutItem'] },
   // A reset forgets the user's recovery address (#114) and the devices that show new mail (#28).
   { keys: ['RCV#*'], actions: ['dynamodb:DeleteItem'] },
   { keys: ['PUSH#*'], actions: ['dynamodb:UpdateItem'] },
@@ -184,6 +186,8 @@ const COGNITO_USER_ACTIONS = [
   'cognito-idp:AdminCreateUser',
   // Resets by an admin: the authenticator app, and a temporary password.
   'cognito-idp:AdminDeleteSoftwareToken',
+  // A deleted mailbox takes its sign-in with it (#183).
+  'cognito-idp:AdminDeleteUser',
   'cognito-idp:AdminGetUser',
   'cognito-idp:AdminSetUserPassword',
   'cognito-idp:AdminUserGlobalSignOut',
@@ -201,6 +205,7 @@ const USER_ROUTES: readonly Route[] = [
   { path: '/api/admin/domains/{domain}/users/{local}/password-reset', method: apigw.HttpMethod.POST },
   { path: '/api/admin/domains/{domain}/users/{local}/totp-reset', method: apigw.HttpMethod.POST },
   { path: '/api/admin/domains/{domain}/users/{local}', method: apigw.HttpMethod.PATCH },
+  { path: '/api/admin/domains/{domain}/users/{local}', method: apigw.HttpMethod.DELETE },
 ];
 
 /**
@@ -355,7 +360,7 @@ export class ApiStack extends Stack {
     });
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: TABLE_READS, resources: [table.tableArn] }));
     grantScopedWrites(fn, table, USER_ADMIN_WRITES);
-    // Admins create mailbox sign-ins and end a suspended user's sessions.
+    // Admins create, reset and delete mailbox sign-ins, and end a suspended user's sessions.
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: COGNITO_USER_ACTIONS, resources: [userPool.userPoolArn] }));
     return fn;
   }

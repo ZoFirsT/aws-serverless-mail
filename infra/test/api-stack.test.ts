@@ -63,7 +63,8 @@ function scopedWrites(statements: Statement[]): { actions: string[]; keys: unkno
     expect(services.size).toBe(1);
   }
   return conditioned
-    .filter((s) => actionsOf(s)[0]?.startsWith('dynamodb:'))
+    // A scan is no write and has no partition to limit; its own tests check its condition.
+    .filter((s) => actionsOf(s)[0]?.startsWith('dynamodb:') && actionsOf(s).join() !== 'dynamodb:Scan')
     .map((s) => {
       const condition = s.Condition as Record<string, Record<string, unknown>>;
       expect(condition.Null).toEqual({ 'dynamodb:LeadingKeys': 'false' });
@@ -192,6 +193,7 @@ describe('ApiStack user-management function', () => {
     expect(unscopedActions('AdminUsersFunction')).toEqual([
       'cognito-idp:AdminCreateUser',
       'cognito-idp:AdminDeleteSoftwareToken',
+      'cognito-idp:AdminDeleteUser',
       'cognito-idp:AdminGetUser',
       'cognito-idp:AdminSetUserPassword',
       'cognito-idp:AdminUserGlobalSignOut',
@@ -203,13 +205,15 @@ describe('ApiStack user-management function', () => {
     expect(idp[0]?.Resource).toEqual({ 'Fn::ImportValue': expect.stringMatching(/^Support:ExportsOutputFnGetAttPool[0-9A-F]+Arn/) });
   });
 
-  it('writes mailboxes, principals and the audit log, each limited by partition, and deletes only recovery addresses and devices', () => {
+  it('writes and deletes mailboxes and principals, each limited by partition, and only adds to the audit log and the list of deleted mailboxes', () => {
     expectScopedWrites('AdminUsersFunction', [
-      { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], keys: ['ADDR#*'] },
+      { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'], keys: ['ADDR#*'] },
       { actions: ['dynamodb:PutItem'], keys: ['AUD#*'] },
       { actions: ['dynamodb:ConditionCheckItem'], keys: ['DOM#*'] },
-      { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'], keys: ['MBX#*', 'USR#*'] },
-      { actions: ['dynamodb:ConditionCheckItem', 'dynamodb:UpdateItem'], keys: ['SUB#*'] },
+      { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'], keys: ['MBX#*', 'USR#*'] },
+      { actions: ['dynamodb:ConditionCheckItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'], keys: ['SUB#*'] },
+      // What a deleted mailbox left is erased by the trash purger (#183).
+      { actions: ['dynamodb:PutItem'], keys: ['DELETED'] },
       // A reset by an admin forgets the recovery address (#114) and the devices (#28).
       { actions: ['dynamodb:DeleteItem'], keys: ['RCV#*'] },
       { actions: ['dynamodb:UpdateItem'], keys: ['PUSH#*'] },
@@ -488,6 +492,7 @@ describe('ApiStack HTTP API', () => {
       .map((r) => r.Properties.RouteKey as string)
       .sort();
     expect(toUsers).toEqual([
+      'DELETE /api/admin/domains/{domain}/users/{local}',
       'PATCH /api/admin/domains/{domain}/users/{local}',
       'POST /api/admin/domains/{domain}/users',
       'POST /api/admin/domains/{domain}/users/{local}/invite',
@@ -652,13 +657,13 @@ describe('domain checker (#16)', () => {
 });
 
 describe('trash purger (#114)', () => {
-  it('runs once a day with the table', () => {
+  it('runs once a day with the table and the user pool', () => {
     const template = synth();
     const fn = Object.values(template.findResources('AWS::Lambda::Function')).find(
       (f) => f.Properties.FunctionName === 'aws-serverless-mail-trash-purger',
     );
 
-    expect(fn?.Properties.Environment.Variables).toEqual({ TABLE_NAME: expect.anything() });
+    expect(fn?.Properties.Environment.Variables).toEqual({ TABLE_NAME: expect.anything(), USER_POOL_ID: expect.anything() });
     template.hasResourceProperties('AWS::Events::Rule', {
       Name: 'aws-serverless-mail-trash-purger',
       ScheduleExpression: 'cron(0 19 * * ? *)',
@@ -667,11 +672,28 @@ describe('trash purger (#114)', () => {
   });
 
   it('changes only mailboxes and the reference counts of raw mail, and has no access to S3', () => {
-    expect(unscopedActions('TrashPurgerFunction')).toEqual(TABLE_READS);
+    expect(unscopedActions('TrashPurgerFunction')).toEqual(['cognito-idp:AdminDeleteUser', ...TABLE_READS]);
     expectScopedWrites('TrashPurgerFunction', [
       { actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'], keys: ['USR#*'] },
       { actions: ['dynamodb:UpdateItem'], keys: ['BLOB#*'] },
+      // The rest of a deleted mailbox: its thread index, its devices, its recovery address and its entry in the list (#183).
+      { actions: ['dynamodb:DeleteItem'], keys: ['MID#*', 'PUSH#*', 'RCV#*', 'DELETED'] },
     ]);
+  });
+
+  it('scans nothing but keys, and deletes sign-ins of this user pool only (#183)', () => {
+    const statements = statementsOf(synth(), 'TrashPurgerFunction');
+    const scan = statements.filter((s) => actionsOf(s).includes('dynamodb:Scan'));
+    const idp = statements.filter((s) => actionsOf(s).some((a) => a.startsWith('cognito-idp:')));
+
+    expect(scan.map(actionsOf)).toEqual([['dynamodb:Scan']]);
+    expect(scan[0]?.Condition).toEqual({
+      StringEquals: { 'dynamodb:Select': 'SPECIFIC_ATTRIBUTES' },
+      'ForAllValues:StringEquals': { 'dynamodb:Attributes': ['PK', 'SK'] },
+      Null: { 'dynamodb:Attributes': 'false' },
+    });
+    expect(idp.map(actionsOf)).toEqual([['cognito-idp:AdminDeleteUser']]);
+    expect(idp[0]?.Resource).toEqual({ 'Fn::ImportValue': expect.stringMatching(/^Support:ExportsOutputFnGetAttPool[0-9A-F]+Arn/) });
   });
 
   it('raises an alarm on the first failed run, because the next is a day away', () => {
