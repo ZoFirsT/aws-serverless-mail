@@ -148,6 +148,11 @@ func (l *logins) SignOut(_ context.Context, email string) error {
 	return nil
 }
 
+func (l *logins) DeleteLogin(_ context.Context, sub string) error {
+	l.record(sub)
+	return nil
+}
+
 func (l *logins) record(email string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

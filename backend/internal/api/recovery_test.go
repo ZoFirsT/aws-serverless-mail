@@ -147,6 +147,10 @@ func (f *fakeRecoveryLogins) ResetPassword(_ context.Context, email string) (str
 	return "Temp-Pass-word-1234", f.resetErr
 }
 
+func (f *fakeRecoveryLogins) DeleteLogin(context.Context, string) error {
+	return errors.New("recovery deletes no sign-ins")
+}
+
 func (f *fakeRecoveryLogins) SignOut(_ context.Context, email string) error {
 	f.calls = append(f.calls, "sign out "+email)
 	return f.outErr

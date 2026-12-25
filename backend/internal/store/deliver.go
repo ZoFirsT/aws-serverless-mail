@@ -410,8 +410,10 @@ func sleepWithJitter(ctx context.Context, attempt int) error {
 	}
 }
 
+const threadPKPrefix = "MID#"
+
 // threadKey indexes a Message-ID per user; hashing bounds the key length.
 func threadKey(userID, messageID string) string {
 	sum := sha256.Sum256([]byte(messageID))
-	return "MID#" + userID + "#" + hex.EncodeToString(sum[:])
+	return threadPKPrefix + userID + "#" + hex.EncodeToString(sum[:])
 }

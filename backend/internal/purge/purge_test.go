@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/smithy-go"
+
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/routing"
 	"github.com/ZoFirsT/aws-serverless-mail/backend/internal/store"
 )
@@ -28,6 +30,47 @@ type fakeMail struct {
 	deleteErr map[string]error // by "user/folder"
 	cutoffs   []time.Time
 	deleted   map[string][]int64
+
+	gone      []store.DeletedUser
+	goneErr   error
+	batches   map[string]int // how many calls erase each deleted mailbox
+	eraseErr  map[string]error
+	erased    []string
+	eraseSize int32
+	steps     []string         // what was done for the deleted mailboxes, in order
+	loginErr  map[string]error // by sub
+}
+
+// DeleteLogin makes fakeMail stand in for Cognito too, to see the order.
+func (f *fakeMail) DeleteLogin(_ context.Context, sub string) error {
+	if err := f.loginErr[sub]; err != nil {
+		return err
+	}
+	f.steps = append(f.steps, "sign-in "+sub)
+	return nil
+}
+
+func (f *fakeMail) EraseThreadIndex(_ context.Context, userID string) error {
+	f.steps = append(f.steps, "threads "+userID)
+	return nil
+}
+
+func (f *fakeMail) ListDeletedUsers(context.Context) ([]store.DeletedUser, error) {
+	return f.gone, f.goneErr
+}
+
+func (f *fakeMail) EraseDeletedUser(_ context.Context, userID string, limit int32) (bool, error) {
+	f.eraseSize = limit
+	if err := f.eraseErr[userID]; err != nil {
+		return false, err
+	}
+	f.batches[userID]--
+	if f.batches[userID] > 0 {
+		return false, nil
+	}
+	f.erased = append(f.erased, userID)
+	f.steps = append(f.steps, "erased "+userID)
+	return true, nil
 }
 
 func (f *fakeMail) ListDomains(context.Context) ([]store.DomainInfo, error) {
@@ -101,7 +144,7 @@ func newMail() *fakeMail {
 
 func run(ctx context.Context, f *fakeMail) (Summary, string, error) {
 	var logs bytes.Buffer
-	p := Purger{Mail: f, Now: func() time.Time { return now }, Log: slog.New(slog.NewJSONHandler(&logs, nil))}
+	p := Purger{Mail: f, Logins: f, Now: func() time.Time { return now }, Log: slog.New(slog.NewJSONHandler(&logs, nil))}
 	summary, err := p.Run(ctx)
 	return summary, logs.String(), err
 }
@@ -175,6 +218,109 @@ func TestRun_StopsBeforeItsDeadline(t *testing.T) {
 
 	if err != nil || summary.Deleted != 0 || len(f.deleted) != 0 {
 		t.Errorf("Run = %+v, %v; want nothing started", summary, err)
+	}
+	if !strings.Contains(logs, "the next run continues") {
+		t.Errorf("logs = %s, want a note that the run stopped early", logs)
+	}
+}
+
+func withDeleted(f *fakeMail) *fakeMail {
+	longAgo := now.Add(-48 * time.Hour)
+	f.gone = []store.DeletedUser{
+		{UserID: "u-dan", Sub: "sub-dan", DeletedAt: longAgo}, {UserID: "u-eve", DeletedAt: now.Add(-settle)}, {UserID: "u-new", DeletedAt: now.Add(-settle / 2)},
+	}
+	f.batches = map[string]int{"u-dan": 3, "u-eve": 1, "u-new": 1}
+	return f
+}
+
+// A mailbox deleted moments ago waits for the next run: a request or a queued
+// message that was under way may still write to it.
+func TestRun_ErasesTheMailboxesDeletedAWhileAgo(t *testing.T) {
+	f := withDeleted(newMail())
+
+	summary, logs, err := run(context.Background(), f)
+
+	if err != nil || summary != (Summary{Mailboxes: 3, Deleted: batch + 3, Erased: 2}) {
+		t.Errorf("Run = %+v, %v", summary, err)
+	}
+	if !reflect.DeepEqual(f.erased, []string{"u-dan", "u-eve"}) || f.eraseSize != batch {
+		t.Errorf("erased %v in batches of %d, want u-dan and u-eve in batches of %d", f.erased, f.eraseSize, batch)
+	}
+	if !strings.Contains(logs, `"erased":2`) {
+		t.Errorf("logs = %s, want how many were erased", logs)
+	}
+}
+
+// The last call takes the mailbox off the list, so all else comes before it.
+func TestRun_DeletesTheSignInAndTheThreadIndexFirst(t *testing.T) {
+	f := withDeleted(newMail())
+
+	if _, _, err := run(context.Background(), f); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	want := []string{"sign-in sub-dan", "threads u-dan", "erased u-dan", "threads u-eve", "erased u-eve"}
+	if !reflect.DeepEqual(f.steps, want) {
+		t.Errorf("steps = %q, want %q", f.steps, want)
+	}
+}
+
+func TestRun_KeepsAMailboxListedWhileItsSignInIsLeft(t *testing.T) {
+	f := withDeleted(newMail())
+	f.loginErr = map[string]error{"sub-dan": &smithy.GenericAPIError{Code: "TooManyRequestsException"}}
+
+	summary, logs, err := run(context.Background(), f)
+
+	if err == nil || summary.Failed != 1 || !reflect.DeepEqual(f.erased, []string{"u-eve"}) {
+		t.Errorf("Run = %+v, %v, erased %v; want u-dan left for the next run", summary, err, f.erased)
+	}
+	if !strings.Contains(logs, "u-dan") || !strings.Contains(logs, "TooManyRequestsException") {
+		t.Errorf("logs = %s, want the user ID and the cause", logs)
+	}
+}
+
+func TestRun_ADeletedMailboxThatFailsDoesNotStopTheOthers(t *testing.T) {
+	f := withDeleted(newMail())
+	f.eraseErr = map[string]error{"u-dan": store.ErrContention}
+
+	summary, logs, err := run(context.Background(), f)
+
+	if err == nil || summary.Failed != 1 || !reflect.DeepEqual(f.erased, []string{"u-eve"}) {
+		t.Errorf("Run = %+v, %v, erased %v; want one failure and u-eve erased", summary, err, f.erased)
+	}
+	if !strings.Contains(logs, "u-dan") || !strings.Contains(logs, "contention") {
+		t.Errorf("logs = %s, want the user ID and the cause", logs)
+	}
+}
+
+// Another run may have finished it since the list was read.
+func TestRun_ADeletedMailboxErasedMeanwhileIsNoFailure(t *testing.T) {
+	f := withDeleted(newMail())
+	f.eraseErr = map[string]error{"u-dan": store.ErrNoSuchUser}
+
+	if summary, _, err := run(context.Background(), f); err != nil || summary.Failed != 0 {
+		t.Errorf("Run = %+v, %v; want no failure", summary, err)
+	}
+}
+
+func TestRun_FailsWhenItCannotListTheDeletedMailboxes(t *testing.T) {
+	f := newMail()
+	f.goneErr = errors.New("boom")
+
+	if summary, _, err := run(context.Background(), f); err == nil || summary.Deleted != batch+3 {
+		t.Errorf("Run = %+v, %v; want an error after the old mail is deleted", summary, err)
+	}
+}
+
+func TestRun_StopsErasingBeforeItsDeadline(t *testing.T) {
+	f := withDeleted(&fakeMail{})
+	ctx, cancel := context.WithTimeout(context.Background(), timeToStop/2)
+	defer cancel()
+
+	summary, logs, err := run(ctx, f)
+
+	if err != nil || summary.Erased != 0 || len(f.erased) != 0 {
+		t.Errorf("Run = %+v, %v, erased %v; want nothing started", summary, err, f.erased)
 	}
 	if !strings.Contains(logs, "the next run continues") {
 		t.Errorf("logs = %s, want a note that the run stopped early", logs)

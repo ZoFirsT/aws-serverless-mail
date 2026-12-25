@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,6 +29,9 @@ type fakeUsers struct {
 	updateErr error
 	resets    []string // action and email, in order
 	resetErr  error
+	deletes   []store.Deletion
+	deleteErr error
+	deleted   []string // subs of the deleted mailboxes' Cognito users
 }
 
 type userUpdate struct {
@@ -98,7 +102,27 @@ func (f *fakeUsers) RecordReset(_ context.Context, by store.Actor, email, action
 	return nil
 }
 
+func (f *fakeUsers) DeleteUser(_ context.Context, by store.Actor, d store.Deletion) (string, error) {
+	if f.deleteErr != nil {
+		return "", f.deleteErr
+	}
+	f.actors = append(f.actors, by)
+	f.deletes = append(f.deletes, d)
+	signIn := f.users[d.Email].SignIn
+	delete(f.users, d.Email)
+	if !signIn {
+		return "", nil
+	}
+	return "sub-of-" + d.UserID, nil
+}
+
+func (f *fakeUsers) IsDeletedSignIn(_ context.Context, sub string) (bool, error) {
+	return slices.Contains(f.deleted, sub), nil
+}
+
 type fakeLogins struct {
+	deleted    []string // subs
+	deleteErr  error
 	created    []string
 	signedOut  []string
 	passwords  []string // emails whose password was reset
@@ -115,7 +139,7 @@ func (f *fakeLogins) CreateLogin(_ context.Context, email, domain string) (cogni
 	}
 	f.created = append(f.created, email+" "+domain)
 	if f.exists {
-		return cognito.Login{Sub: "sub-new"}, nil
+		return cognito.Login{Sub: "sub-old"}, nil
 	}
 	return cognito.Login{Sub: "sub-new", Created: true, TemporaryPassword: "Temp-first-1"}, nil
 }
@@ -141,6 +165,15 @@ func (f *fakeLogins) SignOut(_ context.Context, email string) error {
 		return f.signOutErr
 	}
 	f.signedOut = append(f.signedOut, email)
+	return nil
+}
+
+func (f *fakeLogins) DeleteLogin(_ context.Context, sub string) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	f.deleted = append(f.deleted, sub)
+	f.exists = false
 	return nil
 }
 

@@ -29,6 +29,16 @@ type fakeCognito struct {
 	setErr     error
 	tokensGone []string // pool/username whose authenticator was removed
 	tokenErr   error
+	deleted    []string // pool/username
+	deleteErr  error
+}
+
+func (f *fakeCognito) AdminDeleteUser(_ context.Context, in *cip.AdminDeleteUserInput, _ ...func(*cip.Options)) (*cip.AdminDeleteUserOutput, error) {
+	if f.deleteErr != nil {
+		return nil, f.deleteErr
+	}
+	f.deleted = append(f.deleted, aws.ToString(in.UserPoolId)+"/"+aws.ToString(in.Username))
+	return &cip.AdminDeleteUserOutput{}, nil
 }
 
 func (f *fakeCognito) AdminUserGlobalSignOut(_ context.Context, in *cip.AdminUserGlobalSignOutInput, _ ...func(*cip.Options)) (*cip.AdminUserGlobalSignOutOutput, error) {
@@ -245,6 +255,43 @@ func TestSignOut_Errors(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if err := (&Logins{Client: fake, PoolName: testPool}).SignOut(context.Background(), "alice@example.com"); err == nil {
 				t.Error("SignOut succeeded, want an error")
+			}
+		})
+	}
+}
+
+func TestDeleteLogin_DeletesTheUserBySub(t *testing.T) {
+	fake := &fakeCognito{}
+
+	err := (&Logins{Client: fake, PoolID: "p1"}).DeleteLogin(context.Background(), "sub-1")
+
+	if err != nil || len(fake.deleted) != 1 || fake.deleted[0] != "p1/sub-1" {
+		t.Errorf("DeleteLogin = %v; deleted %v", err, fake.deleted)
+	}
+}
+
+func TestDeleteLogin_AUserThatIsNotThereIsNoError(t *testing.T) {
+	fake := &fakeCognito{deleteErr: &types.UserNotFoundException{Message: aws.String("gone")}}
+
+	if err := (&Logins{Client: fake, PoolID: "p1"}).DeleteLogin(context.Background(), "sub-1"); err != nil {
+		t.Errorf("DeleteLogin = %v, want nil", err)
+	}
+}
+
+func TestDeleteLogin_Errors(t *testing.T) {
+	pools := []types.UserPoolDescriptionType{{Name: aws.String(testPool), Id: aws.String("p1")}}
+	tests := map[string]struct {
+		fake *fakeCognito
+		sub  string
+	}{
+		"no sub":            {&fakeCognito{pools: pools}, ""},
+		"pool lookup fails": {&fakeCognito{listErr: errors.New("throttled")}, "sub-1"},
+		"deletion fails":    {&fakeCognito{pools: pools, deleteErr: errors.New("denied")}, "sub-1"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			if err := (&Logins{Client: tc.fake, PoolName: testPool}).DeleteLogin(context.Background(), tc.sub); err == nil {
+				t.Error("DeleteLogin succeeded, want an error")
 			}
 		})
 	}

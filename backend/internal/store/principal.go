@@ -50,7 +50,8 @@ func (s *Store) GetPrincipal(ctx context.Context, sub string) (*auth.Principal, 
 // the status of an existing principal (a new one is ACTIVE), and an empty role
 // keeps the stored one. A mailbox has at most one Cognito user, a Cognito user
 // at most one mailbox, and the email must be the mailbox's own
-// (ErrPrincipalConflict); the mailbox must exist (ErrNoSuchUser). The super
+// (ErrPrincipalConflict), as it is for the Cognito user of a deleted mailbox;
+// the mailbox must exist (ErrNoSuchUser). The super
 // admin role is the operator's: an admin neither grants it nor changes a
 // principal that has it, and the last one keeps it (ErrLastSuperAdmin).
 func (s *Store) LinkPrincipal(ctx context.Context, by Actor, l auth.Link) error {
@@ -66,7 +67,14 @@ func (s *Store) LinkPrincipal(ctx context.Context, by Actor, l auth.Link) error 
 	if err := s.checkLinkedRole(ctx, by, l); err != nil {
 		return err
 	}
-	err := s.transact(ctx, by, l.Domain, []types.TransactWriteItem{
+	deleted, err := s.IsDeletedSignIn(ctx, l.Sub)
+	if err != nil {
+		return err
+	}
+	if deleted {
+		return fmt.Errorf("%w: the Cognito user %s belonged to a deleted mailbox; delete it, then invite again", ErrPrincipalConflict, l.Sub)
+	}
+	err = s.transact(ctx, by, l.Domain, []types.TransactWriteItem{
 		{Update: s.principalUpdate(by, l)},
 		{Update: &types.Update{
 			TableName:           aws.String(s.table),

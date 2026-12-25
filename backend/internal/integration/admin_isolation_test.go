@@ -27,6 +27,18 @@ func (w *world) handlerFor(fn string) http.Handler {
 	}[fn]
 }
 
+// carolsID stands in a path for the ID carol gets when a route creates her.
+const carolsID = "CAROLS-ID"
+
+// aim puts carol's ID into a path, once she is there.
+func (w *world) aim(path, domain string) string {
+	carol, err := w.db.GetUser(context.Background(), "carol@"+domain)
+	if err != nil {
+		return path
+	}
+	return strings.ReplaceAll(path, carolsID, carol.UserID)
+}
+
 // domainRoutes are every admin route that names a domain, aimed at d, in an
 // order the domain's own admin can run them in one after another.
 func domainRoutes(d string) []route {
@@ -43,6 +55,7 @@ func domainRoutes(d string) []route {
 		{"users", http.MethodPost, base + "/users/bob/password-reset", `{}`},
 		{"users", http.MethodPost, base + "/users/bob/totp-reset", `{}`},
 		{"users", http.MethodPatch, base + "/users/carol", `{"status":"SUSPENDED"}`},
+		{"users", http.MethodDelete, base + "/users/carol?userId=" + carolsID, ""},
 		{"domains", http.MethodPatch, base, `{"catchAll":"admin@` + d + `"}`},
 		{"domains", http.MethodPost, base + "/check", ""},
 	}
@@ -76,7 +89,7 @@ func TestTenantIsolation_ADomainAdminCannotReachAnotherDomain(t *testing.T) {
 	}
 
 	for _, r := range domainRoutes(domainB) {
-		got := call(t, w.handlerFor(r.fn), w.adminB, r.method, r.path, r.body)
+		got := call(t, w.handlerFor(r.fn), w.adminB, r.method, w.aim(r.path, domainB), r.body)
 		if got.status < 200 || got.status > 299 {
 			t.Errorf("%s %s as B's own admin = %d %s, want 2xx", r.method, r.path, got.status, got.body)
 		}
@@ -88,7 +101,7 @@ func TestTenantIsolation_ADomainAdminCannotReachAnotherDomain(t *testing.T) {
 func TestTenantIsolation_TheSuperAdminReachesEveryDomain(t *testing.T) {
 	w := newWorld(t)
 	for _, r := range domainRoutes(domainB) {
-		got := call(t, w.handlerFor(r.fn), w.super, r.method, r.path, r.body)
+		got := call(t, w.handlerFor(r.fn), w.super, r.method, w.aim(r.path, domainB), r.body)
 		if got.status < 200 || got.status > 299 {
 			t.Errorf("%s %s as the super admin = %d %s, want 2xx", r.method, r.path, got.status, got.body)
 		}
@@ -249,6 +262,10 @@ func TestTenantIsolation_TheStoreRefusesAnotherDomainsWrites(t *testing.T) {
 		}},
 		{"UpdateUser", func() error {
 			return w.db.UpdateUser(ctx, adminA, w.bob.email, store.UserChange{Status: auth.StatusSuspended, ExpectRole: auth.RoleUser})
+		}},
+		{"DeleteUser", func() error {
+			_, err := w.db.DeleteUser(ctx, adminA, store.Deletion{Email: "dave@" + domainB, UserID: dave.UserID})
+			return err
 		}},
 		{"UpdateDomain", func() error {
 			catchAll := w.bob.email

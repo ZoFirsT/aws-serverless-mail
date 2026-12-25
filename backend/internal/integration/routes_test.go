@@ -63,6 +63,7 @@ var covered = map[string]string{
 	"POST /api/admin/domains/{domain}/users/{local}/password-reset": "ADomainAdminCannotReachAnotherDomain",
 	"POST /api/admin/domains/{domain}/users/{local}/totp-reset":     "ADomainAdminCannotReachAnotherDomain",
 	"PATCH /api/admin/domains/{domain}/users/{local}":               "ADomainAdminCannotReachAnotherDomain",
+	"DELETE /api/admin/domains/{domain}/users/{local}":              "ADomainAdminCannotReachAnotherDomain, ADeletedMailboxIsClosedAtOnce",
 	"GET /api/admin/domains/{domain}/aliases":                       "ADomainAdminCannotReachAnotherDomain",
 	"PUT /api/admin/domains/{domain}/aliases/{local}":               "ADomainAdminCannotReachAnotherDomain, ADomainAdminCannotPointAnAliasAtAnotherDomain",
 	"DELETE /api/admin/domains/{domain}/aliases/{local}":            "ADomainAdminCannotReachAnotherDomain",
