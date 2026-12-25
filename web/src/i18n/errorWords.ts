@@ -55,6 +55,7 @@ export const enErrors = {
     sign_in_taken: 'The sign-in belongs to another mailbox. The operator of this service must sort it out.',
     invite_failed: 'The mailbox exists, but its sign-in could not be created. Use Invite to try again.',
     signout_failed: 'The user is suspended, but their sessions could not be ended. Save again to finish.',
+    mailbox_gone: 'This mailbox was already deleted.',
     reset_failed: 'The sign-in could not be reset completely. Use Reset sign-in on the mailbox to try again.',
 
     domain_exists: 'This domain is already here.',
@@ -78,6 +79,7 @@ export const enErrors = {
     invalid_message: (detail: string) => `The message cannot be used as it is: ${detail}.`,
     invalid_file: (detail: string) => `This file cannot be attached: ${detail}.`,
     forbidden: (detail: string) => `You may not do this: ${detail}.`,
+    mailbox_in_use: (detail: string) => `This mailbox still gets mail from: ${detail}. Point that mail somewhere else first.`,
   },
 }
 
@@ -129,6 +131,7 @@ export const thErrors: typeof enErrors = {
     sign_in_taken: 'บัญชีเข้าสู่ระบบนี้เป็นของกล่องจดหมายอื่น ต้องให้ผู้ดูแลเซิร์ฟเวอร์แก้ไข',
     invite_failed: 'สร้างกล่องจดหมายแล้ว แต่สร้างบัญชีเข้าสู่ระบบไม่สำเร็จ กด "เชิญ" เพื่อลองอีกครั้ง',
     signout_failed: 'ระงับผู้ใช้แล้ว แต่ยังออกจากระบบทุกเครื่องไม่สำเร็จ กดบันทึกอีกครั้งเพื่อให้เสร็จ',
+    mailbox_gone: 'กล่องจดหมายนี้ถูกลบไปแล้ว',
     reset_failed: 'รีเซ็ตการเข้าสู่ระบบไม่ครบทุกขั้น กด "รีเซ็ตการเข้าสู่ระบบ" ของกล่องนั้นเพื่อลองอีกครั้ง',
 
     domain_exists: 'มีโดเมนนี้อยู่ในระบบแล้ว',
@@ -150,5 +153,6 @@ export const thErrors: typeof enErrors = {
     invalid_message: (detail: string) => `ใช้เมลฉบับนี้ไม่ได้ ตรวจผู้รับ หัวเรื่อง เนื้อหา และไฟล์แนบ (${detail})`,
     invalid_file: (detail: string) => `แนบไฟล์นี้ไม่ได้ ตรวจชื่อ ชนิด และขนาดของไฟล์ (${detail})`,
     forbidden: (detail: string) => `คุณไม่มีสิทธิ์ทำรายการนี้ (${detail})`,
+    mailbox_in_use: (detail: string) => `ยังมีเมลส่งต่อมาที่กล่องนี้ เปลี่ยนให้ไปที่อื่นก่อนจึงจะลบได้ (${detail})`,
   },
 }

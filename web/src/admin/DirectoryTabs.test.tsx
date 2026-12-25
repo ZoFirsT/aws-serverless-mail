@@ -158,7 +158,7 @@ describe('Users tab', () => {
 
     expect(await screen.findByText(/sales@example.net was created, but its sign-in could not be/)).toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: 'Add mailbox' })).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByText(/was created, but its sign-in could not be/)).not.toBeInTheDocument()
   })
 
@@ -218,9 +218,11 @@ describe('Users tab', () => {
     table[`${BASE}/users?limit=50`] = { data: [{ ...ALICE, status: 'SUSPENDED' }, HELLO], meta: {} }
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Suspend' }))
     expect(await within(dialog).findByText(/Save again to finish/)).toBeInTheDocument()
-    expect(await rowOf('Mailboxes', 'alice@example.net')).toHaveTextContent('Suspended')
+    // The dialog is still open, so the table behind it is hidden from screen readers.
+    const behind = await screen.findByRole('table', { name: 'Mailboxes', hidden: true })
+    await waitFor(() => expect(behind).toHaveTextContent('Suspended'))
 
-    await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Status' }), 'ACTIVE')
+    await userEvent.selectOptions(await within(dialog).findByRole('combobox', { name: 'Status' }), 'ACTIVE')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
 
     expect(api.send).toHaveBeenLastCalledWith('PATCH', `${BASE}/users/alice`, { status: 'ACTIVE' })
@@ -382,7 +384,7 @@ describe('Aliases tab', () => {
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
 
     expect(await screen.findByText(/sales@example.net was not deleted. It is no longer there/)).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByText(/was not deleted/)).not.toBeInTheDocument()
   })
 
