@@ -5,14 +5,25 @@ import { ReturnFocus } from '../ui/ReturnFocus'
 
 const useStyles = makeStyles({
   table: { borderCollapse: 'collapse', width: '100%' },
-  head: { textAlign: 'start', paddingBottom: tokens.spacingVerticalXS, fontWeight: tokens.fontWeightSemibold },
-  key: { padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalM} ${tokens.spacingVerticalXS} 0`, whiteSpace: 'nowrap' },
+  head: {
+    textAlign: 'start',
+    paddingBottom: tokens.spacingVerticalS,
+    fontSize: tokens.fontSizeBase200,
+    fontWeight: tokens.fontWeightMedium,
+    color: tokens.colorNeutralForeground3,
+  },
+  row: { borderTop: `1px solid ${tokens.colorNeutralStroke2}` },
+  key: { padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM} ${tokens.spacingVerticalS} 0`, whiteSpace: 'nowrap' },
   kbd: {
+    display: 'inline-block',
+    minWidth: '22px',
+    textAlign: 'center',
     fontFamily: tokens.fontFamilyMonospace,
     padding: `0 ${tokens.spacingHorizontalXS}`,
     border: `1px solid ${tokens.colorNeutralStroke1}`,
+    borderBottomWidth: '2px',
     borderRadius: tokens.borderRadiusSmall,
-    backgroundColor: tokens.colorNeutralBackground3,
+    backgroundColor: tokens.colorNeutralBackground2,
   },
 })
 
@@ -46,7 +57,7 @@ export function ShortcutsDialog({ open, onClose }: { readonly open: boolean; rea
               </thead>
               <tbody>
                 {SHORTCUTS.map(([keys, what]) => (
-                  <tr key={keys.join('')}>
+                  <tr key={keys.join('')} className={styles.row}>
                     <td className={styles.key}>
                       {keys.map((key, i) => (
                         <span key={key}>

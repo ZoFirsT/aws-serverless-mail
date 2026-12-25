@@ -24,11 +24,13 @@ import type { BulkChange } from './useBulkActions'
 const TRASH = 'trash'
 
 const useStyles = makeStyles({
+  // Its first button stands over the column of the rows' boxes.
   bar: {
     display: 'flex',
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: tokens.spacingHorizontalXS,
+    minHeight: '36px',
     padding: `0 ${tokens.spacingHorizontalM}`,
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
   },

@@ -12,9 +12,9 @@ const useStyles = makeStyles({
   pane: { padding: `0 ${tokens.spacingHorizontalL} ${tokens.spacingVerticalM}` },
   // In the top bar, where the search has the middle to itself.
   bar: { width: '100%', maxWidth: '640px' },
-  box: { width: '100%', maxWidth: 'none' },
+  box: { width: '100%', maxWidth: 'none', minHeight: '36px', backgroundColor: tokens.colorNeutralBackground2 },
   note: { padding: tokens.spacingVerticalXXL },
-  count: { padding: `0 ${tokens.spacingHorizontalL} ${tokens.spacingVerticalXS}`, color: tokens.colorNeutralForeground3 },
+  count: { padding: `0 ${tokens.spacingHorizontalXL} ${tokens.spacingVerticalXS}`, color: tokens.colorNeutralForeground3 },
 })
 
 interface FolderSearchProps {

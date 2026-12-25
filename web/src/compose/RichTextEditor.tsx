@@ -12,27 +12,50 @@ import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
 import type { ReactElement } from 'react'
 import { EXTENSIONS, plainTextOf, textToHtml } from './richText'
 import { useI18n } from '../i18n/useI18n'
+import { useUiStyles } from '../ui/styles'
 
 const useStyles = makeStyles({
+  // As tall as the drawer lets it be, and never too small to write in.
+  root: { display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 0, paddingTop: tokens.spacingVerticalS },
   frame: {
-    border: `1px solid ${tokens.colorNeutralStroke1}`,
-    borderRadius: tokens.borderRadiusMedium,
+    display: 'flex',
+    flexDirection: 'column',
+    flexGrow: 1,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    borderRadius: tokens.borderRadiusLarge,
     backgroundColor: tokens.colorNeutralBackground1,
-    ':focus-within': { borderBottomColor: tokens.colorCompoundBrandStroke },
+    ':focus-within': {
+      borderTopColor: tokens.colorCompoundBrandStroke,
+      borderRightColor: tokens.colorCompoundBrandStroke,
+      borderBottomColor: tokens.colorCompoundBrandStroke,
+      borderLeftColor: tokens.colorCompoundBrandStroke,
+    },
   },
-  toolbar: { borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
+  toolbar: {
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: tokens.colorNeutralBackground2,
+    borderTopLeftRadius: tokens.borderRadiusLarge,
+    borderTopRightRadius: tokens.borderRadiusLarge,
+    padding: `${tokens.spacingVerticalXXS} ${tokens.spacingHorizontalXS}`,
+  },
   content: {
-    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
+    display: 'flex',
+    flexDirection: 'column',
+    flexGrow: 1,
+    padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalL}`,
+    cursor: 'text',
     '& .ProseMirror': {
       outline: 'none',
+      flexGrow: 1,
       minHeight: '264px',
       whiteSpace: 'pre-wrap',
+      lineHeight: '22px',
     },
     '& p': { margin: 0 },
     '& blockquote': {
       margin: `${tokens.spacingVerticalXS} 0`,
       paddingLeft: tokens.spacingHorizontalM,
-      borderLeft: `3px solid ${tokens.colorNeutralStroke1}`,
+      borderLeft: `3px solid ${tokens.colorBrandStroke2}`,
       color: tokens.colorNeutralForeground2,
     },
   },
@@ -108,6 +131,7 @@ function activeFormats(editor: Editor | null): ReadonlySet<Format> {
 /** The message body: a small formatting toolbar over a TipTap editor. */
 export function RichTextEditor({ initialText, initialHtml, autoFocus, onChange }: RichTextEditorProps) {
   const styles = useStyles()
+  const ui = useUiStyles()
   const { t } = useI18n()
   const labelId = useId('message-label')
   const editor = useEditor({
@@ -133,8 +157,11 @@ export function RichTextEditor({ initialText, initialHtml, autoFocus, onChange }
   })
 
   return (
-    <div>
-      <Label id={labelId}>{t.compose.message}</Label>
+    <div className={styles.root}>
+      {/* The box is plainly the message: its name is for those who cannot see it. */}
+      <Label id={labelId} className={ui.visuallyHidden}>
+        {t.compose.message}
+      </Label>
       <div className={styles.frame}>
         <Toolbar aria-label={t.compose.formatting} size="small" className={styles.toolbar} checkedValues={{ format: [...(active ?? [])] }}>
           {TOOLS.map((tool) => (

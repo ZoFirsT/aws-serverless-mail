@@ -32,8 +32,10 @@ const MAX_SUBJECT_CHARS = 200
 const MAX_TEXT_CHARS = 4000
 
 const useStyles = makeStyles({
-  body: { display: 'grid', gap: tokens.spacingVerticalM, alignContent: 'start' },
-  dates: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: tokens.spacingHorizontalM },
+  // The columns may shrink below what a date box would like, or the panel is cut off at its right edge.
+  body: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: tokens.spacingVerticalM, alignContent: 'start' },
+  dates: { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: tokens.spacingHorizontalM },
+  date: { minWidth: 0 },
   box: { minHeight: '160px' },
   footer: { justifyContent: 'flex-start' },
 })
@@ -164,10 +166,10 @@ function VacationForm({ saved, onClose }: VacationFormProps) {
         </Field>
         <div className={styles.dates}>
           <Field label={t.vacation.start}>
-            <Input type="date" value={form.first} disabled={busy} onChange={(_, data) => edit({ first: data.value })} />
+            <Input className={styles.date} type="date" value={form.first} disabled={busy} onChange={(_, data) => edit({ first: data.value })} />
           </Field>
           <Field label={t.vacation.end} validationState={problems.dates ? 'error' : 'none'} validationMessage={problems.dates}>
-            <Input type="date" value={form.last} min={form.first || undefined} disabled={busy} onChange={(_, data) => edit({ last: data.value })} />
+            <Input className={styles.date} type="date" value={form.last} min={form.first || undefined} disabled={busy} onChange={(_, data) => edit({ last: data.value })} />
           </Field>
         </div>
         <Field hint={t.vacation.datesHint} />

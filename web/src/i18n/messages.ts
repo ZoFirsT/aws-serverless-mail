@@ -339,6 +339,8 @@ export const en = {
     headerTo: 'To',
   },
   signIn: {
+    headline: 'Mail on your own domain.',
+    tagline: 'Private and serverless. Sign in to read and send mail from your own addresses.',
     title: 'Sign in',
     email: 'Email',
     password: 'Password',
@@ -1031,6 +1033,8 @@ export const th: Messages = {
     headerTo: 'ถึง',
   },
   signIn: {
+    headline: 'อีเมลบนโดเมนของคุณเอง',
+    tagline: 'ส่วนตัวและไม่ต้องดูแลเซิร์ฟเวอร์ เข้าสู่ระบบเพื่ออ่านและส่งอีเมลจากที่อยู่ของคุณ',
     title: 'เข้าสู่ระบบ',
     email: 'อีเมล',
     password: 'รหัสผ่าน',

@@ -9,35 +9,34 @@ Related documents: [Architecture](architecture.md) · [Decisions (ADR)](decision
 
 ## 1. Direction
 
-The interface takes its direction from Amazon's own websites: the AWS console and its open design
-system ([Cloudscape](https://cloudscape.design)), the AWS marketing site and the Amazon store. What
-those sites share is what this one uses:
+The interface takes its direction from modern financial-technology products: calm, precise and
+editorial, with one confident accent.
 
 | Trait | Here |
 |---|---|
-| An ink-navy bar at the top that never changes | The top bar is the same in light and dark mode |
-| A warm orange for the one main action | Primary buttons are orange with ink text |
-| Blue for links, selection and focus | The open folder, the open message, tabs, checkboxes, the focus ring |
-| Pill buttons and soft, rounded surfaces | Buttons 20 px, fields 8 px, notices 12 px, surfaces 16 px |
-| Dense, readable text | 14 px body on a 20 px line, bold headings |
-| Paper on a quiet canvas | White panes with a light shadow on a cool grey page |
+| One indigo for the main action | Primary buttons are solid indigo with white text; links, selection and focus use the same hue |
+| Deep navy instead of black | Body text is navy ink; the folder rail and the compose header are solid navy |
+| A gradient mesh as the brand's backdrop | Sign-in and the top of the admin pages only, never behind mail or tables |
+| Large, light page titles | 24 to 32 px at weight 300, slightly tightened |
+| Small, decisive corners | Buttons 4 px, fields 6 px, rows 8 px, cards 12 px |
+| Hairlines and soft blue-grey shadows | White cards on a cool off-white page |
+| Figures that line up | Tabular numerals for times, sizes and counts |
 
-The reference is a direction, not a copy. The product has its own name and its own mark, an ink
-envelope on an orange tile. It uses no Amazon or AWS name, logo or artwork, and not the Amazon Ember
-typeface, which is not licensed for others.
+The reference is a direction, not a copy. The product has its own name and its own mark, a white
+envelope on an indigo tile. It uses no other company's name, logo, artwork or typeface.
 
 The components are still [Fluent UI 2](https://react.fluentui.dev): their behavior, keyboard support
 and accessibility stay as tested. The design system is a theme and a set of recipes over them.
 
 ## 2. Principles
 
-1. **One main action per screen.** Only one button is orange. Everything else is an outline, a quiet
-   icon button or a link.
-2. **Color has a meaning.** Orange starts something, blue is where you are or can go, red destroys,
-   green is healthy. No color is decoration only.
+1. **One main action per screen.** Only one button is solid indigo. Everything else is an outline, a
+   quiet icon button or a link.
+2. **Color has a meaning.** Indigo is where you can act or where you are, red destroys, green is
+   healthy, amber warns. The mesh is the one exception: it is decoration, and it carries nothing.
 3. **Never color alone.** A state has an icon and a word as well as a color; an unread message has a
    dot and bold text.
-4. **Tokens, not values.** A component reads the theme. A hex value, a radius or a fixed size is
+4. **Tokens, not values.** A component reads the theme. A color, a corner radius or a frame size is
    written once, in `web/src/design/tokens.ts`.
 5. **The same part for the same job.** An empty place, a status, a section and a page header each
    have one shared part (section 6).
@@ -49,85 +48,101 @@ and accessibility stay as tested. The design system is a theme and a set of reci
 
 | Role | Light | Dark | Contrast (light) |
 |---|---|---|---|
-| Text | `#0f141a` | `#dedee3` | |
-| Secondary text | `#424650` | `#c6c6cd` | 9.4 : 1 on white |
-| Muted text | `#656871` | `#a4a4ad` | 5.6 : 1 on white, 5.2 : 1 on the canvas |
-| Surface | `#ffffff` | `#161d26` | |
-| Canvas | `#f6f6f9` | `#0f141a` | |
-| Top bar | `#161d26` | `#161d26` | bar text 12.6 : 1 |
-| Primary action | `#ff9900`, ink text | the same | 8.6 : 1 |
-| Link, selection, focus | `#006ce0` | `#42b4ff` | 5.0 : 1 on white |
-| Selected row | `#f0fbff` | `#001129` | |
-| Success | `#00802f` | `#2bb534` | 5.1 : 1 |
-| Danger | `#db0000` | `#ff7a7a` | 5.2 : 1 |
-| Warning | `#855900` | `#fbd332` | 6.1 : 1 |
-| Field border | `#8c8c94` | `#8c8c94` | 3.3 : 1 (WCAG 1.4.11 asks for 3 : 1) |
+| Text | `#0d253d` | `#e6e9f5` | 15.6 : 1 on white |
+| Secondary text | `#273951` | `#c3c8e0` | 11.7 : 1 on white |
+| Muted text | `#5b6b84` | `#9aa1c4` | 5.4 : 1 on white, 5.1 : 1 on the page |
+| Surface | `#ffffff` | `#121735` | |
+| Page | `#f6f9fc` | `#0b0f26` | |
+| Primary action | `#533afd`, white text | the same | 6.2 : 1 |
+| Link, selection, focus | `#533afd` | `#a9a4ff` | 6.2 : 1 on white |
+| Selected row | `#eeedff` | `#242a63` | muted text 4.7 : 1 |
+| Folder rail | `#1c1e54` | the same | rail text 9.9 : 1 |
+| Success | `#007a3d` | `#4ade8a` | 5.5 : 1 |
+| Danger | `#c8102e` | `#ff8a9b` | 5.9 : 1 |
+| Warning | `#8a5300` | `#ffd27a` | 5.9 : 1 on its own tint |
+| Field border | `#7c8da6` | `#6a73a8` | 3.4 : 1 (WCAG 1.4.11 asks for 3 : 1) |
 
-Text on the orange button is ink, never white: white on `#ff9900` does not reach 4.5 : 1.
+The mesh stops (cream, sherbet, lavender, indigo, ruby and magenta) are in `tokens.ts` too and are
+used by `GradientMesh` and nowhere else.
 
 ### Type
 
-- **Family**: Open Sans for Latin text and Noto Sans Thai for Thai, both variable fonts served from
-  the app's own origin (`@fontsource-variable`, OFL 1.1). No font comes from another host.
-- **Scale**: Fluent's own. Body 14/20; a page's title `Title3` (24/32); a pane's title `Subtitle1`
-  (20/28); a section's heading `Subtitle2` (16/22); notes `Caption1` (12/16).
-- **Weight**: regular for text, semibold for labels, headings and unread mail.
+- **Family**: Inter (with its optical sizes) for Latin text and Noto Sans Thai for Thai, both
+  variable fonts served from the app's own origin (`@fontsource-variable`, OFL 1.1). No font comes
+  from another host.
+- **Scale**: Fluent's own for body text and controls (14/20). Titles come from `useUiStyles`:
+
+| Style | Size / line (Latin) | Line for Thai | Used by |
+|---|---|---|---|
+| `display` | 32/40, 26/34 on a phone | 48, 40 on a phone | A page's title (admin) |
+| `title` | 24/32 | 38 | A pane's or a form's title |
+
+- **Weight**: light (300) for titles, regular for text, medium for buttons and labels, semibold for
+  unread mail and the current place.
+- **Thai**: it has marks above and below the line, so it gets taller lines and no letter tightening
+  (`':lang(th)'`). Text that people write, such as a subject, is never tightened.
 
 ### Shape and depth
 
 | Token | Value | Used by |
 |---|---|---|
-| `radius.small` | 4 px | Checkboxes, keys |
-| `radius.medium` | 8 px | Fields, menus, folder rows |
-| `radius.large` | 12 px | Notices, sections |
-| `radius.surface` | 16 px | Panes, cards, dialogs |
-| `radius.pill` | 20 px | Buttons |
-| `shadow.surface` | hairline and a soft 8 px blur | Panes |
-| `shadow.raised` | 20 px blur | Menus, popovers |
-| `shadow.overlay` | 36 px blur | Dialogs, drawers |
+| `radius.small` | 4 px | Buttons, checkboxes, keys |
+| `radius.medium` | 6 px | Fields, folder rows, section links |
+| `radius.large` | 8 px | Message rows, notices, menus |
+| `radius.surface` | 12 px | Cards and dialogs |
+| `radius.pill` | 999 px | Status tags and counts, never buttons |
+| `shadow.surface` | 3 px blur, blue-grey | Cards, primary buttons |
+| `shadow.raised` | 24 px blur | Menus, popovers |
+| `shadow.overlay` | 60 px blur | Dialogs, drawers, the sign-in card |
 
-Spacing is Fluent's 4 px scale: 4, 8, 12, 16, 20, 24, 32. Motion is Fluent's own too: its durations and curves are not changed.
+Spacing is Fluent's 4 px scale: 4, 8, 12, 16, 20, 24, 32. Motion is Fluent's own too: its durations
+and curves are not changed.
 
 ### Sizes
 
 | Token | Value |
 |---|---|
-| `size.topBar` | 48 px |
-| `size.folderNav` | 248 px |
+| `size.topBar` | 56 px |
+| `size.folderNav` | 232 px |
 | `size.listPane` | 400 px |
-| `size.readable` | 720 px, the widest a column of settings gets |
+| `size.message` | 960 px, the widest card of an open message |
+| `size.page` | 1120 px, the widest admin page |
+| `size.readable` | 720 px, the widest a line of text gets |
 | `size.formCard` | 400 px, a form alone on a page |
-| `size.messageRow` | 76 px (the list is virtual and must know it) |
+| `size.messageRow` | 84 px (the list is virtual and must know it) |
 
 ## 4. Layout
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│ ☰  mark  Product   [ sections ]   [ search ]        account ▾ │  top bar, ink
-├───────────┬───────────────────┬──────────────────────────────┤
-│ New       │ Inbox  12 unread  │  Reply  Reply all  Forward …  │
-│ message   │ ─────────────────  │ ───────────────────────────── │
-│           │ ● sender     21:32 │  Subject                      │
-│ Inbox  12 │   subject          │  (avatar) sender <address>    │
-│ Sent      │   first words…     │                               │
-│ Drafts    │                    │  the message                  │
-└───────────┴───────────────────┴──────────────────────────────┘
-  folders on    list pane            reading pane
-  the canvas    (surface)            (surface)
+│ ☰  mark  Product  ( Mail )( Admin )  [ search ]    account ▾ │  top bar, white
+├───────────┬────────────────┬─────────────────────────────────┤
+│ New       │ Inbox (12)     │   ┌─────────────────────────┐   │
+│ message   │ ─────────────  │   │ Reply  Reply all  …     │   │
+│           │ ● sender 21:32 │   │ Subject                 │   │
+│ Inbox  12 │   subject      │   │ (avatar) sender         │   │
+│ Sent      │   first words… │   │                         │   │
+│ Drafts    │                │   │ the message             │   │
+│           │                │   └─────────────────────────┘   │
+└───────────┴────────────────┴─────────────────────────────────┘
+  navy rail    list column        message card on the page
 ```
 
 - **Top bar**: the folders button, the mark and the product's name, the sections (Mail, Admin; only
   for an admin), the page's search in the middle, the account menu at the end. A page puts its own
   part into the bar through `useTopBarSlot` (the mail page puts its search there).
-- **Mail**: the folders lie on the canvas; the list and the message are two surfaces beside each
-  other. The button that starts a message stands above the folders; when the folders are closed or
-  the screen is narrow, the list's header has it.
-- **Admin**: a breadcrumb, then one surface with a page header, tabs and the tab's content. Settings
-  in a tab are sections no wider than `size.readable`.
-- **Sign-in**: the mark and the name above one card, a little above the middle of the page. The
-  page scrolls when a step is taller than the screen.
+- **Mail**: the navy rail holds the folders and the button that starts a message; the list is a
+  white column; the open message is a card in the space that is left. When the rail is closed or the
+  screen is narrow, the list's header has the button.
+- **Compose**: a 720 px drawer from the end, with a navy header. From, To and Subject are rows with
+  the label beside the field; the editor fills the rest.
+- **Admin**: a centered column (`size.page`) under a mesh band: breadcrumb, a large title, tabs and
+  the tab's content as cards. A dangerous section has a red border and the full width.
+- **Sign-in**: the mesh behind a slanted backdrop, a headline beside a raised card. On a phone the
+  headline sits above the card.
 - **Narrow screens** (up to 900 px, `NARROW_MEDIA`): one pane at a time, without margins, radius or
-  shadow; the folders open over the mail; the search moves from the bar into the list.
+  shadow; the folders open over the mail; the search moves from the bar into the list. Below 360 px
+  the bar shows only the mark when the sections are there too.
 
 ## 5. Component recipes
 
@@ -136,13 +151,15 @@ screen restyles a control by itself.
 
 | Component | Recipe |
 |---|---|
-| Button | A pill. `primary` is orange with ink text. `secondary` is a blue outline. `subtle` is for icons in toolbars |
+| Button | 4 px corners, medium weight. `primary` is solid indigo. `secondary` is indigo words in a soft indigo outline. `subtle` is for icons in toolbars |
 | Destructive button | `data-tone="danger"`: red outline, or solid red when it is the primary of a confirmation |
-| Input, textarea, select, search box | 8 px corners, a full border instead of Fluent's underline, a blue ring on focus |
-| Field label | Semibold |
-| Notice (message bar) | 12 px corners |
-| Folder row | No box until hovered; the open folder is tinted blue, with no marker beside it |
-| Table header | Semibold, secondary text |
+| Input, textarea, select, search box | 6 px corners, a full border instead of Fluent's underline, an indigo ring on focus |
+| Field label | Medium weight, secondary text |
+| Notice (message bar) | 8 px corners |
+| Dialog and drawer title | Light, 22 px; a drawer's header and footer are set apart by hairlines |
+| Menu | 8 px corners, a hairline and the raised shadow |
+| Folder row | No box until hovered; the open folder is a veil of light over the navy |
+| Table | Small muted headings, tabular figures, a row that tints on hover |
 
 A recipe's classes are added after a component's own `className`, so a recipe wins over a local
 override of the same property. Where an element needs another shape, use a plain element: the
@@ -152,10 +169,13 @@ section links in the top bar are `<a>`, not buttons.
 
 | Part | File | Use it for |
 |---|---|---|
-| `useUiStyles().surface` | `web/src/ui/styles.ts` | Whatever a page's content lies on |
-| `useUiStyles().pageHeader` / `pageBody` | `web/src/ui/styles.ts` | The title row of a page and the content under it |
+| `useUiStyles().surface` | `web/src/ui/styles.ts` | A card a page's content lies on |
 | `useUiStyles().section` | `web/src/ui/styles.ts` | A group of settings with its own heading |
-| `useUiStyles().muted` / `visuallyHidden` | `web/src/ui/styles.ts` | Notes; text for screen readers only |
+| `useUiStyles().column` | `web/src/ui/styles.ts` | A centered page that does not get too wide |
+| `useUiStyles().pageHeader` / `pageBody` | `web/src/ui/styles.ts` | The title row of a page and the content under it |
+| `useUiStyles().display` / `title` | `web/src/ui/styles.ts` | Page and pane titles |
+| `useUiStyles().numeric` / `muted` / `visuallyHidden` | `web/src/ui/styles.ts` | Aligned figures; notes; text for screen readers only |
+| `GradientMesh` | `web/src/ui/GradientMesh.tsx` | The brand's backdrop; `soft` where controls stand on it |
 | `EmptyState` | `web/src/ui/EmptyState.tsx` | A place with nothing in it: an icon, a sentence, what to do next |
 | `StatusIndicator` | `web/src/ui/StatusIndicator.tsx` | The state of a domain, a mailbox or a DNS record |
 | `ConfirmDialog` | `web/src/ui/ConfirmDialog.tsx` | A question before a change that is hard to undo; `destructive` when it deletes |
@@ -174,13 +194,16 @@ section links in the top bar are `<a>`, not buttons.
   starts on Cancel, ignores Enter and clicks beside it, and enables the red button only once the
   loss is accepted and the full name is typed. `DeleteMailboxDialog` is the example.
 - Show the state of a thing with `StatusIndicator`, not with a colored badge.
+- Give a grid that holds a message bar or date fields a column that may shrink
+  (`minmax(0, 1fr)`), or a narrow panel is cut off at its edge.
 - Check a new screen in light and dark, in English and Thai, and at 320 px.
 
 **Don't**
 
-- Don't add a second orange button to a screen.
-- Don't write a hex value, a radius or a pixel size in a component; add a token.
+- Don't add a second solid indigo button to a screen.
+- Don't write a color, a radius or a frame size in a component; add a token.
 - Don't write a new muted-text or hidden-text style; they are in `useUiStyles`.
 - Don't use red for anything but an error or an action that destroys.
+- Don't put the mesh behind mail or tables, or text on it without checking the contrast.
 - Don't load a font, an icon or a style sheet from another host: the content security policy
   refuses it, and the app must not tell a third party who reads mail.

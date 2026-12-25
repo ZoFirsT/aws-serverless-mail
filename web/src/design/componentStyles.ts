@@ -1,53 +1,64 @@
 /* eslint-disable react/immutability -- A Fluent style hook is handed the component's state to change: that is its contract. */
 import {
   type ButtonState,
+  type DialogSurfaceState,
+  type DialogTitleState,
+  type DrawerBodyState,
+  type DrawerFooterState,
+  type DrawerHeaderState,
+  type DrawerHeaderTitleState,
   type FieldState,
   type FluentProviderCustomStyleHooks,
   type InputState,
+  type MenuPopoverState,
   type MessageBarState,
   type NavItemState,
   type SelectState,
+  type TableCellState,
   type TableHeaderCellState,
+  type TableRowState,
   type TextareaState,
   makeStyles,
   mergeClasses,
   tokens,
 } from '@fluentui/react-components'
 import { iconFilledClassName, iconRegularClassName } from '@fluentui/react-icons'
-import { radius } from './tokens'
+import { radius, rail } from './tokens'
 
 /**
  * How this app's controls differ from Fluent's own look, in one place
  * (docs/design-system.md): the provider hands these to every button, input,
- * notice and table, so no screen restyles a control by itself.
+ * dialog, menu and table, so no screen restyles a control by itself.
  */
 
+const ICONS = `& .${iconFilledClassName}, & .${iconRegularClassName}`
+
+/** The same color on all four sides; Griffel takes no border shorthand. */
+const border = (color: string) => ({
+  borderTopColor: color,
+  borderRightColor: color,
+  borderBottomColor: color,
+  borderLeftColor: color,
+})
+
 const useButtonStyles = makeStyles({
-  base: { borderRadius: radius.pill },
-  // The second action of a screen: an outline in the blue of links.
+  base: { borderRadius: radius.small, fontWeight: tokens.fontWeightMedium },
+  primary: { boxShadow: tokens.shadow4, ':disabled': { boxShadow: 'none' } },
+  // The second action of a screen: indigo words in a quiet indigo outline.
   secondary: {
     color: tokens.colorBrandForeground1,
-    borderTopColor: tokens.colorBrandStroke1,
-    borderRightColor: tokens.colorBrandStroke1,
-    borderBottomColor: tokens.colorBrandStroke1,
-    borderLeftColor: tokens.colorBrandStroke1,
+    ...border(tokens.colorBrandStroke2),
     ':hover': {
       color: tokens.colorBrandForeground1,
       backgroundColor: tokens.colorBrandBackground2,
-      borderTopColor: tokens.colorBrandStroke1,
-      borderRightColor: tokens.colorBrandStroke1,
-      borderBottomColor: tokens.colorBrandStroke1,
-      borderLeftColor: tokens.colorBrandStroke1,
-      [`& .${iconFilledClassName}, & .${iconRegularClassName}`]: { color: tokens.colorBrandForeground1 },
+      ...border(tokens.colorBrandStroke1),
+      [ICONS]: { color: tokens.colorBrandForeground1 },
     },
-    // The deeper tint needs the deeper blue to stay readable on it.
+    // The deeper tint needs the deeper indigo to stay readable on it.
     ':hover:active': {
       color: tokens.colorBrandForeground2,
       backgroundColor: tokens.colorBrandBackground2Hover,
-      borderTopColor: tokens.colorBrandStroke1,
-      borderRightColor: tokens.colorBrandStroke1,
-      borderBottomColor: tokens.colorBrandStroke1,
-      borderLeftColor: tokens.colorBrandStroke1,
+      ...border(tokens.colorBrandStroke1),
     },
   },
 })
@@ -57,38 +68,19 @@ const useControlStyles = makeStyles({
   noUnderline: { '::after': { display: 'none' } },
   border: {
     borderRadius: radius.medium,
-    borderTopColor: tokens.colorNeutralStrokeAccessible,
-    borderRightColor: tokens.colorNeutralStrokeAccessible,
-    borderBottomColor: tokens.colorNeutralStrokeAccessible,
-    borderLeftColor: tokens.colorNeutralStrokeAccessible,
-    ':hover': {
-      borderTopColor: tokens.colorNeutralStrokeAccessibleHover,
-      borderRightColor: tokens.colorNeutralStrokeAccessibleHover,
-      borderBottomColor: tokens.colorNeutralStrokeAccessibleHover,
-      borderLeftColor: tokens.colorNeutralStrokeAccessibleHover,
-    },
+    ...border(tokens.colorNeutralStrokeAccessible),
+    ':hover': border(tokens.colorNeutralStrokeAccessibleHover),
   },
   ring: {
     ':focus-within': {
-      borderTopColor: tokens.colorCompoundBrandStroke,
-      borderRightColor: tokens.colorCompoundBrandStroke,
-      borderBottomColor: tokens.colorCompoundBrandStroke,
-      borderLeftColor: tokens.colorCompoundBrandStroke,
-      boxShadow: `0 0 0 1px ${tokens.colorCompoundBrandStroke}`,
+      ...border(tokens.colorCompoundBrandStroke),
+      boxShadow: `0 0 0 1px ${tokens.colorCompoundBrandStroke}, 0 0 0 4px ${tokens.colorBrandBackground2}`,
       // A pointer over the field it is typing in must not grey the border again.
-      ':hover': {
-        borderTopColor: tokens.colorCompoundBrandStroke,
-        borderRightColor: tokens.colorCompoundBrandStroke,
-        borderBottomColor: tokens.colorCompoundBrandStroke,
-        borderLeftColor: tokens.colorCompoundBrandStroke,
-      },
+      ':hover': border(tokens.colorCompoundBrandStroke),
     },
     ':focus': {
-      borderTopColor: tokens.colorCompoundBrandStroke,
-      borderRightColor: tokens.colorCompoundBrandStroke,
-      borderBottomColor: tokens.colorCompoundBrandStroke,
-      borderLeftColor: tokens.colorCompoundBrandStroke,
-      boxShadow: `0 0 0 1px ${tokens.colorCompoundBrandStroke}`,
+      ...border(tokens.colorCompoundBrandStroke),
+      boxShadow: `0 0 0 1px ${tokens.colorCompoundBrandStroke}, 0 0 0 4px ${tokens.colorBrandBackground2}`,
     },
   },
   rounded: { borderRadius: radius.medium },
@@ -98,17 +90,12 @@ const useDangerStyles = makeStyles({
   // An action that destroys something: red, so it is not taken for the usual one.
   outline: {
     color: tokens.colorStatusDangerForeground1,
-    borderTopColor: tokens.colorStatusDangerForeground1,
-    borderRightColor: tokens.colorStatusDangerForeground1,
-    borderBottomColor: tokens.colorStatusDangerForeground1,
-    borderLeftColor: tokens.colorStatusDangerForeground1,
+    ...border(tokens.colorStatusDangerForeground1),
     ':hover': {
       color: tokens.colorStatusDangerForeground1,
       backgroundColor: tokens.colorStatusDangerBackground1,
-      borderTopColor: tokens.colorStatusDangerForeground1,
-      borderRightColor: tokens.colorStatusDangerForeground1,
-      borderBottomColor: tokens.colorStatusDangerForeground1,
-      borderLeftColor: tokens.colorStatusDangerForeground1,
+      ...border(tokens.colorStatusDangerForeground1),
+      [ICONS]: { color: tokens.colorStatusDangerForeground1 },
     },
     ':hover:active': { color: tokens.colorStatusDangerForeground1, backgroundColor: tokens.colorStatusDangerBackground1 },
   },
@@ -124,32 +111,57 @@ const useDangerStyles = makeStyles({
 export const DANGER_TONE = 'danger'
 
 const useFieldStyles = makeStyles({
-  label: { fontWeight: tokens.fontWeightSemibold },
+  label: { fontWeight: tokens.fontWeightMedium, color: tokens.colorNeutralForeground2 },
 })
 
 const useMessageBarStyles = makeStyles({
   root: { borderRadius: radius.large },
 })
 
+const useDialogStyles = makeStyles({
+  surface: { borderRadius: radius.surface, boxShadow: tokens.shadow64 },
+  // Large and light, as the pages' titles are; Thai needs the taller line.
+  title: { fontSize: '22px', lineHeight: '30px', fontWeight: 300, letterSpacing: '-0.01em', ':lang(th)': { letterSpacing: 0, lineHeight: '34px' } },
+})
+
+// Every side panel: its title and its buttons stand apart from what scrolls between them.
+const useDrawerStyles = makeStyles({
+  header: { borderBottom: `1px solid ${tokens.colorNeutralStroke2}`, paddingBottom: tokens.spacingVerticalL },
+  body: { paddingTop: tokens.spacingVerticalL, paddingBottom: tokens.spacingVerticalL },
+  footer: { borderTop: `1px solid ${tokens.colorNeutralStroke2}` },
+})
+
+const useMenuStyles = makeStyles({
+  popover: { borderRadius: radius.large, boxShadow: tokens.shadow16, border: `1px solid ${tokens.colorNeutralStroke2}` },
+})
+
+// The folders are the only Nav, and their rail is navy in light and dark alike.
 const useNavItemStyles = makeStyles({
-  // On the canvas a folder has no box of its own until the pointer is on it.
   root: {
     borderRadius: radius.medium,
     backgroundColor: tokens.colorTransparentBackground,
-    ':hover': { backgroundColor: tokens.colorSubtleBackgroundHover },
-    ':active': { backgroundColor: tokens.colorSubtleBackgroundPressed },
+    color: rail.foreground,
+    [ICONS]: { color: rail.foreground },
+    ':hover': { backgroundColor: rail.hover, color: rail.foregroundStrong, [ICONS]: { color: rail.foregroundStrong } },
+    ':active': { backgroundColor: rail.selected, color: rail.foregroundStrong },
+    ':focus-visible': { outline: `2px solid ${rail.focus}`, outlineOffset: '-2px' },
   },
-  // The open folder is a tinted row, so it needs no marker beside it.
+  // The open folder is a veil of light over the navy, so it needs no marker beside it.
   selected: {
-    backgroundColor: tokens.colorBrandBackground2,
-    color: tokens.colorBrandForeground1,
+    backgroundColor: rail.selected,
+    color: rail.foregroundStrong,
+    fontWeight: tokens.fontWeightSemibold,
+    [ICONS]: { color: rail.foregroundStrong },
     '::after': { display: 'none' },
-    ':hover': { backgroundColor: tokens.colorBrandBackground2Hover, color: tokens.colorBrandForeground2 },
+    ':hover': { backgroundColor: rail.selected, color: rail.foregroundStrong },
   },
 })
 
-const useTableHeaderCellStyles = makeStyles({
-  root: { fontWeight: tokens.fontWeightSemibold, color: tokens.colorNeutralForeground2 },
+const useTableStyles = makeStyles({
+  head: { fontWeight: tokens.fontWeightMedium, fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground3 },
+  // Money, sizes and counts line up in a column.
+  cell: { fontVariantNumeric: 'tabular-nums' },
+  row: { ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover, color: tokens.colorNeutralForeground1 } },
 })
 
 const isInvalid = (control: { readonly 'aria-invalid'?: unknown }): boolean => `${control['aria-invalid']}` === 'true'
@@ -164,6 +176,7 @@ function useButtonRecipe(state: unknown): void {
   button.root.className = mergeClasses(
     button.root.className,
     styles.base,
+    enabled && primary && styles.primary,
     enabled && button.appearance === 'secondary' && styles.secondary,
     danger && !primary && dangerStyles.outline,
     danger && primary && dangerStyles.solid,
@@ -221,6 +234,50 @@ function useMessageBarRecipe(state: unknown): void {
   bar.root.className = mergeClasses(bar.root.className, styles.root)
 }
 
+function useDialogSurfaceRecipe(state: unknown): void {
+  const dialog = state as DialogSurfaceState
+  const styles = useDialogStyles()
+  dialog.root.className = mergeClasses(dialog.root.className, styles.surface)
+}
+
+function useDialogTitleRecipe(state: unknown): void {
+  const title = state as DialogTitleState
+  const styles = useDialogStyles()
+  title.root.className = mergeClasses(title.root.className, styles.title)
+}
+
+function useDrawerTitleRecipe(state: unknown): void {
+  const header = state as DrawerHeaderTitleState
+  const styles = useDialogStyles()
+  if (header.heading) {
+    header.heading.className = mergeClasses(header.heading.className, styles.title)
+  }
+}
+
+function useDrawerHeaderRecipe(state: unknown): void {
+  const header = state as DrawerHeaderState
+  const styles = useDrawerStyles()
+  header.root.className = mergeClasses(header.root.className, styles.header)
+}
+
+function useDrawerBodyRecipe(state: unknown): void {
+  const body = state as DrawerBodyState
+  const styles = useDrawerStyles()
+  body.root.className = mergeClasses(body.root.className, styles.body)
+}
+
+function useDrawerFooterRecipe(state: unknown): void {
+  const footer = state as DrawerFooterState
+  const styles = useDrawerStyles()
+  footer.root.className = mergeClasses(footer.root.className, styles.footer)
+}
+
+function useMenuPopoverRecipe(state: unknown): void {
+  const popover = state as MenuPopoverState
+  const styles = useMenuStyles()
+  popover.root.className = mergeClasses(popover.root.className, styles.popover)
+}
+
 function useNavItemRecipe(state: unknown): void {
   const item = state as NavItemState
   const styles = useNavItemStyles()
@@ -229,8 +286,20 @@ function useNavItemRecipe(state: unknown): void {
 
 function useTableHeaderCellRecipe(state: unknown): void {
   const cell = state as TableHeaderCellState
-  const styles = useTableHeaderCellStyles()
-  cell.root.className = mergeClasses(cell.root.className, styles.root)
+  const styles = useTableStyles()
+  cell.root.className = mergeClasses(cell.root.className, styles.head)
+}
+
+function useTableCellRecipe(state: unknown): void {
+  const cell = state as TableCellState
+  const styles = useTableStyles()
+  cell.root.className = mergeClasses(cell.root.className, styles.cell)
+}
+
+function useTableRowRecipe(state: unknown): void {
+  const row = state as TableRowState
+  const styles = useTableStyles()
+  row.root.className = mergeClasses(row.root.className, styles.row)
 }
 
 export const componentStyles: FluentProviderCustomStyleHooks = {
@@ -243,6 +312,15 @@ export const componentStyles: FluentProviderCustomStyleHooks = {
   useSelectStyles_unstable: useSelectRecipe,
   useFieldStyles_unstable: useFieldRecipe,
   useMessageBarStyles_unstable: useMessageBarRecipe,
+  useDialogSurfaceStyles_unstable: useDialogSurfaceRecipe,
+  useDialogTitleStyles_unstable: useDialogTitleRecipe,
+  useDrawerHeaderTitleStyles_unstable: useDrawerTitleRecipe,
+  useDrawerHeaderStyles_unstable: useDrawerHeaderRecipe,
+  useDrawerBodyStyles_unstable: useDrawerBodyRecipe,
+  useDrawerFooterStyles_unstable: useDrawerFooterRecipe,
+  useMenuPopoverStyles_unstable: useMenuPopoverRecipe,
   useNavItemStyles_unstable: useNavItemRecipe,
   useTableHeaderCellStyles_unstable: useTableHeaderCellRecipe,
+  useTableCellStyles_unstable: useTableCellRecipe,
+  useTableRowStyles_unstable: useTableRowRecipe,
 }

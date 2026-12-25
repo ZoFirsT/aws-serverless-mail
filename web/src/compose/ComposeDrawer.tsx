@@ -30,14 +30,31 @@ import { type MessageBody, RichTextEditor } from './RichTextEditor'
 import { useAttachments } from './useAttachments'
 import { AUTOSAVE_MS, AUTOSAVE_WITH_FILES_MS, type SaveState, useDraftSaver } from './useDraftSaver'
 import { useI18n } from '../i18n/useI18n'
+import { rail } from '../design/tokens'
 import type { Messages } from '../i18n/messages'
 
 /** The sender keeps the Sent copy a moment after the API queues the message. */
 const SENT_REFRESH_MS = 3000
 
 const useStyles = makeStyles({
-  body: { display: 'grid', gap: tokens.spacingVerticalM, alignContent: 'start' },
-  footer: { justifyContent: 'flex-start', alignItems: 'center' },
+  drawer: { '--fui-Drawer--size': '720px', maxWidth: '100%' },
+  // Navy, like the folders: the window the writer is in cannot be mistaken for the mail under it.
+  header: {
+    backgroundColor: rail.background,
+    color: rail.foregroundStrong,
+    borderBottomStyle: 'none',
+    paddingTop: tokens.spacingVerticalM,
+    paddingBottom: tokens.spacingVerticalM,
+    '& h2': { fontSize: tokens.fontSizeBase400, lineHeight: tokens.lineHeightBase400, fontWeight: tokens.fontWeightSemibold },
+    '& button': { color: rail.foregroundStrong },
+    '& button:hover': { color: rail.foregroundStrong, backgroundColor: rail.hover },
+  },
+  // The message takes whatever height the fields above it leave.
+  body: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXXS },
+  // One field a line, its name beside it, as on an envelope.
+  row: { gridTemplateColumns: '80px minmax(0, 1fr)', flexShrink: 0 },
+  footer: { justifyContent: 'flex-start', alignItems: 'center', flexWrap: 'wrap', rowGap: tokens.spacingVerticalS },
+  send: { minWidth: '112px' },
   status: { color: tokens.colorNeutralForeground3, marginInlineStart: tokens.spacingHorizontalS },
   // Read by screen readers only: a failed save is announced, routine saves are not.
   announce: {
@@ -252,10 +269,10 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
   // Each says what to fix: the files picked, and the message as sent.
   const errors = [files.problem, problem ?? (send.isError ? errorMessage(send.error, t.errors) : undefined)].filter((e) => e !== undefined)
   return (
-    <OverlayDrawer position="end" size="large" open onOpenChange={(_, data) => !data.open && void requestClose()}>
+    <OverlayDrawer position="end" size="large" className={styles.drawer} open onOpenChange={(_, data) => !data.open && void requestClose()}>
       {/* After Send or Close, focus goes back to what opened the message. */}
       <ReturnFocus />
-      <DrawerHeader>
+      <DrawerHeader className={styles.header}>
         <DrawerHeaderTitle
           action={
             <Button appearance="subtle" aria-label={t.common.close} icon={<Dismiss24Regular />} disabledFocusable={closing} onClick={() => void requestClose()} />
@@ -266,6 +283,8 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
       </DrawerHeader>
       <DrawerBody className={styles.body}>
         <Field
+          className={styles.row}
+          orientation="horizontal"
           label={words.from}
           hint={identities.data && !name ? words.noSenderName : undefined}
           // Only while nothing loaded: after a failed refetch the name and aliases are still here.
@@ -273,7 +292,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
           validationMessage={identities.isLoadingError ? words.aliasesFailed : undefined}
         >
           {/* Waits for the list, so a reply's sender does not change under the user. */}
-          <Select value={sender} disabled={identities.isPending} onChange={(_, data) => chooseSender(data.value)}>
+          <Select appearance="underline" value={sender} disabled={identities.isPending} onChange={(_, data) => chooseSender(data.value)}>
             {senders.map((address) => (
               <option key={address} value={address}>
                 {senderLabel(address, name)}
@@ -281,12 +300,12 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
             ))}
           </Select>
         </Field>
-        <Field label={words.to}>
-          <Input ref={toField} value={draft.to} onChange={set('to')} autoComplete="off" spellCheck={false} />
+        <Field className={styles.row} orientation="horizontal" label={words.to}>
+          <Input appearance="underline" ref={toField} value={draft.to} onChange={set('to')} autoComplete="off" spellCheck={false} />
         </Field>
         <CopyFields cc={draft.cc} bcc={draft.bcc} onChange={set} />
-        <Field label={words.subject}>
-          <Input value={draft.subject} onChange={set('subject')} />
+        <Field className={styles.row} orientation="horizontal" label={words.subject}>
+          <Input appearance="underline" value={draft.subject} onChange={set('subject')} />
         </Field>
         <RichTextEditor
           initialText={initial.text}
@@ -311,6 +330,7 @@ export function ComposeDrawer({ initial, from, onClose, onSent }: ComposeDrawerP
       </DrawerBody>
       <DrawerFooter className={styles.footer}>
         <Button
+          className={styles.send}
           appearance="primary"
           icon={<Send20Regular />}
           disabled={send.isPending || identities.isPending || closing || files.uploading}

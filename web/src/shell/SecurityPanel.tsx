@@ -11,6 +11,7 @@ import {
   Spinner,
   Subtitle2,
   makeStyles,
+  mergeClasses,
   tokens,
 } from '@fluentui/react-components'
 import { CheckmarkCircle20Filled, Dismiss24Regular, ShieldError20Regular } from '@fluentui/react-icons'
@@ -25,9 +26,17 @@ import { ACCOUNT_BUTTON_ID } from './accountMenu'
 
 const useStyles = makeStyles({
   body: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM },
-  status: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS },
-  on: { color: tokens.colorPaletteGreenForeground1 },
-  off: { color: tokens.colorPaletteRedForeground1 },
+  // Whether it is on, in a tile of the state's own tint.
+  status: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: tokens.spacingHorizontalS,
+    padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalM}`,
+    borderRadius: tokens.borderRadiusLarge,
+    fontWeight: tokens.fontWeightSemibold,
+  },
+  on: { color: tokens.colorStatusSuccessForeground1, backgroundColor: tokens.colorStatusSuccessBackground1 },
+  off: { color: tokens.colorStatusWarningForeground1, backgroundColor: tokens.colorStatusWarningBackground1 },
 })
 
 /** Setup got as far as a checked code; only making TOTP the preferred method is left. */
@@ -137,16 +146,16 @@ export function SecurityPanel({ auth, email, open, onClose }: SecurityPanelProps
         )}
         <div role="status">
           {mfa.data === true && (
-            <Body1 className={styles.status}>
-              <CheckmarkCircle20Filled className={styles.on} aria-hidden />
+            <Body1 className={mergeClasses(styles.status, styles.on)}>
+              <CheckmarkCircle20Filled aria-hidden />
               {t.security.on}
             </Body1>
           )}
         </div>
         {mfa.data === false && (
           <>
-            <Body1 className={styles.status}>
-              <ShieldError20Regular className={styles.off} aria-hidden />
+            <Body1 className={mergeClasses(styles.status, styles.off)}>
+              <ShieldError20Regular aria-hidden />
               {t.security.off}
             </Body1>
             {progress.verified && (

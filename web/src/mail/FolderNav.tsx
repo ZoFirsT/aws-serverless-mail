@@ -1,4 +1,4 @@
-import { CounterBadge, NavDrawer, NavDrawerBody, NavDrawerHeader, NavItem, Skeleton, SkeletonItem, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
+import { CounterBadge, NavDrawer, NavDrawerBody, NavDrawerHeader, NavItem, Skeleton, SkeletonItem, makeStyles, tokens } from '@fluentui/react-components'
 import {
   Archive20Regular,
   Delete20Regular,
@@ -16,19 +16,26 @@ import { ErrorState } from './ErrorState'
 import { folderLabel, useI18n } from '../i18n/useI18n'
 import { FOLDERS_BUTTON_ID } from '../shell/foldersButton'
 import { ReturnFocus } from '../ui/ReturnFocus'
-import { size } from '../design/tokens'
+import { rail, size } from '../design/tokens'
 
 const useStyles = makeStyles({
   // The mail beside it takes what is left; it does not squeeze the folders.
-  nav: { flexShrink: 0, width: size.folderNav },
-  // Beside the mail the folders lie on the canvas, like the panes do; over it they are a sheet.
-  inline: { backgroundColor: tokens.colorNeutralBackground2 },
-  sheet: { backgroundColor: tokens.colorNeutralBackground1 },
-  header: { padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalM} ${tokens.spacingVerticalS}` },
+  // Navy in light and dark alike, beside the mail and over it.
+  nav: { flexShrink: 0, width: size.folderNav, backgroundColor: rail.background, color: rail.foreground },
+  header: { padding: `${tokens.spacingVerticalL} ${tokens.spacingHorizontalM} ${tokens.spacingVerticalM}` },
   body: { padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalS}`, rowGap: '2px' },
   loading: { display: 'grid', gap: tokens.spacingVerticalS, padding: tokens.spacingHorizontalS },
   // Pushed to the row's end, away from the folder's name.
-  count: { marginLeft: 'auto' },
+  count: {
+    marginLeft: 'auto',
+    color: rail.foregroundStrong,
+    backgroundColor: rail.count,
+    borderTopColor: 'transparent',
+    borderRightColor: 'transparent',
+    borderBottomColor: 'transparent',
+    borderLeftColor: 'transparent',
+    fontVariantNumeric: 'tabular-nums',
+  },
 })
 
 const ROLE_ICONS: Readonly<Record<string, ReactElement>> = {
@@ -64,7 +71,7 @@ export function FolderNav({ selected, open, overlay, onSelect, onClose, header }
     // NavDrawer is the navigation landmark itself.
     <NavDrawer
       type={overlay ? 'overlay' : 'inline'}
-      className={mergeClasses(styles.nav, overlay ? styles.sheet : styles.inline)}
+      className={styles.nav}
       open={open}
       onOpenChange={(_, data) => !data.open && onClose()}
       selectedValue={selected}

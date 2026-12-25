@@ -11,24 +11,25 @@ import { shortcutKey } from './shortcutKey'
 import { useShortcutsEnabled } from '../shell/useShortcutsEnabled'
 import { useI18n } from '../i18n/useI18n'
 import type { Messages } from '../i18n/messages'
-import { size } from '../design/tokens'
+import { radius, size } from '../design/tokens'
 
 const ROW_HEIGHT = size.messageRow
+/** The air between two rows, taken out of the row's own height. */
+const ROW_GAP = 4
 
 const useStyles = makeStyles({
-  scroller: { flexGrow: 1, overflowY: 'auto', minHeight: 0 },
+  scroller: { flexGrow: 1, overflowY: 'auto', minHeight: 0, paddingTop: tokens.spacingVerticalXS },
   list: { position: 'relative', margin: 0, padding: 0, listStyle: 'none', ':focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}` } },
-  // The whole row, box and link, shows hover, unread and open alike.
+  // Each row is a soft tile; the whole of it, box and link, shows hover and open alike.
   item: {
     position: 'absolute',
-    left: 0,
-    right: 0,
+    left: tokens.spacingHorizontalS,
+    right: tokens.spacingHorizontalS,
     display: 'flex',
     alignItems: 'center',
     boxSizing: 'border-box',
-    height: `${ROW_HEIGHT}px`,
-    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderLeft: '3px solid transparent',
+    height: `${ROW_HEIGHT - ROW_GAP}px`,
+    borderRadius: radius.large,
     ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover },
   },
   check: { flexShrink: 0, paddingLeft: tokens.spacingHorizontalXS },
@@ -39,7 +40,8 @@ const useStyles = makeStyles({
     color: 'inherit',
     textDecoration: 'none',
     height: '100%',
-    padding: `0 ${tokens.spacingHorizontalL} 0 ${tokens.spacingHorizontalS}`,
+    padding: `0 ${tokens.spacingHorizontalM} 0 ${tokens.spacingHorizontalXS}`,
+    borderRadius: radius.large,
     cursor: 'pointer',
     display: 'flex',
     alignItems: 'center',
@@ -47,20 +49,20 @@ const useStyles = makeStyles({
     ':focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '-2px' },
   },
   // Without boxes the avatar keeps the same distance from the edge.
-  rowAlone: { paddingLeft: tokens.spacingHorizontalL },
+  rowAlone: { paddingLeft: tokens.spacingHorizontalM },
   avatar: { flexShrink: 0 },
   text: { flexGrow: 1, minWidth: 0, display: 'grid', gridTemplateColumns: '1fr auto', columnGap: tokens.spacingHorizontalS, rowGap: '1px' },
   // The open message: the tint and the bar of a selected item.
   selected: {
     backgroundColor: tokens.colorNeutralBackground1Selected,
-    borderLeftColor: tokens.colorCompoundBrandStroke,
+    boxShadow: `inset 3px 0 0 ${tokens.colorCompoundBrandStroke}`,
     ':hover': { backgroundColor: tokens.colorNeutralBackground1Selected },
   },
   ellipsis: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   who: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalXS, minWidth: 0 },
   // An unread message: a dot, and its sender and subject in bold.
   dot: { flexShrink: 0, width: '8px', height: '8px', borderRadius: tokens.borderRadiusCircular, backgroundColor: tokens.colorCompoundBrandBackground },
-  meta: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalXS, color: tokens.colorNeutralForeground3 },
+  meta: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalXS, color: tokens.colorNeutralForeground3, fontVariantNumeric: 'tabular-nums' },
   metaUnread: { color: tokens.colorBrandForeground1, fontWeight: tokens.fontWeightSemibold },
   wholeRow: { gridColumn: '1 / -1' },
   read: { color: tokens.colorNeutralForeground2 },
@@ -202,7 +204,7 @@ export function MessageList(props: MessageListProps) {
                 className={mergeClasses(styles.row, !onCheck && styles.rowAlone)}
                 onClick={(event) => handleInAppClick(event, () => onOpen(message.uid))}
               >
-                <Avatar aria-hidden className={styles.avatar} name={who.first || undefined} color="colorful" size={36} />
+                <Avatar aria-hidden className={styles.avatar} name={who.first || undefined} color="colorful" size={40} />
                 <span className={styles.text}>
                   <span className={styles.who}>
                     {unread && <span className={styles.dot} />}

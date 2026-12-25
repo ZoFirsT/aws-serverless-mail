@@ -9,11 +9,15 @@ const useStyles = makeStyles({
   add: {
     display: 'flex',
     flexWrap: 'wrap',
+    flexShrink: 0,
     columnGap: tokens.spacingHorizontalL,
-    marginTop: `calc(-1 * ${tokens.spacingVerticalXS})`,
+    // In the column of the fields, past their names (ComposeDrawer's row).
+    paddingLeft: `calc(80px + ${tokens.spacingHorizontalM})`,
+    fontSize: tokens.fontSizeBase200,
     // Tall enough to tap (WCAG 2.5.8).
     '& > button': { minHeight: '24px' },
   },
+  row: { gridTemplateColumns: '80px minmax(0, 1fr)', flexShrink: 0 },
 })
 
 interface CopyFieldsProps {
@@ -49,13 +53,13 @@ export function CopyFields({ cc, bcc, onChange }: CopyFieldsProps) {
   return (
     <>
       {shown.cc && (
-        <Field label={words.cc}>
-          <Input ref={focusWhenAsked('cc')} value={cc} onChange={onChange('cc')} autoComplete="off" spellCheck={false} />
+        <Field className={styles.row} orientation="horizontal" label={words.cc}>
+          <Input appearance="underline" ref={focusWhenAsked('cc')} value={cc} onChange={onChange('cc')} autoComplete="off" spellCheck={false} />
         </Field>
       )}
       {shown.bcc && (
-        <Field label={words.bcc} hint={words.bccHint}>
-          <Input ref={focusWhenAsked('bcc')} value={bcc} onChange={onChange('bcc')} autoComplete="off" spellCheck={false} />
+        <Field className={styles.row} orientation="horizontal" label={words.bcc} hint={words.bccHint}>
+          <Input appearance="underline" ref={focusWhenAsked('bcc')} value={bcc} onChange={onChange('bcc')} autoComplete="off" spellCheck={false} />
         </Field>
       )}
       {(!shown.cc || !shown.bcc) && (

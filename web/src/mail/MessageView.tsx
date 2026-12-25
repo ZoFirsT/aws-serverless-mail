@@ -11,10 +11,10 @@ import {
   MessageBar,
   MessageBarBody,
   Spinner,
-  Title3,
   Toolbar,
   Tooltip,
   makeStyles,
+  mergeClasses,
   tokens,
 } from '@fluentui/react-components'
 import {
@@ -50,22 +50,41 @@ import { moveTargets } from './moveTargets'
 import { ToolbarAction } from './ToolbarAction'
 import { folderLabel, useI18n } from '../i18n/useI18n'
 import { useUiStyles } from '../ui/styles'
+import { NARROW_MEDIA } from '../shell/useNarrow'
 
 const useStyles = makeStyles({
-  view: { display: 'flex', flexDirection: 'column', minHeight: 0, flexGrow: 1 },
+  view: { display: 'flex', flexDirection: 'column', minHeight: 0, flexGrow: 1, overflowY: 'auto' },
   // ToolbarAction drops its words by the width of this box.
-  tools: { containerType: 'inline-size', flexShrink: 0, borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
-  toolbar: { flexWrap: 'wrap', padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalS}` },
+  tools: {
+    containerType: 'inline-size',
+    flexShrink: 0,
+    position: 'sticky',
+    top: 0,
+    zIndex: 1,
+    backgroundColor: tokens.colorNeutralBackground1,
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+  },
+  toolbar: { flexWrap: 'wrap', padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}` },
   // Closing stands apart at the end of the row, as on a window.
   close: { marginLeft: 'auto' },
   header: {
     display: 'flex',
     flexDirection: 'column',
-    gap: tokens.spacingVerticalM,
-    padding: `${tokens.spacingVerticalL} ${tokens.spacingHorizontalXL} ${tokens.spacingVerticalM}`,
+    flexShrink: 0,
+    gap: tokens.spacingVerticalL,
+    padding: `${tokens.spacingVerticalXXL} ${tokens.spacingHorizontalXXXL} ${tokens.spacingVerticalL}`,
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
     // A long address or subject has no space to break at.
     overflowWrap: 'anywhere',
+    [NARROW_MEDIA]: { padding: `${tokens.spacingVerticalL} ${tokens.spacingHorizontalL}` },
+  },
+  // Large and light. The words are the sender's, maybe Thai, so they are never drawn closer together.
+  subject: {
+    margin: 0,
+    fontSize: '28px',
+    lineHeight: '38px',
+    fontWeight: 300,
+    [NARROW_MEDIA]: { fontSize: '22px', lineHeight: '32px' },
   },
   sender: { display: 'flex', alignItems: 'flex-start', gap: tokens.spacingHorizontalM },
   avatar: { flexShrink: 0 },
@@ -268,9 +287,9 @@ function MessageContent({ detail }: { detail: MessageDetail }) {
   return (
     <>
       <header className={styles.header}>
-        <Title3 as="h2">{message.subject || t.common.noSubject}</Title3>
+        <h2 className={styles.subject}>{message.subject || t.common.noSubject}</h2>
         <div className={styles.sender}>
-          <Avatar aria-hidden className={styles.avatar} name={sender ? sender.name || sender.email : undefined} color="colorful" size={40} />
+          <Avatar aria-hidden className={styles.avatar} name={sender ? sender.name || sender.email : undefined} color="colorful" size={48} />
           <div className={styles.people}>
             <div className={styles.top}>
               <Body1Strong className={styles.from}>
@@ -279,7 +298,7 @@ function MessageContent({ detail }: { detail: MessageDetail }) {
                 {/* One sender with a name: the address says who it really is. */}
                 {message.from.length === 1 && sender?.name && <span className={styles.address}> &lt;{sender.email}&gt;</span>}
               </Body1Strong>
-              <Caption1 className={ui.muted}>{formatFullDate(message.internalDate, locale)}</Caption1>
+              <Caption1 className={mergeClasses(ui.muted, ui.numeric)}>{formatFullDate(message.internalDate, locale)}</Caption1>
             </div>
             <Caption1 className={ui.muted}>
               {t.message.to}: {formatAddresses(message.to, t.mail.unknownSender)}

@@ -18,7 +18,8 @@ import { ReturnFocus } from '../ui/ReturnFocus'
 import { DANGER_TONE } from '../design/componentStyles'
 
 const useStyles = makeStyles({
-  content: { display: 'grid', gap: tokens.spacingVerticalM },
+  // A column that may shrink: a long message wraps instead of widening the dialog's content.
+  content: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: tokens.spacingVerticalM },
 })
 
 interface FormDialogProps {
