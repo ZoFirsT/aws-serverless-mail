@@ -30,6 +30,7 @@ type fakeMail struct {
 	deleteErr map[string]error // by "user/folder"
 	cutoffs   []time.Time
 	deleted   map[string][]int64
+	closed    string // a mailbox deleted during the run: its messages stay listed
 
 	gone      []store.DeletedUser
 	goneErr   error
@@ -105,6 +106,9 @@ func (f *fakeMail) ListExpired(_ context.Context, userID, folder string, before 
 }
 
 func (f *fakeMail) ExpungeMessage(_ context.Context, userID, folder string, uid int64) error {
+	if userID == f.closed {
+		return store.ErrNoSuchMessage
+	}
 	key := userID + "/" + folder
 	err := f.deleteErr[key]
 	if err != nil && !errors.Is(err, store.ErrNoSuchMessage) {
@@ -176,6 +180,24 @@ func TestRun_AMessageRestoredMeanwhileIsLeftAlone(t *testing.T) {
 
 	if err != nil || summary.Failed != 0 || len(f.deleted["u-carol/trash"]) != 0 {
 		t.Errorf("Run = %+v, %v, deleted %v; want no failure and nothing deleted for carol", summary, err, f.deleted)
+	}
+}
+
+// Its messages stay in the table until the mailbox is erased, so the same full
+// batch would come back until the run is out of time.
+func TestRun_AMailboxDeletedMeanwhileDoesNotHoldUpTheOthers(t *testing.T) {
+	f := newMail()
+	f.closed = "u-alice"
+	ctx, cancel := context.WithTimeout(context.Background(), timeToStop+500*time.Millisecond)
+	defer cancel()
+
+	summary, logs, err := run(ctx, f)
+
+	if err != nil || summary != (Summary{Mailboxes: 3, Deleted: 2}) {
+		t.Errorf("Run = %+v, %v; want bob's and carol's message deleted", summary, err)
+	}
+	if strings.Contains(logs, "the next run continues") {
+		t.Errorf("logs = %s, want a run that finished", logs)
 	}
 }
 

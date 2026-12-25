@@ -356,6 +356,7 @@ func TestInviteUser_MapsLinkFailures(t *testing.T) {
 		{store.ErrPrincipalConflict, http.StatusConflict, "sign_in_taken"},
 		{store.ErrActorNotAllowed, http.StatusForbidden, "rights_changed"},
 		{store.ErrBusy, http.StatusConflict, "busy"},
+		{store.ErrNoSuchUser, http.StatusNotFound, "not_found"}, // deleted meanwhile
 	}
 	for _, tc := range cases {
 		t.Run(tc.err.Error(), func(t *testing.T) {

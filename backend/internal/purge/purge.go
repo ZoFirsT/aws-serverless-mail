@@ -136,6 +136,8 @@ func (p Purger) everyMailbox(ctx context.Context, do func(userID string) error) 
 
 // empty deletes a folder's old messages, a batch at a time. Each batch starts
 // again at the oldest message, so it needs no cursor; the first error ends it.
+// So does a batch in which nothing could be deleted: the messages of a mailbox
+// that was deleted during the run stay listed until eraseDeleted gets to it.
 func (p Purger) empty(ctx context.Context, userID, folder string) (int, error) {
 	before := p.Now().AddDate(0, 0, -KeepDays)
 	deleted := 0
@@ -147,6 +149,7 @@ func (p Purger) empty(ctx context.Context, userID, folder string) (int, error) {
 		if err != nil {
 			return deleted, err
 		}
+		deletedBefore := deleted
 		for _, uid := range uids {
 			err := p.Mail.ExpungeMessage(ctx, userID, folder, uid)
 			if errors.Is(err, store.ErrNoSuchMessage) {
@@ -157,7 +160,7 @@ func (p Purger) empty(ctx context.Context, userID, folder string) (int, error) {
 			}
 			deleted++
 		}
-		if len(uids) < batch {
+		if len(uids) < batch || deleted == deletedBefore {
 			return deleted, nil
 		}
 	}

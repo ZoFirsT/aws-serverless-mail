@@ -399,6 +399,7 @@ Short format: **Context → Decision → Consequences → Revisit when**
 - The address is free at once. A new mailbox with the same address starts empty and gets the mail that people still send to the old owner.
 - `λ trash-purger` may now delete Cognito users of the pool and scan the table's keys. It does both only for a mailbox on the list, and the scan is the only way to find thread index entries of messages that were deleted earlier.
 - An alias saved while its target is being deleted can end up pointing at nothing, as one that names a missing address always could.
+- A Cognito user that was never linked to its mailbox, because the invite failed halfway, is not on the list and stays after the deletion. It opens nothing, and its password was never shown. The next mailbox at that address takes it over with a new password. Deleting it by its email address instead could hit the sign-in of that next mailbox.
 - `λ admin-users` may now delete in the partitions it could already write to, which include the users' mail. Its code deletes only the state item there.
 - `mailctl` has no command for it: an operator uses the webmail.
 - Revisit when: mailboxes must be exported before they go, addresses must stay reserved for a time, or a customer needs a retention period (the rest of #183).
