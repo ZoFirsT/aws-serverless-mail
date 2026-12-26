@@ -47,13 +47,14 @@ test('a super admin adds a domain, then a mailbox whose owner can sign in', asyn
   await expect(page.getByRole('button', { name: 'Add mailbox' })).toBeFocused()
   await expect(page.getByRole('table', { name: 'Mailboxes' }).getByText(`${local}@${domain}`)).toBeVisible()
 
-  const reset = page.getByRole('button', { name: `Reset sign-in of ${local}@${domain}` })
-  await reset.click()
+  const more = page.getByRole('button', { name: `More actions for ${local}@${domain}` })
+  await more.click()
+  await page.getByRole('menuitem', { name: 'Reset sign-in' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Reset', exact: true }).click()
   await expect(details).toContainText('Temp-e2e-password-2')
   await expect(details.locator(':focus')).toHaveCount(1)
   await details.getByRole('button', { name: 'Done' }).click()
-  await expect(reset).toBeFocused()
+  await expect(more).toBeFocused()
 
   const carol = await signedInAs(`${local}@${domain}`)
   await expect(carol.getByText('No messages in this folder.')).toBeVisible()
@@ -67,7 +68,7 @@ test('a super admin deletes a domain nobody uses, by typing its name', async ({ 
   const add = page.getByRole('dialog', { name: 'Add domain' })
   await add.getByLabel('Domain name').fill(unused)
   await add.getByRole('button', { name: 'Add', exact: true }).click()
-  await page.getByRole('tab', { name: 'Overview' }).click()
+  await page.getByRole('tab', { name: 'Settings' }).click()
 
   await page.getByRole('button', { name: 'Delete domain' }).click()
   const dialog = page.getByRole('dialog', { name: `Delete ${unused}?` })

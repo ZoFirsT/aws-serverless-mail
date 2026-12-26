@@ -11,7 +11,7 @@ import {
   mergeClasses,
   tokens,
 } from '@fluentui/react-components'
-import { Add20Regular, Globe48Regular } from '@fluentui/react-icons'
+import { Add20Regular, Globe48Regular, People16Regular } from '@fluentui/react-icons'
 import { useState } from 'react'
 import { handleInAppClick } from '../links'
 import { ErrorState } from '../mail/ErrorState'
@@ -34,7 +34,30 @@ const useStyles = makeStyles({
   title: { flexGrow: 1 },
   row: { height: '56px' },
   name: { fontSize: tokens.fontSizeBase400, fontWeight: tokens.fontWeightSemibold, overflowWrap: 'anywhere' },
+  // The columns share the width evenly unless told: a domain's name needs more than the rest.
+  nameCell: { width: '30%' },
+  quickCell: { width: '160px' },
+  quick: { whiteSpace: 'nowrap' },
 })
+
+function MailboxesLink({ domain }: { readonly domain: string }) {
+  const { t } = useI18n()
+  const styles = useStyles()
+  const href = formatAdminRoute({ domain, tab: 'users' })
+  return (
+    <Button
+      as="a"
+      size="small"
+      className={styles.quick}
+      icon={<People16Regular />}
+      href={href}
+      aria-label={t.admin.mailboxesOf(domain)}
+      onClick={(event) => handleInAppClick(event, () => navigateTo(href))}
+    >
+      {t.admin.tabs.users}
+    </Button>
+  )
+}
 
 interface DomainListProps {
   readonly isSuperAdmin: boolean
@@ -65,10 +88,13 @@ export function DomainList({ isSuperAdmin }: DomainListProps) {
           <WideTable aria-label={t.admin.domains}>
             <TableHeader>
               <TableRow>
-                <TableHeaderCell>{t.admin.domain}</TableHeaderCell>
+                <TableHeaderCell className={styles.nameCell}>{t.admin.domain}</TableHeaderCell>
                 <TableHeaderCell>{t.admin.status}</TableHeaderCell>
                 <TableHeaderCell>{t.admin.type}</TableHeaderCell>
                 <TableHeaderCell>{t.admin.catchAll}</TableHeaderCell>
+                <TableHeaderCell className={styles.quickCell}>
+                  <span className={ui.muted}>{t.admin.actions}</span>
+                </TableHeaderCell>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -93,6 +119,10 @@ export function DomainList({ isSuperAdmin }: DomainListProps) {
                     </TableCell>
                     <TableCell>{typeLabel(domain, t.admin)}</TableCell>
                     <TableCell>{domain.catchAll ?? <span className={ui.muted}>{t.admin.none}</span>}</TableCell>
+                    <TableCell>
+                      {/* The most frequent errand, a click from the list. An alias domain has no mailboxes. */}
+                      {isHostname(domain.name) && !domain.aliasOf && <MailboxesLink domain={domain.name} />}
+                    </TableCell>
                   </TableRow>
                 )
               })}

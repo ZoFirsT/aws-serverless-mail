@@ -4,6 +4,11 @@ import {
   Link,
   MessageBar,
   MessageBarActions,
+  Menu,
+  MenuItemRadio,
+  MenuList,
+  MenuPopover,
+  MenuTrigger,
   MessageBarBody,
   Spinner,
   Tab,
@@ -12,6 +17,7 @@ import {
   mergeClasses,
   tokens,
 } from '@fluentui/react-components'
+import { ChevronDown20Regular } from '@fluentui/react-icons'
 import { useEffect } from 'react'
 import { handleInAppClick } from '../links'
 import { ErrorState } from '../mail/ErrorState'
@@ -20,9 +26,10 @@ import { AliasesTab } from './AliasesTab'
 import { AuditTab } from './AuditTab'
 import { DnsRecords } from './DnsRecords'
 import { DomainOverview } from './DomainOverview'
+import { DomainSettings } from './DomainSettings'
 import { domainStatusLabel } from './labels'
-import { useDomain } from './queries'
-import { type AdminTab, formatAdminRoute, parseTab } from './routes'
+import { useDomain, useDomains } from './queries'
+import { type AdminTab, formatAdminRoute, isHostname, parseTab } from './routes'
 import type { DomainDetail as Detail, Viewer } from './types'
 import { UsersTab } from './UsersTab'
 import { useI18n } from '../i18n/useI18n'
@@ -31,8 +38,9 @@ import { NARROW_MEDIA } from '../shell/useNarrow'
 import { useUiStyles } from '../ui/styles'
 
 const useStyles = makeStyles({
+  title: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalXS, minWidth: 0 },
   name: { minWidth: 0, overflowWrap: 'anywhere' },
-  // Five tabs are wider than a phone: they scroll in their own row. Scrolling, it could also shrink to nothing.
+  // Six tabs are wider than a phone: they scroll in their own row. Scrolling, it could also shrink to nothing.
   tabs: { flexShrink: 0, overflowX: 'auto', borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
   body: { paddingTop: tokens.spacingVerticalXXL, [NARROW_MEDIA]: { paddingTop: tokens.spacingVerticalL } },
   stale: { marginBottom: tokens.spacingVerticalM },
@@ -47,13 +55,13 @@ interface DomainDetailProps {
   readonly viewer: Viewer
 }
 
-const TAB_LABELS: readonly { readonly tab: AdminTab }[] = [
-  { tab: 'overview' },
-  { tab: 'dns' },
-  { tab: 'users' },
-  { tab: 'aliases' },
-  { tab: 'audit' },
-]
+/** In the order of the everyday work: the people first, the plumbing after. */
+const TAB_ORDER: readonly AdminTab[] = ['overview', 'users', 'aliases', 'dns', 'settings', 'audit']
+
+/** A domain admin has nothing to set on an alias domain. */
+function hasSettings(detail: Detail, viewer: Viewer): boolean {
+  return viewer.isSuperAdmin || !detail.domain.aliasOf
+}
 
 /**
  * An alias domain has no mailboxes or aliases of its own (the API refuses
@@ -79,6 +87,12 @@ function TabContent({ tab, detail, viewer }: { readonly tab: AdminTab; readonly 
     return <AliasDomainDirectory domain={detail.domain.name} target={target} tab={tab} />
   }
   switch (tab) {
+    case 'settings':
+      return hasSettings(detail, viewer) ? (
+        <DomainSettings detail={detail} isSuperAdmin={viewer.isSuperAdmin} />
+      ) : (
+        <DomainOverview detail={detail} isSuperAdmin={viewer.isSuperAdmin} />
+      )
     case 'overview':
       return <DomainOverview detail={detail} isSuperAdmin={viewer.isSuperAdmin} />
     case 'dns':
@@ -92,7 +106,7 @@ function TabContent({ tab, detail, viewer }: { readonly tab: AdminTab; readonly 
   }
 }
 
-function DomainTabs({ name, tab }: { readonly name: string; readonly tab: AdminTab }) {
+function DomainTabs({ name, tab, settings }: { readonly name: string; readonly tab: AdminTab; readonly settings: boolean }) {
   const { t } = useI18n()
   const styles = useStyles()
   // A link can open a tab that is past the edge of a phone.
@@ -110,12 +124,46 @@ function DomainTabs({ name, tab }: { readonly name: string; readonly tab: AdminT
         }
       }}
     >
-      {TAB_LABELS.map((item) => (
-        <Tab key={item.tab} value={item.tab} id={tabId(item.tab)} aria-controls={PANEL_ID}>
-          {t.admin.tabs[item.tab]}
+      {TAB_ORDER.filter((item) => settings || item !== 'settings').map((item) => (
+        <Tab key={item} value={item} id={tabId(item)} aria-controls={PANEL_ID}>
+          {t.admin.tabs[item]}
         </Tab>
       ))}
     </TabList>
+  )
+}
+
+/** To the same page of another domain, without going back to the list. */
+function DomainSwitcher({ name, tab }: { readonly name: string; readonly tab: AdminTab }) {
+  const { t } = useI18n()
+  const domains = useDomains()
+  const names = domains.data?.map((domain) => domain.name).filter(isHostname) ?? []
+  if (names.length < 2) {
+    return null
+  }
+  return (
+    <Menu
+      checkedValues={{ domain: [name] }}
+      onCheckedValueChange={(_, data) => {
+        const next = data.checkedItems[0]
+        if (next && next !== name) {
+          navigateTo(formatAdminRoute({ domain: next, tab }))
+        }
+      }}
+    >
+      <MenuTrigger disableButtonEnhancement>
+        <Button appearance="subtle" icon={<ChevronDown20Regular />} aria-label={t.admin.switchDomain} title={t.admin.switchDomain} />
+      </MenuTrigger>
+      <MenuPopover>
+        <MenuList>
+          {names.map((one) => (
+            <MenuItemRadio key={one} name="domain" value={one}>
+              {one}
+            </MenuItemRadio>
+          ))}
+        </MenuList>
+      </MenuPopover>
+    </Menu>
   )
 }
 
@@ -141,12 +189,16 @@ export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {
   return (
     <>
       <div className={ui.pageHeader}>
-        <h1 className={mergeClasses(ui.display, styles.name)}>{detail.domain.name}</h1>
+        {/* Kept together: a long name wraps beside the switcher, which otherwise drops below on its own. */}
+        <div className={styles.title}>
+          <h1 className={mergeClasses(ui.display, styles.name)}>{detail.domain.name}</h1>
+          <DomainSwitcher name={detail.domain.name} tab={tab} />
+        </div>
         <StatusIndicator color={status.color}>
           {status.text}
         </StatusIndicator>
       </div>
-      <DomainTabs name={name} tab={tab} />
+      <DomainTabs name={name} tab={tab} settings={hasSettings(detail, viewer)} />
       <div className={styles.body} role="tabpanel" id={PANEL_ID} aria-labelledby={tabId(tab)} tabIndex={0}>
         {domain.isError && (
           <MessageBar intent="warning" className={styles.stale}>

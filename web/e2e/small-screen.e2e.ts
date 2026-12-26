@@ -94,7 +94,7 @@ test('the admin pages fit at any size, each table in its own box', async ({ page
   })
 
   await name.click()
-  for (const tab of ['Overview', 'DNS records', 'Mailboxes', 'Aliases', 'Audit log']) {
+  for (const tab of ['Overview', 'DNS records', 'Mailboxes', 'Aliases', 'Settings', 'Audit log']) {
     await page.getByRole('tab', { name: tab }).click()
     await atEachSize(page, async () => {
       const blade = page.getByRole('region', { name: domain, exact: true })

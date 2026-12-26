@@ -8,9 +8,22 @@ export const useTabStyles = makeStyles({
   muted: { color: tokens.colorNeutralForeground3 },
   actions: { display: 'flex', gap: tokens.spacingHorizontalXS, justifyContent: 'flex-end', whiteSpace: 'nowrap' },
   actionsCell: { width: '160px' },
-  // Mailboxes have up to three actions; in Thai the longest needs this much to stay on one line.
-  wideActionsCell: { width: '256px' },
-  wideActionsTable: { minWidth: '760px' },
+  // The columns share the width evenly unless told: an address needs more than the rest.
+  addressCell: { width: '34%' },
+  menuCell: { width: '120px' },
+  person: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS },
+  address: { minWidth: 0 },
+  // On a phone the table is a list: nothing in it is off to the side.
+  stacked: { minWidth: 0 },
+  narrowMenuCell: { width: '56px' },
+  facts: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    columnGap: tokens.spacingHorizontalS,
+    fontSize: tokens.fontSizeBase200,
+    color: tokens.colorNeutralForeground3,
+  },
   // Red in every state, icon too: the action destroys something for good.
   danger: {
     color: tokens.colorStatusDangerForeground1,

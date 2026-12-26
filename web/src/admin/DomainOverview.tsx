@@ -1,44 +1,19 @@
-import {
-  Body1,
-  Button,
-  Caption1,
-  Link,
-  MessageBar,
-  MessageBarBody,
-  Subtitle2,
-  makeStyles,
-  mergeClasses,
-  tokens,
-} from '@fluentui/react-components'
-import { useState } from 'react'
+import { Body1, Button, Caption1, Link, MessageBar, MessageBarBody, Subtitle2, makeStyles, tokens } from '@fluentui/react-components'
 import { errorMessage } from '../api/client'
 import { handleInAppClick } from '../links'
 import { navigateTo } from '../navigation'
-import { AliasOfDialog } from './AliasOfDialog'
-import { CatchAllDialog } from './CatchAllDialog'
-import { DeleteDomainDialog } from './DeleteDomainDialog'
+import { DomainShortcuts } from './DomainShortcuts'
 import { dnsSetup, setupTitle } from './dnsSetup'
-import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { domainStatusLabel, typeLabel } from './labels'
 import { useUpdateDomain } from './queries'
 import { formatAdminRoute } from './routes'
 import type { DomainDetail } from './types'
 import { useI18n } from '../i18n/useI18n'
-import { DANGER_TONE } from '../design/componentStyles'
 import { StatusIndicator } from '../ui/StatusIndicator'
 import { useUiStyles } from '../ui/styles'
 
 const useStyles = makeStyles({
-  // Cards side by side where they fit, each as tall as its row.
-  sections: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(360px, 100%), 1fr))', gap: tokens.spacingVerticalL },
-  // What destroys stands alone under the rest.
-  danger: {
-    gridColumn: '1 / -1',
-    borderTopColor: tokens.colorStatusDangerForeground1,
-    borderRightColor: tokens.colorStatusDangerForeground1,
-    borderBottomColor: tokens.colorStatusDangerForeground1,
-    borderLeftColor: tokens.colorStatusDangerForeground1,
-  },
+  sections: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: tokens.spacingVerticalL, maxWidth: '880px' },
   row: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalM, flexWrap: 'wrap' },
 })
 
@@ -47,16 +22,12 @@ interface DomainOverviewProps {
   readonly isSuperAdmin: boolean
 }
 
+/** Where the domain stands, what it waits for, and the way to its everyday places. */
 export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
   const { t } = useI18n()
   const styles = useStyles()
   const ui = useUiStyles()
   const { domain } = detail
-  const [editingCatchAll, setEditingCatchAll] = useState(false)
-  const [editingAlias, setEditingAlias] = useState(false)
-  const [deleting, setDeleting] = useState(false)
-  // Only super admins may change a suspended domain.
-  const canEdit = isSuperAdmin || domain.status !== 'SUSPENDED'
   const status = domainStatusLabel(domain, t.admin)
 
   return (
@@ -73,49 +44,7 @@ export function DomainOverview({ detail, isSuperAdmin }: DomainOverviewProps) {
         {domain.sendingPaused && <SendingPaused name={domain.name} isSuperAdmin={isSuperAdmin} />}
         {isSuperAdmin && <StatusActions detail={detail} />}
       </section>
-      {isSuperAdmin && (
-        <section className={ui.section} aria-labelledby="domain-alias">
-          <Subtitle2 as="h2" id="domain-alias">
-            {t.admin.aliasSection}
-          </Subtitle2>
-          <Caption1 className={ui.muted}>{t.admin.aliasExplain}</Caption1>
-          <div className={styles.row}>
-            <Body1>{domain.aliasOf ? t.admin.aliasOf(domain.aliasOf) : t.admin.ownDomain}</Body1>
-            <Button onClick={() => setEditingAlias(true)}>
-              {t.admin.changeAlias}
-            </Button>
-          </div>
-        </section>
-      )}
-      {/* An alias domain's mail goes to its target's addresses: it has no catch-all of its own. */}
-      {!domain.aliasOf && (
-        <section className={ui.section} aria-labelledby="domain-catch-all">
-          <Subtitle2 as="h2" id="domain-catch-all">
-            {t.admin.catchAll}
-          </Subtitle2>
-          <Caption1 className={ui.muted}>{t.admin.catchAllExplain}</Caption1>
-          <div className={styles.row}>
-            <Body1>{domain.catchAll ?? <span className={ui.muted}>{t.admin.none}</span>}</Body1>
-            <Button disabled={!canEdit} onClick={() => setEditingCatchAll(true)}>
-              {t.admin.changeCatchAll}
-            </Button>
-          </div>
-        </section>
-      )}
-      {isSuperAdmin && (
-        <section className={mergeClasses(ui.section, styles.danger)} aria-labelledby="domain-delete">
-          <Subtitle2 as="h2" id="domain-delete">
-            {t.admin.deleteDomain}
-          </Subtitle2>
-          <Caption1 className={ui.muted}>{t.admin.deleteDomainExplain}</Caption1>
-          <Button data-tone={DANGER_TONE} onClick={() => setDeleting(true)}>
-            {t.admin.deleteDomain}
-          </Button>
-        </section>
-      )}
-      {editingCatchAll && <CatchAllDialog domain={domain} onClose={() => setEditingCatchAll(false)} />}
-      {editingAlias && <AliasOfDialog domain={domain} onClose={() => setEditingAlias(false)} />}
-      {deleting && <DeleteDomainDialog name={domain.name} onClose={() => setDeleting(false)} />}
+      <DomainShortcuts domain={domain} />
     </div>
   )
 }
@@ -161,23 +90,20 @@ function SendingPaused({ name, isSuperAdmin }: { readonly name: string; readonly
   )
 }
 
-/** Suspend an active domain, lift a suspension, or activate a domain SES has verified. */
+/** Lift a suspension, or activate a domain SES has verified. */
 function StatusActions({ detail }: { readonly detail: DomainDetail }) {
   const ui = useUiStyles()
   const { t } = useI18n()
   const styles = useStyles()
   const { name, status } = detail.domain
   const update = useUpdateDomain(name)
-  const [confirming, setConfirming] = useState(false)
 
+  if (status === 'ACTIVE') {
+    return null
+  }
   return (
     <>
       <div className={styles.row}>
-        {status === 'ACTIVE' && (
-          <Button onClick={() => setConfirming(true)} disabled={update.isPending}>
-            {t.admin.suspend}
-          </Button>
-        )}
         {status === 'SUSPENDED' && (
           <Button onClick={() => update.mutate({ status: 'ACTIVE' })} disabled={update.isPending}>
             {t.admin.liftSuspension}
@@ -208,18 +134,6 @@ function StatusActions({ detail }: { readonly detail: DomainDetail }) {
           <MessageBarBody>{errorMessage(update.error, t.errors)}</MessageBarBody>
         </MessageBar>
       )}
-      <ConfirmDialog
-        open={confirming}
-        title={t.admin.suspendDomainTitle(name)}
-        confirmLabel={t.admin.suspend}
-        onCancel={() => setConfirming(false)}
-        onConfirm={() => {
-          setConfirming(false)
-          update.mutate({ status: 'SUSPENDED' })
-        }}
-      >
-        {t.admin.suspendDomainBody}
-      </ConfirmDialog>
     </>
   )
 }

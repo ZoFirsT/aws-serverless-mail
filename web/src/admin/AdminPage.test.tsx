@@ -144,10 +144,39 @@ describe('AdminPage: domains', () => {
   })
 })
 
+describe('AdminPage: finding the way', () => {
+  it('leads from the overview to the everyday places', async () => {
+    renderAt('/admin/domains/example.net')
+
+    const link = await screen.findByRole('link', { name: 'Mailboxes' })
+    expect(link).toHaveAccessibleDescription('Add people, invite them and reset sign-ins.')
+    await userEvent.click(link)
+
+    expect(window.location.pathname).toBe('/admin/domains/example.net/users')
+  })
+
+  it('goes from the list straight to the mailboxes of a domain', async () => {
+    renderAt('/admin')
+
+    await userEvent.click(await screen.findByRole('link', { name: 'Mailboxes of example.net' }))
+
+    expect(window.location.pathname).toBe('/admin/domains/example.net/users')
+  })
+
+  it('switches to the same page of another domain', async () => {
+    renderAt('/admin/domains/example.net/dns')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Switch domain' }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'new.example' }))
+
+    expect(window.location.pathname).toBe('/admin/domains/new.example/dns')
+  })
+})
+
 describe('AdminPage: domain status', () => {
   it('suspends an active domain after asking', async () => {
     const api = renderAt(
-      '/admin/domains/example.net',
+      '/admin/domains/example.net/settings',
       'SUPER_ADMIN',
       fakeApi(routes({ 'PATCH /api/admin/domains/example.net': detail(SUSPENDED) })),
     )
@@ -247,7 +276,7 @@ describe('AdminPage: deleting a domain', () => {
       delete answers['/api/admin/domains/new.example']
       return { data: undefined, meta: {} }
     })
-    renderAt('/admin/domains/new.example', 'SUPER_ADMIN', api)
+    renderAt('/admin/domains/new.example/settings', 'SUPER_ADMIN', api)
 
     const dialog = await openDialog()
     expect(dialog).toHaveTextContent('This cannot be undone.')
@@ -265,7 +294,7 @@ describe('AdminPage: deleting a domain', () => {
 
   it('asks nothing of the API until the name matches', async () => {
     const api = fakeApi(routes())
-    renderAt('/admin/domains/new.example', 'SUPER_ADMIN', api)
+    renderAt('/admin/domains/new.example/settings', 'SUPER_ADMIN', api)
 
     const dialog = await openDialog()
     await userEvent.type(within(dialog).getByRole('textbox'), 'example.net')
@@ -279,21 +308,22 @@ describe('AdminPage: deleting a domain', () => {
 
   it('says why a domain in use stays, and keeps the dialog open', async () => {
     const api = fakeApi(routes({ 'DELETE /api/admin/domains/new.example': new ApiError(409, 'domain_in_use', 'in use') }))
-    renderAt('/admin/domains/new.example', 'SUPER_ADMIN', api)
+    renderAt('/admin/domains/new.example/settings', 'SUPER_ADMIN', api)
 
     const dialog = await openDialog()
     await userEvent.type(within(dialog).getByRole('textbox'), 'new.example')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete domain' }))
 
     expect(await within(dialog).findByText(/This domain still has mailboxes or aliases/)).toBeInTheDocument()
-    expect(window.location.pathname).toBe('/admin/domains/new.example')
+    expect(window.location.pathname).toBe('/admin/domains/new.example/settings')
   })
 
   it('is not offered to a domain admin', async () => {
-    renderAt('/admin/domains/example.net', 'DOMAIN_ADMIN')
+    renderAt('/admin/domains/example.net/settings', 'DOMAIN_ADMIN')
 
-    expect(await screen.findByRole('heading', { name: 'Status' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Catch-all' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Delete domain' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Suspend' })).not.toBeInTheDocument()
   })
 })
 
@@ -301,7 +331,7 @@ describe('AdminPage: catch-all', () => {
   it('changes the catch-all', async () => {
     const changed = { ...ACTIVE, catchAll: 'sales@example.net' }
     const api = renderAt(
-      '/admin/domains/example.net',
+      '/admin/domains/example.net/settings',
       'DOMAIN_ADMIN',
       fakeApi(routes({ 'PATCH /api/admin/domains/example.net': detail(changed) })),
     )
@@ -320,7 +350,7 @@ describe('AdminPage: catch-all', () => {
 
   it('removes the catch-all when the address is left empty', async () => {
     const api = renderAt(
-      '/admin/domains/example.net',
+      '/admin/domains/example.net/settings',
       'DOMAIN_ADMIN',
       fakeApi(routes({ 'PATCH /api/admin/domains/example.net': detail({ ...ACTIVE, catchAll: undefined }) })),
     )
@@ -334,7 +364,7 @@ describe('AdminPage: catch-all', () => {
   })
 
   it('refuses an address on another domain before asking the API', async () => {
-    const api = renderAt('/admin/domains/example.net', 'DOMAIN_ADMIN')
+    const api = renderAt('/admin/domains/example.net/settings', 'DOMAIN_ADMIN')
 
     await userEvent.click(await screen.findByRole('button', { name: 'Change catch-all' }))
     const dialog = await screen.findByRole('dialog', { name: 'Catch-all address' })
@@ -348,7 +378,7 @@ describe('AdminPage: catch-all', () => {
   })
 
   it('does not let a domain admin change a suspended domain', async () => {
-    renderAt('/admin/domains/example.net', 'DOMAIN_ADMIN', fakeApi(routes({ '/api/admin/domains/example.net': detail(SUSPENDED) })))
+    renderAt('/admin/domains/example.net/settings', 'DOMAIN_ADMIN', fakeApi(routes({ '/api/admin/domains/example.net': detail(SUSPENDED) })))
 
     expect(await screen.findByRole('button', { name: 'Change catch-all' })).toBeDisabled()
   })
@@ -357,7 +387,7 @@ describe('AdminPage: catch-all', () => {
 describe('AdminPage: alias domain', () => {
   it('makes a domain an alias of another hosted domain', async () => {
     const aliased: DomainSummary = { ...PENDING, type: 'ALIAS', aliasOf: 'example.net' }
-    const api = renderAt('/admin/domains/new.example', 'SUPER_ADMIN', fakeApi(routes({ 'PATCH /api/admin/domains/new.example': detail(aliased, null) })))
+    const api = renderAt('/admin/domains/new.example/settings', 'SUPER_ADMIN', fakeApi(routes({ 'PATCH /api/admin/domains/new.example': detail(aliased, null) })))
 
     await userEvent.click(await screen.findByRole('button', { name: 'Change alias' }))
     const dialog = await screen.findByRole('dialog', { name: 'Alias of another domain' })
@@ -371,7 +401,7 @@ describe('AdminPage: alias domain', () => {
   it('makes an alias domain primary again', async () => {
     const aliased: DomainSummary = { ...PENDING, type: 'ALIAS', aliasOf: 'example.net' }
     const api = renderAt(
-      '/admin/domains/new.example',
+      '/admin/domains/new.example/settings',
       'SUPER_ADMIN',
       fakeApi(routes({ '/api/admin/domains/new.example': detail(aliased, null), 'PATCH /api/admin/domains/new.example': detail(PENDING, null) })),
     )
@@ -388,7 +418,7 @@ describe('AdminPage: alias domain', () => {
 
   it('offers only other primary domains, and says why a domain in use cannot become an alias', async () => {
     renderAt(
-      '/admin/domains/example.net',
+      '/admin/domains/example.net/settings',
       'SUPER_ADMIN',
       fakeApi(routes({ 'PATCH /api/admin/domains/example.net': new ApiError(409, 'domain_in_use', 'raw text') })),
     )
@@ -403,12 +433,22 @@ describe('AdminPage: alias domain', () => {
     expect(await within(dialog).findByText(/still has mailboxes or aliases/)).toBeInTheDocument()
   })
 
-  it('shows a domain admin no alias setting, and an alias domain no catch-all', async () => {
+  it('gives a domain admin nothing to set on an alias domain', async () => {
     const aliased: DomainSummary = { ...ACTIVE, type: 'ALIAS', aliasOf: 'other.example', catchAll: undefined }
-    renderAt('/admin/domains/example.net', 'DOMAIN_ADMIN', fakeApi(routes({ '/api/admin/domains/example.net': detail(aliased) })))
+    renderAt('/admin/domains/example.net/settings', 'DOMAIN_ADMIN', fakeApi(routes({ '/api/admin/domains/example.net': detail(aliased) })))
 
-    expect(await screen.findByText(/Alias of other\.example/)).toBeInTheDocument()
+    // The address of the settings shows the overview instead.
+    expect(await screen.findByRole('region', { name: 'Status' })).toHaveTextContent('Alias of other.example')
+    expect(screen.queryByRole('tab', { name: 'Settings' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Change alias' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change catch-all' })).not.toBeInTheDocument()
+  })
+
+  it('gives an alias domain no catch-all', async () => {
+    const aliased: DomainSummary = { ...ACTIVE, type: 'ALIAS', aliasOf: 'other.example', catchAll: undefined }
+    renderAt('/admin/domains/example.net/settings', 'SUPER_ADMIN', fakeApi(routes({ '/api/admin/domains/example.net': detail(aliased) })))
+
+    expect(await screen.findByRole('button', { name: 'Change alias' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Change catch-all' })).not.toBeInTheDocument()
   })
 

@@ -88,7 +88,7 @@ describe('Deleting a mailbox', () => {
     await waitFor(() => expect(notice).toHaveTextContent('alice@example.net was deleted.'))
     expect(api.send).toHaveBeenCalledExactlyOnceWith('DELETE', `${BASE}/users/alice?userId=id-alice`)
     await goneFromList()
-    expect(screen.queryByRole('button', { name: 'Edit alice@example.net' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'More actions for alice@example.net' })).not.toBeInTheDocument()
     // The row that opened the dialog is gone, so focus goes to the tab's first action.
     expect(await screen.findByRole('button', { name: 'Add mailbox' })).toHaveFocus()
     await userEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
@@ -254,10 +254,13 @@ describe('Deleting a mailbox', () => {
   it('is not offered for the admin themselves or for a super admin', async () => {
     open(answers(), 'SUPER_ADMIN')
 
-    await screen.findByRole('button', { name: 'More actions for alice@example.net' })
-
-    expect(screen.queryByRole('button', { name: 'More actions for hello@example.net' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'More actions for root@example.net' })).not.toBeInTheDocument()
+    for (const email of ['hello@example.net', 'root@example.net']) {
+      await userEvent.click(await screen.findByRole('button', { name: `More actions for ${email}` }))
+      await screen.findByRole('menu')
+      expect(screen.queryByRole('menuitem', { name: 'Delete mailbox' })).not.toBeInTheDocument()
+      await userEvent.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+    }
   })
 
   it('is not offered on a suspended domain', async () => {
