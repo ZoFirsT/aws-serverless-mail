@@ -42,9 +42,12 @@ const useStyles = makeStyles({
   header: {
     backgroundColor: rail.background,
     color: rail.foregroundStrong,
-    borderBottomStyle: 'none',
-    paddingTop: tokens.spacingVerticalM,
-    paddingBottom: tokens.spacingVerticalM,
+    // Named twice over, or the drawer's own recipe (design/componentStyles.ts) wins.
+    '&.fui-DrawerHeader': { borderBottomStyle: 'none', paddingTop: tokens.spacingVerticalM, paddingBottom: tokens.spacingVerticalM },
+    // The theme's indigo is lost on navy: the close button's ring and icon take light colors.
+    '--colorStrokeFocus2': rail.focus,
+    '--colorNeutralForeground2BrandHover': rail.foregroundStrong,
+    '--colorNeutralForeground2BrandPressed': rail.foregroundStrong,
     '& h2': { fontSize: tokens.fontSizeBase400, lineHeight: tokens.lineHeightBase400, fontWeight: tokens.fontWeightSemibold },
     '& button': { color: rail.foregroundStrong },
     '& button:hover': { color: rail.foregroundStrong, backgroundColor: rail.hover },

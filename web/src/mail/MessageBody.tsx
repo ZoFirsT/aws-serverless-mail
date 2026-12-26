@@ -5,7 +5,7 @@ import { buildSrcdoc, hasRemoteContent, type InlineImages } from './srcdoc'
 import { useI18n } from '../i18n/useI18n'
 
 const useStyles = makeStyles({
-  frame: { flexGrow: 1, flexShrink: 0, width: '100%', minHeight: '360px', border: 'none', backgroundColor: '#fff' },
+  frame: { flexGrow: 1, flexShrink: 0, width: '100%', minHeight: 'min(360px, 50vh)', border: 'none', backgroundColor: '#fff' },
 })
 
 interface MessageBodyProps {

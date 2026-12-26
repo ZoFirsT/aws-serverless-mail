@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { neutral, night } from '../design/tokens'
 import { COLOR_SCHEME_KEY, useColorScheme } from './useColorScheme'
 
 /** A matchMedia whose dark-mode answer the test changes. */
@@ -37,6 +38,18 @@ describe('useColorScheme', () => {
 
     expect(result.current.dark).toBe(true)
     expect(document.documentElement.style.colorScheme).toBe('dark')
+  })
+
+  it('gives the browser\'s own bar the color of the top bar', () => {
+    fakeSystem(false)
+    const meta = document.head.appendChild(Object.assign(document.createElement('meta'), { name: 'theme-color' }))
+    const { result } = renderHook(() => useColorScheme())
+    expect(meta.content).toBe(neutral[0])
+
+    act(() => result.current.setPreference('dark'))
+
+    expect(meta.content).toBe(night.surface)
+    meta.remove()
   })
 
   it('keeps the choice in the browser', () => {

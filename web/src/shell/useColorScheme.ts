@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { neutral, night } from '../design/tokens'
 
 export type ColorScheme = 'system' | 'light' | 'dark'
 
@@ -42,6 +43,8 @@ export function useColorScheme(): { preference: ColorScheme; setPreference: (nex
   const dark = preference === 'dark' || (preference === 'system' && systemDark)
   useEffect(() => {
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+    // The browser's own bar matches the app's top bar (index.html).
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? night.surface : neutral[0])
   }, [dark])
 
   const setPreference = useCallback((next: ColorScheme) => {

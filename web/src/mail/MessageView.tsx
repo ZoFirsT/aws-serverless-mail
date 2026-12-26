@@ -243,12 +243,18 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
             <Button className={styles.close} appearance="subtle" icon={<Dismiss20Regular />} onClick={onClose} />
           </Tooltip>
         </Toolbar>
+        {/* Failures sit with the buttons, which stay in view however far down the reader is. */}
+        {failure && (
+          <MessageBar intent="error">
+            <MessageBarBody>{errorMessage(failure, t.errors)}</MessageBarBody>
+          </MessageBar>
+        )}
+        {download.error && (
+          <MessageBar intent="error">
+            <MessageBarBody>{download.error}</MessageBarBody>
+          </MessageBar>
+        )}
       </div>
-      {failure && (
-        <MessageBar intent="error">
-          <MessageBarBody>{errorMessage(failure, t.errors)}</MessageBarBody>
-        </MessageBar>
-      )}
       <ConfirmDialog
         open={confirmingDelete}
         title={t.message.confirmDeleteTitle}
@@ -262,11 +268,6 @@ export function MessageView({ folder, uid, onClose }: MessageViewProps) {
       >
         {t.message.confirmDeleteBody}
       </ConfirmDialog>
-      {download.error && (
-        <MessageBar intent="error">
-          <MessageBarBody>{download.error}</MessageBarBody>
-        </MessageBar>
-      )}
       {message.isPending && <Spinner className={styles.center} label={t.message.loading} />}
       {message.isError && <ErrorState error={message.error} onRetry={() => void message.refetch()} />}
       {message.data && <MessageContent detail={message.data} />}

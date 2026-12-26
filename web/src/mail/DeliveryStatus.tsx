@@ -2,6 +2,7 @@ import { Caption1, Text, makeStyles, tokens, useId } from '@fluentui/react-compo
 import { CheckmarkCircle16Regular, Clock16Regular, ErrorCircle16Regular, Warning16Regular } from '@fluentui/react-icons'
 import type { ReactElement } from 'react'
 import type { RecipientState } from '../api/types'
+import { NARROW_MEDIA } from '../shell/useNarrow'
 import { formatFullDate } from './format'
 import { useI18n } from '../i18n/useI18n'
 import type { Messages } from '../i18n/messages'
@@ -13,6 +14,7 @@ const useStyles = makeStyles({
     gap: tokens.spacingVerticalXS,
     flexShrink: 0,
     padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalXXXL}`,
+    [NARROW_MEDIA]: { padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalL}` },
     backgroundColor: tokens.colorNeutralBackground2,
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
   },

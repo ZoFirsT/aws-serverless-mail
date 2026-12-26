@@ -107,7 +107,6 @@ and curves are not changed.
 | `size.listPane` | 400 px |
 | `size.message` | 960 px, the widest card of an open message |
 | `size.page` | 1120 px, the widest admin page |
-| `size.readable` | 720 px, the widest a line of text gets |
 | `size.formCard` | 400 px, a form alone on a page |
 | `size.messageRow` | 84 px (the list is virtual and must know it) |
 

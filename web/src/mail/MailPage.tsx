@@ -64,7 +64,13 @@ const useStyles = makeStyles({
   title: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   newMessage: { flexShrink: 0, whiteSpace: 'nowrap' },
   // Above the folders the button is as wide as they are.
-  newMessageWide: { width: '100%', minHeight: '40px', boxShadow: rail.edge },
+  newMessageWide: {
+    width: '100%',
+    minHeight: '40px',
+    // Said this way to win over the button recipe's shadow; a focused button keeps Fluent's ring.
+    '&:not([data-fui-focus-visible])': { boxShadow: rail.edge },
+    '--colorStrokeFocus2': rail.focus,
+  },
 })
 
 interface MailProps {
