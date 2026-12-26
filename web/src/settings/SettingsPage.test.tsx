@@ -112,7 +112,8 @@ describe('leaving the settings with a change not saved', () => {
   it('asks before signing out', async () => {
     const { auth, box } = await typeName('/settings/identity')
     const signOut = async () => {
-      await userEvent.click(screen.getByRole('button', { name: /hello@example\.net/ }))
+      // The page stays hidden from queries until the last dialog has closed.
+      await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
       await userEvent.click(await screen.findByRole('menuitem', { name: /sign out/i }))
     }
 
