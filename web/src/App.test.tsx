@@ -132,12 +132,11 @@ describe('App', () => {
       expect(window.location.pathname).toBe('/mail/inbox/7')
     })
 
-    it('are set up from the account menu', async () => {
+    it('are set up in the settings', async () => {
       fakePush()
-      const { account } = await start()
-      await userEvent.click(account)
-      await userEvent.click(await screen.findByRole('menuitem', { name: 'Notifications' }))
-      expect(await screen.findByRole('dialog', { name: 'Notifications' })).toBeInTheDocument()
+      window.history.replaceState(null, '', '/settings/notifications')
+      await start()
+      expect(await screen.findByRole('heading', { level: 1, name: 'Notifications' })).toBeInTheDocument()
     })
   })
 
@@ -238,119 +237,141 @@ describe('App', () => {
     })
   })
 
-  it('opens the security settings from the account menu', async () => {
-    const api = fakeApi({
-      '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
-      '/api/folders': { data: [], meta: {} },
-      '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
+  describe('settings', () => {
+    const settingsApi = (extra: Parameters<typeof fakeApi>[0] = {}) =>
+      fakeApi({
+        '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
+        '/api/folders': { data: [{ id: 'junk', name: 'Junk', role: 'junk', total: 0, unseen: 0, sizeBytes: 0 }], meta: {} },
+        '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
+        '/api/folders/junk/messages?limit=50': { data: [], meta: {} },
+        '/api/identities': { data: [{ address: 'hello@example.net', kind: 'mailbox', name: 'Alice' }], meta: {} },
+        '/api/settings/signature': { data: { text: '' }, meta: {} },
+        '/api/settings/vacation': { data: { enabled: false, subject: '', text: '' }, meta: {} },
+        '/api/settings/forwarding': { data: { address: 'me@elsewhere.org', verified: true, pending: false }, meta: {} },
+        '/api/settings/recovery': { data: { verified: false, pending: false }, meta: {} },
+        ...extra,
+      })
+    const open = (path: string, api = settingsApi(), recovery = true) => {
+      window.history.replaceState(null, '', path)
+      return render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api, ...(recovery && { recovery: fakeRecovery() }) })} />)
+    }
+    const section = (name: string) => screen.findByRole('heading', { level: 1, name })
+    const list = () => screen.findByRole('navigation', { name: 'Settings' })
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      window.history.replaceState(null, '', '/')
     })
-    render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
 
-    await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Security' }))
+    it('open from the account menu, and go back to where the reader was', async () => {
+      open('/mail/junk')
 
-    expect(await screen.findByRole('dialog', { name: 'Security' })).toBeInTheDocument()
-  })
+      await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Settings' }))
 
-  it('gives focus back to the account button when a panel from its menu closes', async () => {
-    const api = fakeApi({
-      '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
-      '/api/folders': { data: [], meta: {} },
-      '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
+      expect(window.location.pathname).toBe('/settings')
+      expect(await section('Name and signature')).toBeInTheDocument()
+      await userEvent.click(within(await list()).getByRole('link', { name: 'Back to mail' }))
+      expect(window.location.pathname).toBe('/mail/junk')
     })
-    render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
-    const account = await screen.findByRole('button', { name: /hello@example\.net/ })
 
-    await userEvent.click(account)
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Security' }))
-    const panel = await screen.findByRole('dialog', { name: 'Security' })
-    await userEvent.click(within(panel).getByRole('button', { name: 'Close' }))
+    it('list every section with what it is set to', async () => {
+      open('/settings')
+      const nav = await list()
+      const link = (name: string) => within(nav).getByRole('link', { name })
 
-    // The menu item that opened it is gone; left on the page body, keyboard users lost their place (#114).
-    await waitFor(() => expect(account).toHaveFocus())
-  })
-
-  it('opens the signature settings from the account menu', async () => {
-    const api = fakeApi({
-      '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
-      '/api/folders': { data: [], meta: {} },
-      '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
-      '/api/settings/signature': { data: { text: 'Hello' }, meta: {} },
+      await waitFor(() => expect(link('Name and signature')).toHaveAccessibleDescription('Alice'))
+      await waitFor(() => expect(link('Automatic reply')).toHaveAccessibleDescription('Off'))
+      await waitFor(() => expect(link('Forwarding')).toHaveAccessibleDescription('me@elsewhere.org'))
+      await waitFor(() => expect(link('Sign-in and security')).toHaveAccessibleDescription('Two-step verification off'))
+      expect(link('Display and language')).toHaveAccessibleDescription(/English/)
+      expect(link('Name and signature')).toHaveAttribute('aria-current', 'page')
     })
-    render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
 
-    await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Signature' }))
+    it('open a section from the list, and start the keyboard on its title', async () => {
+      open('/settings')
 
-    expect(await screen.findByRole('dialog', { name: 'Signature' })).toBeInTheDocument()
-  })
+      await userEvent.click(within(await list()).getByRole('link', { name: 'Forwarding' }))
 
-  it('opens the sender name settings from the account menu', async () => {
-    const api = fakeApi({
-      '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
-      '/api/folders': { data: [], meta: {} },
-      '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
-      '/api/identities': { data: [{ address: 'hello@example.net', kind: 'mailbox' }], meta: {} },
+      expect(window.location.pathname).toBe('/settings/forwarding')
+      await waitFor(async () => expect(await section('Forwarding')).toHaveFocus())
+      expect(await screen.findByText('Forwarding new Inbox mail to me@elsewhere.org.')).toBeInTheDocument()
     })
-    render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
 
-    await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Sender name' }))
+    it('hold two-step verification and password recovery under security', async () => {
+      open('/settings/security')
 
-    expect(await screen.findByRole('dialog', { name: 'Sender name' })).toBeInTheDocument()
-  })
-
-  it('opens the automatic reply settings from the account menu', async () => {
-    const api = fakeApi({
-      '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
-      '/api/folders': { data: [], meta: {} },
-      '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
-      '/api/settings/vacation': { data: { enabled: false, subject: '', text: '' }, meta: {} },
+      expect(await screen.findByRole('region', { name: 'Two-step verification' })).toBeInTheDocument()
+      expect(await screen.findByRole('region', { name: 'Password recovery' })).toBeInTheDocument()
     })
-    render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
 
-    await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Automatic reply' }))
+    it('leave password recovery out where the platform has none', async () => {
+      const api = settingsApi()
+      open('/settings/security', api, false)
 
-    expect(await screen.findByRole('dialog', { name: 'Automatic reply' })).toBeInTheDocument()
-  })
-
-  it('opens the forwarding settings from the account menu', async () => {
-    const api = fakeApi({
-      '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
-      '/api/folders': { data: [], meta: {} },
-      '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
-      '/api/settings/forwarding': { data: { verified: false, pending: false }, meta: {} },
+      expect(await screen.findByRole('region', { name: 'Two-step verification' })).toBeInTheDocument()
+      expect(screen.queryByRole('region', { name: 'Password recovery' })).not.toBeInTheDocument()
+      expect(api.get.mock.calls.map(([path]) => path)).not.toContain('/api/settings/recovery')
     })
-    render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
 
-    await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Forwarding' }))
+    it('are a list first on a narrow screen, then one section with a way back', async () => {
+      fakeScreen({ narrow: true })
+      open('/settings')
+      const nav = await list()
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument()
 
-    expect(await screen.findByRole('dialog', { name: 'Forwarding' })).toBeInTheDocument()
-  })
+      await userEvent.click(within(nav).getByRole('link', { name: 'Automatic reply' }))
+      expect(await section('Automatic reply')).toBeInTheDocument()
+      expect(screen.queryByRole('navigation', { name: 'Settings' })).not.toBeInTheDocument()
 
-  it('opens the password recovery settings from the account menu, where the platform has them', async () => {
-    const api = fakeApi({
-      '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
-      '/api/folders': { data: [], meta: {} },
-      '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
-      '/api/settings/recovery': { data: { verified: false, pending: false }, meta: {} },
+      await userEvent.click(screen.getByRole('link', { name: 'Settings', current: false }))
+      expect(await list()).toBeInTheDocument()
     })
-    const { unmount } = render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api, recovery: fakeRecovery() })} />)
 
-    await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Password recovery' }))
+    it('ask before leaving a change that was not saved', async () => {
+      open('/settings')
+      const box = await screen.findByRole('textbox', { name: 'Your name' })
+      await waitFor(() => expect(box).toHaveValue('Alice'))
+      await userEvent.type(box, ' B')
 
-    expect(await screen.findByRole('dialog', { name: 'Password recovery' })).toBeInTheDocument()
+      await userEvent.click(within(await list()).getByRole('link', { name: 'Automatic reply' }))
+      const ask = await screen.findByRole('alertdialog', { name: 'Leave without saving?' })
+      await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }))
+      expect(window.location.pathname).toBe('/settings')
+      expect(box).toHaveValue('Alice B')
 
-    unmount()
-    api.get.mockClear()
-    render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
-    await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
-    expect(await screen.findByRole('menuitem', { name: 'Forwarding' })).toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: 'Password recovery' })).not.toBeInTheDocument()
-    expect(api.get.mock.calls.map(([path]) => path)).not.toContain('/api/settings/recovery')
+      await userEvent.click(within(await list()).getByRole('link', { name: 'Automatic reply' }))
+      await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Leave' }))
+      expect(await section('Automatic reply')).toBeInTheDocument()
+      expect(window.location.pathname).toBe('/settings/vacation')
+    })
+
+    it('turn the keyboard shortcuts off, and they stay off', async () => {
+      open('/settings/preferences')
+
+      const toggle = await screen.findByRole('switch', { name: 'Keyboard shortcuts' })
+      expect(toggle).toBeChecked()
+      await userEvent.click(toggle)
+
+      expect(toggle).not.toBeChecked()
+      expect(localStorage.getItem('aws-serverless-mail.shortcuts')).toBe('off')
+    })
+
+    it('change the look and the language at once', async () => {
+      open('/settings/preferences')
+
+      await userEvent.click(await screen.findByRole('radio', { name: 'Dark' }))
+      expect(document.documentElement.style.colorScheme).toBe('dark')
+      await userEvent.click(screen.getByRole('radio', { name: 'ไทย' }))
+
+      expect(await section('การแสดงผลและภาษา')).toBeInTheDocument()
+    })
+
+    it('say so when the account cannot be read', async () => {
+      open('/settings', settingsApi({ '/api/me': new ApiError(503, 'unavailable', 'down') }))
+
+      expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    })
   })
 
   it('switches to dark mode from the account menu, and remembers it', async () => {
@@ -384,29 +405,6 @@ describe('App', () => {
     expect(await screen.findByRole('button', { name: 'เขียนเมล' })).toBeInTheDocument()
     expect(screen.getAllByText('กล่องจดหมายเข้า').length).toBeGreaterThan(0)
     expect(document.documentElement.lang).toBe('th')
-  })
-
-  it('turns the keyboard shortcuts off from the account menu, and they stay off', async () => {
-    const api = fakeApi({
-      '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'USER' }, meta: {} },
-      '/api/folders': { data: [], meta: {} },
-      '/api/folders/inbox/messages?limit=50': { data: [], meta: {} },
-    })
-    render(<App boot={vi.fn().mockResolvedValue({ auth: fakeAuth(), api })} />)
-    await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
-
-    // While the menu is open, its keys are the menu's.
-    await userEvent.keyboard('?')
-    expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).not.toBeInTheDocument()
-
-    const toggle = await screen.findByRole('menuitemcheckbox', { name: 'Keyboard shortcuts' })
-    expect(toggle).toHaveAttribute('aria-checked', 'true')
-    await userEvent.click(toggle)
-    await userEvent.keyboard('{Escape}')
-    await userEvent.keyboard('?')
-
-    expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).not.toBeInTheDocument()
-    expect(localStorage.getItem('aws-serverless-mail.shortcuts')).toBe('off')
   })
 
   it('returns to sign-in when the API no longer accepts the session', async () => {

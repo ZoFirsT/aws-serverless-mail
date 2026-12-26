@@ -2,54 +2,53 @@ import { FluentProvider, webLightTheme } from '@fluentui/react-components'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { ApiProvider } from '../api/ApiContext'
 import { ApiError } from '../api/client'
 import { fakeApi } from '../test/fakes'
-import { SignaturePanel } from './SignaturePanel'
+import { SignatureCard } from './SignatureCard'
 
 const SAVED = { data: { text: 'Hello\nACME', updatedAt: '2026-12-15T09:00:00Z' }, meta: {} }
 
-function renderPanel(api: ReturnType<typeof fakeApi>, onClose = vi.fn()) {
+function renderCard(api: ReturnType<typeof fakeApi>) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <FluentProvider theme={webLightTheme}>
       <QueryClientProvider client={queryClient}>
         <ApiProvider api={api}>
-          <SignaturePanel open onClose={onClose} />
+          <SignatureCard />
         </ApiProvider>
       </QueryClientProvider>
     </FluentProvider>,
   )
-  return onClose
 }
 
-describe('SignaturePanel', () => {
+describe('SignatureCard', () => {
   it('shows the saved signature, and saves a new one', async () => {
     const user = userEvent.setup()
     const api = fakeApi({
       '/api/settings/signature': { data: { text: 'Hello' }, meta: {} },
       'PUT /api/settings/signature': SAVED,
     })
-    const onClose = renderPanel(api)
+    renderCard(api)
 
-    const panel = await screen.findByRole('dialog', { name: 'Signature' })
+    const panel = await screen.findByRole('form', { name: 'Signature' })
     const box = within(panel).getByRole('textbox', { name: 'Signature' })
     await waitFor(() => expect(box).toHaveValue('Hello'))
     await user.type(box, '{Enter}ACME')
     await user.click(within(panel).getByRole('button', { name: 'Save' }))
 
     expect(api.send).toHaveBeenCalledWith('PUT', '/api/settings/signature', { text: 'Hello\nACME' })
-    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    await screen.findByText('Saved')
   })
 
   it('says why the API refused, and keeps the text', async () => {
     const user = userEvent.setup()
     const refused = new ApiError(400, 'bad_request', 'a signature is plain text of at most 1000 characters on 20 lines')
     const api = fakeApi({ '/api/settings/signature': { data: { text: '' }, meta: {} }, 'PUT /api/settings/signature': refused })
-    renderPanel(api)
+    renderCard(api)
 
-    const panel = await screen.findByRole('dialog', { name: 'Signature' })
+    const panel = await screen.findByRole('form', { name: 'Signature' })
     const box = within(panel).getByRole('textbox', { name: 'Signature' })
     await waitFor(() => expect(box).toBeEnabled())
     await user.type(box, 'Hi')
@@ -61,9 +60,9 @@ describe('SignaturePanel', () => {
 
   it('counts the characters left before the limit', async () => {
     const user = userEvent.setup()
-    renderPanel(fakeApi({ '/api/settings/signature': { data: { text: '' }, meta: {} } }))
+    renderCard(fakeApi({ '/api/settings/signature': { data: { text: '' }, meta: {} } }))
 
-    const panel = await screen.findByRole('dialog', { name: 'Signature' })
+    const panel = await screen.findByRole('form', { name: 'Signature' })
     const box = within(panel).getByRole('textbox', { name: 'Signature' })
     await waitFor(() => expect(box).toBeEnabled())
     await user.type(box, 'abc')
@@ -73,9 +72,9 @@ describe('SignaturePanel', () => {
 
   it('says what to fix before asking the API', async () => {
     const user = userEvent.setup()
-    renderPanel(fakeApi({ '/api/settings/signature': { data: { text: '' }, meta: {} } }))
+    renderCard(fakeApi({ '/api/settings/signature': { data: { text: '' }, meta: {} } }))
 
-    const panel = await screen.findByRole('dialog', { name: 'Signature' })
+    const panel = await screen.findByRole('form', { name: 'Signature' })
     const box = within(panel).getByRole('textbox', { name: 'Signature' })
     await waitFor(() => expect(box).toBeEnabled())
     await user.type(box, '{Enter}'.repeat(20) + 'x')
@@ -89,9 +88,9 @@ describe('SignaturePanel', () => {
   })
 
   it('cannot be edited when the signature does not load', async () => {
-    renderPanel(fakeApi({ '/api/settings/signature': new ApiError(503, 'unavailable', 'try again later') }))
+    renderCard(fakeApi({ '/api/settings/signature': new ApiError(503, 'unavailable', 'try again later') }))
 
-    const panel = await screen.findByRole('dialog', { name: 'Signature' })
+    const panel = await screen.findByRole('form', { name: 'Signature' })
 
     expect(await within(panel).findByText(/Try again later/)).toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: 'Save' })).toBeDisabled()

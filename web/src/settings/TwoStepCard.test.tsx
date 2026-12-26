@@ -6,21 +6,21 @@ import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import type { AuthService } from '../auth/types'
 import { fakeAuth } from '../test/fakes'
-import { SecurityPanel } from './SecurityPanel'
+import { TwoStepCard } from './TwoStepCard'
 
 function Harness({ auth }: { auth: AuthService }) {
-  const [open, setOpen] = useState(true)
+  const [shown, setShown] = useState(true)
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}>
-        Open security
+      <button type="button" onClick={() => setShown(!shown)}>
+        {shown ? 'Leave' : 'Come back'}
       </button>
-      <SecurityPanel auth={auth} email="hello@example.net" open={open} onClose={() => setOpen(false)} />
+      {shown && <TwoStepCard auth={auth} email="hello@example.net" />}
     </>
   )
 }
 
-function renderPanel(auth: AuthService) {
+function renderCard(auth: AuthService) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <FluentProvider theme={webLightTheme}>
@@ -36,11 +36,11 @@ async function enterCode(code: string) {
   await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
 }
 
-describe('SecurityPanel', () => {
+describe('TwoStepCard', () => {
   it('turns on two-step verification with a code from the app', async () => {
     const isTotpEnabled = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true)
     const auth = fakeAuth({ isTotpEnabled })
-    renderPanel(auth)
+    renderCard(auth)
 
     expect(await screen.findByText('Two-step verification is off.')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Set up' }))
@@ -55,7 +55,7 @@ describe('SecurityPanel', () => {
   it('explains a wrong code and lets the user try again', async () => {
     const wrong = Object.assign(new Error('Code mismatch'), { name: 'EnableSoftwareTokenMFAException' })
     const auth = fakeAuth({ verifyTotpSetup: vi.fn().mockRejectedValueOnce(wrong).mockResolvedValue(undefined) })
-    renderPanel(auth)
+    renderCard(auth)
 
     await userEvent.click(await screen.findByRole('button', { name: 'Set up' }))
     await enterCode('000000')
@@ -68,7 +68,7 @@ describe('SecurityPanel', () => {
     const isTotpEnabled = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true)
     const preferTotp = vi.fn().mockRejectedValueOnce(new Error('network')).mockResolvedValue(undefined)
     const auth = fakeAuth({ isTotpEnabled, preferTotp })
-    renderPanel(auth)
+    renderCard(auth)
 
     await userEvent.click(await screen.findByRole('button', { name: 'Set up' }))
     await enterCode('123456')
@@ -81,7 +81,7 @@ describe('SecurityPanel', () => {
 
   it('does not claim success unless Cognito reports TOTP as on', async () => {
     const auth = fakeAuth({ isTotpEnabled: vi.fn().mockResolvedValue(false) })
-    renderPanel(auth)
+    renderCard(auth)
 
     await userEvent.click(await screen.findByRole('button', { name: 'Set up' }))
     await enterCode('123456')
@@ -90,15 +90,13 @@ describe('SecurityPanel', () => {
     expect(screen.queryByText('Two-step verification is on.')).toBeNull()
   })
 
-  it('starts over, without the old key, after the panel is closed mid-setup', async () => {
-    renderPanel(fakeAuth())
+  it('starts over, without the old key, after the reader leaves mid-setup', async () => {
+    renderCard(fakeAuth())
 
     await userEvent.click(await screen.findByRole('button', { name: 'Set up' }))
     expect(await screen.findByText('ABCD EFGH IJKL MNOP')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
-    // The page behind the panel stays aria-hidden until Fluent's focus manager
-    // catches up with the close, so wait for the button rather than assume it.
-    await userEvent.click(await screen.findByRole('button', { name: 'Open security' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Leave' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Come back' }))
 
     expect(await screen.findByRole('button', { name: 'Set up' })).toBeInTheDocument()
     expect(screen.queryByText('ABCD EFGH IJKL MNOP')).toBeNull()
@@ -106,7 +104,7 @@ describe('SecurityPanel', () => {
 
   it('tells an expired session to sign in again, not that the password is wrong', async () => {
     const expired = Object.assign(new Error('Access Token has expired'), { name: 'NotAuthorizedException' })
-    renderPanel(fakeAuth({ startTotpSetup: vi.fn().mockRejectedValue(expired) }))
+    renderCard(fakeAuth({ startTotpSetup: vi.fn().mockRejectedValue(expired) }))
 
     await userEvent.click(await screen.findByRole('button', { name: 'Set up' }))
 
@@ -114,7 +112,7 @@ describe('SecurityPanel', () => {
   })
 
   it('says when it is already on', async () => {
-    renderPanel(fakeAuth({ isTotpEnabled: vi.fn().mockResolvedValue(true) }))
+    renderCard(fakeAuth({ isTotpEnabled: vi.fn().mockResolvedValue(true) }))
 
     expect(await screen.findByText('Two-step verification is on.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Set up' })).toBeNull()
@@ -122,7 +120,7 @@ describe('SecurityPanel', () => {
 
   it('offers a retry when the state cannot be read', async () => {
     const isTotpEnabled = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(true)
-    renderPanel(fakeAuth({ isTotpEnabled }))
+    renderCard(fakeAuth({ isTotpEnabled }))
 
     await userEvent.click(await screen.findByRole('button', { name: 'Retry' }))
 

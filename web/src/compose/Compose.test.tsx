@@ -230,7 +230,7 @@ describe('Compose', () => {
     await user.click(await screen.findByRole('button', { name: 'New message' }))
     const drawer = await composeDrawer('New message')
 
-    expect(await within(drawer).findByText(/Add your name under Sender name in the account menu/)).toBeInTheDocument()
+    expect(await within(drawer).findByText(/Add your name in Settings, under Name and signature/)).toBeInTheDocument()
   })
 
   it('keeps my name, and says nothing is wrong, when the list only fails to refresh', async () => {

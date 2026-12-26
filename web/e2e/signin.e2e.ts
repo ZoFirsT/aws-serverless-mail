@@ -1,6 +1,6 @@
 import { expect, type APIRequestContext } from '@playwright/test'
 import { fakeCognito, unknownUser } from './fakeAws'
-import { apiOrigin, signIn, signInToMail, test, user, welcomeTitle } from './session'
+import { apiOrigin, openSettings, signIn, signInToMail, test, user, welcomeTitle } from './session'
 
 interface Letter {
   readonly to: string
@@ -38,9 +38,8 @@ test('signing out returns to the sign-in page', async ({ page }) => {
 test('a user sets a recovery address, and gets back in with it after forgetting the password', async ({ page, browser, request }) => {
   const outside = 'alice@example.info'
   await signInToMail(page, user)
-  await page.getByRole('button', { name: /Account/ }).click()
-  await page.getByRole('menuitem', { name: 'Password recovery' }).click()
-  const panel = page.getByRole('dialog', { name: 'Password recovery' })
+  await openSettings(page, 'Sign-in and security')
+  const panel = page.getByRole('region', { name: 'Password recovery' })
   await panel.getByLabel('Recovery address').fill(outside)
   await panel.getByRole('button', { name: 'Send a code' }).click()
   await expect(panel.getByRole('status')).toContainText(`We sent a code to ${outside}`)

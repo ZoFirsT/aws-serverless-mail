@@ -1,9 +1,10 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { navigateTo, replaceWith, useLocation, usePathname } from './navigation'
+import { navigateTo, replaceWith, setLeaveGuard, useLocation, usePathname } from './navigation'
 
 describe('navigation', () => {
   afterEach(() => {
+    setLeaveGuard(undefined)
     window.history.replaceState(null, '', '/')
     vi.restoreAllMocks()
   })
@@ -59,5 +60,17 @@ describe('navigation', () => {
 
     expect(result.current).toEqual({ pathname: '/mail/inbox', search: '?q=report' })
     expect(window.location.search).toBe('?q=report')
+  })
+
+  it('lets a guard hold a move until it says go', () => {
+    window.history.replaceState(null, '', '/settings')
+    const held: (() => void)[] = []
+    setLeaveGuard((go) => held.push(go))
+
+    navigateTo('/mail/inbox')
+    expect(window.location.pathname).toBe('/settings')
+
+    held[0]?.()
+    expect(window.location.pathname).toBe('/mail/inbox')
   })
 })

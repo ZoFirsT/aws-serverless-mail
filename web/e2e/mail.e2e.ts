@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { apiOrigin, signInToMail, superAdmin, test, unique, user, welcomeFile, welcomeTitle } from './session'
+import { apiOrigin, openSettings, signInToMail, superAdmin, test, unique, user, welcomeFile, welcomeTitle } from './session'
 
 test('a user reads a message and downloads its attachment', async ({ page }) => {
   await signInToMail(page, user)
@@ -65,15 +65,15 @@ test('a message with an attachment goes to a local mailbox and to the outside', 
   expect(outside?.raw).toContain('report.txt')
 })
 
-test('recipients see the sender name set in the account menu', async ({ page, request, signedInAs }) => {
+test('recipients see the sender name set in the settings', async ({ page, request, signedInAs }) => {
   const subject = unique('Under my name')
   await signInToMail(page, user)
-  await page.getByRole('button', { name: /^Account:/ }).click()
-  await page.getByRole('menuitem', { name: 'Sender name' }).click()
-  const panel = page.getByRole('dialog', { name: 'Sender name' })
-  await panel.getByRole('textbox', { name: 'Your name' }).fill('อลิซ Example')
-  await panel.getByRole('button', { name: 'Save' }).click()
-  await expect(panel).toBeHidden()
+  await openSettings(page, 'Name and signature')
+  const card = page.getByRole('form', { name: 'Sender name' })
+  await card.getByRole('textbox', { name: 'Your name' }).fill('อลิซ Example')
+  await card.getByRole('button', { name: 'Save' }).click()
+  await expect(card.getByRole('status')).toHaveText('Saved')
+  await page.getByRole('link', { name: 'Back to mail' }).click()
 
   await page.getByRole('button', { name: 'New message' }).click()
   const compose = page.getByRole('dialog', { name: 'New message' })
@@ -92,19 +92,23 @@ test('recipients see the sender name set in the account menu', async ({ page, re
   expect(header).toContain(`<${user}>`)
 })
 
-// #114: a settings panel opens from state, so Fluent did not give focus back
-// when it closed; it was left on the page body. jsdom cannot check this.
-test('a settings panel gives focus back to the account menu when it closes', async ({ page }) => {
+// A real browser, for what jsdom cannot show: where focus goes, and a reload.
+test('the settings start the keyboard on the section, and keep a change until it is saved', async ({ page }) => {
   await signInToMail(page, user)
-  const account = page.getByRole('button', { name: /^Account:/ })
+  await openSettings(page, 'Automatic reply')
+  await expect(page.getByRole('heading', { level: 1, name: 'Automatic reply' })).toBeFocused()
 
-  for (const panel of ['Automatic reply', 'Security']) {
-    await account.click()
-    await page.getByRole('menuitem', { name: panel }).click()
-    const drawer = page.getByRole('dialog', { name: panel })
-    await drawer.getByRole('button', { name: 'Close' }).first().click()
-    await expect(drawer).toBeHidden()
+  const message = page.getByRole('textbox', { name: 'Message' })
+  await message.fill('Back on Monday.')
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'Forwarding' }).click()
+  const ask = page.getByRole('alertdialog', { name: 'Leave without saving?' })
+  await ask.getByRole('button', { name: 'Cancel' }).click()
+  await expect(message).toHaveValue('Back on Monday.')
 
-    await expect(account).toBeFocused()
-  }
+  await page.getByRole('button', { name: 'Discard changes' }).click()
+  await expect(message).toHaveValue('')
+
+  // A section is a page of its own: it comes back after a reload.
+  await page.reload()
+  await expect(page.getByRole('heading', { level: 1, name: 'Automatic reply' })).toBeVisible()
 })
