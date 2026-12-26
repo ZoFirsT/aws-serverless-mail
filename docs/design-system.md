@@ -22,8 +22,8 @@ editorial, with one confident accent.
 | Hairlines and soft blue-grey shadows | White cards on a cool off-white page |
 | Figures that line up | Tabular numerals for times, sizes and counts |
 
-The reference is a direction, not a copy. The product has its own name and its own mark, a white
-envelope on an indigo tile. It uses no other company's name, logo, artwork or typeface.
+The reference is a direction, not a copy. The product has its own name and its own mark, two white
+airmail stripes on an indigo tile. It uses no other company's name, logo, artwork or typeface.
 
 The components are still [Fluent UI 2](https://react.fluentui.dev): their behavior, keyboard support
 and accessibility stay as tested. The design system is a theme and a set of recipes over them.
