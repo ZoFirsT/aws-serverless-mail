@@ -53,13 +53,17 @@ export function AuditTab({ domain }: { readonly domain: string }) {
             {rows.map((entry) => (
               // The time has nanoseconds, so with the action and target it names one entry.
               <TableRow key={`${entry.at}|${entry.action}|${entry.target}`}>
-                <TableCell>{formatAuditTime(entry.at, locale)}</TableCell>
-                <TableCell className={styles.wrap}>
+                <TableCell data-label={t.admin.audit.when}>{formatAuditTime(entry.at, locale)}</TableCell>
+                <TableCell className={styles.wrap} data-label={t.admin.audit.who}>
                   <Actor entry={entry} mutedClass={styles.muted} />
                 </TableCell>
-                <TableCell>{plainText(entry.action)}</TableCell>
-                <TableCell className={styles.wrap}>{plainText(entry.target)}</TableCell>
-                <TableCell className={styles.wrap}>{plainText(entry.detail?.join(', ') ?? '')}</TableCell>
+                <TableCell data-label={t.admin.audit.action}>{plainText(entry.action)}</TableCell>
+                <TableCell className={styles.wrap} data-label={t.admin.audit.target} data-wide>
+                  {plainText(entry.target)}
+                </TableCell>
+                <TableCell className={styles.wrap} data-label={t.admin.audit.details} data-wide>
+                  {plainText(entry.detail?.join(', ') ?? '')}
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>

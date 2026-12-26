@@ -18,7 +18,6 @@ import {
   tokens,
 } from '@fluentui/react-components'
 import { ChevronDown20Regular } from '@fluentui/react-icons'
-import { useEffect } from 'react'
 import { handleInAppClick } from '../links'
 import { ErrorState } from '../mail/ErrorState'
 import { navigateTo } from '../navigation'
@@ -40,8 +39,9 @@ import { useUiStyles } from '../ui/styles'
 const useStyles = makeStyles({
   title: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalXS, minWidth: 0 },
   name: { minWidth: 0, overflowWrap: 'anywhere' },
-  // Six tabs are wider than a phone: they scroll in their own row. Scrolling, it could also shrink to nothing.
-  tabs: { flexShrink: 0, overflowX: 'auto', borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
+  // Six tabs are wider than a phone: they go on to a second line, where a row
+  // that scrolls would hide the last of them with nothing to say they are there.
+  tabs: { flexWrap: 'wrap', borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
   body: { paddingTop: tokens.spacingVerticalXXL, [NARROW_MEDIA]: { paddingTop: tokens.spacingVerticalL } },
   stale: { marginBottom: tokens.spacingVerticalM },
 })
@@ -109,10 +109,6 @@ function TabContent({ tab, detail, viewer }: { readonly tab: AdminTab; readonly 
 function DomainTabs({ name, tab, settings }: { readonly name: string; readonly tab: AdminTab; readonly settings: boolean }) {
   const { t } = useI18n()
   const styles = useStyles()
-  // A link can open a tab that is past the edge of a phone.
-  useEffect(() => {
-    document.getElementById(tabId(tab))?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [tab])
   return (
     <TabList
       className={styles.tabs}

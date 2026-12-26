@@ -128,20 +128,35 @@ and curves are not changed.
 ```
 
 - **Top bar**: the folders button, the mark and the product's name, the sections (Mail, Admin; only
-  for an admin), the page's search in the middle, the account menu at the end. A page puts its own
+  for an admin), the page's search in the middle, the settings gear and the account menu at the end (no gear on a phone). A page puts its own
   part into the bar through `useTopBarSlot` (the mail page puts its search there).
 - **Mail**: the navy rail holds the folders and the button that starts a message; the list is a
   white column; the open message is a card in the space that is left. When the rail is closed or the
   screen is narrow, the list's header has the button.
 - **Compose**: a 720 px drawer from the end, with a navy header. From, To and Subject are rows with
   the label beside the field; the editor fills the rest.
-- **Admin**: a centered column (`size.page`) under a mesh band: breadcrumb, a large title, tabs and
-  the tab's content as cards. A dangerous section has a red border and the full width.
+- **Settings**: a menu of sections beside the section's cards. Each card saves on its own, at its
+  foot. On a narrow screen the menu is a page and each section another.
+- **Admin**: a centered column (`size.page`) under a mesh band: breadcrumb, a large title with a
+  way to switch domain, tabs and the tab's content as cards. A domain's settings are rows that say
+  what each is set to; what stops mail or destroys is in a card with a red border.
 - **Sign-in**: the mesh behind a slanted backdrop, a headline beside a raised card. On a phone the
   headline sits above the card.
 - **Narrow screens** (up to 900 px, `NARROW_MEDIA`): one pane at a time, without margins, radius or
   shadow; the folders open over the mail; the search moves from the bar into the list. Below 360 px
   the bar shows only the mark when the sections are there too.
+
+### Every device
+
+The app is one layout from a 320 px phone to a wide desktop, and the browser tests hold it there.
+
+- **Nothing slides sideways.** A table becomes a list of cards on a narrow screen (`WideTable`):
+  the first cell is the card's title and `data-label` names the rest. Tabs wrap instead of
+  scrolling. A long address or domain name wraps; in a breadcrumb it ends with an ellipsis.
+- **Fingers.** With a coarse pointer or a narrow window (`TOUCH_MEDIA`), buttons, fields and menu
+  items are 40 px tall.
+- **No zoom on focus.** iOS Safari zooms into a field whose text is under 16 px and does not zoom
+  back, so fields use 16 px there.
 
 ## 5. Component recipes
 

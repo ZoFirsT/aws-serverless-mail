@@ -40,7 +40,14 @@ const useStyles = makeStyles({
     padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalXXL} ${tokens.spacingVerticalXXXL}`,
     [NARROW_MEDIA]: { padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalM} ${tokens.spacingVerticalXXL}` },
   },
-  breadcrumb: { marginLeft: `calc(-1 * ${tokens.spacingHorizontalS})` },
+  // A long domain name is cut with an ellipsis, not run off the screen; the title under it has it whole.
+  breadcrumb: {
+    marginLeft: `calc(-1 * ${tokens.spacingHorizontalS})`,
+    minWidth: 0,
+    '& ol': { minWidth: 0 },
+    '& li:last-child': { minWidth: 0, flexShrink: 1 },
+    '& li:last-child > button': { display: 'block', minWidth: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  },
 })
 
 interface AdminPageProps {

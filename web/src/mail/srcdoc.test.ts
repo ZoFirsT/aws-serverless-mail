@@ -10,6 +10,13 @@ function csp(doc: Document): string {
 }
 
 describe('buildSrcdoc', () => {
+  it('holds wide mail to the width of a phone', () => {
+    const style = parse(buildSrcdoc({ html: '<table width="640"><tr><td>Hi</td></tr></table>' }, false)).querySelector('head style')
+
+    expect(style?.textContent).toContain('@media (max-width:600px)')
+    expect(style?.textContent).toMatch(/table\[width\][^}]*width:100%!important/)
+  })
+
   it('blocks remote images, scripts and everything else by default', () => {
     const doc = parse(buildSrcdoc({ html: '<p>Hi <img src="https://tracker.example/p.gif"></p>' }, false))
 

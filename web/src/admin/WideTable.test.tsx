@@ -18,18 +18,20 @@ const table = () =>
 afterEach(() => vi.unstubAllGlobals())
 
 describe('WideTable', () => {
-  it('can be scrolled from the keyboard on a narrow screen, where it is wider than the page', () => {
+  it('stacks into a list on a narrow screen, so that nothing is off to the side', () => {
     fakeScreen({ narrow: true })
     table()
 
-    expect(screen.getByRole('region', { name: 'Audit log' })).toHaveAttribute('tabindex', '0')
-    expect(screen.getByRole('table', { name: 'Audit log' })).toBeInTheDocument()
+    // Fluent's ARIA table: CSS may lay its rows out as cards without losing what they are.
+    expect(screen.getByRole('table', { name: 'Audit log' }).tagName).toBe('DIV')
+    expect(screen.getByRole('cell', { name: 'Only text' })).toBeInTheDocument()
+    expect(screen.queryByRole('region')).not.toBeInTheDocument()
   })
 
-  it('adds no tab stop on a wide screen', () => {
+  it('is an ordinary table on a wide screen', () => {
     fakeScreen({ narrow: false })
     table()
 
-    expect(screen.queryByRole('region')).not.toBeInTheDocument()
+    expect(screen.getByRole('table', { name: 'Audit log' }).tagName).toBe('TABLE')
   })
 })

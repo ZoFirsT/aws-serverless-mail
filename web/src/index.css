@@ -12,3 +12,18 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+
+/* iOS Safari zooms the page into a field whose text is under 16px and does not
+   zoom back out, which leaves the screen wider than the phone. */
+@media (pointer: coarse), (max-width: 900px) {
+  input,
+  textarea,
+  select,
+  [contenteditable='true'] {
+    font-size: 16px !important;
+  }
+
+  button.fui-Link {
+    min-height: 32px;
+  }
+}

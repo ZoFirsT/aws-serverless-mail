@@ -1,5 +1,6 @@
 import { Field, Input, Select } from '@fluentui/react-components'
 import { useState } from 'react'
+import { useTabStyles } from './tabStyles'
 import type { Credential } from './CredentialDialog'
 import { ApiError } from '../api/client'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -36,6 +37,7 @@ interface AddUserDialogProps {
 
 export function AddUserDialog({ domain, viewer, onClose, onInviteFailed, onPassword }: AddUserDialogProps) {
   const { t } = useI18n()
+  const styles = useTabStyles()
   const create = useCreateUser(domain)
   const [local, setLocal] = useState('')
   const [role, setRole] = useState<GrantableRole>('USER')
@@ -84,7 +86,7 @@ export function AddUserDialog({ domain, viewer, onClose, onInviteFailed, onPassw
         hint={t.admin.users.nameHint}
         validationMessage={invalid === 'local' ? t.admin.aliases.localInvalid : undefined}
       >
-        <Input value={local} onChange={(_, data) => setLocal(data.value)} contentAfter={`@${domain}`} autoComplete="off" spellCheck={false} />
+        <Input value={local} onChange={(_, data) => setLocal(data.value)} contentAfter={{ children: `@${domain}`, className: styles.suffix, title: `@${domain}` }} autoComplete="off" spellCheck={false} />
       </Field>
       <RoleField value={role} onChange={setRole} />
       {viewer.isSuperAdmin && (

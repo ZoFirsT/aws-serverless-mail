@@ -4,6 +4,7 @@ import { usePutAlias } from './directoryQueries'
 import { FormDialog } from './FormDialog'
 import { isLocalPart } from './routes'
 import { localOf, parseTargets } from './rules'
+import { useTabStyles } from './tabStyles'
 import type { Alias, Viewer } from './types'
 import { useI18n } from '../i18n/useI18n'
 
@@ -17,6 +18,7 @@ interface AliasDialogProps {
 
 export function AliasDialog({ domain, viewer, alias, onClose }: AliasDialogProps) {
   const { t } = useI18n()
+  const styles = useTabStyles()
   const put = usePutAlias(domain)
   const [local, setLocal] = useState(alias ? localOf(alias.email) : '')
   const [text, setText] = useState(alias ? alias.targets.join('\n') : '')
@@ -51,7 +53,7 @@ export function AliasDialog({ domain, viewer, alias, onClose }: AliasDialogProps
         <Input
           value={local}
           onChange={(_, data) => setLocal(data.value)}
-          contentAfter={`@${domain}`}
+          contentAfter={{ children: `@${domain}`, className: styles.suffix, title: `@${domain}` }}
           disabled={alias !== undefined}
           autoComplete="off"
           spellCheck={false}

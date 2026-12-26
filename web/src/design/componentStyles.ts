@@ -10,6 +10,7 @@ import {
   type FieldState,
   type FluentProviderCustomStyleHooks,
   type InputState,
+  type MenuItemState,
   type MenuPopoverState,
   type MessageBarState,
   type NavItemState,
@@ -23,7 +24,7 @@ import {
   tokens,
 } from '@fluentui/react-components'
 import { iconFilledClassName, iconRegularClassName } from '@fluentui/react-icons'
-import { radius, rail } from './tokens'
+import { TOUCH_MEDIA, TOUCH_SIZE, radius, rail } from './tokens'
 
 /**
  * How this app's controls differ from Fluent's own look, in one place
@@ -42,7 +43,10 @@ const border = (color: string) => ({
 })
 
 const useButtonStyles = makeStyles({
-  base: { borderRadius: radius.small, fontWeight: tokens.fontWeightMedium },
+  base: { borderRadius: radius.small, fontWeight: tokens.fontWeightMedium, [TOUCH_MEDIA]: { minHeight: TOUCH_SIZE } },
+  // Fluent holds a small icon button to 24 px; a finger needs a little more. Not
+  // the full height in width: nine of them share a phone's width over a message.
+  iconOnly: { [TOUCH_MEDIA]: { minWidth: '32px', maxWidth: 'none' } },
   primary: { boxShadow: tokens.shadow4 },
   // The second action of a screen: indigo words in a quiet indigo outline.
   secondary: {
@@ -64,6 +68,10 @@ const useButtonStyles = makeStyles({
 })
 
 const useControlStyles = makeStyles({
+  // A field in a grid keeps the width of its text box, and would push a dialog
+  // wider than a phone: let it shrink.
+  shrinks: { minWidth: 0, maxWidth: '100%' },
+  touch: { [TOUCH_MEDIA]: { minHeight: TOUCH_SIZE } },
   // One border all the way round, and a ring instead of Fluent's underline.
   noUnderline: { '::after': { display: 'none' } },
   border: {
@@ -177,6 +185,7 @@ function useButtonRecipe(state: unknown): void {
   button.root.className = mergeClasses(
     button.root.className,
     styles.base,
+    button.iconOnly && styles.iconOnly,
     enabled && primary && styles.primary,
     enabled && button.appearance === 'secondary' && styles.secondary,
     danger && !primary && dangerStyles.outline,
@@ -184,14 +193,29 @@ function useButtonRecipe(state: unknown): void {
   )
 }
 
+/** Only the size for a finger: a toolbar's buttons keep their own quiet look. */
+function useToolbarButtonRecipe(state: unknown): void {
+  const button = state as ButtonState
+  const styles = useButtonStyles()
+  button.root.className = mergeClasses(button.root.className, styles.base, button.iconOnly && styles.iconOnly)
+}
+
 function useInputRecipe(state: unknown): void {
   const input = state as InputState
   const styles = useControlStyles()
+  input.input.className = mergeClasses(input.input.className, styles.shrinks)
+  input.root.className = mergeClasses(input.root.className, styles.shrinks, styles.touch)
   if (input.appearance !== 'outline') {
     return
   }
   const live = !input.input.disabled && !isInvalid(input.input)
-  input.root.className = mergeClasses(input.root.className, styles.rounded, styles.noUnderline, live && styles.border, !input.input.disabled && styles.ring)
+  input.root.className = mergeClasses(
+    input.root.className,
+    styles.rounded,
+    styles.noUnderline,
+    live && styles.border,
+    !input.input.disabled && styles.ring,
+  )
 }
 
 function useTextareaRecipe(state: unknown): void {
@@ -217,8 +241,8 @@ function useSelectRecipe(state: unknown): void {
     return
   }
   const live = !select.select.disabled && !isInvalid(select.select)
-  select.root.className = mergeClasses(select.root.className, styles.noUnderline)
-  select.select.className = mergeClasses(select.select.className, styles.rounded, live && styles.border, !select.select.disabled && styles.ring)
+  select.root.className = mergeClasses(select.root.className, styles.shrinks, styles.noUnderline)
+  select.select.className = mergeClasses(select.select.className, styles.shrinks, styles.touch, styles.rounded, live && styles.border, !select.select.disabled && styles.ring)
 }
 
 function useFieldRecipe(state: unknown): void {
@@ -303,10 +327,25 @@ function useTableRowRecipe(state: unknown): void {
   row.root.className = mergeClasses(row.root.className, styles.row)
 }
 
+const useMenuItemTouchStyles = makeStyles({
+  root: { [TOUCH_MEDIA]: { minHeight: TOUCH_SIZE, alignItems: 'center' } },
+})
+
+function useMenuItemRecipe(state: unknown): void {
+  const item = state as MenuItemState
+  const styles = useMenuItemTouchStyles()
+  item.root.className = mergeClasses(item.root.className, styles.root)
+}
+
 export const componentStyles: FluentProviderCustomStyleHooks = {
+  useMenuItemStyles_unstable: useMenuItemRecipe,
+  useMenuItemRadioStyles_unstable: useMenuItemRecipe,
   useButtonStyles_unstable: useButtonRecipe,
   useMenuButtonStyles_unstable: useButtonRecipe,
   useToggleButtonStyles_unstable: useButtonRecipe,
+  // A toolbar's buttons have hooks of their own.
+  useToolbarButtonStyles_unstable: useToolbarButtonRecipe,
+  useToolbarToggleButtonStyles_unstable: useToolbarButtonRecipe,
   useInputStyles_unstable: useInputRecipe,
   useSearchBoxStyles_unstable: useInputRecipe,
   useTextareaStyles_unstable: useTextareaRecipe,

@@ -112,7 +112,7 @@ export function UsersTab({ domain, viewer }: UsersTabProps) {
       {users.isError && <ErrorState error={users.error} onRetry={() => void users.refetch()} />}
       {users.isSuccess && rows.length === 0 && <EmptyState icon={<People48Regular />}>{t.admin.users.none}</EmptyState>}
       {rows.length > 0 && (
-        <WideTable aria-label={t.admin.users.table} className={narrow ? styles.stacked : undefined}>
+        <WideTable aria-label={t.admin.users.table} className={narrow ? styles.stacked : undefined} columnsFit>
           <TableHeader>
             <TableRow>
               <TableHeaderCell className={narrow ? undefined : styles.addressCell}>{t.admin.users.address}</TableHeaderCell>
@@ -124,7 +124,8 @@ export function UsersTab({ domain, viewer }: UsersTabProps) {
                 </>
               )}
               <TableHeaderCell className={narrow ? styles.narrowMenuCell : styles.menuCell}>
-                <span className={styles.muted}>{t.admin.actions}</span>
+                {/* On a phone the column is one button wide: its name is for a screen reader only. */}
+                <span className={narrow ? styles.srOnly : styles.muted}>{t.admin.actions}</span>
               </TableHeaderCell>
             </TableRow>
           </TableHeader>
@@ -229,6 +230,11 @@ function UserRow({ user, viewer, canWrite, narrow, onInvite, onEdit, onReset, on
   const permissions = userPermissions(viewer, user)
   const role = user.role ? roleLabel(user.role, t.admin) : <span className={styles.muted}>{t.admin.noneYet}</span>
   const usage = formatUsage(user.usedBytes, user.quotaBytes, t.admin)
+  const invite = canWrite && !user.signIn && (
+    <Button size="small" aria-label={t.admin.users.inviteLabel(user.email)} onClick={onInvite}>
+      {t.admin.users.invite}
+    </Button>
+  )
   return (
     <TableRow>
       <TableCell className={styles.wrap}>
@@ -241,6 +247,7 @@ function UserRow({ user, viewer, canWrite, narrow, onInvite, onEdit, onReset, on
                 <UserStatus user={user} />
                 <span>{role}</span>
                 <span>{usage}</span>
+                {invite}
               </span>
             )}
           </span>
@@ -257,11 +264,7 @@ function UserRow({ user, viewer, canWrite, narrow, onInvite, onEdit, onReset, on
       )}
       <TableCell>
         <div className={styles.actions}>
-          {canWrite && !user.signIn && (
-            <Button size="small" aria-label={t.admin.users.inviteLabel(user.email)} onClick={onInvite}>
-              {t.admin.users.invite}
-            </Button>
-          )}
+          {!narrow && invite}
           {canWrite && (permissions.principal || permissions.quota || permissions.remove) && (
             <RowActions
               user={user}

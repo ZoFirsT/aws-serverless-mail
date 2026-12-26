@@ -89,8 +89,14 @@ test('the admin pages fit at any size, each table in its own box', async ({ page
 
   await atEachSize(page, async () => {
     await expectWhole(name)
-    const end = (box: { x: number; width: number } | null) => box!.x + box!.width
-    expect(end(await name.boundingBox())).toBeLessThanOrEqual((await status.boundingBox())!.x)
+    // Beside it in a table, or under it on a narrow screen's card: never over it.
+    await expect
+      .poll(async () => {
+        const a = (await name.boundingBox())!
+        const b = (await status.boundingBox())!
+        return a.x + a.width <= b.x || a.y + a.height <= b.y
+      })
+      .toBe(true)
   })
 
   await name.click()
@@ -168,4 +174,52 @@ test('the folder list keeps its width when a message opens', async ({ page }) =>
   await expect(page.getByRole('toolbar', { name: 'Message actions' })).toBeVisible()
 
   expect((await folders.boundingBox())!.width).toBeCloseTo(before, 1)
+})
+
+/** What scrolls or is cut sideways in the page below the top bar: nothing should, on a phone or a tablet. */
+async function sideways(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll('main, main *, [role="dialog"] *, [role="alertdialog"] *')]
+      .filter((box) => {
+        const style = getComputedStyle(box)
+        // Text cut with an ellipsis is meant to be cut, and a field scrolls its own text.
+        if (box.clientWidth <= 1 || style.textOverflow === 'ellipsis' || box.matches('input, textarea, select')) return false
+        return box.scrollWidth > box.clientWidth + 1 && (style.overflowX === 'auto' || style.overflowX === 'scroll')
+      })
+      .map((box) => `${box.tagName} ${box.className}: ${box.scrollWidth} in ${box.clientWidth}`),
+  )
+}
+
+const HANDHELD = [
+  { width: 320, height: 640 },
+  { width: 390, height: 844 },
+  { width: 768, height: 1024 },
+] as const
+
+test('the settings and admin pages never slide sideways on a phone or a tablet', async ({ page }) => {
+  await signInToMail(page, superAdmin)
+  const settings = ['', '/identity', '/vacation', '/forwarding', '/notifications', '/security', '/preferences'].map((path) => `/settings${path}`)
+  const admin = ['', '/users', '/aliases', '/dns', '/settings', '/audit'].map((path) => `/admin/domains/${domain}${path}`)
+  for (const path of [...settings, '/admin', ...admin]) {
+    await page.goto(path)
+    await expect(page.getByRole('main').getByRole('heading').first()).toBeVisible()
+    for (const size of HANDHELD) {
+      await page.setViewportSize(size)
+      await expect.poll(() => sideways(page), `${path} at ${size.width} px`).toEqual([])
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), path).toBeLessThanOrEqual(0)
+    }
+  }
+})
+
+test('on a phone a dialog fits, and its fields are large enough not to make iOS zoom', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await signInToMail(page, superAdmin)
+  await page.goto(`/admin/domains/${domain}/users`)
+  await page.getByRole('button', { name: 'Add mailbox' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add mailbox' })
+  await expect(dialog).toBeVisible()
+
+  await expect.poll(() => sideways(page)).toEqual([])
+  const sizes = await dialog.locator('input, select').evaluateAll((fields) => fields.map((field) => parseFloat(getComputedStyle(field).fontSize)))
+  expect(Math.min(...sizes)).toBeGreaterThanOrEqual(16)
 })

@@ -150,3 +150,10 @@ export const rail = {
   /** A rim of light, so the indigo button does not sink into the navy. */
   edge: '0 0 0 1px rgba(255, 255, 255, 0.22)',
 } as const
+
+/**
+ * Where controls are worked with a finger, or a window as narrow as a phone's or
+ * a tablet's: there they are made tall enough to tap without missing.
+ */
+export const TOUCH_MEDIA = '@media (pointer: coarse), (max-width: 900px)'
+export const TOUCH_SIZE = '40px'
