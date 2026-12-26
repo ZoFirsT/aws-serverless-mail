@@ -19,7 +19,7 @@ export const en = {
     noSubject: '(no subject)',
   },
   shell: {
-    product: 'Serverless Mail',
+    product: 'Paravion',
     sections: 'Sections',
     mail: 'Mail',
     admin: 'Admin',
@@ -719,7 +719,7 @@ export const th: Messages = {
     noSubject: '(ไม่มีหัวเรื่อง)',
   },
   shell: {
-    product: 'Serverless Mail',
+    product: 'Paravion',
     sections: 'ส่วนของแอป',
     mail: 'อีเมล',
     admin: 'ผู้ดูแล',

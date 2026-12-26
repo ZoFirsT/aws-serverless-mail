@@ -26,6 +26,11 @@ describe('I18nProvider', () => {
     expect(document.documentElement.lang).toBe('th')
   })
 
+  it('names the product the same in every language', () => {
+    expect(en.shell.product).toBe('Paravion')
+    expect(th.shell.product).toBe('Paravion')
+  })
+
   it('keeps the chosen language in the browser', () => {
     const { result } = renderHook(() => useI18n(), { wrapper })
     expect(result.current.lang).toBe('en')

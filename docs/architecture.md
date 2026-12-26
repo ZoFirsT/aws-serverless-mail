@@ -1,4 +1,4 @@
-# Architecture: AWS Serverless Mail Platform
+# Architecture: Paravion
 
 > A multi-domain email system for company use, with webmail and an admin panel similar to Mailu/Roundcube,
 > but built on AWS as serverless and event-driven, so that **fixed cost is close to 0** and you pay only for actual usage.

@@ -1,12 +1,12 @@
-# AWS Serverless Mail Platform
+# Paravion
 
 [![CI](https://github.com/ZoFirsT/aws-serverless-mail/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ZoFirsT/aws-serverless-mail/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A multi-domain email platform for organizations, with a webmail client and an admin panel in the spirit of Roundcube and Mailu.
+Paravion is a multi-domain email platform for organizations, with a webmail client and an admin panel in the spirit of Roundcube and Mailu.
 It runs entirely serverless on AWS: **no always-on servers, about $4.5/month to start, about $28/month for a 50-person team.**
 
-> **Status:** Phase 1 (MVP webmail) is nearly complete. Progress is tracked in [Milestones](https://github.com/ZoFirsT/aws-serverless-mail/milestones). This is a portfolio project with a single maintainer, and the name is a working title.
+> **Status:** Phase 1 (MVP webmail) is nearly complete. Progress is tracked in [Milestones](https://github.com/ZoFirsT/aws-serverless-mail/milestones). This is a portfolio project with a single maintainer.
 
 ## Features
 

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import * as totp from './totp'
 import { TotpSetup } from './TotpSetup'
 
-const SETUP = { secret: 'ABCDEFGHIJKLMNOP', uri: 'otpauth://totp/Serverless%20Mail:a%40example.net?secret=ABCDEFGHIJKLMNOP' }
+const SETUP = { secret: 'ABCDEFGHIJKLMNOP', uri: 'otpauth://totp/Paravion:a%40example.net?secret=ABCDEFGHIJKLMNOP' }
 
 describe('TotpSetup', () => {
   it('shows a QR code and the secret for typing by hand', async () => {
