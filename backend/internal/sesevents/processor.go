@@ -417,7 +417,7 @@ func overLimit(t store.DomainEvents) bool {
 }
 
 func pauseNotice(domain string, t store.DomainEvents) (string, string) {
-	subject := "Serverless Mail: sending paused for " + domain
+	subject := "Paravion: sending paused for " + domain
 	body := fmt.Sprintf("The platform paused sending for %s. The domain still receives mail and its users can sign in.\n\n"+
 		"In the last %d days SES sent its mail to %d recipients: %d bounced for good and %d complained.\n"+
 		"Limits: %d.%d%% bounces (at least %d) or %d.%d%% complaints (at least %d), from %d recipients.\n\n"+

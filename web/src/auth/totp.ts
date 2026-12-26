@@ -1,7 +1,7 @@
 import QRCode from 'qrcode'
 
 /** The issuer name that authenticator apps show next to the account. */
-export const TOTP_ISSUER = 'Serverless Mail'
+export const TOTP_ISSUER = 'Paravion'
 const SECRET_GROUP = /.{1,4}/g
 
 export function formatSecret(secret: string): string {

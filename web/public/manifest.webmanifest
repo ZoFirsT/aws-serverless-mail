@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Serverless Mail",
-  "short_name": "Mail",
+  "name": "Paravion",
+  "short_name": "Paravion",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

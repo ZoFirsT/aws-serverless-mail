@@ -81,7 +81,7 @@ describe('createAmplifyAuth', () => {
 
     expect(step).toEqual({
       kind: 'totpSetup',
-      setup: { secret: 'ABC', uri: 'otpauth://totp/Serverless%20Mail:a%40example.net?secret=ABC&issuer=Serverless%20Mail' },
+      setup: { secret: 'ABC', uri: 'otpauth://totp/Paravion:a%40example.net?secret=ABC&issuer=Paravion' },
     })
   })
 

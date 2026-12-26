@@ -517,7 +517,8 @@ func TestProcess_PausesSendingOverTheBounceRateOnce(t *testing.T) {
 	if u.Status != nil || u.SendingPaused == nil || !*u.SendingPaused || u.ExpectStatus != routing.DomainActive || f.store.updatedBy != platformActor() {
 		t.Errorf("update = %+v by %+v", u, f.store.updatedBy)
 	}
-	if len(f.notifier.subjects) != 1 || !strings.Contains(f.notifier.subjects[0], "company-a.com") {
+	// The operator's notice names the product and the domain.
+	if len(f.notifier.subjects) != 1 || f.notifier.subjects[0] != "Paravion: sending paused for company-a.com" {
 		t.Errorf("notices = %v", f.notifier.subjects)
 	}
 
