@@ -197,6 +197,8 @@ const HANDHELD = [
 ] as const
 
 test('the settings and admin pages never slide sideways on a phone or a tablet', async ({ page }) => {
+  // Fourteen pages, each loaded afresh, take longer than one test is usually given on CI.
+  test.slow()
   await signInToMail(page, superAdmin)
   const settings = ['', '/identity', '/vacation', '/forwarding', '/notifications', '/security', '/preferences'].map((path) => `/settings${path}`)
   const admin = ['', '/users', '/aliases', '/dns', '/settings', '/audit'].map((path) => `/admin/domains/${domain}${path}`)
