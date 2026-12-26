@@ -127,8 +127,6 @@ export const size = {
   topBar: '56px',
   folderNav: '232px',
   listPane: '400px',
-  /** The width past which a line of text is hard to read. */
-  readable: '720px',
   /** The widest a page of the admin gets. */
   page: '1120px',
   /** The widest the card of an open message gets. */

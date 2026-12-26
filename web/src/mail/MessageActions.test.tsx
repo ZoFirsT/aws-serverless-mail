@@ -180,6 +180,8 @@ describe('Message actions', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Delete' }))
 
-    expect(await screen.findByText(/It is no longer there/)).toBeInTheDocument()
+    const failure = await screen.findByText(/It is no longer there/)
+    // With the buttons, which stay in view however far down the message the reader is.
+    expect(screen.getByRole('toolbar', { name: 'Message actions' }).parentElement).toContainElement(failure)
   })
 })

@@ -46,7 +46,8 @@ const useStyles = makeStyles({
     height: '68%',
     minHeight: '420px',
     clipPath: 'polygon(0 0, 100% 0, 100% 72%, 0 100%)',
-    [NARROW_MEDIA]: { height: '340px', minHeight: 0 },
+    // On a phone the words lie across the strongest colors, so those are thinned to keep them readable.
+    [NARROW_MEDIA]: { height: '340px', minHeight: 0, opacity: 0.45 },
   },
   frame: {
     position: 'relative',

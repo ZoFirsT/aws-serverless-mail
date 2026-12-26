@@ -43,7 +43,7 @@ const border = (color: string) => ({
 
 const useButtonStyles = makeStyles({
   base: { borderRadius: radius.small, fontWeight: tokens.fontWeightMedium },
-  primary: { boxShadow: tokens.shadow4, ':disabled': { boxShadow: 'none' } },
+  primary: { boxShadow: tokens.shadow4 },
   // The second action of a screen: indigo words in a quiet indigo outline.
   secondary: {
     color: tokens.colorBrandForeground1,
@@ -115,7 +115,8 @@ const useFieldStyles = makeStyles({
 })
 
 const useMessageBarStyles = makeStyles({
-  root: { borderRadius: radius.large },
+  // In a column that is short of room a notice keeps its height, or its words spill out of it.
+  root: { borderRadius: radius.large, flexShrink: 0 },
 })
 
 const useDialogStyles = makeStyles({
