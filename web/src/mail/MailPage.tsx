@@ -50,8 +50,17 @@ const useStyles = makeStyles({
     minHeight: '40px',
     padding: `${tokens.spacingVerticalL} ${tokens.spacingHorizontalL} ${tokens.spacingVerticalS} ${tokens.spacingHorizontalXL}`,
   },
-  // The folder's name, and beside it how much of it is unread.
-  titles: { display: 'flex', alignItems: 'center', columnGap: tokens.spacingHorizontalS, flexGrow: 1, minWidth: 0 },
+  // The folder's name, and beside it how much of it is unread. It asks for no more than
+  // the name's width, so the count goes under it before the button leaves the line.
+  titles: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    columnGap: tokens.spacingHorizontalS,
+    flexGrow: 1,
+    width: 'min-content',
+    minWidth: 0,
+  },
   unread: {
     flexShrink: 0,
     padding: `0 ${tokens.spacingHorizontalS}`,
