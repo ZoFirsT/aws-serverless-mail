@@ -45,7 +45,7 @@ const BASE_STYLE =
   '@media (max-width:600px){body{padding:12px}*{box-sizing:border-box;min-width:0!important}*{max-width:100%}' +
   // Safari lets a table ignore max-width: one set wider in pixels takes the width of
   // its content instead, so that a small table stays small.
-  'table[data-fixed-width]{width:auto!important}' +
+  'table[data-fixed-width]{width:auto!important}[data-wide-cap]{max-width:100%!important}' +
   'td,th{width:auto!important;white-space:normal!important;overflow-wrap:anywhere}' +
   // A one-pixel spacer keeps its height; other pictures shrink in proportion.
   'img:not([height="1"]){height:auto!important}}'
@@ -68,6 +68,9 @@ function sanitize(html: string, inlineImages: InlineImages): string {
   for (const table of fragment.querySelectorAll('table')) {
     markFixedWidth(table)
   }
+  for (const element of fragment.querySelectorAll<HTMLElement>('[style]')) {
+    markWideCap(element)
+  }
   // In the fragment's own document, which loads nothing: in the page's, a
   // browser may fetch the images before the message's policy applies.
   const holder = fragment.ownerDocument.createElement('div')
@@ -80,6 +83,17 @@ function markFixedWidth(table: HTMLTableElement): void {
   const width = (table.style.width || table.getAttribute('width') || '').trim()
   if (width && !width.endsWith('%')) {
     table.setAttribute('data-fixed-width', '')
+  }
+}
+
+/** What a 320 px screen leaves a message between its margins. */
+const NARROWEST_CONTENT_PX = 320 - 2 * 12
+
+/** Marks an element whose own max-width could let it pass the edge of a narrow screen. */
+function markWideCap(element: HTMLElement): void {
+  const cap = element.style.maxWidth
+  if (cap === 'none' || (cap.endsWith('px') && parseFloat(cap) > NARROWEST_CONTENT_PX)) {
+    element.setAttribute('data-wide-cap', '')
   }
 }
 

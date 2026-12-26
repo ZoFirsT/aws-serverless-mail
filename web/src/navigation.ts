@@ -44,8 +44,8 @@ function indexOf(state: unknown): number | undefined {
 }
 
 let index = indexOf(window.history.state) ?? 0
-/** The reader has agreed to the move about to arrive. */
-let agreed = false
+/** The entry the reader has agreed to leave for. */
+let agreed: number | undefined
 
 /** Numbers the current entry, if the browser made it (the first page, a reload of one). */
 function numberEntry(): void {
@@ -62,15 +62,16 @@ window.addEventListener('popstate', (event) => {
   if (delta === 0) {
     return
   }
-  if (!agreed && leaveGuard?.holds(window.location.pathname)) {
+  if (next !== agreed && leaveGuard?.holds(window.location.pathname)) {
     window.history.go(-delta)
     leaveGuard.ask(() => {
-      agreed = true
-      window.history.go(delta)
+      agreed = next
+      // Counted from here: the reader may have moved while being asked.
+      window.history.go(next - index)
     })
     return
   }
-  agreed = false
+  agreed = undefined
   index = next
   notify()
 })
