@@ -91,6 +91,34 @@ describe('navigation', () => {
     expect(window.location.pathname).toBe('/mail/inbox')
   })
 
+  it('leaves for the agreed entry although the reader moved while being asked', async () => {
+    const moved = () => new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }))
+    window.history.replaceState(null, '', '/mail/inbox')
+    navigateTo('/settings/identity')
+    navigateTo('/settings')
+    replaceWith('/settings/identity')
+    const held: (() => void)[] = []
+    setLeaveGuard({ holds: (path) => path !== '/settings/identity', ask: (go) => held.push(go) })
+
+    window.history.go(-2)
+    await waitFor(() => expect(held).toHaveLength(1))
+    await waitFor(() => expect(window.location.pathname).toBe('/settings/identity'))
+    // With the question open, one step back within the same section.
+    const step = moved()
+    window.history.back()
+    await step
+
+    held[0]?.()
+    await waitFor(() => expect(window.location.pathname).toBe('/mail/inbox'))
+
+    // The agreement was spent: the next way out asks again.
+    const forward = moved()
+    window.history.forward()
+    await forward
+    window.history.back()
+    await waitFor(() => expect(held).toHaveLength(2))
+  })
+
   it('moves without asking where the guard has nothing to lose', () => {
     window.history.replaceState(null, '', '/settings')
     const ask = vi.fn()

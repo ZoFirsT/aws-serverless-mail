@@ -23,8 +23,10 @@ describe('buildSrcdoc', () => {
     const narrow = style?.textContent?.split('@media (max-width:600px)')[1]
 
     // A smaller cap of the sender's own wins, a small table stays small, and a spacer stays thin.
-    expect(narrow).not.toContain('max-width:100%!important')
-    expect(narrow).not.toContain('width:100%!important')
+    expect(narrow).not.toContain('*{max-width:100%!important')
+    expect(narrow).toContain('[data-wide-cap]{max-width:100%!important}')
+    // Not max-width, which only the marked elements get.
+    expect(narrow).not.toMatch(/[;{]width:100%!important/)
     expect(narrow).toContain('table[data-fixed-width]{width:auto!important}')
     expect(style?.textContent).toContain('img[height="1"]{height:1px}')
     expect(narrow).toContain('img:not([height="1"]){height:auto!important}')
@@ -43,6 +45,19 @@ describe('buildSrcdoc', () => {
     const table = parse(buildSrcdoc({ html }, false)).querySelector('table')
 
     expect(table?.hasAttribute('data-fixed-width')).toBe(fixed)
+  })
+
+  it.each([
+    ['<div style="width:640px;max-width:640px"></div>', true],
+    ['<div style="width:640px;max-width:none"></div>', true],
+    ['<img style="max-width:600px">', true],
+    ['<div style="max-width:200px"></div>', false],
+    ['<div style="max-width:100%"></div>', false],
+    ['<div style="width:640px"></div>', false],
+  ])('knows whether the cap in %s could pass a narrow screen', (html, wide) => {
+    const element = parse(buildSrcdoc({ html }, false)).body.firstElementChild
+
+    expect(element?.hasAttribute('data-wide-cap')).toBe(wide)
   })
 
   it('blocks remote images, scripts and everything else by default', () => {
