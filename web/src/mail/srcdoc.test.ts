@@ -13,8 +13,19 @@ describe('buildSrcdoc', () => {
   it('holds wide mail to the width of a phone', () => {
     const style = parse(buildSrcdoc({ html: '<table width="640"><tr><td>Hi</td></tr></table>' }, false)).querySelector('head style')
 
-    expect(style?.textContent).toContain('@media (max-width:600px)')
-    expect(style?.textContent).toMatch(/table\[width\][^}]*width:100%!important/)
+    const narrow = style?.textContent?.split('@media (max-width:600px)')[1]
+    expect(narrow).toContain('*{max-width:100%}')
+    expect(narrow).toContain('td,th{width:auto!important')
+  })
+
+  it('leaves what the sender made smaller than the screen as it is', () => {
+    const style = parse(buildSrcdoc({ html: '<p>Hi</p>' }, false)).querySelector('head style')
+    const narrow = style?.textContent?.split('@media (max-width:600px)')[1]
+
+    // A smaller cap of the sender's own wins, a small table stays small, and a spacer stays thin.
+    expect(narrow).not.toContain('max-width:100%!important')
+    expect(narrow).not.toMatch(/table\[(width|style)\]/)
+    expect(narrow).toContain('img:not([height="1"]){height:auto!important}')
   })
 
   it('blocks remote images, scripts and everything else by default', () => {

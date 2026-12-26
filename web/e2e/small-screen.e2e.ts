@@ -201,8 +201,11 @@ test('the settings and admin pages never slide sideways on a phone or a tablet',
   const settings = ['', '/identity', '/vacation', '/forwarding', '/notifications', '/security', '/preferences'].map((path) => `/settings${path}`)
   const admin = ['', '/users', '/aliases', '/dns', '/settings', '/audit'].map((path) => `/admin/domains/${domain}${path}`)
   for (const path of [...settings, '/admin', ...admin]) {
+    // Opened as a phone: at /settings it shows the list, which a wide screen never does.
+    await page.setViewportSize(HANDHELD[0])
     await page.goto(path)
-    await expect(page.getByRole('main').getByRole('heading').first()).toBeVisible()
+    // The list of settings has no heading of its own on a phone: it is a navigation.
+    await expect(page.getByRole('main').getByRole('heading').or(page.getByRole('navigation', { name: 'Settings' })).first()).toBeVisible()
     for (const size of HANDHELD) {
       await page.setViewportSize(size)
       await expect.poll(() => sideways(page), `${path} at ${size.width} px`).toEqual([])

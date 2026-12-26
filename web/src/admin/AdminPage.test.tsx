@@ -382,6 +382,16 @@ describe('AdminPage: catch-all', () => {
 })
 
 describe('AdminPage: alias domain', () => {
+  it('shows the overview to a domain admin on the settings of an alias domain, which they have none of', async () => {
+    const aliased: DomainSummary = { ...ACTIVE, type: 'ALIAS', aliasOf: 'other.example', catchAll: undefined }
+    renderAt('/admin/domains/example.net/settings', 'DOMAIN_ADMIN', fakeApi(routes({ '/api/admin/domains/example.net': detail(aliased) })))
+
+    const overview = await screen.findByRole('tab', { name: 'Overview' })
+    expect(overview).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Settings' })).not.toBeInTheDocument()
+  })
+
   it('makes a domain an alias of another hosted domain', async () => {
     const aliased: DomainSummary = { ...PENDING, type: 'ALIAS', aliasOf: 'example.net' }
     const api = renderAt('/admin/domains/new.example/settings', 'SUPER_ADMIN', fakeApi(routes({ 'PATCH /api/admin/domains/new.example': detail(aliased, null) })))

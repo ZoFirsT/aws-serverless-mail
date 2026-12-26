@@ -30,6 +30,7 @@ const useStyles = makeStyles({
     },
     '& [role="rowgroup"]': { display: 'block' },
     '& [role="row"]': {
+      position: 'relative',
       display: 'flex',
       flexWrap: 'wrap',
       alignItems: 'start',
@@ -50,7 +51,8 @@ const useStyles = makeStyles({
       overflowWrap: 'anywhere',
     },
     '& [role="cell"]:first-child, & [role="cell"][data-wide]': { flexBasis: '100%' },
-    '& [role="cell"]:empty': { display: 'none' },
+    // Not shown, but still counted: a screen reader matches cells to columns by their place.
+    '& [role="cell"]:empty': { position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clipPath: 'inset(50%)' },
     '& [role="cell"][data-label]::before': {
       content: 'attr(data-label)',
       display: 'block',

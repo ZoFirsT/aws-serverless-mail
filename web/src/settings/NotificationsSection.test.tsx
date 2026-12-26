@@ -205,3 +205,20 @@ describe('NotificationsSection rules', () => {
     expect(await panel.findByText(/not available/)).toBeInTheDocument()
   })
 })
+
+describe('NotificationsSection quiet hours', () => {
+  it('can be saved again once the browser is in another time zone', async () => {
+    fakePush()
+    const quiet = { from: '22:00', to: '07:00', zone: 'Antarctica/Troll' }
+    const { api, panel } = await renderSection({ [PATH]: answer({ ...NONE, quiet }), [`PUT ${PATH}`]: answer({ ...NONE, quiet }) })
+
+    const save = await panel.findByRole('button', { name: 'Save' })
+    expect(save).toBeEnabled()
+    // Nothing was typed, so there is nothing to discard or to ask about on leaving.
+    expect(panel.queryByRole('button', { name: 'Discard changes' })).not.toBeInTheDocument()
+    await userEvent.click(save)
+
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+    expect(api.send).toHaveBeenCalledWith('PUT', PATH, { hideSubject: false, onlyFrom: [], quiet: { from: '22:00', to: '07:00', zone } })
+  })
+})

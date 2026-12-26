@@ -105,6 +105,17 @@ test('the settings start the keyboard on the section, and keep a change until it
   await ask.getByRole('button', { name: 'Cancel' }).click()
   await expect(message).toHaveValue('Back on Monday.')
 
+  // The back button asks too, and staying keeps both the address and the text.
+  await page.goBack()
+  await ask.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page).toHaveURL(/\/settings\/vacation$/)
+  await expect(message).toHaveValue('Back on Monday.')
+  await page.goBack()
+  await ask.getByRole('button', { name: 'Leave' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Name and signature' })).toBeVisible()
+
+  await page.goForward()
+  await message.fill('Back on Monday.')
   await page.getByRole('button', { name: 'Discard changes' }).click()
   await expect(message).toHaveValue('')
 

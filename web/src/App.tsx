@@ -11,7 +11,7 @@ import { SignInPage } from './auth/SignInPage'
 import type { Services } from './boot'
 import { ErrorState } from './mail/ErrorState'
 import { MailPage } from './mail/MailPage'
-import { navigateTo, replaceWith, useLocation } from './navigation'
+import { askBeforeLeaving, navigateTo, replaceWith, useLocation } from './navigation'
 import { clearWhenLookedAt, forgetThisDevice, keepOnlyFor, onNotificationOpened } from './push'
 import { DEFAULT_FOLDER, formatRoute } from './routes'
 import { SettingsPage } from './settings/SettingsPage'
@@ -227,7 +227,8 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
     if (needsMe && me.isPending) {
       return <Busy label="loading" />
     }
-    if (needsMe && me.isError) {
+    // A refresh that failed leaves what was read before, and what is typed, in place.
+    if (needsMe && me.isError && !me.data) {
       return (
         <div className={styles.center}>
           <ErrorState error={me.error} onRetry={() => void me.refetch()} />
@@ -257,10 +258,11 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
       <TopBar
         section={wantsSettings ? 'settings' : wantsAdmin && canAdmin ? 'admin' : 'mail'}
         canAdmin={canAdmin}
-        mailHref={mailPath}
+        // From mail itself the link leads to the Inbox; from elsewhere, back to where the reader was.
+        mailHref={wantsSettings || wantsAdmin ? mailPath : formatRoute({ folder: DEFAULT_FOLDER })}
         navOpen={navOpen}
         onToggleNav={() => setNavOpen((open) => !open)}
-        onSignOut={onSignOut}
+        onSignOut={() => askBeforeLeaving(onSignOut)}
       />
       {section()}
     </div>
