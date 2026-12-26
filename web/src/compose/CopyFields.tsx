@@ -1,5 +1,6 @@
 import { Field, Input, Link, makeStyles, tokens } from '@fluentui/react-components'
 import { useRef, useState } from 'react'
+import { TOUCH_MEDIA } from '../design/tokens'
 import { useI18n } from '../i18n/useI18n'
 
 export type CopyField = 'cc' | 'bcc'
@@ -13,11 +14,12 @@ const useStyles = makeStyles({
     columnGap: tokens.spacingHorizontalL,
     // In the column of the fields, past their names (ComposeDrawer's row).
     paddingLeft: `calc(80px + ${tokens.spacingHorizontalM})`,
+    '@media (max-width: 480px)': { paddingLeft: `calc(64px + ${tokens.spacingHorizontalM})` },
     fontSize: tokens.fontSizeBase200,
     // Tall enough to tap (WCAG 2.5.8).
-    '& > button': { minHeight: '24px' },
+    '& > button': { minHeight: '24px', [TOUCH_MEDIA]: { minHeight: '32px' } },
   },
-  row: { gridTemplateColumns: '80px minmax(0, 1fr)', flexShrink: 0 },
+  row: { gridTemplateColumns: '80px minmax(0, 1fr)', flexShrink: 0, '@media (max-width: 480px)': { gridTemplateColumns: '64px minmax(0, 1fr)' } },
 })
 
 interface CopyFieldsProps {

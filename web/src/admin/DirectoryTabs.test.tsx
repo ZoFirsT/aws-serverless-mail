@@ -304,6 +304,26 @@ describe('Users tab on a narrow screen', () => {
   })
 })
 
+describe('Admin tables on a narrow screen', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('keeps Invite under the address, where there is room for it', async () => {
+    fakeScreen({ narrow: true })
+    open('users')
+
+    const [address] = within(await rowOf('Mailboxes', 'newbie@example.net')).getAllByRole('cell')
+    expect(within(address!).getByRole('button', { name: 'Invite newbie@example.net' })).toBeInTheDocument()
+  })
+
+  it('names what each line of a stacked row is', async () => {
+    fakeScreen({ narrow: true })
+    open('audit')
+
+    const cells = within(await rowOf('Audit log', 'alias.put')).getAllByRole('cell')
+    expect(cells.map((cell) => cell.getAttribute('data-label'))).toEqual(['When', 'Who', 'Action', 'Target', 'Details'])
+  })
+})
+
 describe('Aliases tab', () => {
   it('lists aliases with their targets', async () => {
     open('aliases')

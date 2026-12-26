@@ -117,9 +117,9 @@ export function DomainList({ isSuperAdmin }: DomainListProps) {
                         {status.text}
                       </StatusIndicator>
                     </TableCell>
-                    <TableCell>{typeLabel(domain, t.admin)}</TableCell>
-                    <TableCell>{domain.catchAll ?? <span className={ui.muted}>{t.admin.none}</span>}</TableCell>
-                    <TableCell>
+                    <TableCell data-label={t.admin.type}>{typeLabel(domain, t.admin)}</TableCell>
+                    <TableCell data-label={t.admin.catchAll}>{domain.catchAll ?? <span className={ui.muted}>{t.admin.none}</span>}</TableCell>
+                    <TableCell data-wide>
                       {/* The most frequent errand, a click from the list. An alias domain has no mailboxes. */}
                       {isHostname(domain.name) && !domain.aliasOf && <MailboxesLink domain={domain.name} />}
                     </TableCell>

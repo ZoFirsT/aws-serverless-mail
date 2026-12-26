@@ -13,9 +13,12 @@ export const useTabStyles = makeStyles({
   menuCell: { width: '120px' },
   person: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS },
   address: { minWidth: 0 },
+  // A long domain after the name field leaves the field room to type in.
+  suffix: { display: 'block', flexShrink: 0, maxWidth: '60%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   // On a phone the table is a list: nothing in it is off to the side.
   stacked: { minWidth: 0 },
   narrowMenuCell: { width: '56px' },
+  srOnly: { position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' },
   facts: {
     display: 'flex',
     flexWrap: 'wrap',

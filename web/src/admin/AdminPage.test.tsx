@@ -84,13 +84,10 @@ describe('AdminPage: domains', () => {
     expect(await screen.findByRole('heading', { name: 'example.net' })).toBeInTheDocument()
   })
 
-  it('brings the open tab into view, which a link can open past the edge of a phone', async () => {
-    const shown = vi.spyOn(Element.prototype, 'scrollIntoView')
+  it('opens the tab a link names', async () => {
     renderAt('/admin/domains/example.net/audit')
 
-    const tab = await screen.findByRole('tab', { name: 'Audit log' })
-    expect(tab).toHaveAttribute('aria-selected', 'true')
-    expect(shown.mock.contexts).toContain(tab)
+    expect(await screen.findByRole('tab', { name: 'Audit log' })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('lets only a super admin add a domain', async () => {

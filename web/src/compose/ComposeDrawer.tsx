@@ -55,7 +55,8 @@ const useStyles = makeStyles({
   // The message takes whatever height the fields above it leave.
   body: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXXS },
   // One field a line, its name beside it, as on an envelope.
-  row: { gridTemplateColumns: '80px minmax(0, 1fr)', flexShrink: 0 },
+  // On a phone the names take less of the line, and the fields more.
+  row: { gridTemplateColumns: '80px minmax(0, 1fr)', flexShrink: 0, '@media (max-width: 480px)': { gridTemplateColumns: '64px minmax(0, 1fr)' } },
   footer: { justifyContent: 'flex-start', alignItems: 'center', flexWrap: 'wrap', rowGap: tokens.spacingVerticalS },
   send: { minWidth: '112px' },
   status: { color: tokens.colorNeutralForeground3, marginInlineStart: tokens.spacingHorizontalS },

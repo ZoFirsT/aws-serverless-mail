@@ -84,8 +84,10 @@ export function AliasesTab({ domain, viewer }: AliasesTabProps) {
             {aliases.data.map((alias) => (
               <TableRow key={alias.email}>
                 <TableCell className={styles.wrap}>{alias.email}</TableCell>
-                <TableCell className={styles.wrap}>{alias.targets.join(', ')}</TableCell>
-                <TableCell>
+                <TableCell className={styles.wrap} data-label={t.admin.aliases.forwardsTo} data-wide>
+                  {alias.targets.join(', ')}
+                </TableCell>
+                <TableCell data-wide>
                   {canWrite && (
                     <div className={styles.actions}>
                       <Button size="small" aria-label={t.admin.aliases.editLabel(alias.email)} onClick={() => setEditing({ kind: 'edit', alias })}>

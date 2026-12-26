@@ -39,7 +39,11 @@ const SANITIZE_OPTIONS = {
 const BASE_STYLE =
   // Mail is shown as its sender made it, on white, in dark mode too (as Outlook and Gmail do).
   ':root{color-scheme:light}body{margin:0;padding:16px;color:#000;background:#fff;font-family:system-ui,"Segoe UI","Noto Sans Thai",sans-serif;font-size:14px;' +
-  'line-height:1.5;word-wrap:break-word}pre{white-space:pre-wrap;font:inherit;margin:0}img{max-width:100%;height:auto}'
+  'line-height:1.5;word-wrap:break-word}pre{white-space:pre-wrap;font:inherit;margin:0}img{max-width:100%;height:auto}a{overflow-wrap:anywhere}' +
+  // Mail is often laid out 600px wide or more, which a phone cannot show: hold it to the screen.
+  '@media (max-width:600px){body{padding:12px}*{box-sizing:border-box;max-width:100%!important;min-width:0!important}' +
+  'table[width],table[style]{width:100%!important}td,th{width:auto!important;white-space:normal!important;overflow-wrap:anywhere}' +
+  'img{height:auto!important}}'
 
 function sanitize(html: string, inlineImages: InlineImages): string {
   const fragment = DOMPurify.sanitize(html, { ...SANITIZE_OPTIONS, RETURN_DOM_FRAGMENT: true })
