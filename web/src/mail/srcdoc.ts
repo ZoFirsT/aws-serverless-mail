@@ -39,10 +39,13 @@ const SANITIZE_OPTIONS = {
 const BASE_STYLE =
   // Mail is shown as its sender made it, on white, in dark mode too (as Outlook and Gmail do).
   ':root{color-scheme:light}body{margin:0;padding:16px;color:#000;background:#fff;font-family:system-ui,"Segoe UI","Noto Sans Thai",sans-serif;font-size:14px;' +
-  'line-height:1.5;word-wrap:break-word}pre{white-space:pre-wrap;font:inherit;margin:0}img{max-width:100%;height:auto}a{overflow-wrap:anywhere}' +
+  'line-height:1.5;word-wrap:break-word}pre{white-space:pre-wrap;font:inherit;margin:0}img{max-width:100%;height:auto}img[height="1"]{height:1px}a{overflow-wrap:anywhere}' +
   // Mail is often laid out 600px wide or more, which a phone cannot show: hold it to the screen.
   // max-width is not forced, so that a smaller cap of the sender's own still wins.
   '@media (max-width:600px){body{padding:12px}*{box-sizing:border-box;min-width:0!important}*{max-width:100%}' +
+  // Safari lets a table ignore max-width: one set wider in pixels takes the width of
+  // its content instead, so that a small table stays small.
+  'table[width]:not([width$="%"]),table[style*="width"]:not([style*="100%"]){width:auto!important}' +
   'td,th{width:auto!important;white-space:normal!important;overflow-wrap:anywhere}' +
   // A one-pixel spacer keeps its height; other pictures shrink in proportion.
   'img:not([height="1"]){height:auto!important}}'
