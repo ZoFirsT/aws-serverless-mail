@@ -1,8 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/client'
-import { fakeApi } from '../test/fakes'
+import { fakeApi, fakeScreen } from '../test/fakes'
 import { renderAdmin, VIEWER_ID } from './testUtils'
 import type { AdminRole, DirectoryUser, DomainSummary } from './types'
 
@@ -57,6 +57,11 @@ function routes(overrides: Parameters<typeof fakeApi>[0] = {}): Parameters<typeo
 
 function open(tab: string, role: AdminRole = 'DOMAIN_ADMIN', api = fakeApi(routes())) {
   return renderAdmin(`/admin/domains/example.net/${tab}`, role, api)
+}
+
+async function editMailbox(email: string) {
+  await userEvent.click(within(await rowOf('Mailboxes', email)).getByRole('button', { name: `More actions for ${email}` }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }))
 }
 
 async function rowOf(table: string, text: string) {
@@ -176,7 +181,7 @@ describe('Users tab', () => {
   it('changes the role and suspends a user, sending only what changed', async () => {
     const api = open('users', 'DOMAIN_ADMIN', fakeApi(routes({ [`PATCH ${BASE}/users/alice`]: { data: ALICE, meta: {} } })))
 
-    await userEvent.click(within(await rowOf('Mailboxes', 'alice@example.net')).getByRole('button', { name: 'Edit alice@example.net' }))
+    await editMailbox('alice@example.net')
     const dialog = await screen.findByRole('dialog', { name: 'Edit alice@example.net' })
     expect(within(dialog).queryByRole('textbox', { name: /Quota/ })).not.toBeInTheDocument()
     await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Role' }), 'DOMAIN_ADMIN')
@@ -197,7 +202,7 @@ describe('Users tab', () => {
       fakeApi(routes({ [`${BASE}/users?limit=50`]: { data: [peer], meta: {} }, [`PATCH ${BASE}/users/peer`]: { data: peer, meta: {} } })),
     )
 
-    await userEvent.click(within(await rowOf('Mailboxes', 'peer@example.net')).getByRole('button', { name: 'Edit peer@example.net' }))
+    await editMailbox('peer@example.net')
     const dialog = await screen.findByRole('dialog', { name: 'Edit peer@example.net' })
     await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Role' }), 'USER')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
@@ -210,7 +215,7 @@ describe('Users tab', () => {
     const table = routes({ [`PATCH ${BASE}/users/alice`]: new ApiError(502, 'signout_failed', 'not available') })
     const api = open('users', 'DOMAIN_ADMIN', fakeApi(table))
 
-    await userEvent.click(within(await rowOf('Mailboxes', 'alice@example.net')).getByRole('button', { name: 'Edit alice@example.net' }))
+    await editMailbox('alice@example.net')
     const dialog = await screen.findByRole('dialog', { name: 'Edit alice@example.net' })
     await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Status' }), 'SUSPENDED')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
@@ -231,7 +236,7 @@ describe('Users tab', () => {
   it('treats a quota typed differently but meaning the same as unchanged', async () => {
     const api = open('users', 'SUPER_ADMIN')
 
-    await userEvent.click(within(await rowOf('Mailboxes', 'alice@example.net')).getByRole('button', { name: 'Edit alice@example.net' }))
+    await editMailbox('alice@example.net')
     const dialog = await screen.findByRole('dialog', { name: 'Edit alice@example.net' })
     const quota = within(dialog).getByRole('textbox', { name: 'Quota (GiB)' })
     await userEvent.clear(quota)
@@ -244,7 +249,7 @@ describe('Users tab', () => {
   it('closes without a request when nothing changed', async () => {
     const api = open('users', 'SUPER_ADMIN')
 
-    await userEvent.click(within(await rowOf('Mailboxes', 'alice@example.net')).getByRole('button', { name: 'Edit alice@example.net' }))
+    await editMailbox('alice@example.net')
     const dialog = await screen.findByRole('dialog', { name: 'Edit alice@example.net' })
     expect(within(dialog).getByRole('textbox', { name: 'Quota (GiB)' })).toHaveValue('5')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
@@ -256,7 +261,7 @@ describe('Users tab', () => {
   it('lets a super admin change only the quota of a super admin mailbox', async () => {
     const api = open('users', 'SUPER_ADMIN', fakeApi(routes({ [`PATCH ${BASE}/users/root`]: { data: ROOT, meta: {} } })))
 
-    await userEvent.click(within(await rowOf('Mailboxes', 'root@example.net')).getByRole('button', { name: 'Edit root@example.net' }))
+    await editMailbox('root@example.net')
     const dialog = await screen.findByRole('dialog', { name: 'Edit root@example.net' })
     expect(within(dialog).queryByRole('combobox', { name: 'Role' })).not.toBeInTheDocument()
     const quota = within(dialog).getByRole('textbox', { name: 'Quota (GiB)' })
@@ -281,6 +286,21 @@ describe('Users tab', () => {
     expect(await screen.findByText(/Lift the suspension to change mailboxes and aliases/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Add mailbox' })).not.toBeInTheDocument()
     expect(within(await rowOf('Mailboxes', 'alice@example.net')).queryByRole('button', { name: /Edit/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('Users tab on a narrow screen', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('puts what is known of a mailbox under its address, so that its actions stay in reach', async () => {
+    fakeScreen({ narrow: true })
+    open('users')
+
+    const row = await rowOf('Mailboxes', 'alice@example.net')
+    expect(screen.queryByRole('columnheader', { name: 'Storage' })).not.toBeInTheDocument()
+    expect(within(row).getAllByRole('cell')).toHaveLength(2)
+    expect(row).toHaveTextContent('Active')
+    expect(within(row).getByRole('button', { name: 'More actions for alice@example.net' })).toBeInTheDocument()
   })
 })
 

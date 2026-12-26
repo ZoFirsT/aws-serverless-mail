@@ -49,8 +49,11 @@ async function addMailbox(local: string): Promise<void> {
   await userEvent.click(within(form).getByRole('button', { name: 'Add' }))
 }
 
+const menuOf = (email: string) => `More actions for ${email}`
+
 async function openReset() {
-  await userEvent.click(await screen.findByRole('button', { name: 'Reset sign-in of alice@example.net' }))
+  await userEvent.click(await screen.findByRole('button', { name: menuOf('alice@example.net') }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Reset sign-in' }))
   return screen.findByRole('dialog', { name: 'Reset the sign-in of alice@example.net' })
 }
 
@@ -128,7 +131,7 @@ describe('Resetting a sign-in', () => {
     const details = await screen.findByRole('alertdialog', { name: 'Sign-in details for alice@example.net' })
     expect(details).toHaveTextContent(PASSWORD)
     await userEvent.click(within(details).getByRole('button', { name: 'Done' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Reset sign-in of alice@example.net' })).toHaveFocus())
+    await waitFor(() => expect(screen.getByRole('button', { name: menuOf('alice@example.net') })).toHaveFocus())
   })
 
   it('removes a lost authenticator app and says what happens next', async () => {
@@ -156,7 +159,17 @@ describe('Resetting a sign-in', () => {
   it('is not offered for the admin, a super admin or a mailbox with no sign-in', async () => {
     open()
 
-    await screen.findByRole('button', { name: 'Reset sign-in of alice@example.net' })
-    expect(screen.getAllByRole('button', { name: /^Reset sign-in of/ })).toHaveLength(1)
+    await screen.findByRole('button', { name: menuOf('alice@example.net') })
+    const offered: string[] = []
+    for (const button of screen.queryAllByRole('button', { name: /^More actions for/ })) {
+      await userEvent.click(button)
+      await screen.findByRole('menu')
+      if (screen.queryByRole('menuitem', { name: 'Reset sign-in' })) {
+        offered.push(button.getAttribute('aria-label') ?? '')
+      }
+      await userEvent.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+    }
+    expect(offered).toEqual([menuOf('alice@example.net')])
   })
 })

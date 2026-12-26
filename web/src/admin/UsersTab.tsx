@@ -1,7 +1,9 @@
 import {
+  Avatar,
   Body1,
   Button,
   Menu,
+  MenuDivider,
   MenuItem,
   MenuList,
   MenuPopover,
@@ -16,9 +18,10 @@ import {
   TableHeaderCell,
   TableRow,
 } from '@fluentui/react-components'
-import { Delete20Regular, MoreHorizontal20Regular, PersonAdd20Regular } from '@fluentui/react-icons'
+import { Delete20Regular, Edit20Regular, Key20Regular, MoreHorizontal20Regular, PersonAdd20Regular } from '@fluentui/react-icons'
 import { useState } from 'react'
 import { ErrorState } from '../mail/ErrorState'
+import { useNarrow } from '../shell/useNarrow'
 import { useUsers } from './directoryQueries'
 import { formatUsage } from './format'
 import { roleLabel } from './labels'
@@ -49,10 +52,6 @@ type Open = { readonly kind: 'add' } | { readonly kind: 'invite' | 'edit' | 'sus
 
 const ADD_BUTTON_ID = 'admin-add-mailbox'
 
-function resetButtonId(userId: string): string {
-  return `admin-reset-${userId}`
-}
-
 function moreButtonId(userId: string): string {
   return `admin-more-${userId}`
 }
@@ -60,6 +59,7 @@ function moreButtonId(userId: string): string {
 export function UsersTab({ domain, viewer }: UsersTabProps) {
   const { t } = useI18n()
   const styles = useTabStyles()
+  const narrow = useNarrow()
   const users = useUsers(domain.name)
   const [open, setOpen] = useState<Open | undefined>()
   const [notInvited, setNotInvited] = useState<string | undefined>()
@@ -112,14 +112,18 @@ export function UsersTab({ domain, viewer }: UsersTabProps) {
       {users.isError && <ErrorState error={users.error} onRetry={() => void users.refetch()} />}
       {users.isSuccess && rows.length === 0 && <EmptyState icon={<People48Regular />}>{t.admin.users.none}</EmptyState>}
       {rows.length > 0 && (
-        <WideTable aria-label={t.admin.users.table} size="small" className={styles.wideActionsTable}>
+        <WideTable aria-label={t.admin.users.table} className={narrow ? styles.stacked : undefined}>
           <TableHeader>
             <TableRow>
-              <TableHeaderCell>{t.admin.users.address}</TableHeaderCell>
-              <TableHeaderCell>{t.admin.users.role}</TableHeaderCell>
-              <TableHeaderCell>{t.admin.status}</TableHeaderCell>
-              <TableHeaderCell>{t.admin.users.storage}</TableHeaderCell>
-              <TableHeaderCell className={styles.wideActionsCell}>
+              <TableHeaderCell className={narrow ? undefined : styles.addressCell}>{t.admin.users.address}</TableHeaderCell>
+              {!narrow && (
+                <>
+                  <TableHeaderCell>{t.admin.users.role}</TableHeaderCell>
+                  <TableHeaderCell>{t.admin.status}</TableHeaderCell>
+                  <TableHeaderCell>{t.admin.users.storage}</TableHeaderCell>
+                </>
+              )}
+              <TableHeaderCell className={narrow ? styles.narrowMenuCell : styles.menuCell}>
                 <span className={styles.muted}>{t.admin.actions}</span>
               </TableHeaderCell>
             </TableRow>
@@ -131,6 +135,7 @@ export function UsersTab({ domain, viewer }: UsersTabProps) {
                 user={user}
                 viewer={viewer}
                 canWrite={canWrite}
+                narrow={narrow}
                 onInvite={() => setOpen({ kind: 'invite', userId: user.userId })}
                 onEdit={() => setOpen({ kind: 'edit', userId: user.userId })}
                 onReset={() => setOpen({ kind: 'reset', userId: user.userId })}
@@ -151,8 +156,9 @@ export function UsersTab({ domain, viewer }: UsersTabProps) {
         <ResetSignInDialog
           domain={domain.name}
           user={target}
+          returnFocusId={moreButtonId(target.userId)}
           onClose={close}
-          onPassword={(reset) => setCredential({ ...reset, returnFocusId: resetButtonId(target.userId) })}
+          onPassword={(reset) => setCredential({ ...reset, returnFocusId: moreButtonId(target.userId) })}
           onTotpReset={setTotpResetFor}
         />
       )}
@@ -160,7 +166,14 @@ export function UsersTab({ domain, viewer }: UsersTabProps) {
         <CredentialDialog credential={credential} returnFocusId={credential.returnFocusId} onClose={() => setCredential(undefined)} />
       )}
       {(open?.kind === 'edit' || open?.kind === 'suspend') && target && (
-        <EditUserDialog domain={domain.name} viewer={viewer} user={target} suspending={open.kind === 'suspend'} onClose={close} />
+        <EditUserDialog
+          domain={domain.name}
+          viewer={viewer}
+          user={target}
+          suspending={open.kind === 'suspend'}
+          returnFocusId={moreButtonId(target.userId)}
+          onClose={close}
+        />
       )}
       {deletion.user && (
         <DeleteMailbox domain={domain} viewer={viewer} deletion={deletion} user={deletion.user} onSuspend={(userId) => setOpen({ kind: 'suspend', userId })} />
@@ -206,20 +219,42 @@ interface UserRowProps {
   readonly onEdit: () => void
   readonly onReset: () => void
   readonly onDelete: () => void
+  /** A phone has no room for the columns: what they say goes under the address. */
+  readonly narrow: boolean
 }
 
-function UserRow({ user, viewer, canWrite, onInvite, onEdit, onReset, onDelete }: UserRowProps) {
+function UserRow({ user, viewer, canWrite, narrow, onInvite, onEdit, onReset, onDelete }: UserRowProps) {
   const { t } = useI18n()
   const styles = useTabStyles()
   const permissions = userPermissions(viewer, user)
+  const role = user.role ? roleLabel(user.role, t.admin) : <span className={styles.muted}>{t.admin.noneYet}</span>
+  const usage = formatUsage(user.usedBytes, user.quotaBytes, t.admin)
   return (
     <TableRow>
-      <TableCell className={styles.wrap}>{user.email}</TableCell>
-      <TableCell>{user.role ? roleLabel(user.role, t.admin) : <span className={styles.muted}>{t.admin.noneYet}</span>}</TableCell>
-      <TableCell>
-        <UserStatus user={user} />
+      <TableCell className={styles.wrap}>
+        <span className={styles.person}>
+          <Avatar aria-hidden size={28} name={user.email} color="colorful" />
+          <span className={styles.address}>
+            {user.email}
+            {narrow && (
+              <span className={styles.facts}>
+                <UserStatus user={user} />
+                <span>{role}</span>
+                <span>{usage}</span>
+              </span>
+            )}
+          </span>
+        </span>
       </TableCell>
-      <TableCell>{formatUsage(user.usedBytes, user.quotaBytes, t.admin)}</TableCell>
+      {!narrow && (
+        <>
+          <TableCell>{role}</TableCell>
+          <TableCell>
+            <UserStatus user={user} />
+          </TableCell>
+          <TableCell>{usage}</TableCell>
+        </>
+      )}
       <TableCell>
         <div className={styles.actions}>
           {canWrite && !user.signIn && (
@@ -227,30 +262,29 @@ function UserRow({ user, viewer, canWrite, onInvite, onEdit, onReset, onDelete }
               {t.admin.users.invite}
             </Button>
           )}
-          {canWrite && permissions.principal && (
-            <Button
-              id={resetButtonId(user.userId)}
-              size="small"
-              aria-label={t.admin.users.reset.label(user.email)}
-              onClick={onReset}
-            >
-              {t.admin.users.reset.open}
-            </Button>
+          {canWrite && (permissions.principal || permissions.quota || permissions.remove) && (
+            <RowActions
+              user={user}
+              onEdit={permissions.principal || permissions.quota ? onEdit : undefined}
+              onReset={permissions.principal ? onReset : undefined}
+              onDelete={permissions.remove ? onDelete : undefined}
+            />
           )}
-          {canWrite && (permissions.principal || permissions.quota) && (
-            <Button size="small" aria-label={t.admin.users.editLabel(user.email)} onClick={onEdit}>
-              {t.admin.edit}
-            </Button>
-          )}
-          {canWrite && permissions.remove && <MoreActions user={user} onDelete={onDelete} />}
         </div>
       </TableCell>
     </TableRow>
   )
 }
 
-/** Deleting is a step away from the everyday buttons, so that a slip of the hand cannot start it. */
-function MoreActions({ user, onDelete }: { readonly user: DirectoryUser; readonly onDelete: () => void }) {
+interface RowActionsProps {
+  readonly user: DirectoryUser
+  readonly onEdit?: () => void
+  readonly onReset?: () => void
+  readonly onDelete?: () => void
+}
+
+/** What an admin does to one mailbox. Deleting sits apart, so that a slip of the hand cannot start it. */
+function RowActions({ user, onEdit, onReset, onDelete }: RowActionsProps) {
   const { t } = useI18n()
   const styles = useTabStyles()
   return (
@@ -267,9 +301,24 @@ function MoreActions({ user, onDelete }: { readonly user: DirectoryUser; readonl
       </MenuTrigger>
       <MenuPopover>
         <MenuList>
-          <MenuItem className={styles.danger} icon={<Delete20Regular />} onClick={onDelete}>
-            {t.admin.users.remove.open}
-          </MenuItem>
+          {onEdit && (
+            <MenuItem icon={<Edit20Regular />} onClick={onEdit}>
+              {t.admin.edit}
+            </MenuItem>
+          )}
+          {onReset && (
+            <MenuItem icon={<Key20Regular />} onClick={onReset}>
+              {t.admin.users.reset.open}
+            </MenuItem>
+          )}
+          {onDelete && (
+            <>
+              {(onEdit || onReset) && <MenuDivider />}
+              <MenuItem className={styles.danger} icon={<Delete20Regular />} onClick={onDelete}>
+                {t.admin.users.remove.open}
+              </MenuItem>
+            </>
+          )}
         </MenuList>
       </MenuPopover>
     </Menu>

@@ -474,7 +474,7 @@ describe('App', () => {
     })
 
     it('returns to sign-in when a change is refused because the session ended', async () => {
-      window.history.replaceState(null, '', '/admin/domains/example.net')
+      window.history.replaceState(null, '', '/admin/domains/example.net/settings')
       const auth = fakeAuth()
       const api = adminApi('SUPER_ADMIN', {
         '/api/admin/domains/example.net': { data: { domain: DOMAINS.data[0], dns: null }, meta: { dnsPending: true } },

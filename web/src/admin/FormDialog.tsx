@@ -33,11 +33,13 @@ interface FormDialogProps {
   readonly onClose: () => void
   /** Submitting destroys something for good: the button says so in red. */
   readonly destructive?: boolean
+  /** Where focus goes afterwards when what opened this is gone, as a menu's item is. */
+  readonly returnFocusId?: string
   readonly children: ReactNode
 }
 
 /** A dialog around one form: the browser's own validation is off, the fields validate themselves. */
-export function FormDialog({ title, submitLabel, pendingLabel, isPending, error, onSubmit, onClose, destructive = false, children }: FormDialogProps) {
+export function FormDialog({ title, submitLabel, pendingLabel, isPending, error, onSubmit, onClose, destructive = false, returnFocusId, children }: FormDialogProps) {
   const { t } = useI18n()
   const styles = useStyles()
 
@@ -49,7 +51,7 @@ export function FormDialog({ title, submitLabel, pendingLabel, isPending, error,
   return (
     <Dialog open onOpenChange={(_, data) => !data.open && !isPending && onClose()}>
       <DialogSurface>
-        <ReturnFocus />
+        <ReturnFocus fallbackId={returnFocusId} />
         <form onSubmit={handleSubmit} noValidate>
           <DialogBody>
             <DialogTitle>{title}</DialogTitle>

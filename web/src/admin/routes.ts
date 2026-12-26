@@ -1,5 +1,5 @@
 /** Where the admin is: the list of domains, or one domain's tab. */
-export type AdminTab = 'overview' | 'dns' | 'users' | 'aliases' | 'audit'
+export type AdminTab = 'overview' | 'users' | 'aliases' | 'dns' | 'settings' | 'audit'
 
 export interface AdminRoute {
   readonly domain?: string
@@ -8,7 +8,7 @@ export interface AdminRoute {
 
 const ADMIN_ROOT = '/admin'
 const DOMAINS_PREFIX = `${ADMIN_ROOT}/domains/`
-const TABS: readonly AdminTab[] = ['overview', 'dns', 'users', 'aliases', 'audit']
+const TABS: readonly AdminTab[] = ['overview', 'users', 'aliases', 'dns', 'settings', 'audit']
 /** Lowercase host names only, as the API stores them: no escapes, no dot segments. */
 const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/
 

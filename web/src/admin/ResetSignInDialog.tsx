@@ -12,13 +12,14 @@ type What = 'password' | 'totp'
 interface ResetSignInDialogProps {
   readonly domain: string
   readonly user: DirectoryUser
+  readonly returnFocusId: string
   readonly onClose: () => void
   readonly onPassword: (credential: Credential) => void
   readonly onTotpReset: (email: string) => void
 }
 
 /** For a user who forgot the password or lost the phone: two resets, one at a time. */
-export function ResetSignInDialog({ domain, user, onClose, onPassword, onTotpReset }: ResetSignInDialogProps) {
+export function ResetSignInDialog({ domain, user, returnFocusId, onClose, onPassword, onTotpReset }: ResetSignInDialogProps) {
   const { t } = useI18n()
   const words = t.admin.users.reset
   const password = useResetPassword(domain)
@@ -53,6 +54,7 @@ export function ResetSignInDialog({ domain, user, onClose, onPassword, onTotpRes
       error={what === 'password' ? password.error : totp.error}
       onSubmit={submit}
       onClose={onClose}
+      returnFocusId={returnFocusId}
     >
       <RadioGroup aria-label={words.what} value={what} onChange={(_, data) => setWhat(data.value === 'totp' ? 'totp' : 'password')}>
         <Radio value="password" label={words.password} />

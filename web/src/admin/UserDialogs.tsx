@@ -145,9 +145,11 @@ interface EditUserDialogProps {
   /** Opens with Suspended chosen, for an admin who came to suspend. */
   readonly suspending?: boolean
   readonly onClose: () => void
+  /** The row's menu button: the menu item that opened this is gone once it closes. */
+  readonly returnFocusId: string
 }
 
-export function EditUserDialog({ domain, viewer, user, suspending = false, onClose }: EditUserDialogProps) {
+export function EditUserDialog({ domain, viewer, user, suspending = false, returnFocusId, onClose }: EditUserDialogProps) {
   const { t } = useI18n()
   const update = useUpdateUser(domain)
   const permissions = userPermissions(viewer, user)
@@ -195,6 +197,7 @@ export function EditUserDialog({ domain, viewer, user, suspending = false, onClo
         error={update.error}
         onSubmit={submit}
         onClose={onClose}
+        returnFocusId={returnFocusId}
       >
         {permissions.principal && (
           <>
