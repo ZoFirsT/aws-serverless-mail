@@ -42,7 +42,7 @@ function signatureProblem(text: string, t: Messages): string | undefined {
 }
 
 const useStyles = makeStyles({
-  body: { display: 'grid', gap: tokens.spacingVerticalM, alignContent: 'start' },
+  body: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: tokens.spacingVerticalM, alignContent: 'start' },
   count: { color: tokens.colorNeutralForeground3 },
   box: { minHeight: '160px' },
   footer: { justifyContent: 'flex-start' },

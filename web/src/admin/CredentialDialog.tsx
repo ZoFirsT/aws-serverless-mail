@@ -18,7 +18,7 @@ import { ReturnFocus } from '../ui/ReturnFocus'
 import { useCopy } from '../ui/useCopy'
 
 const useStyles = makeStyles({
-  content: { display: 'grid', gap: tokens.spacingVerticalM },
+  content: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: tokens.spacingVerticalM },
   details: {
     display: 'grid',
     gridTemplateColumns: 'max-content 1fr',

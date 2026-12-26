@@ -32,13 +32,15 @@ export function GradientMesh({ className, soft = false }: { readonly className?:
   const styles = useStyles()
   const blur = useId()
   const dark = useColorSchemeChoice()?.dark
+  // Cream lightens a white page, but on navy it only turns grey.
+  const blobs = dark ? BLOBS.filter((blob) => blob.color !== mesh.cream) : BLOBS
   return (
     <svg className={mergeClasses(styles.root, soft && styles.soft, dark && (soft ? styles.softDark : styles.dark), className)} viewBox="0 0 1200 600" preserveAspectRatio="xMidYMid slice" aria-hidden focusable="false">
       <filter id={blur} x="-50%" y="-50%" width="200%" height="200%">
         <feGaussianBlur stdDeviation="70" />
       </filter>
       <g filter={`url(#${blur})`}>
-        {BLOBS.map((blob) => (
+        {blobs.map((blob) => (
           <ellipse key={blob.color} cx={blob.cx} cy={blob.cy} rx={blob.rx} ry={blob.ry} fill={blob.color} />
         ))}
       </g>

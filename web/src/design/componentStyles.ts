@@ -121,8 +121,8 @@ const useMessageBarStyles = makeStyles({
 
 const useDialogStyles = makeStyles({
   surface: { borderRadius: radius.surface, boxShadow: tokens.shadow64 },
-  // Large and light, as the pages' titles are; Thai needs the taller line.
-  title: { fontSize: '22px', lineHeight: '30px', fontWeight: 300, letterSpacing: '-0.01em', ':lang(th)': { letterSpacing: 0, lineHeight: '34px' } },
+  // Large and light, as the pages' titles are; Thai needs the taller line. An address has no space to break at.
+  title: { overflowWrap: 'anywhere', fontSize: '22px', lineHeight: '30px', fontWeight: 300, letterSpacing: '-0.01em', ':lang(th)': { letterSpacing: 0, lineHeight: '34px' } },
 })
 
 // Every side panel: its title and its buttons stand apart from what scrolls between them.
