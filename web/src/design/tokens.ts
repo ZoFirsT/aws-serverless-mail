@@ -126,7 +126,8 @@ export const shadow = {
 export const size = {
   topBar: '56px',
   folderNav: '232px',
-  listPane: '400px',
+  /** Gives way on a small laptop, so the message beside it keeps room for its words. */
+  listPane: 'clamp(280px, 32vw, 400px)',
   /** The widest a page of the admin gets. */
   page: '1120px',
   /** The widest the card of an open message gets. */

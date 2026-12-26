@@ -104,7 +104,7 @@ and curves are not changed.
 |---|---|
 | `size.topBar` | 56 px |
 | `size.folderNav` | 232 px |
-| `size.listPane` | 400 px |
+| `size.listPane` | 400 px, down to 280 px on a smaller screen |
 | `size.message` | 960 px, the widest card of an open message |
 | `size.page` | 1120 px, the widest admin page |
 | `size.formCard` | 400 px, a form alone on a page |

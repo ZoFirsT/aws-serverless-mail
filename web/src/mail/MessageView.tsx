@@ -72,7 +72,8 @@ const useStyles = makeStyles({
     flexDirection: 'column',
     flexShrink: 0,
     gap: tokens.spacingVerticalL,
-    padding: `${tokens.spacingVerticalXXL} ${tokens.spacingHorizontalXXXL} ${tokens.spacingVerticalL}`,
+    // The sides give way with the screen, before the words have to.
+    padding: `${tokens.spacingVerticalXXL} clamp(${tokens.spacingHorizontalL}, 2.5vw, ${tokens.spacingHorizontalXXXL}) ${tokens.spacingVerticalL}`,
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
     // A long address or subject has no space to break at.
     overflowWrap: 'anywhere',
