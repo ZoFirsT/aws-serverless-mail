@@ -136,6 +136,8 @@ describe('NotificationsPanel devices', () => {
     const agent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X)')
     const iphone = await renderPanel({ [PATH]: answer(NONE) })
     expect(await iphone.panel.findByText(/choose Add to Home Screen/)).toBeInTheDocument()
+    // The step names the icon as the install manifest labels it.
+    expect(iphone.panel.getByText(/Open Paravion from the Home Screen/)).toBeInTheDocument()
     expect(iphone.panel.queryByRole('switch', HERE)).not.toBeInTheDocument()
     document.body.replaceChildren()
 
