@@ -24,7 +24,9 @@ describe('buildSrcdoc', () => {
 
     // A smaller cap of the sender's own wins, a small table stays small, and a spacer stays thin.
     expect(narrow).not.toContain('max-width:100%!important')
-    expect(narrow).not.toMatch(/table\[(width|style)\]/)
+    expect(narrow).not.toContain('width:100%!important')
+    expect(narrow).toContain('{width:auto!important}')
+    expect(style?.textContent).toContain('img[height="1"]{height:1px}')
     expect(narrow).toContain('img:not([height="1"]){height:auto!important}')
   })
 
