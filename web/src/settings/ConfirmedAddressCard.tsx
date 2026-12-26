@@ -19,6 +19,7 @@ import { useI18n } from '../i18n/useI18n'
 import { CODE_INPUT_LENGTH, readCode } from '../ui/oneTimeCode'
 import { DANGER_TONE } from '../design/componentStyles'
 import { SettingsCard } from './SettingsCard'
+import { useUnsaved } from './unsaved'
 
 /** A plain address: what the API takes (plainAddress in backend/internal/api/recovery.go). */
 const PLAIN_ADDRESS = /^[^\s@,<>()[\]]+@[^\s@,<>()[\]]+\.[^\s@,<>()[\]]+$/
@@ -192,6 +193,8 @@ function AddressForm({ initial, words, actions, run, onSent, onBack }: AddressFo
   const styles = useStyles()
   const [address, setAddress] = useState(initial)
   const trimmed = address.trim().toLowerCase()
+  // Typed and not sent yet: leaving the page would lose it.
+  useUnsaved(trimmed !== '' && trimmed !== initial)
   const problem = trimmed !== '' && !PLAIN_ADDRESS.test(trimmed) ? words.notAnAddress : undefined
   const busy = actions.start.isPending || actions.remove.isPending
   const ready = !busy && trimmed !== '' && problem === undefined

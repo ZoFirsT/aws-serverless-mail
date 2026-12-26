@@ -5,7 +5,7 @@ import type { AuthService } from '../auth/types'
 import { size } from '../design/tokens'
 import { useI18n } from '../i18n/useI18n'
 import { handleInAppClick } from '../links'
-import { navigateTo, setLeaveGuard } from '../navigation'
+import { navigateTo, replaceWith, setLeaveGuard } from '../navigation'
 import { NARROW_MEDIA, useNarrow } from '../shell/useNarrow'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { useUiStyles } from '../ui/styles'
@@ -13,7 +13,7 @@ import { ForwardingSection } from './ForwardingSection'
 import { NotificationsSection } from './NotificationsSection'
 import { PreferencesCard } from './PreferencesCard'
 import { RecoveryCard } from './RecoveryCard'
-import { formatSettingsRoute, type SettingsSection } from './routes'
+import { formatSettingsRoute, isSettingsPath, parseSettingsSection, type SettingsSection } from './routes'
 import { SenderNameCard } from './SenderNameCard'
 import { SettingsNav } from './SettingsNav'
 import { SignatureCard } from './SignatureCard'
@@ -74,8 +74,15 @@ export function SettingsPage({ auth, email, userId, canRecover, section, backHre
   const ui = useUiStyles()
   const narrow = useNarrow()
   const statuses = useSettingStatuses(auth)
-  const shown = section ?? (narrow ? undefined : 'identity')
-  const leaving = useLeaveGuard()
+  const shown = sectionShown(section, narrow)
+  const leaving = useLeaveGuard(shown, narrow)
+  // A wide screen shows the first section at /settings, so the address says so: the
+  // form then stays the same one if the window narrows, as when a tablet is turned.
+  useEffect(() => {
+    if (!narrow && section === undefined) {
+      replaceWith(formatSettingsRoute('identity'))
+    }
+  }, [narrow, section])
 
   return (
     <main className={styles.page}>
@@ -165,8 +172,13 @@ function Cards({ section, auth, email, userId, canRecover }: CardsProps) {
   }
 }
 
+/** A narrow screen shows the list alone until a section is chosen; a wide one shows the first. */
+function sectionShown(section: SettingsSection | undefined, narrow: boolean): SettingsSection | undefined {
+  return section ?? (narrow ? undefined : 'identity')
+}
+
 /** While a form holds changes, moving on asks first; closing or reloading the tab asks too. */
-function useLeaveGuard() {
+function useLeaveGuard(shown: SettingsSection | undefined, narrow: boolean) {
   const [unsaved, setUnsaved] = useState<ReadonlySet<string>>(new Set())
   const [pending, setPending] = useState<(() => void) | undefined>()
   const report = useCallback<ReportUnsaved>((id, holds) => {
@@ -189,14 +201,18 @@ function useLeaveGuard() {
     if (!holds) {
       return undefined
     }
-    setLeaveGuard((go) => setPending(() => go))
+    setLeaveGuard({
+      // A link to the section already shown leaves its forms as they are.
+      holds: (path) => path === undefined || !isSettingsPath(path) || sectionShown(parseSettingsSection(path), narrow) !== shown,
+      ask: (go) => setPending(() => go),
+    })
     const warn = (event: BeforeUnloadEvent) => event.preventDefault()
     window.addEventListener('beforeunload', warn)
     return () => {
       setLeaveGuard(undefined)
       window.removeEventListener('beforeunload', warn)
     }
-  }, [holds])
+  }, [holds, shown, narrow])
 
   return {
     report,
@@ -204,7 +220,6 @@ function useLeaveGuard() {
     stay: () => setPending(undefined),
     leave: () => {
       setPending(undefined)
-      setLeaveGuard(undefined)
       pending?.()
     },
   }

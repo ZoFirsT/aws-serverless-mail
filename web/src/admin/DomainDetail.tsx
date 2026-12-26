@@ -42,6 +42,9 @@ const useStyles = makeStyles({
   // Six tabs are wider than a phone: they go on to a second line, where a row
   // that scrolls would hide the last of them with nothing to say they are there.
   tabs: { flexWrap: 'wrap', borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
+  // The bar under the chosen tab slides from the last one, sideways only. Across two
+  // lines Safari keeps the stretched bar as something to scroll to, so no slide there.
+  tab: { [NARROW_MEDIA]: { '&[aria-selected="true"]::after': { transform: 'none', transitionProperty: 'none' } } },
   body: { paddingTop: tokens.spacingVerticalXXL, [NARROW_MEDIA]: { paddingTop: tokens.spacingVerticalL } },
   stale: { marginBottom: tokens.spacingVerticalM },
 })
@@ -121,7 +124,7 @@ function DomainTabs({ name, tab, settings }: { readonly name: string; readonly t
       }}
     >
       {TAB_ORDER.filter((item) => settings || item !== 'settings').map((item) => (
-        <Tab key={item} value={item} id={tabId(item)} aria-controls={PANEL_ID}>
+        <Tab key={item} value={item} id={tabId(item)} aria-controls={PANEL_ID} className={styles.tab}>
           {t.admin.tabs[item]}
         </Tab>
       ))}
@@ -182,6 +185,9 @@ export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {
   }
   const detail = domain.data
   const status = domainStatusLabel(detail.domain, t.admin)
+  // Switching domain can land on a tab this one does not have for this admin.
+  const settings = hasSettings(detail, viewer)
+  const shown = tab === 'settings' && !settings ? 'overview' : tab
   return (
     <>
       <div className={ui.pageHeader}>
@@ -194,8 +200,8 @@ export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {
           {status.text}
         </StatusIndicator>
       </div>
-      <DomainTabs name={name} tab={tab} settings={hasSettings(detail, viewer)} />
-      <div className={styles.body} role="tabpanel" id={PANEL_ID} aria-labelledby={tabId(tab)} tabIndex={0}>
+      <DomainTabs name={name} tab={shown} settings={settings} />
+      <div className={styles.body} role="tabpanel" id={PANEL_ID} aria-labelledby={tabId(shown)} tabIndex={0}>
         {domain.isError && (
           <MessageBar intent="warning" className={styles.stale}>
             <MessageBarBody role="alert">{t.admin.staleDomain}</MessageBarBody>
@@ -204,7 +210,7 @@ export function DomainDetail({ name, tab, viewer }: DomainDetailProps) {
             </MessageBarActions>
           </MessageBar>
         )}
-        <TabContent tab={tab} detail={detail} viewer={viewer} />
+        <TabContent tab={shown} detail={detail} viewer={viewer} />
       </div>
     </>
   )

@@ -1,6 +1,6 @@
-import { act, renderHook } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { navigateTo, replaceWith, setLeaveGuard, useLocation, usePathname } from './navigation'
+import { askBeforeLeaving, navigateTo, replaceWith, setLeaveGuard, useLocation, usePathname } from './navigation'
 
 describe('navigation', () => {
   afterEach(() => {
@@ -65,12 +65,44 @@ describe('navigation', () => {
   it('lets a guard hold a move until it says go', () => {
     window.history.replaceState(null, '', '/settings')
     const held: (() => void)[] = []
-    setLeaveGuard((go) => held.push(go))
+    setLeaveGuard({ holds: () => true, ask: (go) => held.push(go) })
 
     navigateTo('/mail/inbox')
     expect(window.location.pathname).toBe('/settings')
 
     held[0]?.()
     expect(window.location.pathname).toBe('/mail/inbox')
+  })
+
+  it('holds the back button until the guard says go', async () => {
+    window.history.replaceState(null, '', '/mail/inbox')
+    const { result } = renderHook(() => usePathname())
+    act(() => navigateTo('/settings'))
+    const held: (() => void)[] = []
+    setLeaveGuard({ holds: () => true, ask: (go) => held.push(go) })
+
+    window.history.back()
+    await waitFor(() => expect(held).toHaveLength(1))
+    await waitFor(() => expect(window.location.pathname).toBe('/settings'))
+    expect(result.current).toBe('/settings')
+
+    act(() => held[0]?.())
+    await waitFor(() => expect(result.current).toBe('/mail/inbox'))
+    expect(window.location.pathname).toBe('/mail/inbox')
+  })
+
+  it('moves without asking where the guard has nothing to lose', () => {
+    window.history.replaceState(null, '', '/settings')
+    const ask = vi.fn()
+    setLeaveGuard({ holds: (path) => path === undefined, ask })
+
+    navigateTo('/settings/identity?x=1')
+    expect(window.location.pathname).toBe('/settings/identity')
+    expect(ask).not.toHaveBeenCalled()
+
+    const go = vi.fn()
+    askBeforeLeaving(go)
+    expect(ask).toHaveBeenCalledWith(go)
+    expect(go).not.toHaveBeenCalled()
   })
 })

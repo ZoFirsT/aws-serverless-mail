@@ -130,6 +130,8 @@ function Rules({ saved }: { readonly saved: Notifications }) {
       title={t.notifications.rules}
       form={{
         dirty: draft.dirty,
+        // The quiet hours are kept with the zone they were set in: after travelling, save them again.
+        outdated: saved.quiet !== null && saved.quiet.zone !== zone,
         saving: busy,
         saved: save.isSuccess,
         valid: !Object.values(problems).some(Boolean),

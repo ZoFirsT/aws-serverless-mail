@@ -84,8 +84,7 @@ export function DnsTable({ label, records, copied, copy }: DnsTableProps) {
               <TableCell className={styles.value} data-label={t.admin.dns.value} data-wide>
                 {record.value}
               </TableCell>
-              {/* Most records have no priority: on a card, an empty line says nothing. */}
-              {(!narrow || record.priority !== undefined) && <TableCell data-label={t.admin.dns.priority}>{record.priority ?? ''}</TableCell>}
+              <TableCell data-label={t.admin.dns.priority}>{record.priority ?? ''}</TableCell>
               <TableCell data-label={t.admin.dns.purpose}>{purposeLabel(record.purpose, t.admin)}</TableCell>
               <TableCell data-label={t.admin.status} data-wide>
                 <div className={styles.state}>

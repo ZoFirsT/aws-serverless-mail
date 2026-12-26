@@ -2,6 +2,7 @@ import { TableBody, TableCell, TableRow } from '@fluentui/react-components'
 import { render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fakeScreen } from '../test/fakes'
+import { DnsTable } from './DnsTable'
 import { WideTable } from './WideTable'
 
 const table = () =>
@@ -26,6 +27,21 @@ describe('WideTable', () => {
     expect(screen.getByRole('table', { name: 'Audit log' }).tagName).toBe('DIV')
     expect(screen.getByRole('cell', { name: 'Only text' })).toBeInTheDocument()
     expect(screen.queryByRole('region')).not.toBeInTheDocument()
+  })
+
+  it('keeps every cell of a stacked row, so that each stays under its own column', () => {
+    fakeScreen({ narrow: true })
+    render(
+      <DnsTable
+        label="Records"
+        records={[{ type: 'TXT', name: 'example.net', value: 'v=spf1 -all', purpose: 'spf' }]}
+        copied={undefined}
+        copy={async () => undefined}
+      />,
+    )
+
+    // A screen reader matches cells to columns by their place: none may be left out.
+    expect(screen.getAllByRole('cell')).toHaveLength(screen.getAllByRole('columnheader').length)
   })
 
   it('is an ordinary table on a wide screen', () => {

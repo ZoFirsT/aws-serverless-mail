@@ -1,6 +1,6 @@
-import { Body1, Button, Caption1, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
+import { Body1, Button, Caption1, makeStyles, tokens } from '@fluentui/react-components'
 import { CheckmarkCircle16Filled } from '@fluentui/react-icons'
-import { type FormEvent, type ReactNode, useId } from 'react'
+import { type FormEvent, type ReactNode, useId, useRef } from 'react'
 import { radius } from '../design/tokens'
 import { useI18n } from '../i18n/useI18n'
 import { NARROW_MEDIA } from '../shell/useNarrow'
@@ -41,6 +41,8 @@ const useStyles = makeStyles({
 /** A card whose changes wait for Save. */
 export interface CardForm {
   readonly dirty: boolean
+  /** What is saved needs saving again, though nothing was typed. */
+  readonly outdated?: boolean
   readonly saving: boolean
   /** The last save went through. */
   readonly saved: boolean
@@ -103,22 +105,29 @@ function FormCard({ form, named, children }: FormCardProps) {
   const styles = useStyles()
   const { t } = useI18n()
   useUnsaved(form.dirty)
-  const ready = form.dirty && form.valid && !form.saving
+  const ready = (form.dirty || form.outdated === true) && form.valid && !form.saving
+  const card = useRef<HTMLFormElement>(null)
+  // Save and Discard go away or grey out once used: the keyboard stays on the card.
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (ready) {
+      card.current?.focus()
       form.onSave()
     }
   }
+  const discard = () => {
+    card.current?.focus()
+    form.onDiscard()
+  }
   return (
-    <form className={mergeClasses(styles.card)} onSubmit={submit} noValidate {...named}>
+    <form ref={card} tabIndex={-1} className={styles.card} onSubmit={submit} noValidate {...named}>
       {children}
       <div className={styles.foot}>
         <Button appearance="primary" type="submit" disabled={!ready}>
           {form.saving ? t.common.saving : t.common.save}
         </Button>
         {form.dirty && (
-          <Button disabled={form.saving} onClick={form.onDiscard}>
+          <Button disabled={form.saving} onClick={discard}>
             {t.settings.discard}
           </Button>
         )}

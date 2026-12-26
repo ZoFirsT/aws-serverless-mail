@@ -269,7 +269,7 @@ describe('App', () => {
       await userEvent.click(await screen.findByRole('button', { name: /hello@example\.net/ }))
       await userEvent.click(await screen.findByRole('menuitem', { name: 'Settings' }))
 
-      expect(window.location.pathname).toBe('/settings')
+      expect(window.location.pathname).toBe('/settings/identity')
       expect(await section('Name and signature')).toBeInTheDocument()
       await userEvent.click(within(await list()).getByRole('link', { name: 'Back to mail' }))
       expect(window.location.pathname).toBe('/mail/junk')
@@ -337,13 +337,20 @@ describe('App', () => {
       await userEvent.click(within(await list()).getByRole('link', { name: 'Automatic reply' }))
       const ask = await screen.findByRole('alertdialog', { name: 'Leave without saving?' })
       await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }))
-      expect(window.location.pathname).toBe('/settings')
+      expect(window.location.pathname).toBe('/settings/identity')
       expect(box).toHaveValue('Alice B')
 
       await userEvent.click(within(await list()).getByRole('link', { name: 'Automatic reply' }))
       await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Leave' }))
       expect(await section('Automatic reply')).toBeInTheDocument()
       expect(window.location.pathname).toBe('/settings/vacation')
+    })
+
+    it('keep Mail in the top bar leading to the Inbox while mail is shown', async () => {
+      // The sections are in the bar for an admin only.
+      open('/mail/junk', settingsApi({ '/api/me': { data: { userId: 'u1', email: 'hello@example.net', domain: 'example.net', role: 'SUPER_ADMIN' }, meta: {} } }))
+
+      expect(await screen.findByRole('link', { name: 'Mail' })).toHaveAttribute('href', '/mail/inbox')
     })
 
     it('turn the keyboard shortcuts off, and they stay off', async () => {
