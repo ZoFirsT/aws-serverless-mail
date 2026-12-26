@@ -193,7 +193,7 @@ section links in the top bar are `<a>`, not buttons.
 | `EmptyState` | `web/src/ui/EmptyState.tsx` | A place with nothing in it: an icon, a sentence, what to do next |
 | `StatusIndicator` | `web/src/ui/StatusIndicator.tsx` | The state of a domain, a mailbox or a DNS record |
 | `ConfirmDialog` | `web/src/ui/ConfirmDialog.tsx` | A question before a change that is hard to undo; `destructive` when it deletes |
-| `Logo` | `web/src/ui/Logo.tsx` | The mark; `web/public/favicon.svg` and the app icons are the same drawing |
+| `Logo` | `web/src/ui/Logo.tsx` | The mark; `web/public/favicon.svg` is the same drawing, and the app icons are the same mark cut for large sizes |
 
 ## 7. Rules
 

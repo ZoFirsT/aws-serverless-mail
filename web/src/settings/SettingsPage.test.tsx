@@ -119,6 +119,7 @@ describe('leaving the settings with a change not saved', () => {
 
     await signOut()
     await answer('Cancel')
+    await waitFor(() => expect(screen.queryByRole('alertdialog', { hidden: true })).not.toBeInTheDocument())
     expect(auth.signOut).not.toHaveBeenCalled()
     expect(box).toHaveValue('Alice B')
 

@@ -9,6 +9,14 @@ function mark(size?: number): SVGSVGElement {
   return container.querySelector('svg')!
 }
 
+/** What the mark looks like: its box, and every shape with its geometry and colour. */
+function drawing(svg: Element) {
+  const shapes = [...svg.querySelectorAll('rect, path')].map((shape) =>
+    ['width', 'height', 'rx', 'd', 'fill'].map((name) => shape.getAttribute(name)),
+  )
+  return { viewBox: svg.getAttribute('viewBox'), shapes }
+}
+
 describe('Logo', () => {
   it('draws two white stripes on the indigo tile', () => {
     const svg = mark()
@@ -25,7 +33,7 @@ describe('Logo', () => {
   it('is the same drawing as the favicon', () => {
     const icon = new DOMParser().parseFromString(favicon, 'image/svg+xml')
 
-    expect(mark().querySelector('path')?.getAttribute('d')).toBe(icon.querySelector('path')?.getAttribute('d'))
+    expect(drawing(mark())).toEqual(drawing(icon.documentElement))
   })
 
   it('is decoration at the size asked for', () => {
