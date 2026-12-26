@@ -38,7 +38,7 @@ const SENDER = /^[^\s@<>",;]*@[^\s@<>",;.]+(\.[^\s@<>",;.]+)+$/
 const USUAL_NIGHT = { from: '22:00', to: '07:00' }
 
 const useStyles = makeStyles({
-  body: { display: 'grid', gap: tokens.spacingVerticalL, alignContent: 'start' },
+  body: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: tokens.spacingVerticalL, alignContent: 'start' },
   section: {
     display: 'grid',
     gap: tokens.spacingVerticalS,

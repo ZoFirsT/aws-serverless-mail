@@ -5,7 +5,6 @@ import {
   Link,
   MessageBar,
   MessageBarBody,
-  Subtitle1,
   Text,
   mergeClasses,
   makeStyles,
@@ -267,7 +266,7 @@ export function SignInPage({ auth, recovery, onSignedIn }: SignInPageProps) {
             {stage.kind === 'totp' && <TotpForm busy={busy} onSubmit={(c) => advance(() => auth.confirmTotp(c))} />}
             {stage.kind === 'totpSetup' && (
               <>
-                <Subtitle1 as="h2">{t.auth.setupForm}</Subtitle1>
+                <h2 className={ui.title}>{t.auth.setupForm}</h2>
                 <TotpSetup setup={stage.setup} busy={busy} onVerify={(c) => advance(() => auth.confirmTotp(c))} />
               </>
             )}
