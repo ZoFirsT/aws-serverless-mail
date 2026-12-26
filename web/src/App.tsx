@@ -11,16 +11,11 @@ import { SignInPage } from './auth/SignInPage'
 import type { Services } from './boot'
 import { ErrorState } from './mail/ErrorState'
 import { MailPage } from './mail/MailPage'
-import { navigateTo, replaceWith, usePathname } from './navigation'
+import { navigateTo, replaceWith, useLocation } from './navigation'
 import { clearWhenLookedAt, forgetThisDevice, keepOnlyFor, onNotificationOpened } from './push'
 import { DEFAULT_FOLDER, formatRoute } from './routes'
-import { SecurityPanel } from './shell/SecurityPanel'
-import { SenderNamePanel } from './shell/SenderNamePanel'
-import { SignaturePanel } from './shell/SignaturePanel'
-import { VacationPanel } from './shell/VacationPanel'
-import { ForwardingPanel } from './shell/ForwardingPanel'
-import { NotificationsPanel } from './shell/NotificationsPanel'
-import { RecoveryPanel } from './shell/RecoveryPanel'
+import { SettingsPage } from './settings/SettingsPage'
+import { isSettingsPath, parseSettingsSection } from './settings/routes'
 import { TopBar } from './shell/TopBar'
 import { TopBarSlotProvider } from './shell/TopBarSlot'
 import { useNarrow } from './shell/useNarrow'
@@ -196,17 +191,18 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
     setWasNarrow(narrow)
     setNavOpen(!narrow)
   }
-  const [securityOpen, setSecurityOpen] = useState(false)
-  const [senderNameOpen, setSenderNameOpen] = useState(false)
-  const [signatureOpen, setSignatureOpen] = useState(false)
-  const [vacationOpen, setVacationOpen] = useState(false)
-  const [forwardingOpen, setForwardingOpen] = useState(false)
-  const [notificationsOpen, setNotificationsOpen] = useState(false)
-  const [recoveryOpen, setRecoveryOpen] = useState(false)
   const canRecover = services.recovery !== undefined
   const role = me.data?.role
   const canAdmin = isAdmin(role)
-  const wantsAdmin = isAdminPath(usePathname())
+  const { pathname, search } = useLocation()
+  const wantsAdmin = isAdminPath(pathname)
+  const wantsSettings = isSettingsPath(pathname)
+  // Where the reader last was in the mail, for the way back from the other pages.
+  const [mailPath, setMailPath] = useState(() => formatRoute({ folder: DEFAULT_FOLDER }))
+  const here = pathname + search
+  if (pathname.startsWith('/mail/') && here !== mailPath) {
+    setMailPath(here)
+  }
   // A user who opens an admin link gets the mailbox, and the URL says so.
   const sendToMail = wantsAdmin && me.isSuccess && !canAdmin
 
@@ -227,10 +223,11 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
   useEffect(clearWhenLookedAt, [])
 
   function section() {
-    if (wantsAdmin && me.isPending) {
+    const needsMe = wantsAdmin || wantsSettings
+    if (needsMe && me.isPending) {
       return <Busy label="loading" />
     }
-    if (wantsAdmin && me.isError) {
+    if (needsMe && me.isError) {
       return (
         <div className={styles.center}>
           <ErrorState error={me.error} onRetry={() => void me.refetch()} />
@@ -240,37 +237,32 @@ function SignedInApp({ services, onSignOut }: { services: Services; onSignOut: (
     if (wantsAdmin && me.data && isAdmin(me.data.role)) {
       return <AdminPage role={me.data.role} userId={me.data.userId} />
     }
+    if (wantsSettings && me.data) {
+      return (
+        <SettingsPage
+          auth={services.auth}
+          email={me.data.email}
+          userId={me.data.userId}
+          canRecover={canRecover}
+          section={parseSettingsSection(pathname)}
+          backHref={mailPath}
+        />
+      )
+    }
     return <MailPage navOpen={navOpen} navOverlay={narrow} onCloseNav={() => setNavOpen(false)} />
   }
 
   return (
     <div className={styles.app}>
       <TopBar
-        section={wantsAdmin && canAdmin ? 'admin' : 'mail'}
+        section={wantsSettings ? 'settings' : wantsAdmin && canAdmin ? 'admin' : 'mail'}
         canAdmin={canAdmin}
+        mailHref={mailPath}
         navOpen={navOpen}
         onToggleNav={() => setNavOpen((open) => !open)}
-        onOpenSecurity={() => setSecurityOpen(true)}
-        onOpenSenderName={() => setSenderNameOpen(true)}
-        onOpenSignature={() => setSignatureOpen(true)}
-        onOpenVacation={() => setVacationOpen(true)}
-        onOpenForwarding={() => setForwardingOpen(true)}
-        onOpenNotifications={() => setNotificationsOpen(true)}
-        onOpenRecovery={canRecover ? () => setRecoveryOpen(true) : undefined}
         onSignOut={onSignOut}
       />
       {section()}
-      {me.data && (
-        <SecurityPanel auth={services.auth} email={me.data.email} open={securityOpen} onClose={() => setSecurityOpen(false)} />
-      )}
-      {me.data && <SenderNamePanel open={senderNameOpen} onClose={() => setSenderNameOpen(false)} />}
-      {me.data && <SignaturePanel open={signatureOpen} onClose={() => setSignatureOpen(false)} />}
-      {me.data && <VacationPanel open={vacationOpen} onClose={() => setVacationOpen(false)} />}
-      {me.data && <ForwardingPanel open={forwardingOpen} onClose={() => setForwardingOpen(false)} />}
-      {me.data && (
-        <NotificationsPanel userId={me.data.userId} open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
-      )}
-      {me.data && canRecover && <RecoveryPanel open={recoveryOpen} onClose={() => setRecoveryOpen(false)} />}
     </div>
   )
 }

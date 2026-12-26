@@ -162,7 +162,7 @@ func humanReport(r Report) string {
 		b.WriteString("\r\n")
 	}
 	if r.ForwardingStopped {
-		b.WriteString("\r\nAll your mail is still in this mailbox. To forward it again, open Forwarding in the account menu and confirm an address.\r\n")
+		b.WriteString("\r\nAll your mail is still in this mailbox. To forward it again, open Settings, then Forwarding, and confirm an address.\r\n")
 	} else {
 		b.WriteString("\r\nCheck the reason above before you send the message again.\r\n")
 	}

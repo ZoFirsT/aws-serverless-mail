@@ -46,3 +46,11 @@ export const test = base.extend<{ signedInAs: (email: string) => Promise<Page> }
     await Promise.all(contexts.map((context) => context.close()))
   },
 })
+
+/** Opens a section of the settings from the account menu, as a reader would. */
+export async function openSettings(page: Page, section: string): Promise<void> {
+  await page.getByRole('button', { name: /^Account:/ }).click()
+  await page.getByRole('menuitem', { name: 'Settings' }).click()
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: section }).click()
+  await expect(page.getByRole('heading', { level: 1, name: section })).toBeVisible()
+}

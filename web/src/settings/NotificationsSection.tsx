@@ -1,25 +1,17 @@
 import {
   Button,
-  DrawerBody,
-  DrawerFooter,
-  DrawerHeader,
-  DrawerHeaderTitle,
   Field,
   Input,
   MessageBar,
   MessageBarBody,
-  OverlayDrawer,
   Spinner,
-  Subtitle2,
   Switch,
   Text,
   Textarea,
   makeStyles,
   tokens,
 } from '@fluentui/react-components'
-import { Dismiss24Regular } from '@fluentui/react-icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
 import { useApi } from '../api/ApiContext'
 import { errorMessage } from '../api/client'
 import { DEVICES_PATH, NOTIFICATIONS_KEY, NOTIFICATIONS_PATH, useNotifications } from '../api/queries'
@@ -27,8 +19,8 @@ import type { NotificationDevice, NotificationRules, Notifications } from '../ap
 import type { Messages } from '../i18n/messages'
 import { useI18n } from '../i18n/useI18n'
 import { askPermission, pushSupport, subscribe, thisDeviceId, unsubscribe } from '../push'
-import { ReturnFocus } from '../ui/ReturnFocus'
-import { ACCOUNT_BUTTON_ID } from './accountMenu'
+import { SettingsCard } from './SettingsCard'
+import { useDraft } from './useDraft'
 
 const THIS_DEVICE_KEY = ['this-device'] as const
 
@@ -38,58 +30,36 @@ const SENDER = /^[^\s@<>",;]*@[^\s@<>",;.]+(\.[^\s@<>",;.]+)+$/
 const USUAL_NIGHT = { from: '22:00', to: '07:00' }
 
 const useStyles = makeStyles({
-  body: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: tokens.spacingVerticalL, alignContent: 'start' },
-  section: {
-    display: 'grid',
-    gap: tokens.spacingVerticalS,
-    padding: tokens.spacingHorizontalL,
-    borderRadius: tokens.borderRadiusXLarge,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-  },
   steps: { margin: 0, paddingInlineStart: tokens.spacingHorizontalXL },
   devices: { display: 'grid', gap: tokens.spacingVerticalXS, listStyleType: 'none', margin: 0, padding: 0 },
   device: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: tokens.spacingHorizontalM },
-  times: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: tokens.spacingHorizontalM },
-  footer: { justifyContent: 'flex-start' },
+  times: { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: tokens.spacingHorizontalM },
 })
 
-interface NotificationsPanelProps {
-  readonly userId: string
-  readonly open: boolean
-  readonly onClose: () => void
-}
-
-/** A side panel for notifications of new mail: on which devices, and of which mail (#28). */
-export function NotificationsPanel({ userId, open, onClose }: NotificationsPanelProps) {
-  const { t } = useI18n()
-  return (
-    <OverlayDrawer position="end" open={open} onOpenChange={(_, data) => !data.open && onClose()}>
-      <ReturnFocus fallbackId={ACCOUNT_BUTTON_ID} />
-      <DrawerHeader>
-        <DrawerHeaderTitle action={<Button appearance="subtle" aria-label={t.common.close} icon={<Dismiss24Regular />} onClick={onClose} />}>
-          {t.notifications.title}
-        </DrawerHeaderTitle>
-      </DrawerHeader>
-      {open && <SavedNotifications userId={userId} onClose={onClose} />}
-    </OverlayDrawer>
-  )
-}
-
-/** A fresh form each time the panel opens, from what is saved now: another browser may have changed it. */
-function SavedNotifications({ userId, onClose }: Omit<NotificationsPanelProps, 'open'>) {
+/**
+ * Notifications of new mail: on which devices, and of which mail (#28). The
+ * forms start from what is saved now: another browser may have changed it.
+ */
+export function NotificationsSection({ userId }: { readonly userId: string }) {
   const notifications = useNotifications()
   const { t } = useI18n()
-  if (!notifications.isFetchedAfterMount) {
+  if (!notifications.isFetchedAfterMount || !notifications.data) {
     return (
-      <DrawerBody>
-        <Spinner size="small" label={t.notifications.loading} />
-      </DrawerBody>
+      <SettingsCard label={t.notifications.title}>
+        {notifications.isFetchedAfterMount && notifications.isError ? (
+          <ErrorBar error={notifications.error} />
+        ) : (
+          <Spinner size="small" label={t.notifications.loading} />
+        )}
+      </SettingsCard>
     )
   }
-  if (!notifications.data) {
-    return <DrawerBody>{notifications.isError && <ErrorBar error={notifications.error} />}</DrawerBody>
-  }
-  return <NotificationsForm userId={userId} saved={notifications.data} onClose={onClose} />
+  return (
+    <>
+      <Devices userId={userId} saved={notifications.data} />
+      <Rules saved={notifications.data} />
+    </>
+  )
 }
 
 function ErrorBar({ error }: { readonly error: unknown }) {
@@ -144,76 +114,69 @@ function useSaveRules(zone: string, onSaved: () => void) {
   })
 }
 
-interface NotificationsFormProps {
-  readonly userId: string
-  readonly saved: Notifications
-  readonly onClose: () => void
-}
-
-function NotificationsForm({ userId, saved, onClose }: NotificationsFormProps) {
+function Rules({ saved }: { readonly saved: Notifications }) {
   const styles = useStyles()
   const { t } = useI18n()
-  const [form, setForm] = useState(() => formOf(saved))
+  const draft = useDraft(formOf(saved))
+  const form = draft.value
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
-  const save = useSaveRules(zone, onClose)
+  const save = useSaveRules(zone, draft.discard)
   const problems = problemsOf(form, t)
-  const edit = (change: Partial<Form>) => setForm((previous) => ({ ...previous, ...change }))
+  const edit = (change: Partial<Form>) => draft.edit({ ...form, ...change })
   const busy = save.isPending
-  const rulesId = useId()
 
   return (
-    <>
-      <DrawerBody className={styles.body}>
-        <Devices userId={userId} saved={saved} />
-        <section className={styles.section} aria-labelledby={rulesId}>
-          <Subtitle2 as="h3" id={rulesId}>
-            {t.notifications.rules}
-          </Subtitle2>
-          <Field hint={t.notifications.hideHint}>
-            <Switch
-              label={t.notifications.hide}
-              checked={form.hideSubject}
-              disabled={busy}
-              onChange={(_, data) => edit({ hideSubject: data.checked })}
-            />
+    <SettingsCard
+      title={t.notifications.rules}
+      form={{
+        dirty: draft.dirty,
+        saving: busy,
+        saved: save.isSuccess,
+        valid: !Object.values(problems).some(Boolean),
+        onSave: () => save.mutate(form),
+        onDiscard: () => {
+          draft.discard()
+          save.reset()
+        },
+      }}
+    >
+      <Field hint={t.notifications.hideHint}>
+        <Switch
+          label={t.notifications.hide}
+          checked={form.hideSubject}
+          disabled={busy}
+          onChange={(_, data) => edit({ hideSubject: data.checked })}
+        />
+      </Field>
+      <Field
+        label={t.notifications.onlyFrom}
+        hint={t.notifications.onlyFromHint}
+        validationState={problems.senders ? 'error' : 'none'}
+        validationMessage={problems.senders}
+      >
+        <Textarea
+          value={form.senders}
+          disabled={busy}
+          resize="vertical"
+          spellCheck={false}
+          onChange={(_, data) => edit({ senders: data.value })}
+        />
+      </Field>
+      <Field hint={t.notifications.quietHint(zone)}>
+        <Switch label={t.notifications.quiet} checked={form.quiet} disabled={busy} onChange={(_, data) => edit({ quiet: data.checked })} />
+      </Field>
+      {form.quiet && (
+        <div className={styles.times}>
+          <Field label={t.notifications.quietFrom} validationState={problems.quiet ? 'error' : 'none'} validationMessage={problems.quiet}>
+            <Input type="time" value={form.from} disabled={busy} onChange={(_, data) => edit({ from: data.value })} />
           </Field>
-          <Field
-            label={t.notifications.onlyFrom}
-            hint={t.notifications.onlyFromHint}
-            validationState={problems.senders ? 'error' : 'none'}
-            validationMessage={problems.senders}
-          >
-            <Textarea
-              value={form.senders}
-              disabled={busy}
-              resize="vertical"
-              spellCheck={false}
-              onChange={(_, data) => edit({ senders: data.value })}
-            />
+          <Field label={t.notifications.quietTo}>
+            <Input type="time" value={form.to} disabled={busy} onChange={(_, data) => edit({ to: data.value })} />
           </Field>
-          <Field hint={t.notifications.quietHint(zone)}>
-            <Switch label={t.notifications.quiet} checked={form.quiet} disabled={busy} onChange={(_, data) => edit({ quiet: data.checked })} />
-          </Field>
-          {form.quiet && (
-            <div className={styles.times}>
-              <Field label={t.notifications.quietFrom} validationState={problems.quiet ? 'error' : 'none'} validationMessage={problems.quiet}>
-                <Input type="time" value={form.from} disabled={busy} onChange={(_, data) => edit({ from: data.value })} />
-              </Field>
-              <Field label={t.notifications.quietTo}>
-                <Input type="time" value={form.to} disabled={busy} onChange={(_, data) => edit({ to: data.value })} />
-              </Field>
-            </div>
-          )}
-        </section>
-        {save.isError && <ErrorBar error={save.error} />}
-      </DrawerBody>
-      <DrawerFooter className={styles.footer}>
-        <Button appearance="primary" disabled={busy || Object.values(problems).some(Boolean)} onClick={() => save.mutate(form)}>
-          {busy ? t.common.saving : t.common.save}
-        </Button>
-        <Button onClick={onClose}>{t.common.cancel}</Button>
-      </DrawerFooter>
-    </>
+        </div>
+      )}
+      {save.isError && <ErrorBar error={save.error} />}
+    </SettingsCard>
   )
 }
 
@@ -253,7 +216,6 @@ function useDeviceChanges(userId: string, publicKey: string) {
 function Devices({ userId, saved }: { readonly userId: string; readonly saved: Notifications }) {
   const styles = useStyles()
   const { t, locale } = useI18n()
-  const headingId = useId()
   const thisDevice = useQuery({ queryKey: THIS_DEVICE_KEY, queryFn: thisDeviceId, staleTime: 0 })
   const { add, remove } = useDeviceChanges(userId, saved.publicKey)
   const here = saved.devices.find(({ id }) => id === thisDevice.data)
@@ -263,10 +225,7 @@ function Devices({ userId, saved }: { readonly userId: string; readonly saved: N
   const failed = add.error ?? remove.error
 
   return (
-    <section className={styles.section} aria-labelledby={headingId}>
-      <Subtitle2 as="h3" id={headingId}>
-        {t.notifications.devices}
-      </Subtitle2>
+    <SettingsCard title={t.notifications.devices}>
       {(support === 'ready' || support === 'blocked') && (
         <Field
           hint={t.notifications.hint}
@@ -316,7 +275,7 @@ function Devices({ userId, saved }: { readonly userId: string; readonly saved: N
         </ul>
       )}
       {failed && <ErrorBar error={failed} />}
-    </section>
+    </SettingsCard>
   )
 }
 

@@ -3,10 +3,7 @@ import {
   Button,
   Menu,
   MenuDivider,
-  MenuGroup,
-  MenuGroupHeader,
   MenuItem,
-  MenuItemCheckbox,
   MenuItemRadio,
   MenuList,
   MenuPopover,
@@ -17,33 +14,24 @@ import {
   tokens,
 } from '@fluentui/react-components'
 import {
-  Alert20Regular,
-  CalendarArrowRight20Regular,
   ChevronDown16Regular,
   DarkTheme20Regular,
-  Keyboard20Regular,
   LocalLanguage20Regular,
-  KeyReset20Regular,
-  MailArrowForward20Regular,
   Navigation20Regular,
-  Shield20Regular,
-  PersonEdit20Regular,
-  Signature20Regular,
+  Settings20Regular,
   SignOut20Regular,
 } from '@fluentui/react-icons'
 import { useMe } from '../api/queries'
 import { radius, size } from '../design/tokens'
-import { ACCOUNT_BUTTON_ID } from './accountMenu'
 import { FOLDERS_BUTTON_ID } from './foldersButton'
 import { NARROW_MEDIA } from './useNarrow'
 import { handleInAppClick } from '../links'
 import { navigateTo } from '../navigation'
-import { DEFAULT_FOLDER, formatRoute } from '../routes'
 import { useI18n } from '../i18n/useI18n'
-import type { Language } from '../i18n/messages'
 import { Logo } from '../ui/Logo'
-import { type ColorScheme, useColorSchemeChoice } from './useColorScheme'
-import { setShortcutsEnabled, useShortcutsEnabled } from './useShortcutsEnabled'
+import { LANGUAGE_NAMES, SCHEMES, SCHEME_WORDS } from '../settings/preferences'
+import { formatSettingsRoute } from '../settings/routes'
+import { useColorSchemeChoice } from './useColorScheme'
 import { useTopBarSlotRef } from './useTopBarSlot'
 
 const useStyles = makeStyles({
@@ -99,55 +87,38 @@ const useStyles = makeStyles({
   // The page's own part of the bar (the mailbox's search), in the middle.
   slot: { flexGrow: 1, minWidth: 0, display: 'flex', justifyContent: 'center' },
   account: { flexShrink: 0, [NARROW_MEDIA]: { minWidth: 'auto' } },
+  // On a phone the account menu's Settings is enough.
+  gear: { flexShrink: 0, [NARROW_MEDIA]: { display: 'none' } },
+  who: { padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalS}`, color: tokens.colorNeutralForeground3, overflowWrap: 'anywhere', maxWidth: '260px' },
   // On a phone the picture stands for it; the button's name still says it.
   email: { [NARROW_MEDIA]: { display: 'none' } },
 })
 
-export type Section = 'mail' | 'admin'
-
-const SECTIONS: readonly { readonly section: Section; readonly label: 'mail' | 'admin'; readonly href: string }[] = [
-  { section: 'mail', label: 'mail', href: formatRoute({ folder: DEFAULT_FOLDER }) },
-  { section: 'admin', label: 'admin', href: '/admin' },
-]
+export type Section = 'mail' | 'admin' | 'settings'
 
 interface TopBarProps {
   readonly section: Section
   /** Admins see the mail and admin sections; everyone else only has mail. */
   readonly canAdmin: boolean
+  /** Back to where the reader was in the mail. */
+  readonly mailHref: string
   readonly navOpen: boolean
   readonly onToggleNav: () => void
-  readonly onOpenSecurity: () => void
-  readonly onOpenSenderName: () => void
-  readonly onOpenSignature: () => void
-  readonly onOpenVacation: () => void
-  readonly onOpenForwarding: () => void
-  readonly onOpenNotifications: () => void
-  /** Unset where the platform has no password recovery. */
-  readonly onOpenRecovery: (() => void) | undefined
   readonly onSignOut: () => void
 }
 
-/** The app's bar: menu, mark and product name, the sections, the page's search, account. */
-export function TopBar({
-  section,
-  canAdmin,
-  navOpen,
-  onToggleNav,
-  onOpenSecurity,
-  onOpenSenderName,
-  onOpenSignature,
-  onOpenVacation,
-  onOpenForwarding,
-  onOpenNotifications,
-  onOpenRecovery,
-  onSignOut,
-}: TopBarProps) {
-  const shortcutsOn = useShortcutsEnabled()
+/** The app's bar: menu, mark and product name, the sections, the page's search, settings, account. */
+export function TopBar({ section, canAdmin, mailHref, navOpen, onToggleNav, onSignOut }: TopBarProps) {
   const { t } = useI18n()
   const styles = useStyles()
   const slotRef = useTopBarSlotRef()
   const me = useMe()
   const email = me.data?.email ?? ''
+  const sections = [
+    { section: 'mail', label: t.shell.mail, href: mailHref },
+    { section: 'admin', label: t.shell.admin, href: '/admin' },
+  ] as const
+  const openSettings = () => navigateTo(formatSettingsRoute())
   return (
     <header className={styles.bar}>
       {section === 'mail' && (
@@ -168,7 +139,7 @@ export function TopBar({
       </div>
       {canAdmin && (
         <nav className={styles.sections} aria-label={t.shell.sections}>
-          {SECTIONS.map((item) => (
+          {sections.map((item) => (
             <a
               key={item.section}
               href={item.href}
@@ -176,16 +147,27 @@ export function TopBar({
               className={mergeClasses(styles.section, item.section === section && styles.current)}
               onClick={(event) => handleInAppClick(event, () => navigateTo(item.href))}
             >
-              {t.shell[item.label]}
+              {item.label}
             </a>
           ))}
         </nav>
       )}
       <div ref={slotRef} className={styles.slot} />
+      {email && (
+        <Button
+          as="a"
+          className={styles.gear}
+          href={formatSettingsRoute()}
+          appearance={section === 'settings' ? 'secondary' : 'subtle'}
+          icon={<Settings20Regular />}
+          aria-label={t.settings.title}
+          aria-current={section === 'settings' ? 'page' : undefined}
+          onClick={(event) => handleInAppClick(event, openSettings)}
+        />
+      )}
       <Menu positioning="below-end">
         <MenuTrigger disableButtonEnhancement>
           <Button
-            id={ACCOUNT_BUTTON_ID}
             appearance="subtle"
             className={styles.account}
             aria-label={t.shell.account(email ?? '')}
@@ -196,51 +178,20 @@ export function TopBar({
           </Button>
         </MenuTrigger>
         <MenuPopover>
-          <MenuList
-            checkedValues={{ shortcuts: shortcutsOn ? ['on'] : [] }}
-            onCheckedValueChange={(_, data) => data.name === 'shortcuts' && setShortcutsEnabled(data.checkedItems.includes('on'))}
-          >
+          <MenuList>
             {email && (
               <>
-                <MenuGroup>
-                  <MenuGroupHeader>{t.shell.menuMail}</MenuGroupHeader>
-                  <MenuItem icon={<PersonEdit20Regular />} onClick={onOpenSenderName}>
-                    {t.senderName.title}
-                  </MenuItem>
-                  <MenuItem icon={<Signature20Regular />} onClick={onOpenSignature}>
-                    {t.shell.signature}
-                  </MenuItem>
-                  <MenuItem icon={<CalendarArrowRight20Regular />} onClick={onOpenVacation}>
-                    {t.vacation.menu}
-                  </MenuItem>
-                  <MenuItem icon={<MailArrowForward20Regular />} onClick={onOpenForwarding}>
-                    {t.forwarding.menu}
-                  </MenuItem>
-                  <MenuItem icon={<Alert20Regular />} onClick={onOpenNotifications}>
-                    {t.notifications.title}
-                  </MenuItem>
-                </MenuGroup>
-                <MenuDivider />
-                <MenuGroup>
-                  <MenuGroupHeader>{t.shell.menuAccount}</MenuGroupHeader>
-                  <MenuItem icon={<Shield20Regular />} onClick={onOpenSecurity}>
-                    {t.shell.security}
-                  </MenuItem>
-                  {onOpenRecovery && (
-                    <MenuItem icon={<KeyReset20Regular />} onClick={onOpenRecovery}>
-                      {t.recovery.menu}
-                    </MenuItem>
-                  )}
-                </MenuGroup>
-                <MenuDivider />
+                <div className={styles.who} role="presentation">
+                  {email}
+                </div>
+                <MenuItem icon={<Settings20Regular />} onClick={openSettings}>
+                  {t.settings.title}
+                </MenuItem>
               </>
             )}
-            <MenuGroup>
-              <MenuGroupHeader>{t.shell.menuPreferences}</MenuGroupHeader>
-              <AppearanceMenu />
-              <LanguageMenu />
-              <ShortcutsSwitch />
-            </MenuGroup>
+            {/* Here as well as in the settings: a reader in the wrong language must find it at once. */}
+            <AppearanceMenu />
+            <LanguageMenu />
             <MenuDivider />
             <MenuItem icon={<SignOut20Regular />} onClick={onSignOut}>
               {t.shell.signOut}
@@ -251,9 +202,6 @@ export function TopBar({
     </header>
   )
 }
-
-const SCHEMES: readonly ColorScheme[] = ['system', 'light', 'dark']
-const SCHEME_WORDS = { system: 'matchSystem', light: 'light', dark: 'dark' } as const
 
 /** Light, dark, or as the system is (#23). */
 function AppearanceMenu() {
@@ -287,22 +235,6 @@ function AppearanceMenu() {
     </Menu>
   )
 }
-
-/** The keyboard shortcuts, on or off (WCAG 2.1.4); checked by its menu list. */
-function ShortcutsSwitch() {
-  const { t } = useI18n()
-  return (
-    <MenuItemCheckbox name="shortcuts" value="on" icon={<Keyboard20Regular />}>
-      {t.shell.keyboardShortcuts}
-    </MenuItemCheckbox>
-  )
-}
-
-/** Each language named in itself, so either reader finds theirs. */
-const LANGUAGE_NAMES: readonly [Language, string][] = [
-  ['th', 'ไทย'],
-  ['en', 'English'],
-]
 
 /** Thai or English (#23). */
 function LanguageMenu() {

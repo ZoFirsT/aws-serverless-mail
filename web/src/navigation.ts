@@ -4,6 +4,16 @@ function notify(): void {
   window.dispatchEvent(new PopStateEvent('popstate'))
 }
 
+/** Asked before the app moves on; it calls `go` once leaving is all right. */
+export type LeaveGuard = (go: () => void) => void
+
+let leaveGuard: LeaveGuard | undefined
+
+/** A page with unsaved changes holds the reader here until they say otherwise; unset it when it has none. */
+export function setLeaveGuard(guard: LeaveGuard | undefined): void {
+  leaveGuard = guard
+}
+
 /**
  * Moves to an in-app path and tells every listener, as the back button does,
  * so the app and the page under it see the same location. Moving to where
@@ -13,8 +23,15 @@ export function navigateTo(path: string): void {
   if (path === window.location.pathname + window.location.search) {
     return
   }
-  window.history.pushState(null, '', path)
-  notify()
+  const go = () => {
+    window.history.pushState(null, '', path)
+    notify()
+  }
+  if (leaveGuard) {
+    leaveGuard(go)
+  } else {
+    go()
+  }
 }
 
 /** Like navigateTo, but replaces the current entry: for a URL the reader cannot use. */

@@ -1,6 +1,6 @@
 import { FluentProvider, webLightTheme } from '@fluentui/react-components'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiProvider } from '../api/ApiContext'
@@ -10,7 +10,7 @@ import type { Notifications } from '../api/types'
 import { thisDeviceId } from '../push'
 import { fakeApi } from '../test/fakes'
 import { ENDPOINT, fakePush, removePush } from '../test/fakePush'
-import { NotificationsPanel } from './NotificationsPanel'
+import { NotificationsSection } from './NotificationsSection'
 
 const PATH = '/api/settings/notifications'
 const NONE: Notifications = { hideSubject: false, onlyFrom: [], quiet: null, publicKey: 'the-public-key', devices: [] }
@@ -24,9 +24,8 @@ afterEach(() => {
   localStorage.clear()
 })
 
-async function renderPanel(routes: Parameters<typeof fakeApi>[0], cached?: Notifications) {
+async function renderSection(routes: Parameters<typeof fakeApi>[0], cached?: Notifications) {
   const api = fakeApi(routes)
-  const onClose = vi.fn()
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
   if (cached) {
     client.setQueryData(NOTIFICATIONS_KEY, cached)
@@ -35,30 +34,30 @@ async function renderPanel(routes: Parameters<typeof fakeApi>[0], cached?: Notif
     <FluentProvider theme={webLightTheme}>
       <QueryClientProvider client={client}>
         <ApiProvider api={api}>
-          <NotificationsPanel userId="u1" open onClose={onClose} />
+          <NotificationsSection userId="u1" />
         </ApiProvider>
       </QueryClientProvider>
     </FluentProvider>,
   )
-  return { api, onClose, panel: within(await screen.findByRole('dialog', { name: 'Notifications' })) }
+  return { api, panel: within(document.body) }
 }
 
 const HERE = { name: 'Notify me of new mail on this device' }
 
-describe('NotificationsPanel', () => {
+describe('NotificationsSection', () => {
   it('starts from what is saved now, not from what this browser saw before', async () => {
     fakePush()
-    const { panel } = await renderPanel({ [PATH]: answer({ ...NONE, hideSubject: true }) }, NONE)
+    const { panel } = await renderSection({ [PATH]: answer({ ...NONE, hideSubject: true }) }, NONE)
     expect(await panel.findByRole('switch', { name: 'Hide the sender and the subject' })).toBeChecked()
   })
 })
 
-describe('NotificationsPanel devices', () => {
+describe('NotificationsSection devices', () => {
   it('turns this device on, then off', async () => {
     const user = userEvent.setup()
     const push = fakePush()
     const routes: Parameters<typeof fakeApi>[0] = { [PATH]: answer(NONE), [`POST ${PATH}/devices`]: answer({}) }
-    const { api, panel } = await renderPanel(routes)
+    const { api, panel } = await renderSection(routes)
     const here = await panel.findByRole('switch', HERE)
     await waitFor(() => expect(here).toBeEnabled())
     expect(here).not.toBeChecked()
@@ -90,7 +89,7 @@ describe('NotificationsPanel devices', () => {
   it('ends the subscription again when the API refuses the device', async () => {
     const user = userEvent.setup()
     const push = fakePush()
-    const { panel } = await renderPanel({ [PATH]: answer(NONE), [`POST ${PATH}/devices`]: new ApiError(409, 'too_many_devices', 'at most 10') })
+    const { panel } = await renderSection({ [PATH]: answer(NONE), [`POST ${PATH}/devices`]: new ApiError(409, 'too_many_devices', 'at most 10') })
     const here = await panel.findByRole('switch', HERE)
     await waitFor(() => expect(here).toBeEnabled())
 
@@ -104,7 +103,7 @@ describe('NotificationsPanel devices', () => {
   it('says how to allow them once the user said no', async () => {
     const user = userEvent.setup()
     const push = fakePush({ answer: 'denied' })
-    const { api, panel } = await renderPanel({ [PATH]: answer(NONE) })
+    const { api, panel } = await renderSection({ [PATH]: answer(NONE) })
     const here = await panel.findByRole('switch', HERE)
     await waitFor(() => expect(here).toBeEnabled())
 
@@ -121,7 +120,7 @@ describe('NotificationsPanel devices', () => {
     const user = userEvent.setup()
     fakePush()
     const routes = { [PATH]: answer({ ...NONE, devices: [PHONE] }), [`DELETE ${PATH}/devices/phone`]: answer(undefined) }
-    const { api, panel } = await renderPanel(routes)
+    const { api, panel } = await renderSection(routes)
     const others = within(await panel.findByRole('list', { name: 'Other devices' }))
     expect(others.getByText('Safari, iPhone (since 1 Dec 2026)')).toBeInTheDocument()
 
@@ -134,7 +133,7 @@ describe('NotificationsPanel devices', () => {
 
   it('shows an iPhone how to install the app, and says when a browser cannot', async () => {
     const agent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X)')
-    const iphone = await renderPanel({ [PATH]: answer(NONE) })
+    const iphone = await renderSection({ [PATH]: answer(NONE) })
     expect(await iphone.panel.findByText(/choose Add to Home Screen/)).toBeInTheDocument()
     // The step names the icon as the install manifest labels it.
     expect(iphone.panel.getByText(/Open Paravion from the Home Screen/)).toBeInTheDocument()
@@ -142,15 +141,15 @@ describe('NotificationsPanel devices', () => {
     document.body.replaceChildren()
 
     agent.mockReturnValue('an old browser')
-    const old = await renderPanel({ [PATH]: answer(NONE) })
+    const old = await renderSection({ [PATH]: answer(NONE) })
     expect(await old.panel.findByText('This browser cannot show notifications.')).toBeInTheDocument()
   })
 })
 
-describe('NotificationsPanel rules', () => {
+describe('NotificationsSection rules', () => {
   it('saves what to show', async () => {
     const user = userEvent.setup()
-    const { api, onClose, panel } = await renderPanel({ [PATH]: answer(NONE), [`PUT ${PATH}`]: answer(NONE) })
+    const { api, panel } = await renderSection({ [PATH]: answer(NONE), [`PUT ${PATH}`]: answer(NONE) })
 
     await user.click(await panel.findByRole('switch', { name: 'Hide the sender and the subject' }))
     await user.type(panel.getByRole('textbox', { name: 'Only from these senders' }), 'boss@example.com{Enter}@example.net')
@@ -162,13 +161,13 @@ describe('NotificationsPanel rules', () => {
       onlyFrom: ['boss@example.com', '@example.net'],
       quiet: { from: '22:00', to: '07:00', zone: 'Asia/Bangkok' },
     })
-    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    await panel.findByText('Saved')
   })
 
   it('starts from what is saved, and turns quiet hours off', async () => {
     const user = userEvent.setup()
     const saved = { ...NONE, onlyFrom: ['a@example.com'], quiet: { from: '21:30', to: '06:00', zone: 'Asia/Bangkok' } }
-    const { api, panel } = await renderPanel({ [PATH]: answer(saved), [`PUT ${PATH}`]: answer(NONE) })
+    const { api, panel } = await renderSection({ [PATH]: answer(saved), [`PUT ${PATH}`]: answer(NONE) })
     expect(await panel.findByLabelText('From')).toHaveValue('21:30')
     expect(panel.getByRole('textbox', { name: 'Only from these senders' })).toHaveValue('a@example.com')
 
@@ -180,7 +179,7 @@ describe('NotificationsPanel rules', () => {
 
   it('says what to fix before asking the API', async () => {
     const user = userEvent.setup()
-    const { panel } = await renderPanel({ [PATH]: answer({ ...NONE, quiet: { from: '07:00', to: '07:00', zone: 'UTC' } }) })
+    const { panel } = await renderSection({ [PATH]: answer({ ...NONE, quiet: { from: '07:00', to: '07:00', zone: 'UTC' } }) })
     const senders = await panel.findByRole('textbox', { name: 'Only from these senders' })
     expect(panel.getByText('Enter two different times.')).toBeInTheDocument()
 
@@ -195,13 +194,14 @@ describe('NotificationsPanel rules', () => {
 
   it('says why it could not save or load', async () => {
     const user = userEvent.setup()
-    const failing = await renderPanel({ [PATH]: answer(NONE), [`PUT ${PATH}`]: new ApiError(503, 'unavailable', 'down') })
-    await user.click(await failing.panel.findByRole('button', { name: 'Save' }))
+    const failing = await renderSection({ [PATH]: answer(NONE), [`PUT ${PATH}`]: new ApiError(503, 'unavailable', 'down') })
+    await user.click(await failing.panel.findByRole('switch', { name: 'Hide the sender and the subject' }))
+    await user.click(failing.panel.getByRole('button', { name: 'Save' }))
     expect(await failing.panel.findByText(/not available/)).toBeInTheDocument()
-    expect(failing.onClose).not.toHaveBeenCalled()
+    expect(failing.panel.queryByText('Saved')).not.toBeInTheDocument()
     document.body.replaceChildren()
 
-    const { panel } = await renderPanel({ [PATH]: new ApiError(503, 'unavailable', 'down') })
+    const { panel } = await renderSection({ [PATH]: new ApiError(503, 'unavailable', 'down') })
     expect(await panel.findByText(/not available/)).toBeInTheDocument()
   })
 })

@@ -2,18 +2,13 @@ import {
   Body1,
   Button,
   Caption1,
-  DrawerBody,
-  DrawerHeader,
-  DrawerHeaderTitle,
   Field,
   Input,
   MessageBar,
   MessageBarBody,
-  OverlayDrawer,
   makeStyles,
   tokens,
 } from '@fluentui/react-components'
-import { Dismiss24Regular } from '@fluentui/react-icons'
 import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import { useApi } from '../api/ApiContext'
@@ -22,15 +17,13 @@ import type { ConfirmedAddress } from '../api/types'
 import type { Messages } from '../i18n/messages'
 import { useI18n } from '../i18n/useI18n'
 import { CODE_INPUT_LENGTH, readCode } from '../ui/oneTimeCode'
-import { ReturnFocus } from '../ui/ReturnFocus'
-import { ACCOUNT_BUTTON_ID } from './accountMenu'
 import { DANGER_TONE } from '../design/componentStyles'
+import { SettingsCard } from './SettingsCard'
 
 /** A plain address: what the API takes (plainAddress in backend/internal/api/recovery.go). */
 const PLAIN_ADDRESS = /^[^\s@,<>()[\]]+@[^\s@,<>()[\]]+\.[^\s@,<>()[\]]+$/
 
 const useStyles = makeStyles({
-  body: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: tokens.spacingVerticalM, alignContent: 'start' },
   muted: { color: tokens.colorNeutralForeground3 },
   actions: { display: 'flex', flexWrap: 'wrap', gap: tokens.spacingHorizontalS },
   form: { display: 'grid', gap: tokens.spacingVerticalM },
@@ -38,10 +31,10 @@ const useStyles = makeStyles({
 
 const NONE: ConfirmedAddress = { verified: false, pending: false }
 
-/** What the panel says about its setting: forwarding and password recovery have the same words for the same steps. */
+/** What the card says about its setting: forwarding and password recovery have the same words for the same steps. */
 export type ConfirmedAddressWords = Messages['recovery']
 
-/** The panel's three requests; each answer becomes the address shown. */
+/** The card's three requests; each answer becomes the address shown. */
 function useAddressActions(path: string, queryKey: QueryKey) {
   const api = useApi()
   const client = useQueryClient()
@@ -63,9 +56,9 @@ function useAddressActions(path: string, queryKey: QueryKey) {
   return { start, verify, remove }
 }
 
-interface ConfirmedAddressPanelProps {
-  readonly open: boolean
-  readonly onClose: () => void
+interface ConfirmedAddressCardProps {
+  /** Left out where the page's own title is the card's. */
+  readonly title?: string
   readonly words: ConfirmedAddressWords
   /** The setting's API path; its code goes to `{path}/verify`. */
   readonly path: string
@@ -76,37 +69,28 @@ interface ConfirmedAddressPanelProps {
   readonly notice?: string
 }
 
-/** A side panel for one address outside the platform, which works once the code sent to it is entered here. */
-export function ConfirmedAddressPanel({ open, onClose, words, path, queryKey, setting, notice }: ConfirmedAddressPanelProps) {
+/** A card for one address outside the platform, which works once the code sent to it is entered here. */
+export function ConfirmedAddressCard({ title, words, path, queryKey, setting, notice }: ConfirmedAddressCardProps) {
   const styles = useStyles()
   const { t } = useI18n()
   return (
-    <OverlayDrawer position="end" open={open} onOpenChange={(_, data) => !data.open && onClose()}>
-      <ReturnFocus fallbackId={ACCOUNT_BUTTON_ID} />
-      <DrawerHeader>
-        <DrawerHeaderTitle action={<Button appearance="subtle" aria-label={t.common.close} icon={<Dismiss24Regular />} onClick={onClose} />}>
-          {words.title}
-        </DrawerHeaderTitle>
-      </DrawerHeader>
-      <DrawerBody className={styles.body}>
-        <Body1>{words.hint}</Body1>
-        <Caption1 className={styles.muted}>{words.rules}</Caption1>
-        {setting.isError && (
-          <MessageBar intent="error" politeness="assertive">
-            <MessageBarBody>{errorMessage(setting.error, t.errors)}</MessageBarBody>
-          </MessageBar>
-        )}
-        {/* A fresh form each time the panel opens. */}
-        {setting.data && <SettingForm key={String(open)} current={setting.data} words={words} path={path} queryKey={queryKey} notice={notice} />}
-      </DrawerBody>
-    </OverlayDrawer>
+    <SettingsCard title={title} label={words.title}>
+      <Body1>{words.hint}</Body1>
+      <Caption1 className={styles.muted}>{words.rules}</Caption1>
+      {setting.isError && (
+        <MessageBar intent="error" politeness="assertive">
+          <MessageBarBody>{errorMessage(setting.error, t.errors)}</MessageBarBody>
+        </MessageBar>
+      )}
+      {setting.data && <SettingForm current={setting.data} words={words} path={path} queryKey={queryKey} notice={notice} />}
+    </SettingsCard>
   )
 }
 
 type Actions = ReturnType<typeof useAddressActions>
 type State = 'address' | 'code' | 'active'
 
-interface SettingFormProps extends Pick<ConfirmedAddressPanelProps, 'words' | 'path' | 'queryKey' | 'notice'> {
+interface SettingFormProps extends Pick<ConfirmedAddressCardProps, 'words' | 'path' | 'queryKey' | 'notice'> {
   readonly current: ConfirmedAddress
 }
 
@@ -119,7 +103,7 @@ function SettingForm({ current, words, path, queryKey, notice }: SettingFormProp
   const status = useRef<HTMLDivElement>(null)
   const first = useRef(true)
   // When the panel turns to another state, focus goes to what it now says,
-  // so a screen reader reads it and focus does not fall out of the drawer.
+  // so a screen reader reads it and focus is not left on a button that is gone.
   useEffect(() => {
     if (first.current) {
       first.current = false

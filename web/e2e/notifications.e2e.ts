@@ -1,6 +1,6 @@
 import { createECDH, randomBytes } from 'node:crypto'
 import { expect, type Page } from '@playwright/test'
-import { signInToMail, test, user } from './session'
+import { openSettings, signInToMail, test, user } from './session'
 
 // The small headless browser of the other tests blocks every notification; the full one does not.
 test.use({ channel: 'chromium' })
@@ -37,9 +37,8 @@ test('a user turns on notifications of new mail, and the browser shows them', as
   await context.grantPermissions(['notifications'])
   await fakeSubscription(page)
   await signInToMail(page, user)
-  await page.getByRole('button', { name: new RegExp(user) }).click()
-  await page.getByRole('menuitem', { name: 'Notifications' }).click()
-  const here = page.getByRole('dialog', { name: 'Notifications' }).getByRole('switch', { name: 'Notify me of new mail on this device' })
+  await openSettings(page, 'Notifications')
+  const here = page.getByRole('switch', { name: 'Notify me of new mail on this device' })
   const started = context.waitForEvent('serviceworker')
   await here.click()
   // On only once the API lists this browser under the ID the page works out.
