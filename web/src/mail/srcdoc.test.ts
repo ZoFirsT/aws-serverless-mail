@@ -25,9 +25,24 @@ describe('buildSrcdoc', () => {
     // A smaller cap of the sender's own wins, a small table stays small, and a spacer stays thin.
     expect(narrow).not.toContain('max-width:100%!important')
     expect(narrow).not.toContain('width:100%!important')
-    expect(narrow).toContain('{width:auto!important}')
+    expect(narrow).toContain('table[data-fixed-width]{width:auto!important}')
     expect(style?.textContent).toContain('img[height="1"]{height:1px}')
     expect(narrow).toContain('img:not([height="1"]){height:auto!important}')
+  })
+
+  it.each([
+    ['<table width="640"></table>', true],
+    ['<table style="width:600px;max-width:100%"></table>', true],
+    ['<table width="120"></table>', true],
+    // Full width, or only capped: these already fit, and must keep filling their box.
+    ['<table width="600" style="width:100%;max-width:600px"></table>', false],
+    ['<table width="100%" style="max-width:600px"></table>', false],
+    ['<table style="max-width:600px"></table>', false],
+    ['<table></table>', false],
+  ])('knows whether %s was set to a width of its own', (html, fixed) => {
+    const table = parse(buildSrcdoc({ html }, false)).querySelector('table')
+
+    expect(table?.hasAttribute('data-fixed-width')).toBe(fixed)
   })
 
   it('blocks remote images, scripts and everything else by default', () => {

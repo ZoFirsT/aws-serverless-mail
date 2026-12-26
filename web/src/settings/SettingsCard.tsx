@@ -13,6 +13,9 @@ const useStyles = makeStyles({
     border: `1px solid ${tokens.colorNeutralStroke2}`,
     borderRadius: radius.surface,
     boxShadow: tokens.shadow4,
+    // Focus rests here after Save and Discard; it is not a control, so it gets no ring.
+    outlineStyle: 'none',
+    ':focus-visible': { outlineStyle: 'none' },
   },
   // A column that may shrink, so a long notice or address wraps inside the card.
   body: {

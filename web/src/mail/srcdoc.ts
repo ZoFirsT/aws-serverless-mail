@@ -45,7 +45,7 @@ const BASE_STYLE =
   '@media (max-width:600px){body{padding:12px}*{box-sizing:border-box;min-width:0!important}*{max-width:100%}' +
   // Safari lets a table ignore max-width: one set wider in pixels takes the width of
   // its content instead, so that a small table stays small.
-  'table[width]:not([width$="%"]),table[style*="width"]:not([style*="100%"]){width:auto!important}' +
+  'table[data-fixed-width]{width:auto!important}' +
   'td,th{width:auto!important;white-space:normal!important;overflow-wrap:anywhere}' +
   // A one-pixel spacer keeps its height; other pictures shrink in proportion.
   'img:not([height="1"]){height:auto!important}}'
@@ -65,11 +65,22 @@ function sanitize(html: string, inlineImages: InlineImages): string {
       image.setAttribute('src', link)
     }
   }
+  for (const table of fragment.querySelectorAll('table')) {
+    markFixedWidth(table)
+  }
   // In the fragment's own document, which loads nothing: in the page's, a
   // browser may fetch the images before the message's policy applies.
   const holder = fragment.ownerDocument.createElement('div')
   holder.append(fragment)
   return holder.innerHTML
+}
+
+/** Marks a table set to a width other than a share of its box, for the narrow screen's rule. */
+function markFixedWidth(table: HTMLTableElement): void {
+  const width = (table.style.width || table.getAttribute('width') || '').trim()
+  if (width && !width.endsWith('%')) {
+    table.setAttribute('data-fixed-width', '')
+  }
 }
 
 function bodyHtml(content: MessageContent, inlineImages: InlineImages): string {
